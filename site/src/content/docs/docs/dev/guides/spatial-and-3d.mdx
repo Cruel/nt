@@ -29,6 +29,18 @@ A **Stage** is a spatial root containing a hierarchy of **Stage Nodes** with tra
 - **Drop Surfaces:** Mark admissible resting geometry so dropped Interactables commit their Stage-root transform and Location cleanly.
 - **Compositions & Motion Tracks:** Package reusable parameterized Node subtrees into Compositions with explicit inputs and signals, and use Motion Tracks for seekable presentation timelines.
 
+### Animating one field
+
+To make a lamp flicker or a sign sway, you do not need a reusable record:
+
+1. Select the Node and open the source menu beside the field, or right-click the field.
+2. Choose **Animate**, then a starting shape: **Keyframes**, **Pulse**, **Flicker** or **Sway**. The menu shows only the shapes that fit the field.
+3. The timeline opens with the new lane selected, and the preview plays the loop. Edit its keys like any others.
+
+This creates an inline Motion Track that belongs to the open Stage, Composition or Room Stage. It starts from the value the field already had. **Undo** removes all of it in one step. To move several fields together, choose **Add to** a track that the Node already plays.
+
+In the Ambient Motion section, **Save as reusable track** turns an inline track into a Motion Track record that other Nodes can play. **Make local copy** does the reverse and leaves the record unchanged. A track that also moves Nodes outside the selected one cannot become reusable.
+
 ## 3D lighting, Materials, and rigged Models
 
 World3D Stages support physically based Materials, directional/point/spot lighting, and shadows configured through Material records and per-Node `materialApplication` overrides.

@@ -1103,6 +1103,8 @@ function FlatLanesView({
   duration,
   onUpdate,
   onOpenSegmentTree,
+  reveal,
+  onRevealed,
 }: {
   track: InlineTrack;
   nodes: readonly StageNodeData[];
@@ -1110,6 +1112,8 @@ function FlatLanesView({
   duration: number;
   onUpdate: (label: string, change: (track: InlineTrack) => InlineTrack) => void;
   onOpenSegmentTree: (path: number[]) => void;
+  reveal?: TimelineReveal | null;
+  onRevealed?: () => void;
 }) {
   const { start, end, sample } = useContext(TimelineRange);
   const onError = useContext(TimelineError);
@@ -1121,6 +1125,17 @@ function FlatLanesView({
   const minDuration = minTrackDuration(track);
 
   const [selected, setSelected] = useState<KeyRef[]>([]);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!reveal) return;
+    const at = JSON.stringify(reveal.path);
+    setSelected([{ path: reveal.path, timeMs: 0 }]);
+    const lane = [...(root.current?.querySelectorAll<HTMLElement>('[data-lane-path]') ?? [])].find(
+      (item) => item.dataset.lanePath === at,
+    );
+    lane?.scrollIntoView?.({ block: 'nearest' });
+    onRevealed?.();
+  }, [reveal, onRevealed]);
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [clipboardCount, setClipboardCount] = useState(clipboardRef.keys.length);
   const [dragDelta, setDragDelta] = useState<number | null>(null);
@@ -1316,6 +1331,7 @@ function FlatLanesView({
 
   return (
     <div
+      ref={root}
       className="space-y-2 focus:outline-none"
       tabIndex={-1}
       aria-label="Motion Track flat lanes"
@@ -1557,6 +1573,7 @@ function FlatLanesView({
             key={lane.id}
             className="grid grid-cols-[minmax(140px,1fr)_3fr] items-center gap-3"
             data-lane-label={lane.label}
+            data-lane-path={JSON.stringify(lane.path)}
           >
             <span className="truncate text-xs" title={lane.label}>
               {lane.label}
@@ -1744,6 +1761,12 @@ function FlatLanesView({
   );
 }
 
+/** A lane to select, for example after Animate created it. */
+export interface TimelineReveal {
+  track: string;
+  path: number[];
+}
+
 export function MotionTrackTimeline({
   owner,
   tracks,
@@ -1759,6 +1782,8 @@ export function MotionTrackTimeline({
   holdReplay,
   onPlayingChange,
   onError,
+  reveal,
+  onRevealed,
 }: {
   owner: TrackOwner;
   tracks: InlineTrack[];
@@ -1774,6 +1799,8 @@ export function MotionTrackTimeline({
   holdReplay?: boolean;
   onPlayingChange?: (playing: boolean) => void;
   onError: (message: string | null) => void;
+  reveal?: TimelineReveal | null;
+  onRevealed?: () => void;
 }) {
   const project = useProjectStore((state) => state.admittedProject);
   const openTab = useWorkbenchStore((state) => state.openTab);
@@ -1844,6 +1871,17 @@ export function MotionTrackTimeline({
       commit(label, () => tracks.map((track) => (track.id === current.id ? change(track) : track)));
   }
   const [markerName, setMarkerName] = useState<string | null>(null);
+  const [liveRequest, setLiveRequest] = useState(0);
+  const revealable = reveal && tracks.some((track) => track.id === reveal.track) ? reveal : null;
+  useEffect(() => {
+    if (!revealable) return;
+    setSelected(revealable.track);
+    setSelectedPreset(null);
+    setMarkerName(null);
+    setViewMode('lanes');
+    setFocusedSegmentPath(null);
+    setLiveRequest((request) => request + 1);
+  }, [revealable]);
   const markerIndex = current?.markers?.findIndex((item) => item.name === markerName) ?? -1;
   const marker = current?.markers?.[markerIndex];
   const editMarker = (index: number | null, next: Marker | null) => {
@@ -1984,6 +2022,8 @@ export function MotionTrackTimeline({
             disabled={disabled}
             duration={Math.max(duration, current.durationMs)}
             onUpdate={update}
+            reveal={!referenced && revealable?.track === current.id ? revealable : null}
+            onRevealed={onRevealed}
             onOpenSegmentTree={(path) => {
               setFocusedSegmentPath(path);
               setViewMode('tree');
@@ -2108,6 +2148,7 @@ export function MotionTrackTimeline({
                 neutralLabel={!liveModelAudition && nodes.some((node) => !!node.model)}
                 initialSampleTimeMs={initialSampleTimeMs}
                 holdReplay={holdReplay}
+                liveRequest={liveRequest}
                 onError={onError}
                 onViewChange={setView}
                 onPlayingChange={onPlayingChange}

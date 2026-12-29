@@ -93,6 +93,7 @@ import {
   expandedInlineStage,
   commitMountedCompositionInput,
   commitSetActiveViewportCamera,
+  commitNodeMotion,
   commitSpatialNodes,
   commitSpatialNodeField,
   commitSpatialNodeFieldsPatch,
@@ -152,7 +153,8 @@ import {
   StageParameterContext,
   type StageParameterContextValue,
 } from './inspector/StageParameterControl';
-import { MotionTrackTimeline } from './MotionTrackTimeline';
+import { MotionTrackTimeline, type TimelineReveal } from './MotionTrackTimeline';
+import type { ConvertPlan } from './motion-animate';
 import { FocusedControllerControls } from './FocusedControllerControls';
 import {
   StageVideoTransport,
@@ -605,6 +607,8 @@ export function StageEditor({
   }, [openInput]);
   const [reveal, setReveal] = useState<CompositionInputUse | null>(null);
   const clearReveal = useCallback(() => setReveal(null), []);
+  const [timelineReveal, setTimelineReveal] = useState<TimelineReveal | null>(null);
+  const clearTimelineReveal = useCallback(() => setTimelineReveal(null), []);
   const openInputUse = (use: CompositionInputUse) => {
     if (use.target.startsWith('motionTracks.')) {
       if (timelineCollapsed) toggleTimeline();
@@ -1779,6 +1783,8 @@ export function StageEditor({
                   initialSampleTimeMs={edit && hasVideo ? 0 : null}
                   holdReplay={playAllVideos}
                   onPlayingChange={setTimelinePlaying}
+                  reveal={timelineReveal}
+                  onRevealed={clearTimelineReveal}
                   onError={setError}
                 />
               </Panel>
@@ -1944,6 +1950,38 @@ export function StageEditor({
                 !composition &&
                 !nodeReadOnly &&
                 Boolean(project && captureStageVisualFocus(project, { stageId, nodePath }));
+
+              const applyMotion = async (
+                plan: () => ConvertPlan,
+                label: string,
+              ): Promise<boolean> => {
+                if (nodeReadOnly) return false;
+                try {
+                  const { motion, motionTracks, lane, record } = plan();
+                  const result = await commitNodeMotion(
+                    collection,
+                    stageId,
+                    nodePath,
+                    { motion: node.motion, motionTracks: stage.data.motionTracks },
+                    { motion, motionTracks },
+                    label,
+                    record,
+                  );
+                  if (!result.ok) {
+                    setError(result.diagnostics[0]?.message ?? t('stageAttachments.rejected'));
+                    return false;
+                  }
+                  setError(null);
+                  if (lane) {
+                    if (timelineCollapsed) toggleTimeline();
+                    setTimelineReveal(lane);
+                  }
+                  return true;
+                } catch (reason: unknown) {
+                  setError(reason instanceof Error ? reason.message : String(reason));
+                  return false;
+                }
+              };
 
               const applyNodePatch = async (
                 patch: Partial<StageNodeData>,
@@ -3253,6 +3291,7 @@ export function StageEditor({
                         tracks={ambientTrackOptions(project, stage.data.motionTracks ?? [])}
                         disabled={nodeReadOnly}
                         onPatch={(patch) => void applyNodePatch(patch, t('ambientMotion.edit'))}
+                        onConvert={(plan, label) => void applyMotion(() => plan, label)}
                       />
                     </InspectorSection>
                   )}
@@ -3283,6 +3322,7 @@ export function StageEditor({
                         nodePath,
                         nodes: stage.data.nodes,
                         motionTracks: stage.data.motionTracks ?? [],
+                        space,
                         composition:
                           composition && stage.data.kind === 'composition'
                             ? {
@@ -3293,6 +3333,7 @@ export function StageEditor({
                       },
                       tabId: tab.id,
                       onCommit: applyNodePatch,
+                      onAnimate: applyMotion,
                       onOpenInput: (name) => {
                         selectNode(undefined);
                         setOpenInput({ name });

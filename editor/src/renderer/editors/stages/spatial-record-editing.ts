@@ -19,7 +19,8 @@ import type { CanvasDropRecord } from '../../../shared/preview-protocol';
 import { useProjectStore } from '@/project/project-store';
 import { buildJsonPointer } from '@/project/json-pointer';
 import { jsonValuesEqual, toJsonValue, type JsonValue } from '@/project/json-value';
-import { spatialEditOwner } from '@/project/spatial-edit-owner';
+import { spatialEditOwner, spatialEditSaveUnit } from '@/project/spatial-edit-owner';
+import type { MotionTrackData } from '../../../shared/project-schema/authoring-motion-tracks';
 import {
   normalizeInlineStage,
   type InlineStageData,
@@ -799,6 +800,70 @@ export function commitSpatialNodeFieldsPatch(
       persistencePolicy: 'manual-save' as const,
     };
   });
+}
+
+/** Changes a Node's Ambient Motion Entries and its owner's inline tracks as one undo step.
+ * `record` also creates a catalog track in the same step. */
+export function commitNodeMotion(
+  collection: 'stages' | 'compositions',
+  id: string,
+  nodePath: readonly string[],
+  before: Pick<StageNodeData, 'motion'> & Pick<StageData, 'motionTracks'>,
+  after: Pick<StageNodeData, 'motion'> & Pick<StageData, 'motionTracks'>,
+  label: string,
+  record?: { id: string; data: MotionTrackData },
+) {
+  const initial = useProjectStore.getState();
+  const saveUnitId = spatialEditSaveUnit(collection, id);
+  const request = () => {
+    const latest = useProjectStore.getState();
+    const owner = spatialEditOwner(latest.admittedProject, collection, id);
+    if (latest.projectInstanceId !== initial.projectInstanceId || !owner)
+      throw new Error('Spatial record owner no longer exists.');
+    const { node, pathParts } = locateSpatialNodePointer(owner, nodePath);
+    const json = (value: unknown) => toJsonValue(JSON.parse(JSON.stringify(value ?? [])));
+    const patches = (
+      [
+        [[...owner.dataPath, 'motionTracks'], owner.record.data.motionTracks, 'motionTracks'],
+        [[...pathParts, 'motion'], node.motion, 'motion'],
+      ] as const
+    ).flatMap(([path, current, key]): NodePatchOp[] => {
+      if (!jsonValuesEqual(json(current), json(before[key])))
+        throw new Error('Motion changed before the edit was applied.');
+      const pointer = buildJsonPointer([...path]);
+      const next = after[key];
+      if (!next?.length) return current ? [{ op: 'remove', path: pointer }] : [];
+      return current
+        ? nativeFieldJsonPatches(json(current), json(next), pointer)
+        : [{ op: 'add', path: pointer, value: json(next) }];
+    });
+    return {
+      type: 'project.applyPatch' as const,
+      label,
+      payload: patches,
+      originSaveUnitId: owner.saveUnitId,
+      persistencePolicy: 'manual-save' as const,
+    };
+  };
+  if (!record) return projectEdits.execute(request);
+  return projectEdits.batch(
+    { label, originSaveUnitId: saveUnitId, persistencePolicy: 'manual-save' },
+    () => [
+      {
+        type: 'entity.createRecord' as const,
+        label,
+        payload: {
+          collection: 'motion-tracks' as const,
+          entityId: record.id,
+          label: record.id,
+          data: record.data,
+        },
+        originSaveUnitId: saveUnitId,
+        persistencePolicy: 'manual-save' as const,
+      },
+      request(),
+    ],
+  );
 }
 
 export function commitBatchSpatialNodeVisibility(

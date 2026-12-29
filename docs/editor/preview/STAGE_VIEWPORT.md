@@ -248,12 +248,27 @@ and cannot reach one. `web/widget.html` accepts only that scene and its edits th
 drags are temporary, and a finished drag is one command. A reusable Motion Track can only be inspected here; open
 its own editor to change it.
 
+**Animate** in a field's source menu creates an inline track, its Ambient Motion Entry and a first lane in one
+command. `motion-animate.ts` owns this:
+
+- `animatableField` maps a field to its Motion Track channel and returns null where no track can write it. A new
+  track target needs a case there.
+- `shapeFrames` writes Keyframes, Pulse, Flicker and Sway as ordinary keyframes that start and end on the current
+  value. A shape that does not fit the field returns null.
+- Conflicts count with the test inputs, which the preview uses, and with the input defaults, which the engine
+  validates.
+- `planSaveReusable` and `planLocalCopy` convert the track of one entry. An inline track that anything else plays
+  stays in place.
+
+`commitNodeMotion` saves each plan. `MotionTrackTimeline` then selects the lane in `reveal` and returns the preview
+to its live clock.
+
 ## Tests
 
 - `noveltea_presentation_tests`: `tests/core/viewport_edit_overlay_tests.cpp` covers picking and gestures
 - `noveltea_editor_viewport_readback_verifier`: drawn pixels
 - In `editor/src/renderer/test/`: `stage-viewport-*.test.ts` and `.tsx`, `use-stage-transient-scrub.test.ts`,
-  `builtin-viewport-*.test.ts` and `.tsx`, and `motion-track-timeline.test.tsx`.
+  `builtin-viewport-*.test.ts` and `.tsx`, `motion-track-timeline.test.tsx` and `motion-animate.test.ts`.
   `motion-track-native-roundtrip.test.tsx` needs `NOVELTEA_CLI_PATH` and `NOVELTEA_AUTHORING_NODE_ADDON`.
 
 These scripts, in `editor/scripts/`, run the real Web preview in Electron. Build it first with `pnpm -C editor run engine:preview:build`:

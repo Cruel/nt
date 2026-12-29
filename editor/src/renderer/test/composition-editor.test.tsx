@@ -1251,6 +1251,43 @@ data:
     expect(node().bindings).toBeUndefined();
   });
 
+  it('animates a bound field from the value that its input supplies, then adds a field to it', async () => {
+    const project = createAuthoringProject();
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        nodes: [{ id: 'lamp', bindings: { 'transform.position': 'place' } }],
+        inputs: { place: { type: 'vec2', default: [7, 8] } },
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<CompositionEditor tab={tab} />);
+    const data = () => useProjectStore.getState().admittedProject!.compositions.panel!.data;
+    fireEvent.click(screen.getByRole('button', { name: 'lamp' }));
+    fireEvent.contextMenu(screen.getByLabelText('Position X'));
+    fireEvent.click(await screen.findByText('Animate'));
+    fireEvent.click(await screen.findByText('Keyframes'));
+    await waitFor(() =>
+      expect(data().motionTracks).toMatchObject([
+        { id: 'lamp-position', root: { frames: [{ timeMs: 0, value: [7, 8, 0] }] } },
+      ]),
+    );
+    fireEvent.contextMenu(screen.getByLabelText('Scale X'));
+    fireEvent.click(await screen.findByText('Animate'));
+    fireEvent.click(await screen.findByText('Add to lamp-position'));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'lamp · scale keyframe 0 ms' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      ),
+    );
+    expect(data().nodes[0]!.motion).toHaveLength(1);
+    expect(data().motionTracks).toHaveLength(1);
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
+  });
+
   it('has a control for every target that a Composition Input can feed', () => {
     const project = createAuthoringProject();
     const asset = (id: string) => ({ $ref: { collection: 'assets' as const, id } });

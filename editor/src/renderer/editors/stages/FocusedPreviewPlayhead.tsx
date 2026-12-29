@@ -16,6 +16,7 @@ export function FocusedPreviewPlayhead({
   neutralLabel = false,
   initialSampleTimeMs,
   holdReplay = false,
+  liveRequest = 0,
 }: {
   lease: PreviewHostLease | null;
   generation: number | undefined;
@@ -27,6 +28,8 @@ export function FocusedPreviewPlayhead({
   neutralLabel?: boolean;
   initialSampleTimeMs?: number | null;
   holdReplay?: boolean;
+  /** Each new value returns the preview to its live clock. */
+  liveRequest?: number;
 }) {
   const { t } = useTranslation('workspace');
   const [sampleTimeMs, setSampleTimeMs] = useState<number | null>(
@@ -40,6 +43,11 @@ export function FocusedPreviewPlayhead({
     onPlayingChange?.(playing);
     return () => onPlayingChange?.(false);
   }, [playing, onPlayingChange]);
+  useEffect(() => {
+    if (!liveRequest) return;
+    setPlaying(false);
+    setSampleTimeMs(null);
+  }, [liveRequest]);
   const positionRef = useRef(position);
   positionRef.current = position;
   const total = Math.max(1, durationMs, position);

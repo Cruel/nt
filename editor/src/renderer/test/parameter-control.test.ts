@@ -105,9 +105,9 @@ describe('parameter control', () => {
       owner(node, {
         nodes: [node, bearer],
         motionTracks: [
-          { id: 'move', root },
-          { id: 'shake', root, blend: 'additive' },
-          { id: 'idle', root },
+          { id: 'move', durationMs: 1000, root },
+          { id: 'shake', durationMs: 1000, root, blend: 'additive' },
+          { id: 'idle', durationMs: 1000, root },
         ],
         composition: {
           inputs: { offset: { type: 'vec2', default: [1, 2] } },

@@ -35,7 +35,7 @@ import {
 
 /** A numeric field's value. Vectors always carry the length that the field stores. */
 export type ParameterValue = number | readonly number[];
-type InlineTrack = Pick<MotionTrackData, 'root' | 'blend'> & { id: string };
+type InlineTrack = Omit<MotionTrackData, 'kind'> & { id: string };
 type Reason = 'range' | 'domain' | 'alpha' | 'zero' | 'type' | 'curve';
 
 /** The record that directly owns the inspected Node. Nodes behind a mount have none. */
@@ -45,6 +45,8 @@ export interface ParameterOwner {
   nodePath: readonly string[];
   nodes: readonly StageNodeData[];
   motionTracks: readonly InlineTrack[];
+  /** Sets the size of position moves, which are pixels on a canvas and meters in a world. */
+  space?: string;
   /** Present only in a Composition, the only owner whose Nodes can bind inputs. */
   composition?: {
     inputs: Readonly<Record<string, CompositionInput>>;
@@ -290,7 +292,7 @@ const TRACK_PROPERTIES: Partial<Record<string, string>> = {
   lightOuterConeAngle: 'light.outerConeAngleDeg',
 };
 /** Tracks and drivers name a Material Parameter without the application that holds it. */
-const materialParameterName = (path: string) =>
+export const materialParameterName = (path: string) =>
   /^(?:flattenM|m)aterialApplication\.parameters\.(.+)$/u.exec(path)?.[1];
 
 function segmentWrites(
@@ -327,7 +329,7 @@ function segmentWrites(
 }
 
 /** Ambient tracks that write this field. A track on one Node may target another. */
-function tracksWriting(owner: ParameterOwner, path: string) {
+export function tracksWriting(owner: ParameterOwner, path: string) {
   const { project, composition } = owner;
   const found: { id: string; additive: boolean }[] = [];
   const inputFor = (node: StageNodeData, target: string) => {
@@ -353,8 +355,12 @@ function tracksWriting(owner: ParameterOwner, path: string) {
         const track = record
           ? project['motion-tracks'][record]?.data
           : owner.motionTracks.find((item) => item.id === inline);
+        // Inline tracks name Nodes from their owner's root, catalog tracks from the bearer.
         const aims = (target: 'self' | readonly string[]) =>
-          samePath(target === 'self' ? bearer : target, owner.nodePath);
+          samePath(
+            target === 'self' ? bearer : record ? [...bearer, ...target] : target,
+            owner.nodePath,
+          );
         if (track && segmentWrites(track.root, path, aims))
           found.push({ id: record ?? inline!, additive: track.blend === 'additive' });
       }

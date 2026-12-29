@@ -127,7 +127,7 @@
       "evidence": "src/renderer/test/engine-shader-source-editor.test.tsx"
     },
     "stages": {
-      "disposition": "read-only preview preparation status, local selection, mode, grid visibility, manipulation tool/axis/orientation, new-node drafts, Composition test inputs and preview space; resident preview-only playhead, timeline and Model clip audition; speculative timeline retiming and field drafts with atomic native owner-scoped CommandBus commits including Model Node lanes; Composition Contract drafts applied in one native owner-scoped command; native record-owned node tree and mounted Composition input mutations; Model attachment, root ownership, texture/clip/node override and tracked region edits through native owner-scoped commands; speculative native transform with explicit CommandBus release; local Stage Node reference search and viewport picking into automatically committed valid gaze and IK edits; Compositing, Grid Mesh and flatten-bounds edits through native owner-scoped commands; ordered Stage Output postprocess applications through the native output command and shared Material Application editor; HDR Stage Output bloom through the same output command; preview-only Stage Output inspection mode and diagnostic toggle; resident preview-only video and simulation transport, preview loading status and dismissible errors; Simulation Surface, Particle Emitter and Reactive Spring brush settings and live Material texture bindings through native Node commands, with public surface exports in the Composition Contract draft; parameter source menu with atomic bind, unbind and reset; local Response Mapping draft with explicit Apply",
+      "disposition": "read-only preview preparation status, local selection, mode, grid visibility, manipulation tool/axis/orientation, new-node drafts, Composition test inputs and preview space; resident preview-only playhead, timeline and Model clip audition; speculative timeline retiming and field drafts with atomic native owner-scoped CommandBus commits including Model Node lanes; Composition Contract drafts applied in one native owner-scoped command; native record-owned node tree and mounted Composition input mutations; Model attachment, root ownership, texture/clip/node override and tracked region edits through native owner-scoped commands; speculative native transform with explicit CommandBus release; local Stage Node reference search and viewport picking into automatically committed valid gaze and IK edits; Compositing, Grid Mesh and flatten-bounds edits through native owner-scoped commands; ordered Stage Output postprocess applications through the native output command and shared Material Application editor; HDR Stage Output bloom through the same output command; preview-only Stage Output inspection mode and diagnostic toggle; resident preview-only video and simulation transport, preview loading status and dismissible errors; Simulation Surface, Particle Emitter and Reactive Spring brush settings and live Material texture bindings through native Node commands, with public surface exports in the Composition Contract draft; parameter source menu with atomic bind, unbind and reset; local Response Mapping draft with explicit Apply; atomic Animate and inline or catalog Motion Track conversion",
       "evidence": "src/renderer/test/stage-editor.test.tsx, src/renderer/test/composition-editor.test.tsx, src/renderer/test/motion-track-timeline.test.tsx, src/renderer/test/stage-node-selector.test.tsx, src/renderer/test/stage-surface-output-inspectors.test.tsx, src/renderer/test/stage-core-attachment-inspectors.test.tsx, src/renderer/test/room-preview-pooling.test.tsx, src/renderer/test/stage-node-inspector.test.tsx, src/renderer/test/stage-visual-video.test.tsx, src/renderer/test/material-application-editor.test.ts"
     },
     "tests": {
@@ -771,7 +771,8 @@
       "onValueChange": 1
     },
     "stages/inspector/StageParameterControl.tsx": {
-      "onClick": 14,
+      "onAnimate": 1,
+      "onClick": 16,
       "onContextMenu": 1,
       "onKeyDown": 1,
       "onOpenChange": 3,
@@ -905,6 +906,7 @@
       "onCommitLayering": 1,
       "onCommitPatch": 1,
       "onCommitTransform": 1,
+      "onConvert": 1,
       "onCreateAnimationFromVideo": 2,
       "onEditRegions": 1,
       "onError": 10,
@@ -928,6 +930,7 @@
       "onResetInspection": 1,
       "onResetView": 1,
       "onResize": 3,
+      "onRevealed": 1,
       "onScrub": 1,
       "onScrubCancel": 1,
       "onScrubStart": 1,
@@ -1093,8 +1096,9 @@
     "stages/inspector/StageAmbientMotionInspector.tsx": {
       "onChange": 1,
       "onCheckedChange": 1,
-      "onClick": 2,
-      "onCommit": 1
+      "onClick": 3,
+      "onCommit": 1,
+      "onConvert": 1
     }
   }
 }

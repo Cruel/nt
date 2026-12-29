@@ -28,7 +28,17 @@ import {
   type CompositionResponseMapping,
 } from '../../../../shared/project-schema/authoring-composition-contract';
 import type { StageNodeData } from '../../../../shared/project-schema/authoring-spatial';
+import type { MaterialApplicationParameterOverride } from '../../../../shared/project-schema/authoring-material-applications';
 import { ResponseMappingFields } from '../ResponseMappingFields';
+import {
+  animatableField,
+  animateProblem,
+  animateTrackChoices,
+  fittingShapes,
+  planAddToTrack,
+  planAnimate,
+  type MotionPlan,
+} from '../motion-animate';
 import {
   authoredParameter,
   initialMapping,
@@ -48,6 +58,8 @@ export interface StageParameterContextValue {
   owner: ParameterOwner;
   tabId: string;
   onCommit: (patch: Partial<StageNodeData>, label: string) => Promise<boolean>;
+  /** Saves new motion in one step, then opens its lane. */
+  onAnimate: (plan: () => MotionPlan, label: string) => Promise<boolean>;
   onOpenInput: (name: string) => void;
   onOpenProperty: (id: string) => void;
   /** A field to open and focus once. Its section opens first, so the field may mount later. */
@@ -62,6 +74,8 @@ export const StageParameterContext = createContext<StageParameterContextValue | 
 export interface ParameterOwnSources {
   /** Names the current source, unless the value is a literal. */
   current?: string;
+  /** What the current source supplies, in the shape that the field stores, when it is known. */
+  value?: unknown;
   /** Replaces the current source with a literal. */
   onUnbind: () => void;
   groups: readonly {
@@ -236,7 +250,8 @@ function ActiveParameterControl<V>({
   context,
 }: ControlProps<V> & { context: StageParameterContextValue }) {
   const { t } = useTranslation('workspace');
-  const { owner, tabId, onCommit, onOpenInput, onOpenProperty, reveal, onRevealed } = context;
+  const { owner, tabId, onCommit, onAnimate, onOpenInput, onOpenProperty, reveal, onRevealed } =
+    context;
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<CompositionResponseMapping | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -487,6 +502,13 @@ function ActiveParameterControl<V>({
         </DropdownMenuSub>
       )}
       {own && <OwnSourceItems own={own} />}
+      <AnimateItems
+        owner={owner}
+        path={path}
+        label={label}
+        value={ownSource === undefined ? shown : own?.value}
+        onAnimate={onAnimate}
+      />
       {(drivers || overridden) && <DropdownMenuSeparator />}
       {drivers && (
         <DropdownMenuItem
@@ -506,6 +528,81 @@ function ActiveParameterControl<V>({
         </DropdownMenuItem>
       )}
     </SourceMenu>
+  );
+}
+
+/** Offers motion for a field that a Motion Track can write, and nothing for any other field. */
+function AnimateItems({
+  owner,
+  path,
+  label,
+  value,
+  onAnimate,
+}: {
+  owner: ParameterOwner;
+  path: string;
+  label: string;
+  value: unknown;
+  onAnimate: StageParameterContextValue['onAnimate'];
+}) {
+  const { t } = useTranslation('workspace');
+  const field = animatableField(owner, path, value);
+  // The engine computes a facet, so its current value is unknown here.
+  const authored = authoredParameter(owner.node, path) as
+    | Partial<MaterialApplicationParameterOverride>
+    | undefined;
+  if (!field && authored?.source?.kind === 'standard-facet')
+    return (
+      <DropdownMenuItem disabled>{t('stageInspector.parameter.animate.facet')}</DropdownMenuItem>
+    );
+  if (!field) return null;
+  const problem = animateProblem(owner, path);
+  const tracks = animateTrackChoices(owner, path, field);
+  const command = t('stageInspector.parameter.commands.animate', { label });
+  return (
+    <>
+      <DropdownMenuSeparator />
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger>
+          {t('stageInspector.parameter.animate.title')}
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent className="max-w-72">
+          {problem && (
+            <p role="note" className="px-2 py-1 text-[11px] text-muted-foreground">
+              {t(`stageInspector.parameter.animate.${problem}`)}
+            </p>
+          )}
+          {fittingShapes(field, owner.space).map((shape) => (
+            <DropdownMenuItem
+              key={shape}
+              disabled={!!problem}
+              onClick={() => void onAnimate(() => planAnimate(owner, path, field, shape), command)}
+            >
+              {t(`stageInspector.parameter.animate.${shape}`)}
+            </DropdownMenuItem>
+          ))}
+          {tracks.length > 0 && <DropdownMenuSeparator />}
+          {tracks.map((track) => (
+            <DropdownMenuItem
+              key={track.id}
+              disabled={!!track.problem}
+              onClick={() =>
+                void onAnimate(() => planAddToTrack(owner, path, field, track.id), command)
+              }
+            >
+              <span>
+                {t('stageInspector.parameter.animate.addTo', { name: track.id })}
+                {track.problem && (
+                  <span className="block text-[11px]">
+                    {t(`stageInspector.parameter.animate.${track.problem}`)}
+                  </span>
+                )}
+              </span>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+    </>
   );
 }
 

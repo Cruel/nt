@@ -2237,6 +2237,112 @@ describe('Stage editor viewport command boundary', () => {
     expect(useCommandStore.getState().history.entries).toHaveLength(2);
   });
 
+  it.each(['stages', 'rooms'] as const)(
+    'animates a field in one undo step, opens its lane and converts it, owned by %s',
+    async (collection) => {
+      const project = createAuthoringProject();
+      const nodes = [
+        { id: 'lamp', transform: { position: [4, 5, 0] as [number, number, number] } },
+      ];
+      if (collection === 'stages')
+        project.stages.hall = {
+          id: 'hall',
+          label: 'Hall',
+          data: { kind: 'stage', space: 'canvas-2d', nodes },
+        };
+      else
+        project.rooms.foyer = {
+          id: 'foyer',
+          label: 'Foyer',
+          data: {
+            ...defaultRoomData('Foyer'),
+            stages: [{ inline: { id: 'hall', space: 'canvas-2d', nodes } }],
+          },
+        };
+      admitNativeRendererCommandFixture(project);
+      render(
+        collection === 'stages' ? (
+          <StageEditor tab={tab} />
+        ) : (
+          <StageEditor
+            tab={{ ...tab, id: 'tab:room-detail:rooms:foyer' }}
+            inlineStageId="room:foyer:hall"
+          />
+        ),
+      );
+      const data = () => {
+        const current = useProjectStore.getState().admittedProject!;
+        const mounted = current.rooms.foyer?.data.stages?.[0];
+        return mounted && 'inline' in mounted ? mounted.inline : current.stages.hall!.data;
+      };
+      const history = () => useCommandStore.getState().history.entries.length;
+      const animate = async (item: string) => {
+        fireEvent.contextMenu(screen.getByLabelText('Position X'));
+        fireEvent.click(await screen.findByText('Animate'));
+        fireEvent.click(await screen.findByText(item));
+      };
+      fireEvent.click(screen.getByRole('button', { name: 'lamp' }));
+      // The preview must leave a paused sample to play the new loop.
+      fireEvent.click(await screen.findByRole('button', { name: 'Scrub' }));
+      await animate('Sway');
+      await waitFor(() => expect(history()).toBe(1));
+      expect(data().nodes[0]!.motion).toEqual([
+        { id: 'lamp-position', track: { kind: 'inline', id: 'lamp-position' } },
+      ]);
+      expect(data().motionTracks).toMatchObject([
+        {
+          id: 'lamp-position',
+          loop: 'loop',
+          root: { target: ['lamp'], frames: [{ timeMs: 0, value: [4, 5, 0] }, {}, {}, {}] },
+        },
+      ]);
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: 'lamp · position keyframe 0 ms' }),
+        ).toHaveAttribute('aria-pressed', 'true'),
+      );
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Live' })).toHaveAttribute(
+          'aria-pressed',
+          'true',
+        ),
+      );
+
+      fireEvent.contextMenu(screen.getByLabelText('Position X'));
+      fireEvent.click(await screen.findByText('Animate'));
+      expect(await screen.findByRole('note')).toHaveTextContent(
+        'Another Motion Track already replaces this field.',
+      );
+      expect(screen.getByText('Sway', { selector: '[role=menuitem]' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      );
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      expect(history()).toBe(1);
+
+      fireEvent.click(await screen.findByRole('button', { name: /^Save as reusable track/ }));
+      await waitFor(() => expect(history()).toBe(2));
+      const record = () =>
+        useProjectStore.getState().admittedProject!['motion-tracks']['lamp-position'];
+      const saved = record();
+      expect(saved?.data.root).toMatchObject({ target: 'self' });
+      expect(data().motionTracks).toBeUndefined();
+      fireEvent.click(await screen.findByRole('button', { name: /^Make local copy/ }));
+      await waitFor(() => expect(history()).toBe(3));
+      expect(record()).toEqual(saved);
+      expect(data().motionTracks).toMatchObject([{ root: { target: ['lamp'] } }]);
+
+      await act(async () => {
+        for (let step = 0; step < 3; ++step)
+          expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+      });
+      expect(record()).toBeUndefined();
+      expect(data().nodes).toEqual(nodes);
+      expect(data().motionTracks).toBeUndefined();
+    },
+  );
+
   it('commits a native projected Composition drop in one undoable Stage command', async () => {
     render(<StageEditor tab={tab} />);
     expect(screen.getByRole('button', { name: 'Preview' })).toHaveAttribute(

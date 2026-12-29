@@ -1,3 +1,4 @@
+import { useContext } from 'react';
 import { Plus, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
@@ -14,18 +15,22 @@ import {
   type AmbientTrackOption,
 } from '../ambient-motion-editing';
 import { ScrubNumberField } from './ScrubNumberField';
-import { StageParameterControl } from './StageParameterControl';
+import { planLocalCopy, planSaveReusable, type ConvertPlan } from '../motion-animate';
+import { StageParameterContext, StageParameterControl } from './StageParameterControl';
 
 export function StageAmbientMotionInspector({
   node,
   tracks,
   disabled,
   onPatch,
+  onConvert,
 }: {
   node: StageNodeData;
   tracks: readonly AmbientTrackOption[];
   disabled: boolean;
   onPatch: (patch: Partial<StageNodeData>) => void;
+  /** Saves a conversion between an inline and a catalog track. */
+  onConvert?: (plan: ConvertPlan, label: string) => void;
 }) {
   const { t } = useTranslation('workspace');
   const entries = node.motion ?? [];
@@ -128,6 +133,7 @@ export function StageAmbientMotionInspector({
                   />
                 )}
               </StageParameterControl>
+              {onConvert && !disabled && <ConvertTrack entry={entry} onConvert={onConvert} />}
             </li>
           );
         })}
@@ -142,6 +148,43 @@ export function StageAmbientMotionInspector({
         <Plus className="size-3.5" aria-hidden="true" />
         {t('ambientMotion.add')}
       </Button>
+    </div>
+  );
+}
+
+function ConvertTrack({
+  entry,
+  onConvert,
+}: {
+  entry: NonNullable<StageNodeData['motion']>[number];
+  onConvert: (plan: ConvertPlan, label: string) => void;
+}) {
+  const { t } = useTranslation('workspace');
+  const owner = useContext(StageParameterContext)?.owner;
+  const bound = owner?.node.bindings?.[ambientMotionBindingTarget(entry.id, 'track')];
+  if (!owner || !entry.track || bound !== undefined) return null;
+  const inline = entry.track.kind === 'inline';
+  const plan = inline ? planSaveReusable(owner, entry.id) : planLocalCopy(owner, entry.id);
+  // The track field already shows a missing track.
+  if (plan === 'missing') return null;
+  const label = t(inline ? 'ambientMotion.saveReusable' : 'ambientMotion.makeLocal');
+  return (
+    <div className="space-y-0.5">
+      <Button
+        type="button"
+        variant="outline"
+        size="xs"
+        aria-label={`${label}: ${entry.id}`}
+        disabled={typeof plan === 'string'}
+        onClick={() => typeof plan !== 'string' && onConvert(plan, label)}
+      >
+        {label}
+      </Button>
+      {typeof plan === 'string' && (
+        <p className="text-[11px] text-muted-foreground">
+          {t(`ambientMotion.convertProblem.${plan}`)}
+        </p>
+      )}
     </div>
   );
 }

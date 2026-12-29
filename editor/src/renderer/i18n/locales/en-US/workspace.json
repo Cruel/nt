@@ -83,7 +83,14 @@
     "entry": "Ambient Motion Entry",
     "everyEntry": "Every entry",
     "rate": "Playback rate",
-    "startEnabled": "Enabled"
+    "startEnabled": "Enabled",
+    "saveReusable": "Save as reusable track",
+    "makeLocal": "Make local copy",
+    "convertProblem": {
+      "outside": "This track also targets Nodes outside this one, and a reusable track can target only the Node that plays it and its children.",
+      "target": "This track targets a child that this Node does not have.",
+      "signal": "This track sends a typed Composition signal, which only its own Composition declares."
+    }
   },
   "stageParticles": {
     "title": {
@@ -1111,7 +1118,8 @@
         "bind": "Bind {{label}}",
         "unbind": "Unbind {{label}}",
         "reset": "Reset {{label}}",
-        "driver": "Add Reactive Driver to {{label}}"
+        "driver": "Add Reactive Driver to {{label}}",
+        "animate": "Animate {{label}}"
       },
       "mapping": {
         "title": "{{label}} mapping",
@@ -1144,6 +1152,18 @@
           "type": "Both outputs must match the type of this field.",
           "curve": "Curve stops must be in order, from 0 to 1."
         }
+      },
+      "animate": {
+        "title": "Animate",
+        "keyframes": "Keyframes",
+        "pulse": "Pulse",
+        "flicker": "Flicker",
+        "sway": "Sway",
+        "addTo": "Add to {{name}}",
+        "full": "This Node already has 8 Ambient Motion Entries. Remove one first.",
+        "conflict": "Another Motion Track already replaces this field. Edit or disable it first.",
+        "additive": "An additive track cannot change this kind of field.",
+        "facet": "Animate: unbind the Standard Facet first."
       }
     }
   },

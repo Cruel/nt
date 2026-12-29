@@ -416,24 +416,33 @@ export function MaterialApplicationEditor<
                 });
               const boundProperty =
                 override?.source.kind === 'property' ? override.source.property : undefined;
+              const property = compatibleProperties.find(({ id }) => id === boundProperty);
+              const supplied = shaderUniformValueSchema.safeParse(
+                property?.value ?? property?.defaultValue,
+              );
+              const propertyLiteral =
+                supplied.success && isUniformValueCompatible(declaration.type, supplied.data)
+                  ? supplied.data
+                  : undefined;
               const own: ParameterOwnSources = {
                 current:
                   override && override.source.kind !== 'literal'
                     ? sourceLabel(override)
                     : undefined,
-                onUnbind: () => {
-                  const property = compatibleProperties.find(({ id }) => id === boundProperty);
-                  const shown = shaderUniformValueSchema.safeParse(
-                    property?.value ?? property?.defaultValue,
-                  );
+                value:
+                  propertyLiteral === undefined
+                    ? undefined
+                    : {
+                        type: declaration.type,
+                        source: { kind: 'literal', value: propertyLiteral },
+                      },
+                onUnbind: () =>
                   setLiteral(
-                    shown.success && isUniformValueCompatible(declaration.type, shown.data)
-                      ? shown.data
-                      : (effectiveInheritedLiteral ??
-                          materialDefault ??
-                          defaultValue(declaration.type)),
-                  );
-                },
+                    propertyLiteral ??
+                      effectiveInheritedLiteral ??
+                      materialDefault ??
+                      defaultValue(declaration.type),
+                  ),
                 groups: [
                   {
                     label: t('stageInspector.parameter.bindProperty'),

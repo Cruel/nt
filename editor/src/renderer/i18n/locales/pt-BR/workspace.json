@@ -83,7 +83,14 @@
     "entry": "Entrada de movimento ambiente",
     "everyEntry": "Todas as entradas",
     "rate": "Velocidade de reprodução",
-    "startEnabled": "Ativada"
+    "startEnabled": "Ativada",
+    "saveReusable": "Salvar como trilha reutilizável",
+    "makeLocal": "Criar cópia local",
+    "convertProblem": {
+      "outside": "Esta trilha também aponta para Nodes fora deste, e uma trilha reutilizável só pode apontar para o Node que a reproduz e seus filhos.",
+      "target": "Esta trilha aponta para um filho que este Node não tem.",
+      "signal": "Esta trilha envia um sinal tipado, que somente a sua própria Composition declara."
+    }
   },
   "stageParticles": {
     "title": {
@@ -1111,7 +1118,8 @@
         "bind": "Vincular {{label}}",
         "unbind": "Desvincular {{label}}",
         "reset": "Redefinir {{label}}",
-        "driver": "Adicionar driver reativo a {{label}}"
+        "driver": "Adicionar driver reativo a {{label}}",
+        "animate": "Animar {{label}}"
       },
       "mapping": {
         "title": "Mapeamento de {{label}}",
@@ -1144,6 +1152,18 @@
           "type": "As duas saídas devem corresponder ao tipo deste campo.",
           "curve": "Os pontos da curva devem estar em ordem, de 0 a 1."
         }
+      },
+      "animate": {
+        "title": "Animar",
+        "keyframes": "Quadros-chave",
+        "pulse": "Pulsar",
+        "flicker": "Tremeluzir",
+        "sway": "Balançar",
+        "addTo": "Adicionar a {{name}}",
+        "full": "Este Node já tem 8 entradas de movimento ambiente. Remova uma primeiro.",
+        "conflict": "Outra Motion Track já substitui este campo. Edite-a ou desative-a primeiro.",
+        "additive": "Uma trilha aditiva não pode alterar este tipo de campo.",
+        "facet": "Animar: desvincule a faceta padrão primeiro."
       }
     }
   },

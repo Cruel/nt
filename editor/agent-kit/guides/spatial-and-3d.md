@@ -67,6 +67,12 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
   `.playbackRate`. Only one enabled replace track may write a channel, so make the others
   `blend: additive` or start them disabled. In a Scene, `stage-motion` with `mode: ambient` and
   `action: set` needs `entry`. `disable` and `clear` without `entry` affect every entry.
+- For a one-off animation, use an inline track, not a catalog record. Add the track to `motionTracks` of
+  the Stage or Composition that owns the Node, set `loop: loop`, target the Node by its path from the
+  root, put a key at 0 with the field's current value, and add a `motion` entry on the Node that names
+  the track. In the Editor, **Animate** in a field's source menu does all of this in one step, with
+  Keyframes, Pulse, Flicker and Sway as starting shapes. Create a catalog Motion Track only when
+  several Nodes or Stages share the motion. There, `self` and child paths start at the playing Node.
 - Animate a `number`, `vec2`, `vec3` or `color` input of a Composition from outside with a Motion Track
   whose `target` is the mount Node: `property: compositionInput` and `parameter: <input name>`. Color
   keys are `{ r, g, b, a }`. A Composition cannot animate its own inputs, and an input that reaches a
