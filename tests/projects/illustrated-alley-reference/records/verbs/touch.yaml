@@ -1,0 +1,13 @@
+id: touch
+label: Touch
+data:
+  slots:
+    - id: target
+      label: Target
+      prompt: Choose what to touch
+      selectors:
+        - kind: any-subject
+  bindingOrder: [target]
+  actionText: Touch
+  completedCommandText: 'Touch {target}'
+  defaultProgram: {outcome: unhandled}

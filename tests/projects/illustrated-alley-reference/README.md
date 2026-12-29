@@ -1,8 +1,39 @@
 # Illustrated Alley Reference
 
-Permanent reference Project for illustrated scenes (#1034, parent #1021). It holds reusable rain, puddle,
-lantern, hanging cloth, steam and neon sign Compositions that a Project can copy. `composition-board`
-shows two mounts of each, except rain, with different inputs. Nothing here is part of the engine's built-in Materials.
+Permanent reference Project for illustrated scenes (parent #1021): a rainy alley and a small tea room with weather
+presets and spatial audio, built from Compositions that a Project can copy. Nothing here is part of the engine's
+built-in Materials.
+
+Open the Project in the editor and press Play, or draw a Room:
+
+```sh
+build/cli/linux/noveltea --project tests/projects/illustrated-alley-reference render room alley --time-ms 1500 --output alley.png
+```
+
+## What to try
+
+| Do this | It demonstrates | Where |
+| --- | --- | --- |
+| Watch the alley | Parallax layers under a drifting Camera, a passerby deformed by four weights, and all six Compositions with two lanterns | `compositions/environment`, `stages/alley` |
+| Click the left lantern and choose a preset | Eased Scene cues on `Rain Intensity`, `Wind`, `Neon Flicker` and `Time of Night` | `scenes/weather-*` |
+| Choose "Watch a storm pass" | A Scene that overrides the weather, waits for it, and gives it back with `resetAll` | `scenes/passing-storm` |
+| Click the right lantern | A gust from Lua that takes over only the wind and the sign, waits, and lets go | `interactions/alley` |
+| Click the shop door, or use the exit | Rain, puddle and neon go on behind the wall while the kettle fades in | `rooms/tea-room`, `scripts/weather.lua` |
+| Click the tea room window | The same presets, seen and heard from inside | `interactions/alley` |
+| Set the Property `storminess` to 0 or 1 | A Global Property as the starting weather | `variables/storminess` |
+
+- **One set of inputs.** The Composition `environment` maps its four inputs onto everything inside it, so a preset
+  names one mount.
+- **Flicker amount.** A track has a fixed depth. `environment` gives a healthy sign more power than it can use, and
+  the sign clamps it, so the dips show only as `Neon Flicker` lowers the power.
+- **Sound.** `rain-sound`, `puddle-sound` and `neon-hum` sit at the place they come from, and the inputs drive their
+  gain. The kettle belongs to the tea room Stage, so the dissolve fades it.
+- **Doorway.** Both Rooms mount the continuous Stage `alley`, each with its own Camera. The weather and the loops
+  therefore continue without a restart or a second copy. A `before-enter` hook sets a low-pass filter on the ambience
+  bus: the rumble of the rain stays, the splashes nearly vanish, and the sign becomes faint. The kettle is a Sound
+  Effect, so the filter leaves it alone.
+- `composition-board` shows two mounts of each Composition, except rain, with different inputs. Draw it with
+  `render room`.
 
 ## Artwork
 
@@ -23,6 +54,8 @@ To replace a placeholder with approved art:
 3. Redraw the mask named in the list if the shapes moved.
 
 No record changes.
+
+The four loops in `assets/audio` are generated placeholders too, under the license of this repository.
 
 ## Compositions
 
@@ -49,7 +82,18 @@ python3 tests/native_cli/illustrated_alley_reference.py --cli build/cli/linux/no
 ```
 
 It checks the generated files, replaces the artwork in a copy, and draws the board to show that an input or
-track of one mount never changes the other. CTest runs it as `illustrated_alley_reference_native`.
+track of one mount never changes the other. It also runs the authored Test `playthrough`: the menu, both Rooms, the
+muffled ambience, the Lua gust, Save, Load, Rollback and Skip. CTest runs it as `illustrated_alley_reference_native`.
+
+```sh
+xvfb-run -a python3 tests/native_cli/illustrated_alley_reference_player.py \
+  --cli build/cli/linux/noveltea --player build/linux-debug/apps/player/noveltea-player
+```
+
+An authored Test cannot see Composition Inputs, and its easings end at once. This script therefore plays a Debug
+player, saves, loads, rolls back and skips during weather changes, and reads the inputs from the save files. It also
+checks that the alley keeps one occurrence through the doorway. CTest runs it as `illustrated_alley_reference_player`.
+Rollback is refused while an awaited change runs, as everywhere in the engine.
 
 Render `room composition-board` at 0 and 60 ms. The right sign is lit at 0 ms and dark at 60 ms, and the
 left sign does not change.

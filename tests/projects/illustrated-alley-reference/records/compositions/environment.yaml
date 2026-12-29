@@ -1,0 +1,172 @@
+id: environment
+label: Alley environment
+data:
+  inputs:
+    rain-intensity: {type: number, default: 0.4, min: 0, max: 1, step: 0.05, label: Rain Intensity}
+    wind: {type: number, default: 0.4, min: 0, max: 1, step: 0.05, label: Wind}
+    neon-flicker: {type: number, default: 0.4, min: 0, max: 1, step: 0.05, label: Neon Flicker}
+    time-of-night: {type: number, default: 0.6, min: 0, max: 1, step: 0.05, label: Time of Night}
+  motionTracks:
+    # A healthy sign gets more Power than it can use and clamps it, so these dips stay invisible until
+    # Neon Flicker lowers the Power.
+    - id: sign-power
+      durationMs: 4000
+      loop: loop
+      blend: additive
+      root:
+        type: keyframes
+        durationMs: 4000
+        target: [sign]
+        property: compositionInput
+        parameter: power
+        frames:
+          - {timeMs: 0, value: 0}
+          - {timeMs: 600, value: 0}
+          - {timeMs: 640, value: -0.8}
+          - {timeMs: 720, value: -0.8}
+          - {timeMs: 760, value: 0}
+          - {timeMs: 900, value: 0}
+          - {timeMs: 940, value: -0.8}
+          - {timeMs: 1150, value: -0.8}
+          - {timeMs: 1190, value: 0}
+          - {timeMs: 2700, value: 0}
+          - {timeMs: 2740, value: -0.6}
+          - {timeMs: 2800, value: 0}
+          - {timeMs: 4000, value: 0}
+    - id: passerby-breath
+      durationMs: 5000
+      loop: loop
+      root:
+        type: parallel
+        durationMs: 5000
+        children:
+          - type: keyframes
+            durationMs: 5000
+            target: [passerby]
+            property: stageParameter
+            parameter: deformation.weightedTransform.r.rotation
+            frames:
+              - {timeMs: 0, value: 0}
+              - {timeMs: 1800, value: -7}
+              - {timeMs: 3200, value: 4}
+              - {timeMs: 5000, value: 0}
+          - type: keyframes
+            durationMs: 5000
+            target: [passerby]
+            property: stageParameter
+            parameter: deformation.weightedTransform.b.scale
+            frames:
+              - {timeMs: 0, value: [1, 1]}
+              - {timeMs: 2500, value: [1.05, 1.02]}
+              - {timeMs: 5000, value: [1, 1]}
+  nodes:
+    # Layers with a zpos shift less (far) or more (near) than the street when the Camera drifts.
+    - id: sky
+      zpos: 1500
+      zzoom: true
+      bounds: {x: -160, "y": -90, width: 1600, height: 900}
+      visual: {kind: image, image: alley-sky}
+      bindings:
+        visual.tint: {input: time-of-night, from: [0, 1], to: ["#ffe0d0", "#687090"]}
+    - id: far-buildings
+      zpos: 600
+      zzoom: true
+      bounds: {x: -160, "y": -90, width: 1600, height: 900}
+      visual: {kind: image, image: alley-far-buildings}
+      bindings:
+        visual.tint: {input: time-of-night, from: [0, 1], to: ["#ffe8dc", "#7880a0"]}
+    - id: walls
+      bounds: {x: -160, "y": -90, width: 1600, height: 900}
+      visual: {kind: image, image: alley-walls}
+      bindings:
+        visual.tint: {input: time-of-night, from: [0, 1], to: ["#ffffff", "#9098b8"]}
+    - id: sign
+      transform: {position: [990, 14, 0]}
+      composition: neon-sign
+      bindings:
+        inputs.power: {input: neon-flicker, from: [0, 1], to: [1.8, 0.9]}
+        inputs.accent-power: {input: time-of-night, from: [0, 1], to: [0.4, 1]}
+      motion:
+        - id: sign-power
+          track: {kind: inline, id: sign-power}
+    - id: cloth
+      transform: {position: [110, 210, 0]}
+      composition: hanging-cloth
+      bindings:
+        inputs.wind: wind
+        inputs.wetness: rain-intensity
+    # The vent of the wall layer.
+    - id: steam
+      transform: {position: [1135, 505, 0]}
+      composition: steam
+      bindings:
+        # Heavy rain beats the steam down.
+        inputs.amount: {input: rain-intensity, from: [0, 1], to: [1, 0.35]}
+        inputs.wind: wind
+    - id: puddle
+      transform: {position: [420, 585, 0]}
+      composition: puddle
+      bindings:
+        inputs.rain: rain-intensity
+        inputs.glow: {input: time-of-night, from: [0, 1], to: [0.3, 1]}
+    - id: passerby
+      bounds: {x: 610, "y": 292, width: 170, height: 340}
+      visual: {kind: image, image: passerby}
+      gridMesh: {columns: 16, rows: 32}
+      deformation:
+        kind: weightedTransform
+        influence: {image: passerby-weights}
+        r: {pivot: [0.5, 0.45]}
+        g: {pivot: [0.5, 0.45]}
+        b: {pivot: [0.5, 0.65]}
+        a: {pivot: [0.5, 0.6]}
+      bindings:
+        visual.tint: {input: time-of-night, from: [0, 1], to: ["#ffffff", "#a0a8c8"]}
+        deformation.weightedTransform.g.rotation: {input: wind, from: [0, 1], to: [0, -24]}
+        deformation.weightedTransform.a.translation: {input: wind, from: [0, 1], to: [[0, 0], [16, -4]]}
+      motion:
+        - id: passerby-breath
+          track: {kind: inline, id: passerby-breath}
+    - id: left-lantern
+      transform: {position: [330, 90, 0]}
+      composition: lantern
+      bindings:
+        inputs.glow: {input: time-of-night, from: [0, 1], to: [0.3, 1]}
+        inputs.wind: wind
+    - id: right-lantern
+      transform: {position: [900, 120, 0], scale: [0.8, 0.8, 1]}
+      composition: lantern
+      inputs: {tint: "#ff7050ff", flicker-rate: 0.6}
+      bindings:
+        inputs.glow: {input: time-of-night, from: [0, 1], to: [0.2, 0.8]}
+        inputs.wind: wind
+    - id: rain
+      composition: rain
+      bindings:
+        inputs.intensity: rain-intensity
+        inputs.wind: wind
+    - id: foreground
+      zpos: -250
+      zzoom: true
+      bounds: {x: -160, "y": -90, width: 1600, height: 900}
+      visual: {kind: image, image: alley-foreground}
+    # Each source sits where its sound comes from. A muted loop keeps its phase.
+    - id: rain-sound
+      transform: {position: [640, 200, 0]}
+      audioSource: {asset: rain-loop, playback: loop, purpose: ambience, gain: 0}
+      bindings:
+        audioSource.gain: {input: rain-intensity, from: [0, 1], to: [0, 0.8]}
+    - id: puddle-sound
+      transform: {position: [612, 650, 0]}
+      audioSource: {asset: puddle-loop, playback: loop, purpose: ambience, gain: 0}
+      bindings:
+        audioSource.gain:
+          input: rain-intensity
+          from: [0, 1]
+          to: [0, 0.6]
+          curve: [{t: 0, value: 0, mode: linear}, {t: 0.3, value: 0.7, mode: linear}, {t: 1, value: 1, mode: linear}]
+    - id: neon-hum
+      transform: {position: [1118, 78, 0]}
+      audioSource: {asset: neon-hum, playback: loop, purpose: ambience, gain: 0.15}
+      bindings:
+        audioSource.gain: {input: neon-flicker, from: [0, 1], to: [0.15, 0.5]}

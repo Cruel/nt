@@ -1,0 +1,46 @@
+id: alley
+label: Rainy alley
+data:
+  space: canvas-2d
+  # Both Rooms mount this Stage, so its weather, simulations and sounds go on through the doorway.
+  continuity: continuous
+  toneMapping: aces
+  motionTracks:
+    - id: camera-drift
+      durationMs: 16000
+      loop: loop
+      root:
+        type: keyframes
+        durationMs: 16000
+        target: [camera]
+        property: position
+        frames:
+          - {timeMs: 0, value: [0, 0, 0], easing: quadratic-in-out}
+          - {timeMs: 4000, value: [36, 6, 0], easing: quadratic-in-out}
+          - {timeMs: 12000, value: [-36, -6, 0], easing: quadratic-in-out}
+          - {timeMs: 16000, value: [0, 0, 0]}
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1280, 720], parallaxReferenceDistance: 1000}
+      motion:
+        - id: camera-drift
+          track: {kind: inline, id: camera-drift}
+    # Seen from the tea room: farther to the left, so that the right lantern shows in the window.
+    - id: window-camera
+      transform: {position: [-40, 30, 0]}
+      camera: {projection: canvas-2d, referenceSize: [1280, 720], parallaxReferenceDistance: 1000}
+    - id: environment
+      composition: environment
+      inputs:
+        rain-intensity: {kind: property, property: storminess}
+        wind: {kind: property, property: storminess}
+        neon-flicker: {kind: property, property: storminess}
+        time-of-night: 0.6
+    - id: shop-door
+      bounds: {x: -10, "y": 240, width: 240, height: 320}
+      inputRegions: [{id: enter, shape: normalized-rect, rect: {x: 0, "y": 0, width: 1, height: 1}}]
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}
+      colorPipeline: hdr
+      bloom: {intensity: 0.6}

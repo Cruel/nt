@@ -1,0 +1,15 @@
+id: weather-storm
+label: Weather preset, storm
+data:
+  displayName: Weather preset, storm
+  stage: {kind: inherited}
+  events:
+    - id: ease
+      type: set-composition-inputs
+      owner: active-room
+      target: {slotId: alley, address: {compositionInstances: [], terminal: [environment]}}
+      set: {rain-intensity: 1, wind: 1, neon-flicker: 1, time-of-night: 1}
+      durationMs: 3000
+      easing: ease-in-out
+      await: true
+  terminal: {kind: return, outcome: null}

@@ -1,0 +1,8 @@
+id: rain-loop
+label: Rain on roofs and awnings
+data:
+  kind: audio
+  source: {type: project-file, path: assets/audio/rain-loop.wav}
+  mimeType: audio/wav
+  extension: .wav
+  imageMetadata: null

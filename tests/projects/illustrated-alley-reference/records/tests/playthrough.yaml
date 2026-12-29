@@ -1,0 +1,117 @@
+id: playthrough
+label: Weather and rooms playthrough
+data:
+  displayName: Weather and rooms playthrough
+  steps:
+    - id: start
+      label: Stand in the alley
+      input: tick
+      tick: {deltaSeconds: 0}
+      expectations:
+        - {id: room, type: current-room, operator: eq, currentRoom: {roomId: alley}}
+        - {id: unfiltered, type: expect-audio-filter, operator: eq, audioFilter: {target: {kind: bus, purpose: ambience}, filterKind: any, absent: true}}
+        - {id: door, type: spatial-clickable, operator: present, spatialClickable: {targetKind: exit, roomId: alley, targetId: tea-room, allowInconclusive: false}}
+    - id: touch-left
+      label: Touch the left lantern
+      input: primary-activate
+      verifyClickable: true
+      subjectAction:
+        subject: {kind: feature, feature: {ownerKind: room, room: alley, featureId: left-lantern}}
+      expectations:
+        - {id: flow, type: active-flow, operator: eq, activeFlow: {kind: scene, flowId: weather-menu}}
+    - id: storm
+      label: Call the storm
+      input: scene-choice
+      sceneChoice: {optionId: storm}
+    - id: storm-raging
+      label: Wait until the storm is there
+      input: tick
+      tick: {deltaSeconds: 3.1}
+      expectations:
+        - {id: idle, type: active-flow, operator: absent, activeFlow: {kind: scene, flowId: ""}}
+    - id: touch-right
+      label: A gust from Lua during the storm
+      input: primary-activate
+      verifyClickable: true
+      subjectAction:
+        subject: {kind: feature, feature: {ownerKind: room, room: alley, featureId: right-lantern}}
+    - id: gust-over
+      label: Wait until the gust has passed
+      input: tick
+      tick: {deltaSeconds: 4}
+      expectations:
+        - {id: idle, type: active-flow, operator: absent, activeFlow: {kind: scene, flowId: ""}}
+    - id: indoors
+      label: Walk indoors
+      input: navigate
+      navigate: {exitId: tea-room}
+      expectations:
+        - {id: room, type: current-room, operator: eq, currentRoom: {roomId: tea-room}}
+        - {id: muffled, type: expect-audio-filter, operator: eq, audioFilter: {target: {kind: bus, purpose: ambience}, filterKind: low-pass, absent: false, cutoffHz: 420, order: 4, wet: 1}}
+    - id: save-indoors
+      label: Save in the tea room
+      input: save
+      saveSlot: {slotId: slot-1}
+    - id: touch-window
+      label: Change the weather from inside
+      input: primary-activate
+      verifyClickable: true
+      subjectAction:
+        subject: {kind: feature, feature: {ownerKind: room, room: tea-room, featureId: window}}
+      expectations:
+        - {id: flow, type: active-flow, operator: eq, activeFlow: {kind: scene, flowId: weather-menu}}
+    - id: drizzle
+      label: A light drizzle
+      input: scene-choice
+      sceneChoice: {optionId: drizzle}
+      expectations:
+        - {id: idle, type: active-flow, operator: absent, activeFlow: {kind: scene, flowId: ""}}
+    - id: outdoors
+      label: Go out while the rain still eases
+      input: navigate
+      navigate: {exitId: alley}
+      expectations:
+        - {id: room, type: current-room, operator: eq, currentRoom: {roomId: alley}}
+        - {id: unfiltered, type: expect-audio-filter, operator: eq, audioFilter: {target: {kind: bus, purpose: ambience}, filterKind: any, absent: true}}
+    - id: back-indoors
+      label: Roll back into the tea room
+      input: rollback
+      expectations:
+        - {id: room, type: current-room, operator: eq, currentRoom: {roomId: tea-room}}
+        - {id: muffled, type: expect-audio-filter, operator: eq, audioFilter: {target: {kind: bus, purpose: ambience}, filterKind: low-pass, absent: false, cutoffHz: 420, order: 4, wet: 1}}
+    - id: load-indoors
+      label: Load the save
+      input: load
+      saveSlot: {slotId: slot-1}
+      expectations:
+        - {id: room, type: current-room, operator: eq, currentRoom: {roomId: tea-room}}
+        - {id: muffled, type: expect-audio-filter, operator: eq, audioFilter: {target: {kind: bus, purpose: ambience}, filterKind: low-pass, absent: false, cutoffHz: 420, order: 4, wet: 1}}
+    - id: outdoors-again
+      label: Return to the alley
+      input: navigate
+      navigate: {exitId: alley}
+      expectations:
+        - {id: room, type: current-room, operator: eq, currentRoom: {roomId: alley}}
+        - {id: unfiltered, type: expect-audio-filter, operator: eq, audioFilter: {target: {kind: bus, purpose: ambience}, filterKind: any, absent: true}}
+    - id: touch-again
+      label: Touch the left lantern again
+      input: primary-activate
+      verifyClickable: true
+      subjectAction:
+        subject: {kind: feature, feature: {ownerKind: room, room: alley, featureId: left-lantern}}
+      expectations:
+        - {id: flow, type: active-flow, operator: eq, activeFlow: {kind: scene, flowId: weather-menu}}
+    - id: watch
+      label: Watch a storm pass
+      input: scene-choice
+      sceneChoice: {optionId: pass}
+    - id: skip-storm
+      label: Skip the storm
+      input: fast-forward
+      expectations:
+        - {id: flow, type: active-flow, operator: eq, activeFlow: {kind: scene, flowId: passing-storm}}
+    - id: skip-rest
+      label: Skip to the end
+      input: fast-forward
+      expectations:
+        - {id: room, type: current-room, operator: eq, currentRoom: {roomId: alley}}

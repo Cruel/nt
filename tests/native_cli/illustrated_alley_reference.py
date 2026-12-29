@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Artwork replacement and Composition independence in the Illustrated Alley Reference Project."""
+"""Artwork replacement, the authored playthrough and Composition independence in the Illustrated Alley Reference Project."""
 import argparse
 import json
 from pathlib import Path
@@ -80,6 +80,8 @@ def main():
         shutil.copy(PROJECTS / "model-reference/generate-assets.py", root / "model-reference")
         if args.render:
             independent_mounts(args.cli.resolve(), project, root)
+        # Rooms, the menu, muffled ambience and the Lua gust, without pictures.
+        call_cli(args.cli.resolve(), project, "test", "run", "playthrough", "--verify-spatial")
         replace_artwork(args.cli.resolve(), project)
     print("Illustrated Alley Reference passed.")
 

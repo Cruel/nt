@@ -671,6 +671,20 @@ if(BUILD_TESTING)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/gltf_stage_import.py"
             "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}" ${_gltf_stage_import_options})
     set_tests_properties(native_cli_gltf_stage_import PROPERTIES TIMEOUT 300)
+    # Only the Debug player reads the input schedules, and only a sealed CLI exports a package.
+    if(NOVELTEA_BUILD_PLAYER AND NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY AND
+       CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+        find_program(NOVELTEA_ILLUSTRATED_ALLEY_XVFB_RUN xvfb-run)
+        if(NOVELTEA_ILLUSTRATED_ALLEY_XVFB_RUN)
+            add_test(NAME illustrated_alley_reference_player
+                COMMAND "${NOVELTEA_ILLUSTRATED_ALLEY_XVFB_RUN}" -a "${Python3_EXECUTABLE}"
+                    "${CMAKE_SOURCE_DIR}/tests/native_cli/illustrated_alley_reference_player.py"
+                    --cli "$<TARGET_FILE:noveltea-native-cli>"
+                    --player "$<TARGET_FILE:noveltea-player>")
+            set_tests_properties(illustrated_alley_reference_player PROPERTIES
+                LABELS "gpu;presentation;particles;player" TIMEOUT 600)
+        endif()
+    endif()
     if(NOVELTEA_ENABLE_MODEL_3D)
         set(_model_reference_player_options)
         if(NOVELTEA_BUILD_PLAYER AND NOVELTEA_ENABLE_OZZ_ANIMATION AND

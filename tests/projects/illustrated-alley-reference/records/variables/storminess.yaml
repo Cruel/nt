@@ -1,0 +1,5 @@
+id: storminess
+label: Starting weather, from 0 (clear) to 1 (storm)
+data:
+  type: number
+  value: 0.4

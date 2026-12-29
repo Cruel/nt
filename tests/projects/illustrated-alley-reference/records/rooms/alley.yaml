@@ -1,0 +1,33 @@
+id: alley
+label: Rainy alley
+data:
+  displayName: Rainy alley
+  description: Rain drums on the awnings. Two paper lanterns sway in front of a tea shop.
+  stages:
+    - slotId: alley
+      stage: alley
+      camera: camera
+      signalBindings:
+        - instance: {compositionInstances: [[environment]], terminal: [left-lantern]}
+          signalId: touched
+          target: {kind: feature, id: left-lantern}
+        - instance: {compositionInstances: [[environment]], terminal: [right-lantern]}
+          signalId: touched
+          target: {kind: feature, id: right-lantern}
+  scriptHooks:
+    - hook: before-enter
+      handler: {module: weather, export: outdoors}
+  regionBindings:
+    - slotId: alley
+      node: {compositionInstances: [], terminal: [shop-door]}
+      regionId: enter
+      target: {kind: exit, exitId: tea-room}
+  features:
+    - {id: left-lantern, label: Left lantern, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: right-lantern, label: Right lantern, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+  exits:
+    - id: tea-room
+      label: Enter the tea room
+      direction: north
+      target: tea-room
+      transition: {kind: dissolve, durationMs: 800, color: null, skippable: true}

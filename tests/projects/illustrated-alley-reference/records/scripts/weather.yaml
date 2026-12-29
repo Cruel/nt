@@ -1,0 +1,4 @@
+id: weather
+label: Weather and sound
+data:
+  source: {kind: project-file, path: scripts/weather.lua}

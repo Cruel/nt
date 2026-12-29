@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Generate the deterministic placeholder artwork, masks and asset records of the illustrated alley."""
+"""Generate the deterministic placeholder artwork, masks, sounds and asset records of the illustrated alley."""
 import argparse
+import array
 import json
 import math
 from pathlib import Path
 import re
 import runpy
 import struct
+import sys
 
 ROOT = Path(__file__).resolve().parent
 png = runpy.run_path(str(ROOT.parent / "model-reference/generate-assets.py"))["png"]
@@ -268,6 +270,87 @@ MASKS = [
 ]
 
 
+RATE = 22050
+
+
+def low_pass(samples, hertz):
+    """One-pole filter that goes around the loop twice, so that the end runs into the start."""
+    step, value, result = 1 - math.exp(-2 * math.pi * hertz / RATE), 0, []
+    for _ in range(2):
+        result = []
+        for sample in samples:
+            value += step * (sample - value)
+            result.append(value)
+    return result
+
+
+def hiss(length, seed):
+    return [noise(i, seed) * 2 - 1 for i in range(length)]
+
+
+def drops(length, count, seed, low, high, decay):
+    """Short falling notes at repeatable moments. A note at the end continues at the start."""
+    result = [0.0] * length
+    for drop in range(count):
+        start = int(noise(drop, seed) * length)
+        pitch = low + (high - low) * noise(drop, seed + 1)
+        level = .3 + .7 * noise(drop, seed + 2)
+        for i in range(int(RATE * decay * 6)):
+            t = i / RATE
+            result[(start + i) % length] += level * math.exp(-t / decay) * math.sin(2 * math.pi * pitch * t * (1 - t))
+    return result
+
+
+def rain_loop():
+    length = 4 * RATE
+    rumble = low_pass(low_pass(hiss(length, 1), 260), 260)
+    patter = low_pass(hiss(length, 2), 3800)
+    return [2.5 * a + .5 * b for a, b in zip(rumble, patter)]
+
+
+def puddle_loop():
+    return drops(3 * RATE, 34, 11, 1100, 2600, .02)
+
+
+def neon_hum():
+    # Whole cycles of a 120 Hz buzz, with most of its energy in the high harmonics.
+    parts = [(1, .12)] + [(n, 1.6 / n) for n in range(9, 27, 2)]
+    return [sum(level * math.sin(2 * math.pi * 120 * n * i / RATE) for n, level in parts) for i in range(RATE)]
+
+
+def kettle_loop():
+    simmer = low_pass(hiss(3 * RATE, 31), 1500)
+    return [.7 * a + .25 * b for a, b in zip(simmer, drops(3 * RATE, 60, 41, 240, 620, .012))]
+
+
+SOUNDS = [
+    ("rain-loop", "Rain on roofs and awnings", rain_loop), ("puddle-loop", "Drops in a puddle", puddle_loop),
+    ("neon-hum", "Buzz of the neon sign", neon_hum), ("kettle-loop", "Simmering kettle", kettle_loop),
+]
+
+
+def wav(samples):
+    loudest = max(map(abs, samples))
+    data = array.array("h", (round(sample / loudest * 24000) for sample in samples))
+    if sys.byteorder == "big":
+        data.byteswap()
+    data = data.tobytes()
+    return b"RIFF" + struct.pack("<I4s4sIHHIIHH4sI", 36 + len(data), b"WAVE", b"fmt ", 16, 1, 1, RATE, RATE * 2, 2, 16,
+                                 b"data", len(data)) + data
+
+
+def sound_record(name, label):
+    return f"""id: {name}
+label: {label}
+data:
+  kind: audio
+  source: {{type: project-file, path: assets/audio/{name}.wav}}
+  mimeType: audio/wav
+  extension: .wav
+  imageMetadata: null
+""".encode()
+
+
 def record(name, label, width, height, has_alpha):
     return f"""id: {name}
 label: {label}
@@ -318,6 +401,9 @@ def outputs():
         else:
             files[path] = png([[pixel(x, y) for x in range(width)] for y in range(height)], has_alpha)
         files[f"records/assets/{name}.yaml"] = record(name, label, width, height, has_alpha)
+    for name, label, sound in SOUNDS:
+        files[f"assets/audio/{name}.wav"] = wav(sound())
+        files[f"records/assets/{name}.yaml"] = sound_record(name, label)
     return files, problems
 
 

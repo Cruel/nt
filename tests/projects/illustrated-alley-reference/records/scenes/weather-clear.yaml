@@ -1,0 +1,14 @@
+id: weather-clear
+label: Weather preset, clear
+data:
+  displayName: Weather preset, clear
+  stage: {kind: inherited}
+  events:
+    - id: ease
+      type: set-composition-inputs
+      owner: active-room
+      target: {slotId: alley, address: {compositionInstances: [], terminal: [environment]}}
+      set: {rain-intensity: 0, wind: 0.1, neon-flicker: 0, time-of-night: 0.3}
+      durationMs: 3000
+      easing: ease-in-out
+  terminal: {kind: return, outcome: null}

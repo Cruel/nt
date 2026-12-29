@@ -1,0 +1,21 @@
+id: passing-storm
+label: A storm passes
+data:
+  displayName: A storm passes
+  stage: {kind: inherited}
+  events:
+    # Overrides the weather that the Global Property supplies.
+    - {id: storm, type: call-scene, scene: weather-storm}
+    - {id: thunder, type: show-text, text: The gutters overflow. The sign buzzes and fails., autosaveSafePoint: true}
+    - {id: drizzle, type: call-scene, scene: weather-drizzle}
+    - {id: calmer, type: show-text, text: The worst is over., autosaveSafePoint: true}
+    # Gives it back. The picture eases to whatever the Property holds now.
+    - id: release
+      type: set-composition-inputs
+      owner: active-room
+      target: {slotId: alley, address: {compositionInstances: [], terminal: [environment]}}
+      resetAll: true
+      durationMs: 3000
+      easing: ease-in-out
+      await: true
+  terminal: {kind: return, outcome: null}

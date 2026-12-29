@@ -1,0 +1,14 @@
+id: weather-drizzle
+label: Weather preset, drizzle
+data:
+  displayName: Weather preset, drizzle
+  stage: {kind: inherited}
+  events:
+    - id: ease
+      type: set-composition-inputs
+      owner: active-room
+      target: {slotId: alley, address: {compositionInstances: [], terminal: [environment]}}
+      set: {rain-intensity: 0.35, wind: 0.35, neon-flicker: 0.3, time-of-night: 0.6}
+      durationMs: 3000
+      easing: ease-in-out
+  terminal: {kind: return, outcome: null}

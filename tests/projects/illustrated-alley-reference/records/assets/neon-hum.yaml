@@ -1,0 +1,8 @@
+id: neon-hum
+label: Buzz of the neon sign
+data:
+  kind: audio
+  source: {type: project-file, path: assets/audio/neon-hum.wav}
+  mimeType: audio/wav
+  extension: .wav
+  imageMetadata: null

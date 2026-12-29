@@ -1,0 +1,24 @@
+id: tea-room
+label: Tea room
+data:
+  displayName: Tea room
+  description: The kettle simmers. Rain and neon are only a murmur behind the window.
+  stages:
+    - {slotId: alley, stage: alley, camera: window-camera}
+    - {slotId: room, stage: tea-room}
+  scriptHooks:
+    - hook: before-enter
+      handler: {module: weather, export: indoors}
+  regionBindings:
+    - slotId: room
+      node: {compositionInstances: [], terminal: [window]}
+      regionId: look
+      target: {kind: owner-feature, featureId: window}
+  features:
+    - {id: window, label: Window, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+  exits:
+    - id: alley
+      label: Step outside
+      direction: south
+      target: alley
+      transition: {kind: dissolve, durationMs: 800, color: null, skippable: true}

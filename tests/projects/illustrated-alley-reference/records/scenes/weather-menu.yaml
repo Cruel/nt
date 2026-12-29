@@ -1,0 +1,27 @@
+id: weather-menu
+label: Choose the weather
+data:
+  displayName: Choose the weather
+  stage: {kind: inherited}
+  events:
+    - id: choose
+      autosaveSafePoint: true
+      type: choice
+      prompt: What should the night do?
+      options:
+        - {id: clear, label: Let it clear up, condition: always, targetStepId: call-clear}
+        - {id: drizzle, label: A light drizzle, condition: always, targetStepId: call-drizzle}
+        - {id: storm, label: Call the storm, condition: always, targetStepId: call-storm}
+        - {id: pass, label: Watch a storm pass, condition: always, targetStepId: call-pass}
+        - {id: release, label: Leave it to nature, condition: always, targetStepId: call-release}
+    - {id: call-clear, type: call-scene, scene: weather-clear}
+    - {id: end-clear, type: conditional-branch, branches: [], fallbackStepId: done}
+    - {id: call-drizzle, type: call-scene, scene: weather-drizzle}
+    - {id: end-drizzle, type: conditional-branch, branches: [], fallbackStepId: done}
+    - {id: call-storm, type: call-scene, scene: weather-storm}
+    - {id: end-storm, type: conditional-branch, branches: [], fallbackStepId: done}
+    - {id: call-pass, type: call-scene, scene: passing-storm}
+    - {id: end-pass, type: conditional-branch, branches: [], fallbackStepId: done}
+    - {id: call-release, type: call-scene, scene: weather-release}
+    - {id: done, type: wait, waitKind: duration, durationMs: 0, skippable: true}
+  terminal: {kind: return, outcome: null}

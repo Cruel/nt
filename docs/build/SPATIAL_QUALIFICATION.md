@@ -126,8 +126,10 @@ Simulation Surfaces, Particle Emitters, curve parameters and Spatial Impulses do
 `tests/projects/gpu-simulation-reference` and `tests/native_cli/spatial_gpu_simulation_reference.py`, also
 with a `_wasm` companion.
 
-`tests/projects/illustrated-alley-reference` combines these systems in reusable Compositions. Its script,
-`tests/native_cli/illustrated_alley_reference.py`, runs as the CTest `illustrated_alley_reference_native`.
+`tests/projects/illustrated-alley-reference` combines these systems in a rainy alley and a tea room with weather
+presets and spatial audio. `tests/native_cli/illustrated_alley_reference.py` runs as the CTest
+`illustrated_alley_reference_native`. Its `_player` companion plays Save, Load, Rollback and Skip during weather
+changes in a Debug player and reads the inputs from the save files.
 
 Build the CLI from a clean checkout so that it has an exact build identity, and build a **Debug** player,
 because only Debug builds contain the input driver. Then:

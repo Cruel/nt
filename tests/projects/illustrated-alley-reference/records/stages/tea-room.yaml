@@ -1,0 +1,25 @@
+id: tea-room
+label: Tea room
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1280, 720]}
+    # The painted window is transparent and shows the alley Stage below.
+    - id: room
+      bounds: {x: -160, "y": -90, width: 1600, height: 900}
+      visual: {kind: image, image: interior-room}
+    - id: window
+      bounds: {x: 740, "y": 110, width: 400, height: 320}
+      inputRegions: [{id: look, shape: normalized-rect, rect: {x: 0, "y": 0, width: 1, height: 1}}]
+    - id: teapot-steam
+      transform: {position: [312, 412, 0], scale: [0.4, 0.4, 1]}
+      composition: steam
+      inputs: {amount: 0.5, wind: 0}
+    # A Sound Effect, so the filter that muffles the ambience of the alley leaves it alone.
+    - id: kettle
+      transform: {position: [312, 420, 0]}
+      audioSource: {asset: kettle-loop, playback: loop, purpose: sound-effect, gain: 0.35}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

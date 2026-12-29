@@ -35,4 +35,4 @@ bootstrapModule: bootstrap
 inventories:
   - {id: inventory, label: Inventory}
 interactableInstances: {}
-entrypoint: {kind: room, id: composition-board}
+entrypoint: {kind: room, id: alley}

@@ -1,0 +1,14 @@
+id: weather-release
+label: Give the weather back to the Global Property
+data:
+  displayName: Give the weather back to the Global Property
+  stage: {kind: inherited}
+  events:
+    - id: ease
+      type: set-composition-inputs
+      owner: active-room
+      target: {slotId: alley, address: {compositionInstances: [], terminal: [environment]}}
+      resetAll: true
+      durationMs: 3000
+      easing: ease-in-out
+  terminal: {kind: return, outcome: null}

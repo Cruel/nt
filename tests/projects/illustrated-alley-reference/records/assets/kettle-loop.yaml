@@ -1,0 +1,8 @@
+id: kettle-loop
+label: Simmering kettle
+data:
+  kind: audio
+  source: {type: project-file, path: assets/audio/kettle-loop.wav}
+  mimeType: audio/wav
+  extension: .wav
+  imageMetadata: null
