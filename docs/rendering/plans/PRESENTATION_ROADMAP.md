@@ -1,7 +1,7 @@
 # Presentation, Visual Effects & Spatial Media Roadmap
 
 **Status:** Active — succeeds the archived [Spatial Presentation Roadmap](../../archive/plans/SPATIAL_PRESENTATION_ROADMAP.md), whose completed delivery track (Phases 1–5C and 3DA–3DD) established the unified `Stage`/`Stage Node` runtime, `MotionTrack`, `ReactiveDriver`, `Composition` contracts, SDF `TextEngine`, Room–Stage continuity, Lua `Stage Controller` / `Stage Activity`, VN player loop, `miniaudio` DSP/speech reactivity, canonical sparse YAML, and glTF/PBR/skinning/morph/VRM 1.0 support.
-**Last updated:** 2026-12-27
+**Last updated:** 2026-12-29
 **Target rendering baseline:** `bgfx` across `glsl-330` (Desktop), `essl-300` (WebGL2 & Android), and `metal` (macOS/iOS). WebGPU (`renderer_webgpu.cpp` / `emdawnwebgpu`) is tracked separately in the backlog so web compatibility stays intact while preserving a clean upgrade seam for compute-backed effects later.
 
 ---
@@ -82,7 +82,7 @@ flowchart LR
 | **[1. Visual Compositing & Grid Deformation](COMPOSITING_AND_GRID_DEFORMATION.md)** | None | **Certified (#906–#924)** | Registered Compositing and Deformation attachments, explicit Canvas isolation, live Stage Outputs, shared grids, typed numeric control, native inspection overlays and a dedicated reference Project. |
 | **2. Internal HDR Color Pipeline & Stage-Output Postprocess** | Coordinate shared contracts with Spec 1 | **Certified (#958–#975)** | Per-output Canvas and World HDR, Compositing emission, visible-brightness bloom, one SDR resolve, ordered Stage Output Postprocess Chains and strict SDR parity. |
 | **3. Stateful GPU Runtime (Field Simulations, Particles, Curves & Impulses)** | Soft dependency on **Spec 1** (`BlendMode`, linear masks) & **Spec 2** (`RenderHost` float target capabilities) | **Certified (#1005–#1018)** | **Wave 1:** Dedicated ping-pong MRT float pool, 64-view Simulation band, data-output `simulation` role (`shallow-water` + `trail-fade`), occurrence-scoped `Simulation Surface`s & `CompositionContract` exports, disposable local pointer-UV, 8-slot `Spatial Impulse` queue & `ReactiveSpring` kicks. **Wave 2:** 3-`vec4` `particle-process` + `particle-draw` roles, `Particle Emitter`, standard configurable preset, inline 1D `Curve`/`Gradient` `s_paramLut` params, native stateful preview & `gpu-simulation-reference` V2 witness. |
-| **4. Parameter Coordination, Unified Binding & Integrated Reference Witness** | After **Specs 1–3** land their attachments | Queue as final integration spec *(numeric `Composition` input tracks can split earlier if desired)* | Motion Track channels for numeric `Composition` inputs & new attachment params, unified Editor binding control with full Authoritative/Finite/Controller/Disposable precedence, and the capstone **integrated illustrated-environment reference project** (V2 witness + reusable diorama `Composition`s). |
+| **4. Parameter Coordination, Unified Binding & Integrated Reference Witness** | After **Specs 1–3** | **Ticketed (#1022–#1036)** | **Wave 1:** animated and eased `Composition` inputs, Response Mapping, named Ambient Motion Entries with inline tracks, unified Inspector parameter control, one-step "Animate" and flat timeline lanes. **Wave 2:** the illustrated-environment reference Project and V2 certification. |
 | **5. 3D Positional Audio (`AudioSource`)** | None | **Certified (#991–#1003)** | Audio Source attachments, one logical Audio Listener per mounted Stage and Audio Spatial Bindings for cues. |
 
 > **Schema cutover coordination:** Even when specs are architecturally independent (such as **3D Positional Audio** or **Internal HDR** alongside **Visual Compositing**), serialize atomic cutovers touching `engine/contracts/stage-node-attachments.json`, `contracts.tsv`, compiled-project wire, Save File V1, or `feature-lab` under `SCHEMA_VERSION_POLICY.md`.
@@ -238,35 +238,18 @@ At resolve, the direct core of an Add draw over empty space is capped at scene c
 
 ### 4. Parameter Coordination, Unified Binding & Integrated Reference Witness
 
-**Primary Goals:**
-1. Let Scenes and authors orchestrate multi-layer environments (e.g., `Rain Intensity`, `Wind`, `Neon Flicker`, `Time of Night`) through numeric `Composition` inputs without reaching into internal Stage Nodes.
-2. Provide one consistent Editor parameter-binding control across transforms, Materials, compositing, deformation, emitters, simulations, and lights while preserving NovelTea's exact multi-layer evaluation precedence.
-3. Certify all new visual, simulation, deformation, HDR, and spatial audio systems working together in a permanent **integrated illustrated-environment reference project**.
+Parent specification [#1021](https://github.com/Cruel/nt/issues/1021) owns the full decisions, delivery and acceptance. [ADR 0027](../../adr/0027-animated-composition-inputs-and-ambient-motion-entries.md) records why inputs animate as values and why Nodes hold named ambient entries. `CONTEXT.md` defines **Composition Input**, **Response Mapping** and **Ambient Motion Entry**. Nothing here is implemented yet.
 
-**Planned Scope:**
-- **Expanded `MotionTrack` & `Composition` Input Targets:**
-  - Allow `MotionTrack` channels (and Scene cues) to animate numeric `Composition` inputs directly, propagating through `CompositionBindings` into child Materials, Compositing and Deformation parameters, `Particle Emitter` multipliers, and `Simulation Surface` parameters.
-  - Reuse the typed Compositing and Deformation targets delivered by Spec 1, Audio Source gain and pitch from Spec 5, and direct `particleEmitter.rateScale` / `particleEmitter.speedScale` / `simulationSurface.timeScale` targets from Spec 3 (#1004). Focus Spec 4 on numeric `Composition` input tracks, binding response mapping and unified Inspector binding controls.
-- **Unified Parameter Binding Control & Evaluation Precedence:**
-  - Consistent per-parameter Inspector menu (`Set Value`, `Bind Composition Input`, `Bind Property`, `Add Motion Track`, `Add Reactive Driver`, `Reset Override`) showing only type- and domain-compatible sources.
-  - Preserve ADR `0005`'s exact separation of saved bindings/desired values, finite operation terminal state, and `Disposable` elapsed phase across the full evaluation order:
-    1. **Authored Base** (attachment/Material default)
-    2. **Authoritative Desired / Bound Layer** (`Property` / `Composition Input` / Desired Override)
-    3. **Seekable & Finite Layer** (`Motion Track (replace)` → `Finite Operation` → `Motion Track (additive)`)
-    4. **Disposable Runtime Layer** (`Stage Controller` disposable overrides → `Reactive Driver` offsets — runtime-only, neutral on static scrub and gameplay picking, never leaking into authoritative state or discrete `Composition` Signals)
-- **Integrated Illustrated-Environment Reference Project (V2 Capstone Witness):**
-  - Build a permanent reference fixture with independently authored artwork exercising layered parallax, deformed character & hanging fabric, masked rain & steam, interactive lanterns, shallow-water puddle simulation, selective HDR bloom, spatial ambience, and `Composition`-input weather presets.
-  - Verify cross-system invariants: zero dry-region mask leakage, deformation bounds/culling stability, passive-Save preservation vs. Load/Rollback/scrub simulation resets, multi-instance `Composition` simulation isolation, native vs. WebGL2/WASM preview parity, and GPU surface/memory budgets.
-  - House composed diorama effects (rainy alley, wet reflections, hanging lanterns, steam, neon flicker) as reusable `Composition`s in the reference project/examples rather than bloating `engine/contracts/materials.json` with scene-specific presets.
+**Settled direction:**
 
-**Existing Code Seams to Read Before Grilling:**
-- `engine/include/noveltea/core/motion_track.hpp`, `engine/include/noveltea/core/reactive_driver.hpp`, `engine/include/noveltea/core/composition_contract.hpp`
-- `docs/adr/0005-declarative-motion-and-composition-contracts.md`, `docs/adr/0010-stage-controllers-and-activities.md`, `docs/adr/0019-stage-node-attachment-registry-and-exclusivity.md`
+- **Inputs:** Motion Tracks animate `number`, `vec2`, `vec3` and `color` inputs. Scenes and Lua ease them from their current value. Stage Controllers and Reactive Drivers cannot write them.
+- **Response Mapping:** a binding may map a numeric input's range onto the parameter's own range, with an optional curve.
+- **Properties:** a top-level Stage mount may take an input from a Global Property. Scenes and Lua can override it.
+- **Ambient Motion Entries:** a Node holds up to 8, each naming an inline or catalog track.
+- **Editor:** one parameter menu on every bindable field, a one-step "Animate" that creates and binds an inline track, a Record mode, and one flat timeline lane per animated field.
+- **Reference Project:** a rainy alley and an interior Room that exercise Specs 1, 2, 3 and 5 together, with illustrated layers supplied by the maintainer.
 
-**Pre-Grilling Decision Frontier:**
-1. **Response mapping on `CompositionBindings`:** Should numeric bindings support inline linear scale/offset/clamp (and optionally Spec 3's 1D curve response) so one `Wind` input drives curtains, lanterns, and rain at different scales without Lua?
-2. **Simultaneous binding + Motion Track conflict rules:** Define exact precedence and diagnostics when a parameter has both a `Composition` input binding and a `MotionTrack` channel (`Replace` vs. `Additive`).
-3. **Unified Inspector widget scope & live scrubbing:** Lock v1 supported parameter types (`float`, `vec2`/`vec3`, `color`, `bool`) and how live transient viewport scrubbing behaves on bound vs. literal parameters.
+**Delivery order.** Wave 1 starts with [#1022](https://github.com/Cruel/nt/issues/1022), which prepares the runtime, and [#1023](https://github.com/Cruel/nt/issues/1023), which cuts over the ambient motion format. [#1024](https://github.com/Cruel/nt/issues/1024) to [#1028](https://github.com/Cruel/nt/issues/1028) then add Response Mapping, animated inputs, Scene easing, Lua and Property sources, one at a time because they share the input and Project format code. Flat timeline lanes ([#1029](https://github.com/Cruel/nt/issues/1029)) need only [#1023](https://github.com/Cruel/nt/issues/1023). The parameter control ([#1030](https://github.com/Cruel/nt/issues/1030), [#1031](https://github.com/Cruel/nt/issues/1031)), Animate ([#1032](https://github.com/Cruel/nt/issues/1032)) and Record ([#1033](https://github.com/Cruel/nt/issues/1033)) close Wave 1. Wave 2 builds the reference Compositions ([#1034](https://github.com/Cruel/nt/issues/1034)) and Rooms ([#1035](https://github.com/Cruel/nt/issues/1035)). [#1036](https://github.com/Cruel/nt/issues/1036) owns V2 certification and needs the approved artwork.
 
 ---
 

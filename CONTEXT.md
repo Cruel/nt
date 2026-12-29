@@ -357,12 +357,21 @@ An immutable reusable Stage Node subtree (stored under `records/compositions/`) 
 **Composition Contract**:
 The declared typed boundary of a Composition's mount inputs, optional Composition Signals, and optional exported Simulation Surfaces. Mounting Stages parameterize a Composition through its declared inputs and sample only declared exported surfaces rather than reaching into arbitrary private descendant nodes.
 
+**Composition Input**:
+A named, typed value that a Composition exposes to whoever mounts it. A mount, a Scene, Lua or an outside Motion Track may change it; Nodes inside the Composition only read it.
+
+**Response Mapping**:
+An optional translation on one binding from a numeric Composition Input's range to the bound parameter's own range, so one input can drive several parameters by different amounts.
+
 **Composition Signal**:
 An optional named, typed semantic message emitted outward from a mounted Composition instance (from an internal Input Region or a finite coordinator-owned Motion Track marker) to its owning Room, Stage, or Scene. Internal pointer and visual mechanics remain private to the Composition; ambient looping tracks never emit gameplay signals.
 
 **Motion Track**:
-A pure, deterministic, seekable declarative property timeline ($f(t)$) targeting Stage Node transforms, visibility, opacity, text reveal, or Material Parameters, authored inline on a Stage or Composition or as a reusable record under `records/motion-tracks/`. Distinct from a raster Animation clip (`records/animations/`), which defines timed image-frame sequences or video segments.
+A pure, deterministic, seekable declarative property timeline ($f(t)$) targeting Stage Node transforms, visibility, opacity, text reveal, Material Parameters, or Composition Inputs, authored inline on a Stage or Composition or as a reusable record under `records/motion-tracks/`. Distinct from a raster Animation clip (`records/animations/`), which defines timed image-frame sequences or video segments.
 _Avoid_: Stage Animation
+
+**Ambient Motion Entry**:
+A named slot on a Stage Node that keeps one Motion Track playing while the Node is mounted. A Node may have several, each with its own timing, and Scenes or Composition Inputs address an entry by its name.
 
 **Reactive Driver**:
 A non-seekable, disposable continuous presentation filter (such as pointer parallax, spring, smooth-damp, or noise drift) applied strictly as post-track visual realization on a Stage Node. Its filter state is never saved, resets cleanly on load or rollback, snaps neutrally during static timeline scrubbing, does not shift gameplay Input Region picking geometry, and cannot mutate authoritative gameplay state.
