@@ -344,6 +344,19 @@ A stable name declared on a Model Asset for an imported target, such as a Model 
 **Humanoid Rig**:
 Optional standardized character metadata on a Model Asset mapping model-local nodes and morph or material targets onto canonical humanoid bones, expressions, eye-gaze controls, constraints, and secondary spring-bone chains for retargeted animation and character presentation.
 
+**Continuous Capture**:
+One uninterrupted simulated run of a subject outside gameplay, recorded as evenly timed frames. Unlike a static render, each frame carries on from the motion before it.
+_Avoid_: Sequence, clip, Motion Capture
+
+**Capture Manifest**:
+The machine-readable description published with a Continuous Capture, stating what was captured, under which settings, and the time of every frame.
+
+**Review Preset**:
+A reusable definition of the views, expressions, movements and lighting used to examine an avatar, independent of any particular avatar.
+
+**Avatar Review**:
+The set of images, Continuous Captures and findings produced by applying one Review Preset to one avatar, for a person to judge.
+
 **Stage Controller**:
 A mount-owned Lua behavior attached to a Stage Node (on a Stage or Composition) that drives disposable subtree visuals, bounded transient child nodes, spatial input handling, and gameplay signals or commands across its owning occurrence lifetime without serializing Lua VM state.
 
