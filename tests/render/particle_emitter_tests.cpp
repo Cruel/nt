@@ -570,8 +570,8 @@ TEST_CASE("A late Stage failure retries every simulation of the Stage as one", "
     pushed.one_shot = true;
     pushed.burst_count = 6;
     pushed.fixed_fps = 30;
-    pushed.pointer_brush = PointerBrush{
-        .interaction_bounds = Rect{-10, -10, 20, 20}, .radius = .5f, .strength = 1};
+    pushed.pointer_brush =
+        PointerBrush{.interaction_bounds = Rect{-10, -10, 20, 20}, .radius = .5f, .strength = 1};
     const auto stage = [&] {
         return canvas_stage({emitter_node(slow, {16, 32, 0}, "slow"),
                              emitter_node(fast, {32, 32, 0}, "fast"),
