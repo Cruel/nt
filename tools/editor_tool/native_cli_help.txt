@@ -98,7 +98,7 @@ Commands:
   render material <id> --output <path.png> [--shape <cube|plane>] [--prewarm <0..240>]
                [same common options as render stage]
                Saved Project, static initialization only, Linux windowless rendering.
-  capture model <asset-id> --output-dir <folder> [--vrma <asset-id>[:<clip-name>]] [--loop]
+  capture model <asset-or-path> --output-dir <folder> [--vrma <asset-or-path>[:<clip-name>]] [--loop]
                [--duration-ms <1..60000>] [--fps <10|12|15|20|24|30|40|60|120>]
                [--warmup-ms <0..60000>] [--springs <live|neutral>] [--dump-pose] [--video]
                [--wind <x,y,z>] [--expression <name=weight>]... [--gaze-target <target>]
@@ -113,6 +113,8 @@ Commands:
                --video adds VP9 capture.webm and keeps every PNG.
                Replaces an earlier capture, deleting everything in its folder. Refuses any other
                folder that is not empty. Without --vrma, --duration-ms is required.
+               An argument with a path separator, or ending in .vrm or .vrma, is a local file: a .vrm
+               avatar or a .vrma movement. Local files need no Project. Anything else is an Asset ID.
   daemon status
   daemon stop
   test run [<test-id>] [--verify-spatial]

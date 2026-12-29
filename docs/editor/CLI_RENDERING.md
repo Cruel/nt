@@ -43,7 +43,7 @@ errors.
 
 ## Continuous Capture
 
-`noveltea capture model <asset-id> --output-dir <folder>` records a Model as numbered PNGs from one
+`noveltea capture model <asset-or-path> --output-dir <folder>` records a Model as numbered PNGs from one
 uninterrupted simulation, with a Capture Manifest. Backends, exit codes and publishing follow `render`.
 
 - **Time.** The worker prepares once and always simulates in ticks of 1/120 s. Loading, readback and disk
@@ -69,6 +69,22 @@ uninterrupted simulation, with a Capture Manifest. Backends, exit codes and publ
   `render`. Node and anchor targets must resolve in the generated Model preview.
 - **Size.** `--width` and `--height` are bounds, as in `render`. The default bounds are 1280×720.
 - **Not run:** gameplay, Controllers and saves.
+
+### Local files
+
+`noveltea capture model ./avatar.vrm --vrma ./turn.vrma --output-dir out` works in any folder, without a
+Project.
+
+- An argument is a path if it contains a path separator (`/`, and also `\` on Windows) or ends in `.vrm` or
+  `.vrma`. Anything else is an Asset ID and needs a Project; without one the command exits with 3.
+- Only a `.vrm` avatar and a `.vrma` movement are accepted. Any other path exits with 2. A missing, invalid
+  or unsupported file exits with 4, and the message names it.
+- Avatar and movement are independent: a Project avatar can play a local movement, and a local avatar can
+  play a Project movement.
+- A local avatar never uses the settings of a Project around it. Its frame has the aspect ratio of a new
+  Project. The files of such a Project are still protected from being replaced.
+- Local files are read once at the start and compared again before publishing. If one changed, the command
+  exits with 5 and keeps the earlier capture. They are never written to.
 
 A capture is limited to 60 s, 3,600 frames, 4 GiB of total output and 1920×1920. `--timeout-ms`
 defaults to 600000 and may be at most 3600000. A single option outside its range exits with 2.
@@ -117,14 +133,14 @@ Windows, one of them may be the earlier capture.
 
 | Field | Content |
 | --- | --- |
-| `model`, `clip` | Asset ID and the hash of its source. `clip` adds its name, own duration and `loop`, or is `null` |
+| `model`, `clip` | `assetId`, or `file` with the name of a local file, and the hash of its source. `clip` adds its name, own duration and `loop`, or is `null` |
 | `camera` | `mode` (`automatic` or `exact`), world `position` and `target` in metres, `rotationDeg` (XYZ components applied in Y-X-Z matrix order), `verticalFovDeg`, and `near` and `far` clip distances in metres. Automatic framing also records `view` and `margin` |
 | `width`, `height`, `fps`, `durationMs` | What was recorded |
 | `simulation` | `ticksPerSecond`, `warmupTicks`, `springs` and world-space `wind` (zero by default) |
 | `expressions`, `gazeTarget` | Requested expression weights by name, and the gaze target string or `null` when omitted |
 | `pose` | `"poses.jsonl"` when `--dump-pose` was passed, otherwise `null` |
 | `requestedBackend`, `renderer` | The option, and the actual backend and device |
-| `sourceRevision`, `sources` | The prepared revision, and the hash of every Project file it used |
+| `sourceRevision`, `sources` | The prepared revision, and the hash of every Project file it used (empty if it used none) |
 | `frames` | `file`, `tick`, `timeMs` and `sha256` of each PNG. `tick` / `ticksPerSecond` is the exact time in seconds, counted from the end of warmup |
 
 ### Pose dump (`--dump-pose`)
@@ -232,6 +248,11 @@ With `--json`, `render` appears only after the PNG was published, and `render st
 `advance_continuous_capture()` moves its clock one tick at a time. Engine ticks only draw the current time.
 Never advance once per output frame: springs discard time beyond 50 ms per advance. Limits and frame names
 are in `native_cli_capture_contract.hpp`.
+
+For local files, the parent copies them into a third private folder. The preparation process builds a
+temporary Project there: a new default one for a local avatar, or copies of the pinned Project sources for a
+Project avatar. It adds each file as a Model Asset and then runs the shared preparation on that Project. The
+recheck compares the original files and the sources of the real Project, not the temporary one.
 
 `native_cli_render_protocol.hpp` holds the worker messages and the retry. `native_cli_render_transport.hpp`
 and `native_cli_render_transport_windows.hpp` hold processes and publishing. All are in

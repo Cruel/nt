@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Continuous Capture of a saved Model Asset through the public CLI."""
+"""Continuous Capture of saved Model Assets and local files through the public CLI."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
@@ -16,7 +16,7 @@ import tempfile
 import time
 
 from focused_render import decode_png
-from procedural_vrm_fixtures import generate
+from procedural_vrm_fixtures import generate, glb, negative_avatar
 
 SOURCE = Path(__file__).resolve().parents[1] / "projects/humanoid-character-reference"
 SIZE = ("--width", 160, "--backend", "software")
@@ -377,6 +377,113 @@ def video_capture(cli, project, root, output):
         kept()
 
 
+def local_files(cli, project, root, expected):
+    """Local .vrm and .vrma files, with and without a Project around them."""
+    models = project / "assets/models"
+    empty = root / "local"
+    empty.mkdir()
+    avatar, motion = empty / "my avatar.vrm", empty / "turn:left.vrma"
+    shutil.copy(models / "reference.vrm", avatar)
+    shutil.copy(models / "reference.vrma", motion)
+    (empty / "legacy.vrm").write_bytes(glb(*negative_avatar("legacy")))
+    (empty / "broken.vrm").write_bytes(b"not a model")
+    shutil.copy(models / "plain.glb", empty / "plain.vrm")
+    shutil.copy(models / "reference.vrm", empty / "avatar.vrma")
+    # A folder that looks like an Asset ID is still an Asset ID without a separator.
+    (empty / "avatar").mkdir()
+    before = contents(empty)
+
+    def run(avatar, output, *args, cwd=empty, code=0, env=None):
+        # Its own empty TMPDIR shows anything the capture leaves behind.
+        private = Path(tempfile.mkdtemp(prefix="local-private-", dir=root))
+        result = subprocess.run(
+            [str(cli), "--json", "capture", "model", str(avatar), "--output-dir", str(output),
+             *map(str, (*args, *SIZE))], cwd=cwd, capture_output=True, text=True, timeout=300,
+            env={**os.environ, "NOVELTEA_NO_DAEMON": "1", "TMPDIR": str(private), **(env or {})})
+        assert result.returncode == code and not result.stderr, (args, result.stdout, result.stderr)
+        assert not list(private.iterdir()), (args, list(private.iterdir()))
+        response = json.loads(result.stdout)
+        if code:
+            assert not response["success"] and response["exitCode"] == code, response
+            return response["diagnostics"][-1]["message"]
+        return json.loads((Path(cwd) / output / "capture.json").read_text())
+
+    clip = ("--fps", 10, "--springs", "neutral")
+    own = root / "own"
+    short = ("--duration-ms", 200, *clip)
+    with ThreadPoolExecutor(3) as pool:
+        jobs = (
+            pool.submit(run, "./my avatar.vrm", own, "--vrma", "./turn:left.vrma:Retarget", *clip),
+            pool.submit(run, "avatar", root / "mixed", "--vrma", f"{motion}:Retarget", *short,
+                        cwd=project),
+            pool.submit(run, avatar, root / "borrowed", "--vrma", "motion:Retarget", *short,
+                        cwd=project))
+        alone, mixed, borrowed = (job.result() for job in jobs)
+    # The same files give the same pictures as the imported Assets.
+    assert hashes(alone) == expected
+    assert alone["model"]["file"] == "my avatar.vrm" and "assetId" not in alone["model"], alone
+    assert alone["clip"]["file"] == "turn:left.vrma" and alone["clip"]["name"] == "Retarget", alone
+    assert alone["model"]["sourceRevision"] == (
+        "sha256:" + hashlib.sha256(avatar.read_bytes()).hexdigest()), alone
+    assert alone["sources"] == {}, alone
+
+    # Either side may come from the Project. Without a separator, .vrm alone makes it a path.
+    assert mixed["model"]["assetId"] == "avatar" and mixed["clip"]["file"] == motion.name, mixed
+    assert "records/assets/avatar.yaml" in mixed["sources"], mixed
+    assert hashes(mixed) == expected[:2]
+    assert borrowed["model"]["file"] == avatar.name, borrowed
+    assert borrowed["clip"]["assetId"] == "motion" and hashes(borrowed) == expected[:2], borrowed
+    # Settings around a local avatar are not read, so a broken Project does not matter.
+    settings = project / "project.yaml"
+    authored = settings.read_bytes()
+    settings.write_text("broken: [")
+    rested = run(avatar, root / "rested", "--duration-ms", 100, *clip, cwd=project)
+    settings.write_bytes(authored)
+    assert rested["clip"] is None and len(rested["frames"]) == 1, rested
+
+    refused = root / "refused-local"
+    rest = ("--duration-ms", 200)
+
+    def refuse(case):
+        code, source, args, named = case
+        message = run(source, refused, *args, code=code)
+        assert named in message and not refused.exists(), (case, message)
+
+    cases = (
+        (3, "avatar", rest, "'avatar' needs a Project"),
+        (3, avatar.name, (*rest, "--vrma", "motion"), "'motion' needs a Project"),
+        (2, "./plain.glb", rest, "./plain.glb"),
+        (2, "turn.vrma", rest, "turn.vrma"),
+        (2, avatar.name, ("--vrma", "./plain.glb"), "./plain.glb"),
+        (4, "missing.vrm", rest, "missing.vrm"),
+        (4, "broken.vrm", rest, "broken.vrm"),
+        (4, "plain.vrm", rest, "plain.vrm"),
+        (4, "legacy.vrm", rest, "legacy.vrm"),
+        (4, avatar.name, ("--vrma", "avatar.vrma"), "avatar.vrma"),
+        (4, avatar.name, ("--vrma", "./turn:left.vrma:Missing"), "Missing"),
+    )
+    with ThreadPoolExecutor(3) as pool:
+        list(pool.map(refuse, cases))
+    # Replacing a folder must not delete the input inside it.
+    (empty / "capture.json").write_bytes((own / "capture.json").read_bytes())
+    run(avatar, empty, *rest, cwd=root, code=5)
+    (empty / "capture.json").unlink()
+
+    # A file that changes meanwhile is detected, and the earlier capture stays.
+    kept = contents(own)
+    for changed in (avatar, motion):
+        worker, original = root / "local-worker", changed.read_bytes()
+        worker.write_text(WORKER.format(
+            python=sys.executable, pid=str(root / "local.pid"), source=str(changed),
+            worker=str(cli.parent / "noveltea-engine-worker")))
+        worker.chmod(0o755)
+        message = run(avatar, own, "--vrma", motion, *short, code=5,
+                      env={"NOVELTEA_ENGINE_WORKER": str(worker), "CAPTURE_TEST_MODE": "drift"})
+        assert changed.name in message and contents(own) == kept, message
+        changed.write_bytes(original)
+    assert contents(empty) == before, "A local capture changed or added files"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cli", type=Path, required=True)
@@ -478,6 +585,7 @@ def main():
             capture(cli, project, refused, *args, code=code, asset=asset)
             assert not refused.exists(), args
         capture_controls(cli, project, root, motion)
+        local_files(cli, project, root, still)
         replacement(cli, project, root, root / "long", motion)
         video_capture(cli, project, root, root / "long")
         capture(cli, project, project / "assets/frames", *motion, *SIZE, code=5)

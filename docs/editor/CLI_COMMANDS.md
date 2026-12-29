@@ -5,6 +5,7 @@ Behavior of the public `noveltea` commands that the help text does not show. The
 narrows it, as in `noveltea platform template --help`.
 
 Rendering (`render` and `capture`) has [its own reference](CLI_RENDERING.md), and so does [narrative](NARRATIVE_CLI.md).
+`capture model` is the only Project command that also works without one, on [local `.vrm` and `.vrma` files](CLI_RENDERING.md#local-files).
 
 ## Finding the Project
 

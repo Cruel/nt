@@ -3,8 +3,11 @@
 #include "native_cli_contract.hpp"
 #include "native_cli_media.hpp"
 #include "native_cli_paths.hpp"
+#include "native_authoring_shared.hpp"
+#include "native_compiled_project.hpp"
 #include "native_focused_preview_preparation.hpp"
 #include "native_runtime_media.hpp"
+#include "tooling_native_project_create.hpp"
 
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/core/json_access.hpp>
@@ -50,8 +53,21 @@ struct CaptureOptions {
     bool video = false;
 };
 
+// A model file named by path. Everything after the first read uses a private copy.
+struct LocalFile {
+    std::string argument;
+    std::string digest;
+};
+
+constexpr std::string_view local_avatar_id = "noveltea-local-avatar";
+constexpr std::string_view local_motion_id = "noveltea-local-movement";
+
 struct Options {
     std::optional<CaptureOptions> capture;
+    std::optional<LocalFile> avatar_file;
+    std::optional<LocalFile> motion_file;
+    // Private folder that holds the copies and the temporary Project.
+    fs::path workspace;
     bool status = false;
     std::string backend = "auto";
     std::uint64_t timeout_ms = 120000;
@@ -60,6 +76,9 @@ struct Options {
     std::optional<fs::path> inputs_path;
     std::set<std::string> input_owners;
     std::string inputs_digest;
+
+    bool local() const { return avatar_file || motion_file; }
+    bool uses_project() const { return !avatar_file || (stage.vrma && !motion_file); }
 };
 
 [[noreturn]] void usage(std::string message) { fail(2, "CLI_USAGE", std::move(message)); }
@@ -99,16 +118,72 @@ std::array<float, 3> capture_vector(std::string_view value, std::string_view fla
     return result;
 }
 
+bool has_extension(std::string_view value, std::string_view extension)
+{
+    return value.size() >= extension.size() &&
+           std::ranges::equal(
+               value.substr(value.size() - extension.size()), extension, {},
+               [](char c) { return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c; });
+}
+
+bool is_path_argument(std::string_view value)
+{
+#if defined(_WIN32)
+    const bool separator = value.find_first_of("/\\") != value.npos;
+#else
+    const bool separator = value.find('/') != value.npos;
+#endif
+    return separator || has_extension(value, ".vrm") || has_extension(value, ".vrma");
+}
+
+LocalFile local_file(const std::string& argument, std::string_view extension)
+{
+    if (!has_extension(argument, extension))
+        usage("Unsupported local file: " + argument + ". Expected a " + std::string(extension) +
+              " file.");
+    return {argument, {}};
+}
+
+void select_capture_vrma(Options& options, const std::string& value)
+{
+    // The file name ends at the first .vrma that is followed by the clip name or by nothing, so
+    // both the path and the clip name may contain a colon.
+    auto split = std::string::npos;
+    for (std::size_t colon = value.find(':'); colon != value.npos;
+         colon = value.find(':', colon + 1))
+        if (has_extension(std::string_view(value).substr(0, colon), ".vrma")) {
+            split = colon;
+            break;
+        }
+    if (split == value.npos && !has_extension(value, ".vrma")) {
+        split = value.find(':');
+#if defined(_WIN32)
+        if (split == 1 && value.size() > 2 && (value[2] == '/' || value[2] == '\\'))
+            split = value.find(':', 2);
+#endif
+    }
+    const auto source = value.substr(0, split);
+    if (!is_path_argument(source))
+        return select_vrma(options, value);
+    options.motion_file = local_file(source, ".vrma");
+    select_vrma(options, std::string(local_motion_id) +
+                             (split == value.npos ? std::string{} : value.substr(split)));
+}
+
 Options parse_capture_options(const std::vector<std::string>& args)
 {
     if (args.size() < 3 || args[1] != "model" || args[2].empty() || args[2].starts_with("--"))
-        usage("Expected capture model <asset-id> --output-dir <folder>.");
+        usage("Expected capture model <asset-or-path> --output-dir <folder>.");
     Options result;
     auto& capture = result.capture.emplace();
     auto& camera = result.stage.capture_camera.emplace();
     result.timeout_ms = 600'000;
     result.stage.subject = "model";
     result.stage.id = args[2];
+    if (is_path_argument(args[2])) {
+        result.avatar_file = local_file(args[2], ".vrm");
+        result.stage.id = local_avatar_id;
+    }
     result.stage.spring_bone_preview = "live";
     std::set<std::string> seen;
     for (std::size_t index = 3; index < args.size();) {
@@ -142,7 +217,7 @@ Options parse_capture_options(const std::vector<std::string>& args)
         if (flag == "--output-dir")
             result.output = native_path_from_utf8(value);
         else if (flag == "--vrma")
-            select_vrma(result, value);
+            select_capture_vrma(result, value);
         else if (flag == "--duration-ms")
             capture.duration_ms = number(1, capture_max_duration_ms);
         else if (flag == "--fps") {
@@ -385,6 +460,61 @@ void verify_composition_inputs(const Options& options)
     if (options.inputs_path &&
         digest(read_bounded(*options.inputs_path, wire_limit, 5)) != options.inputs_digest)
         fail(5, "render.source_drift", "Composition inputs changed during rendering.");
+}
+
+std::string read_local_file(const LocalFile& file, int code)
+{
+    std::error_code error;
+    const auto path = fs::canonical(native_path_from_utf8(file.argument), error);
+    if (error)
+        fail(code, "capture.local_file", "Cannot find local file: " + file.argument);
+    try {
+        return read_bounded(path, core::model_limits::source_bytes, code);
+    } catch (const Failure&) {
+        fail(code, "capture.local_file",
+             "Local file is unreadable, not a regular file or larger than 64 MiB: " +
+                 file.argument);
+    }
+}
+
+// Pins each local file once. Preparation only ever sees these private copies.
+void copy_local_files(Options& options)
+{
+    const auto copy = [&](std::optional<LocalFile>& file, const char* name) {
+        if (!file)
+            return;
+        const auto bytes = read_local_file(*file, 4);
+        file->digest = digest(bytes);
+        write_private(options.workspace / name, bytes);
+    };
+    copy(options.avatar_file, "avatar.vrm");
+    copy(options.motion_file, "movement.vrma");
+}
+
+void verify_local_files(const Options& options)
+{
+    for (const auto* file : {&options.avatar_file, &options.motion_file})
+        if (*file && digest(read_local_file(**file, 5)) != (*file)->digest)
+            fail(5, "render.source_drift",
+                 "Local file changed during the capture: " + (*file)->argument);
+}
+
+// Replacing a folder deletes everything in it, so it must not contain a local input.
+template<typename Target> void reject_local_files(const Target& destination, const Options& options)
+{
+    for (const auto* file : {&options.avatar_file, &options.motion_file}) {
+        if (!*file)
+            continue;
+        const auto path = native_path_from_utf8((*file)->argument);
+        for (const auto& start : {fs::absolute(path).lexically_normal(), fs::canonical(path)})
+            for (auto parent = start;; parent = parent.parent_path()) {
+                if (destination.aliases(parent))
+                    fail(5, "render.destination",
+                         "Output folder contains a local input: " + (*file)->argument);
+                if (parent == parent.parent_path())
+                    break;
+            }
+    }
 }
 
 template<typename Target>
@@ -1005,8 +1135,8 @@ std::optional<Json> plan_capture(const Options& options, const PreparedFocusedSt
     };
     const auto& capture = *options.capture;
     const auto& clip = prepared.model_sample.at("clip");
-    const auto duration =
-        capture.duration_ms ? *capture.duration_ms : clip.at("durationMs").as<std::uint64_t>() + 1000;
+    const auto duration = capture.duration_ms ? *capture.duration_ms
+                                              : clip.at("durationMs").as<std::uint64_t>() + 1000;
     if (duration > capture_max_duration_ms)
         return reject("The clip plus 1000 ms is longer than 60000 ms. Use --duration-ms.");
     if (prepared.width > capture_max_extent || prepared.height > capture_max_extent)
@@ -1026,31 +1156,154 @@ std::optional<Json> plan_capture(const Options& options, const PreparedFocusedSt
                          {"dumpPose", capture.dump_pose}});
 }
 
+// The part of a capture with local files that still comes from the selected Project.
+Options project_side(const Options& options)
+{
+    auto result = options;
+    if (!options.local())
+        return result;
+    if (options.avatar_file)
+        result.stage.id = options.stage.vrma->substr(0, options.stage.vrma->find(':'));
+    result.input_owners.clear();
+    return result;
+}
+
+// Adds a local file to the private Project as a Model Asset and checks it on its own, so that an
+// invalid file is reported by name. The capture reuses the prepared result from the private cache.
+void add_local_model(const Options& options, const fs::path& root, const LocalFile& file,
+                     std::string_view id, bool movement)
+{
+    const std::string extension = movement ? ".vrma" : ".vrm";
+    const auto relative = "assets/" + std::string(id) + extension;
+    fs::create_directories(root / "assets");
+    fs::create_directories(root / "records/assets");
+    fs::rename(options.workspace / (movement ? "movement.vrma" : "avatar.vrm"), root / relative);
+    const Json data =
+        Json::object({{"kind", "model"},
+                      {"source", Json::object({{"type", "project-file"}, {"path", relative}})},
+                      {"mimeType", "model/gltf-binary"},
+                      {"extension", extension},
+                      {"imageMetadata", nullptr}});
+    // JSON is valid YAML.
+    write_private(
+        root / "records/assets" / (std::string(id) + ".yaml"),
+        json_access::dump(Json::object({{"id", id}, {"label", file.argument}, {"data", data}})) +
+            "\n");
+    try {
+        const auto revision = read_pinned_source_revision_if_present(root, relative);
+        if (!revision)
+            fail(6, "capture.private_project", "The private copy is unreadable.");
+        const auto cache = root / ".noveltea/cache/prepared-models";
+        const auto prepared =
+            prepare_pinned_model_asset(data, root, Json::object({{relative, *revision}}),
+                                       "/assets/" + std::string(id) + "/data", &cache, false);
+        if (movement ? !prepared.model.vrma
+                     : (!prepared.model.vrm || prepared.model.animation_only))
+            fail(4, "capture.local_file",
+                 movement ? "It is not a VRM Animation 1.0 file." : "It is not a VRM 1.0 avatar.");
+    } catch (const NativeCompileDiagnostic& error) {
+        // Drop the wrapper that names the private Asset, and keep the reason.
+        const std::string text = error.what(), marker = "(" + error.code + "): ";
+        const auto at = text.find(marker);
+        fail(4, error.code,
+             file.argument + ": " + (at == text.npos ? text : text.substr(at + marker.size())));
+    } catch (const Failure& error) {
+        fail(4, error.category, file.argument + ": " + error.what());
+    } catch (const std::exception& error) {
+        fail(4, "capture.local_file", file.argument + ": " + error.what());
+    }
+}
+
+// Builds the temporary Project from the local files and the pinned Project sources, if any. A local
+// avatar takes only the movement's Asset from the Project, never its settings.
+fs::path build_local_project(const Options& options, const fs::path& project_root,
+                             const std::map<std::string, std::string>& project_sources)
+{
+    const auto root = options.workspace / "project";
+    if (options.avatar_file) {
+        const auto created = native_project_create(
+            Json::object({{"projectRoot", path_text(root)}, {"name", "Local capture"}}));
+        if (!json_access::value_or(created, "ok", false))
+            fail(6, "capture.private_project",
+                 "Cannot create the private Project: " +
+                     json_access::value_or(created, "error", std::string{}));
+    } else
+        fs::create_directory(root);
+    std::map<std::string, std::string> copied;
+    for (const auto& [path, revision] : project_sources) {
+        if (revision == "absent" || (options.avatar_file && !path.starts_with("assets/") &&
+                                     !path.starts_with("records/assets/")))
+            continue;
+        const auto relative = native_path_from_utf8(path);
+        fs::create_directories((root / relative).parent_path());
+        fs::copy_file(project_root / relative, root / relative);
+        copied.emplace(path, revision);
+    }
+    if (!options.avatar_file) {
+        // A Project does not open without these files, even when the avatar does not use them.
+        for (const auto* shared :
+             {"traits.yaml", "editor.yaml", "typography.yaml", "i18n/project.yaml",
+              "i18n/messages.yaml", "i18n/usage-notes.yaml", "i18n/tracking.yaml",
+              "i18n/orphans.yaml"})
+            if (!project_sources.contains(shared) && fs::is_regular_file(project_root / shared)) {
+                fs::create_directories((root / shared).parent_path());
+                fs::copy_file(project_root / shared, root / shared);
+            }
+    }
+    if (!verify_focused_source_revision_map(copied, root))
+        fail(5, "render.source_drift", "Focused Project source or dependency closure changed.");
+    if (options.avatar_file)
+        add_local_model(options, root, *options.avatar_file, local_avatar_id, false);
+    if (options.motion_file)
+        add_local_model(options, root, *options.motion_file, local_motion_id, true);
+    return root;
+}
+
 int prepare_body(const Options& options, const fs::path& root, const fs::path& staging)
 {
     Json result = Json::object({{"exitCode", 4}, {"diagnostics", Json::array()}});
     authoring::ProjectSession::FocusedWorkingPreparation snapshot;
     Json fence = Json::null();
     bool cache_hit = false;
-#if defined(__linux__) || defined(__APPLE__)
-    cache_hit = try_load_focused_admission_cache(options, root, snapshot, fence);
-#endif
     bool workspace_error = false;
-    if (!cache_hit) {
+    const auto admit = [&](const Options& subject, const fs::path& project) {
         std::string error;
-        auto session = authoring::ProjectSession::open_editor(root, error);
+        auto session = authoring::ProjectSession::open_editor(project, error);
         if (!session) {
             workspace_error = true;
             result["exitCode"] = 3;
             result["diagnostics"].push_back(diagnostic("render.workspace", error));
-        } else {
-            snapshot = session->prepare_focused_working(
-                session->working_revision(), options.stage.subject, options.stage.id,
-                options.stage.locale, options.input_owners, false,
-                options.stage.sample_text.value_or(""));
-            if (snapshot.accepted)
+            return;
+        }
+        snapshot = session->prepare_focused_working(session->working_revision(),
+                                                    subject.stage.subject, subject.stage.id,
+                                                    subject.stage.locale, subject.input_owners,
+                                                    false, subject.stage.sample_text.value_or(""));
+    };
+    const auto admitted = project_side(options);
+    if (options.uses_project()) {
+#if defined(__linux__) || defined(__APPLE__)
+        cache_hit = try_load_focused_admission_cache(admitted, root, snapshot, fence);
+#endif
+        if (!cache_hit) {
+            admit(admitted, root);
+            if (!workspace_error && snapshot.accepted)
                 fence = capture_reproof_fence(root, snapshot.source_revisions);
         }
+    }
+    // The proof covers the selected Project. The parent checks local files itself.
+    auto proven = snapshot;
+    auto source_root = root;
+    if (options.local() && !workspace_error && (!options.uses_project() || snapshot.accepted)) {
+        try {
+            source_root = build_local_project(options, root, proven.source_revisions);
+        } catch (const Failure& error) {
+            result["exitCode"] = error.code;
+            result["diagnostics"].push_back(diagnostic(error.category, error.what()));
+            write_json(staging / "preparation.json", result);
+            return 0;
+        }
+        admit(options, source_root);
     }
     if (!workspace_error) {
         if (!snapshot.accepted) {
@@ -1062,7 +1315,7 @@ int prepare_body(const Options& options, const fs::path& root, const fs::path& s
                     result["diagnostics"].push_back(std::move(entry));
                 }
         } else {
-            auto prepared = prepare_focused_stage(snapshot, root, staging, options.stage);
+            auto prepared = prepare_focused_stage(snapshot, source_root, staging, options.stage);
             result["exitCode"] = prepared.exit_code;
             for (const auto& item : prepared.diagnostics)
                 result["diagnostics"].push_back(diagnostic(
@@ -1070,11 +1323,11 @@ int prepare_body(const Options& options, const fs::path& root, const fs::path& s
                     item.severity == core::ErrorSeverity::Warning ? "warning" : "error"));
             if (prepared.prepared) {
 #if defined(__linux__) || defined(__APPLE__)
-                if (!cache_hit)
-                    save_focused_admission_cache(options, root, snapshot, fence);
+                if (options.uses_project() && !cache_hit)
+                    save_focused_admission_cache(admitted, root, proven, fence);
 #endif
                 const auto& value = *prepared.prepared;
-                result["proof"] = source_proof(snapshot);
+                result["proof"] = source_proof(proven);
                 result["fence"] = std::move(fence);
                 result["request"] = Json::object(
                     {{"schema", "noveltea.engine-render-request"},
@@ -1108,9 +1361,10 @@ int prepare_body(const Options& options, const fs::path& root, const fs::path& s
     return 0;
 }
 
-int reprove_body(const Options& options, const fs::path& root, const fs::path& staging,
+int reprove_body(const Options& requested, const fs::path& root, const fs::path& staging,
                  const Json& proof)
 {
+    const auto options = project_side(requested);
     std::string error;
     auto session = authoring::ProjectSession::open_editor(root, error);
     if (!session)
@@ -1193,6 +1447,16 @@ ProcessResult run_preparation(const Options& options, const fs::path& root, cons
     if (options.stage.subject == "composition")
         add("--space", options.stage.space);
     const auto input = control.path / "control.json";
+    const auto file = [](const std::optional<LocalFile>& value) {
+        return value
+                   ? Json(Json::object({{"argument", value->argument}, {"digest", value->digest}}))
+                   : Json(nullptr);
+    };
+    const Json local = options.local()
+                           ? Json(Json::object({{"workspace", path_text(options.workspace)},
+                                                {"avatar", file(options.avatar_file)},
+                                                {"movement", file(options.motion_file)}}))
+                           : Json(nullptr);
     write_json(
         input,
         Json::object({{"root", path_text(root)},
@@ -1202,6 +1466,7 @@ ProcessResult run_preparation(const Options& options, const fs::path& root, cons
                       {"inputsPath",
                        options.inputs_path ? Json(path_text(*options.inputs_path)) : Json(nullptr)},
                       {"inputsDigest", options.inputs_digest},
+                      {"local", local},
                       {"proof", proof}}),
         control_limit);
     return supervise(deadline, executable_path(), {"__render-preparation", input});
@@ -1222,6 +1487,9 @@ void reprove(const Options& options, const fs::path& root, const fs::path& stagi
 {
     deadline.check();
     verify_composition_inputs(options);
+    verify_local_files(options);
+    if (!options.uses_project())
+        return;
     std::map<std::string, std::string> source_revisions;
     for (const auto& [path, revision] : proof.at("sourceRevisions").object_range())
         source_revisions.emplace(path, revision.as<std::string>());
@@ -1351,6 +1619,14 @@ Json publish_capture(const Options& options, const Json& request, const Json& re
     const auto width = request.at("width").as<std::uint32_t>();
     const auto height = request.at("height").as<std::uint32_t>();
     const auto fps = request.at("fps").as<std::uint64_t>();
+    // A local file has no Asset ID. Name the file instead, without its folder.
+    const auto source = [](Json value, const std::optional<LocalFile>& file) {
+        if (file) {
+            value.erase("assetId");
+            value["file"] = path_text(native_path_from_utf8(file->argument).filename());
+        }
+        return value;
+    };
     Json frames = Json::array();
     std::uint64_t bytes = 0;
     for (const auto& hash : response.at("frames").array_range()) {
@@ -1385,29 +1661,30 @@ Json publish_capture(const Options& options, const Json& request, const Json& re
         fs::remove(staging / capture_pose_file);
         pose_file = capture_pose_file;
     }
-    const Json manifest =
-        Json::object({{"schema", "noveltea.capture-manifest"},
-                      {"version", 1},
-                      {"model", Json::object({{"assetId", sample.at("assetId")},
-                                              {"sourceRevision", sample.at("sourceRevision")}})},
-                      {"clip", sample.at("clip")},
-                      {"camera", sample.at("camera")},
-                      {"width", width},
-                      {"height", height},
-                      {"fps", fps},
-                      {"durationMs", sample.at("durationMs")},
-                      {"simulation", Json::object({{"ticksPerSecond", capture_tick_rate},
-                                                   {"warmupTicks", request.at("warmupTicks")},
-                                                   {"springs", *options.stage.spring_bone_preview},
-                                                   {"wind", sample.at("wind")}})},
-                      {"expressions", sample.at("expressions")},
-                      {"gazeTarget", sample.at("gazeTarget")},
-                      {"pose", pose_file},
-                      {"requestedBackend", options.backend},
-                      {"renderer", response.at("renderer")},
-                      {"sourceRevision", request.at("sourceRevision")},
-                      {"sources", proof.at("sourceRevisions")},
-                      {"frames", frames}});
+    const Json manifest = Json::object(
+        {{"schema", "noveltea.capture-manifest"},
+         {"version", 1},
+         {"model", source(Json::object({{"assetId", sample.at("assetId")},
+                                        {"sourceRevision", sample.at("sourceRevision")}}),
+                          options.avatar_file)},
+         {"clip", source(sample.at("clip"), options.motion_file)},
+         {"camera", sample.at("camera")},
+         {"width", width},
+         {"height", height},
+         {"fps", fps},
+         {"durationMs", sample.at("durationMs")},
+         {"simulation", Json::object({{"ticksPerSecond", capture_tick_rate},
+                                      {"warmupTicks", request.at("warmupTicks")},
+                                      {"springs", *options.stage.spring_bone_preview},
+                                      {"wind", sample.at("wind")}})},
+         {"expressions", sample.at("expressions")},
+         {"gazeTarget", sample.at("gazeTarget")},
+         {"pose", pose_file},
+         {"requestedBackend", options.backend},
+         {"renderer", response.at("renderer")},
+         {"sourceRevision", request.at("sourceRevision")},
+         {"sources", proof.at("sourceRevisions")},
+         {"frames", frames}});
     std::string text;
     manifest.dump(text, jsoncons::indenting::indent);
     text += '\n';
@@ -1419,16 +1696,17 @@ Json publish_capture(const Options& options, const Json& request, const Json& re
                              capture_max_bytes - bytes);
     recheck();
     destination.publish(deadline);
-    Json result = Json::object({{"subject", options.stage.subject},
-                                {"id", options.stage.id},
-                                {"output", path_text(destination.path)},
-                                {"manifest", path_text(destination.path / "capture.json")},
-                                {"width", width},
-                                {"height", height},
-                                {"fps", fps},
-                                {"frameCount", frames.size()},
-                                {"durationMs", sample.at("durationMs")},
-                                {"renderer", response.at("renderer")}});
+    Json result = Json::object(
+        {{"subject", options.stage.subject},
+         {"id", options.avatar_file ? options.avatar_file->argument : options.stage.id},
+         {"output", path_text(destination.path)},
+         {"manifest", path_text(destination.path / "capture.json")},
+         {"width", width},
+         {"height", height},
+         {"fps", fps},
+         {"frameCount", frames.size()},
+         {"durationMs", sample.at("durationMs")},
+         {"renderer", response.at("renderer")}});
     if (dump_pose)
         result["pose"] = path_text(destination.path / capture_pose_file);
     if (options.capture->video)
@@ -1457,11 +1735,12 @@ int run_native_render_preparation(const fs::path& input)
             return 2;
         const auto request = read_json(input, control_limit);
         if (!exact_keys(request, {"root", "staging", "arguments", "inputs", "inputsPath",
-                                  "inputsDigest", "proof"}) ||
+                                  "inputsDigest", "local", "proof"}) ||
             !request["root"].is_string() || !request["staging"].is_string() ||
             !request["arguments"].is_array() || !request["inputs"].is_object() ||
             !(request["inputsPath"].is_null() || request["inputsPath"].is_string()) ||
             !request["inputsDigest"].is_string() ||
+            !(request["local"].is_null() || request["local"].is_object()) ||
             !(request["proof"].is_null() || request["proof"].is_object()))
             return 2;
         for (const auto& argument : request["arguments"].array_range())
@@ -1481,6 +1760,22 @@ int run_native_render_preparation(const fs::path& input)
 #if defined(__APPLE__)
         options.stage.shader_variant = "metal";
 #endif
+        if (const auto& local = request["local"]; local.is_object()) {
+            if (!options.capture || !exact_keys(local, {"workspace", "avatar", "movement"}))
+                return 2;
+            options.workspace = native_path_from_utf8(local.at("workspace").as<std::string>());
+            if (!private_directory(options.workspace) || options.workspace == staging ||
+                options.workspace == input.parent_path())
+                return 2;
+            const auto file = [](const Json& value) -> std::optional<LocalFile> {
+                if (value.is_null())
+                    return std::nullopt;
+                return LocalFile{value.at("argument").as<std::string>(),
+                                 value.at("digest").as<std::string>()};
+            };
+            options.avatar_file = file(local.at("avatar"));
+            options.motion_file = file(local.at("movement"));
+        }
         options.stage.inputs = request["inputs"];
         if (request["inputsPath"].is_string()) {
             if (options.stage.subject != "composition")
@@ -1533,12 +1828,19 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
 #if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
         Deadline deadline(options->timeout_ms);
         establish_supervision();
-        if (!options->status && project_root.empty())
+        if (!options->status && options->uses_project() && project_root.empty()) {
+            if (options->capture)
+                fail(3, "render.workspace",
+                     "Asset ID '" + project_side(*options).stage.id +
+                         "' needs a Project, and none was found. Use --project, or give the path "
+                         "of a .vrm or .vrma file, such as ./avatar.vrm.");
             fail(3, "render.workspace", "Cannot find a saved Project Workspace.");
+        }
         const auto worker = worker_path();
         if (!worker)
             fail(6, "render.worker_unavailable", "Private engine worker is unavailable.");
         PrivateRoot staging;
+        std::optional<PrivateRoot> workspace;
         options->stage.request_id = path_text(staging.path.filename());
         Json request, proof, fence, model_sample;
         std::optional<Destination> destination;
@@ -1552,14 +1854,24 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
                                     {"backend", options->backend},
                                     {"timeoutMs", options->timeout_ms}});
         } else {
-            root = fs::canonical(project_root);
-            const auto media_work = focused_media_work_directory(root, staging.path);
-            if (fs::exists(fs::symlink_status(media_work)))
-                fail(6, "render.private_root", "Focused media work directory already exists.");
-            staging.media_work = media_work;
+            // A Project around a local avatar is not used, but its files stay protected.
+            if (!project_root.empty())
+                root = fs::canonical(project_root);
+            if (options->local()) {
+                // Media work then lives in the private Project and goes away with it.
+                options->workspace = workspace.emplace().path;
+                copy_local_files(*options);
+            } else {
+                const auto media_work = focused_media_work_directory(root, staging.path);
+                if (fs::exists(fs::symlink_status(media_work)))
+                    fail(6, "render.private_root", "Focused media work directory already exists.");
+                staging.media_work = media_work;
+            }
             if (options->capture) {
                 folder.emplace(options->output, capture_folder_marker());
-                reject_sources(*folder, root, Json::object());
+                reject_local_files(*folder, *options);
+                if (!root.empty())
+                    reject_sources(*folder, root, Json::object());
             } else {
                 destination.emplace(options->output);
                 reject_sources(*destination, root, Json::object());
@@ -1578,7 +1890,8 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
                 preparation.contains("fence") ? std::move(preparation.at("fence")) : Json::null();
             envelope["diagnostics"] = std::move(preparation.at("diagnostics"));
             if (folder) {
-                reject_sources(*folder, root, proof.at("sourceRevisions"));
+                if (!root.empty())
+                    reject_sources(*folder, root, proof.at("sourceRevisions"));
                 model_sample = std::move(preparation.at("modelSample"));
             } else
                 reject_sources(*destination, root, proof.at("sourceRevisions"));
@@ -1599,14 +1912,16 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
                     *options, request, response, proof, model_sample, staging.path, *folder,
                     deadline, [&] {
                         reprove(*options, root, staging.path, proof, fence, deadline);
-                        reject_sources(*folder, root, proof.at("sourceRevisions"));
+                        reject_local_files(*folder, *options);
+                        if (!root.empty())
+                            reject_sources(*folder, root, proof.at("sourceRevisions"));
                     });
                 if (!folder->leftover.empty())
-                    envelope["diagnostics"].push_back(diagnostic(
-                        "capture.leftover",
-                        "The earlier capture was replaced but could not be deleted: " +
-                            path_text(folder->leftover),
-                        "warning"));
+                    envelope["diagnostics"].push_back(
+                        diagnostic("capture.leftover",
+                                   "The earlier capture was replaced but could not be deleted: " +
+                                       path_text(folder->leftover),
+                                   "warning"));
                 message = "Captured " + std::to_string(response.at("frames").size()) +
                           " frames in " + path_text(folder->path) + ".";
                 envelope["success"] = true;
