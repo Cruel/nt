@@ -382,7 +382,7 @@ TEST_CASE("Audio Source bindings are occurrence-local and mounted voices are cap
         std::get<AudioSource>(node.attachments.front()).purpose = compiled::AudioPurpose::Music;
     }));
     // Neither mode takes a loop range, and a one-shot takes no playing value.
-    const auto mode = [&](AudioSource source, std::map<std::string, std::string> bindings) {
+    const auto mode = [&](AudioSource source, CompositionBindings bindings) {
         return !rejected([&](StageNode& node) {
             node.bindings = std::move(bindings);
             node.attachments = {std::move(source)};
@@ -1052,5 +1052,156 @@ TEST_CASE("CompositionContract validates surface export declarations", "[composi
         const auto res = validate_composition_contract(bad);
         REQUIRE_FALSE(res);
         CHECK(res.error().front().code == "composition.contract");
+    }
+}
+
+TEST_CASE("Response Mapping evaluates clamping, inversion, curves and linear-light color",
+          "[composition]")
+{
+    CompositionInputType number_type{.kind = CompositionInputKind::Number};
+    CompositionInputType int_type{.kind = CompositionInputKind::Integer};
+    CompositionInputType bool_type{.kind = CompositionInputKind::Boolean};
+
+    CompositionResponseMapping numeric{.input = "wind", .from = {0.0, 10.0}, .to = {2.0, 14.0}};
+    REQUIRE(validate_response_mapping(numeric, number_type));
+    REQUIRE(validate_response_mapping(numeric, int_type));
+    CHECK_FALSE(validate_response_mapping(numeric, bool_type));
+    CHECK(std::get<double>(*evaluate_response_mapping(numeric, -5.0)) == 2.0);
+    CHECK(std::get<double>(*evaluate_response_mapping(numeric, 5.0)) == 8.0);
+    CHECK(std::get<double>(*evaluate_response_mapping(numeric, 20.0)) == 14.0);
+    CHECK(std::get<double>(*evaluate_response_mapping(numeric, std::int64_t{5})) == 8.0);
+
+    // Inverted output range is valid; inverted input range is rejected.
+    CompositionResponseMapping inverted{.input = "rain", .from = {0.0, 1.0}, .to = {1.0, 0.0}};
+    REQUIRE(validate_response_mapping(inverted, number_type));
+    CHECK(std::get<double>(*evaluate_response_mapping(inverted, 0.25)) == 0.75);
+    CompositionResponseMapping bad_from{.input = "rain", .from = {1.0, 0.0}, .to = {0.0, 1.0}};
+    CHECK_FALSE(validate_response_mapping(bad_from, number_type));
+    bad_from.from = {1.0, 1.0};
+    CHECK_FALSE(validate_response_mapping(bad_from, number_type));
+
+    // Curve output is clamped to [0, 1].
+    CompositionResponseMapping curved{
+        .input = "gust",
+        .from = {0.0, 1.0},
+        .to = {0.0, 10.0},
+        .curve = MaterialCurveValue{.stops = {{0.0, -0.5, MaterialCurveMode::Linear},
+                                              {0.5, 1.5, MaterialCurveMode::Linear},
+                                              {1.0, 0.5, MaterialCurveMode::Linear}}}};
+    REQUIRE(validate_response_mapping(curved, number_type));
+    CHECK(std::get<double>(*evaluate_response_mapping(curved, 0.0)) == 0.0);
+    CHECK(std::get<double>(*evaluate_response_mapping(curved, 0.5)) == 10.0);
+    CHECK(std::get<double>(*evaluate_response_mapping(curved, 1.0)) == 5.0);
+
+    // Colors blend in linear light (midpoint of #000000 and #ffffff is ~0.735357 sRGB).
+    CompositionResponseMapping color_map{
+        .input = "time",
+        .from = {0.0, 1.0},
+        .to = {Color{0.0f, 0.0f, 0.0f, 1.0f}, Color{1.0f, 1.0f, 1.0f, 1.0f}}};
+    REQUIRE(validate_response_mapping(color_map, number_type));
+    const auto mid = std::get<Color>(*evaluate_response_mapping(color_map, 0.5));
+    CHECK(mid.r > 0.73f);
+    CHECK(mid.r < 0.74f);
+    CHECK(mid.a == 1.0f);
+}
+
+TEST_CASE("Response Mapping rejects zero-crossing scale, bad target ranges and translucent lights",
+          "[composition]")
+{
+    const auto comp_id = id<CompositionId>("rig");
+    const auto inner_id = id<CompositionId>("inner");
+    const auto node_id = id<StageNodeId>("item");
+
+    SECTION("Scale mapping cannot cross or touch zero")
+    {
+        Composition comp{comp_id, {}};
+        comp.contract.inputs.emplace(
+            "s", CompositionInput{.type = {CompositionInputKind::Number}, .default_value = 0.5});
+        StageNode node{.id = node_id};
+        node.bindings.emplace(
+            "transform.scale",
+            CompositionResponseMapping{
+                .input = "s", .from = {0.0, 1.0}, .to = {Vec2{-1.0f, 1.0f}, Vec2{1.0f, 1.0f}}});
+        comp.nodes.push_back(std::move(node));
+        SpatialDefinitions defs;
+        defs.compositions.emplace(comp_id, comp);
+        CHECK_FALSE(validate_composition_definition(defs, comp));
+
+        // Same positive sign succeeds.
+        defs.compositions.at(comp_id).nodes.front().bindings.at("transform.scale") =
+            CompositionResponseMapping{
+                .input = "s", .from = {0.0, 1.0}, .to = {Vec2{0.5f, 0.5f}, Vec2{2.0f, 2.0f}}};
+        CHECK(validate_composition_definition(defs, defs.compositions.at(comp_id)));
+    }
+
+    SECTION("Translucent color is rejected for Light directly and through nesting")
+    {
+        Composition inner{inner_id, {}};
+        inner.contract.inputs.emplace("tint",
+                                      CompositionInput{.type = {CompositionInputKind::Color},
+                                                       .default_value = Color{1, 1, 1, 1}});
+        StageNode lamp{.id = id<StageNodeId>("lamp")};
+        lamp.attachments.push_back(Light{.kind = LightKind::Point});
+        lamp.bindings.emplace("light.color", "tint");
+        inner.nodes.push_back(std::move(lamp));
+
+        Composition outer{comp_id, {}};
+        outer.contract.inputs.emplace(
+            "mood", CompositionInput{.type = {CompositionInputKind::Number}, .default_value = 0.0});
+        StageNode mount{.id = id<StageNodeId>("mount"), .composition = inner_id};
+        // Even though mood=0.0 evaluates to opaque white, endpoint 1 has alpha 0.5.
+        mount.bindings.emplace("inputs.tint",
+                               CompositionResponseMapping{.input = "mood",
+                                                          .from = {0.0, 1.0},
+                                                          .to = {Color{1.0f, 1.0f, 1.0f, 1.0f},
+                                                                 Color{1.0f, 0.5f, 0.0f, 0.5f}}});
+        outer.nodes.push_back(std::move(mount));
+
+        SpatialDefinitions defs;
+        defs.compositions.emplace(inner_id, inner);
+        defs.compositions.emplace(comp_id, outer);
+        const auto rejected = validate_composition_definition(defs, outer);
+        REQUIRE_FALSE(rejected);
+        CHECK(rejected.error().front().code == "composition.binding");
+
+        // Opaque endpoints succeed through nesting.
+        defs.compositions.at(comp_id).nodes.front().bindings.at("inputs.tint") =
+            CompositionResponseMapping{
+                .input = "mood",
+                .from = {0.0, 1.0},
+                .to = {Color{1.0f, 1.0f, 1.0f, 1.0f}, Color{1.0f, 0.5f, 0.0f, 1.0f}}};
+        CHECK(validate_composition_definition(defs, defs.compositions.at(comp_id)));
+    }
+
+    SECTION("Both endpoints are checked against target legal range")
+    {
+        Composition comp{comp_id, {}};
+        comp.contract.inputs.emplace(
+            "k", CompositionInput{.type = {CompositionInputKind::Number}, .default_value = 0.0});
+        StageNode text_node{.id = id<StageNodeId>("label")};
+        text_node.attachments.push_back(
+            StageText{.content = TextContent{InlineText{"Hi"}, TextMarkup::Plain},
+                      .style = id<TextStyleId>("body")});
+        text_node.bindings.emplace(
+            "text.reveal",
+            CompositionResponseMapping{.input = "k", .from = {0.0, 1.0}, .to = {0.0, 1.5}});
+        comp.nodes.push_back(std::move(text_node));
+        SpatialDefinitions defs;
+        defs.compositions.emplace(comp_id, comp);
+        CHECK_FALSE(validate_composition_definition(defs, comp));
+    }
+
+    SECTION("Integer and boolean targets reject Response Mapping")
+    {
+        Composition comp{comp_id, {}};
+        comp.contract.inputs.emplace(
+            "k", CompositionInput{.type = {CompositionInputKind::Number}, .default_value = 0.0});
+        StageNode node{.id = id<StageNodeId>("n")};
+        node.bindings.emplace("visible", CompositionResponseMapping{
+                                             .input = "k", .from = {0.0, 1.0}, .to = {0.0, 1.0}});
+        comp.nodes.push_back(std::move(node));
+        SpatialDefinitions defs;
+        defs.compositions.emplace(comp_id, comp);
+        CHECK_FALSE(validate_composition_definition(defs, comp));
     }
 }

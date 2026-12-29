@@ -32,6 +32,13 @@ fields.
 - A mount overrides only public inputs. Inside, a Node binds a field to an input, for example
   `{ "transform.position": "offset", "inputs.tint": "accent" }`. The second form passes a value to a
   nested mount.
+- A binding from a `number` or `integer` input to a number, vector or color target may instead use a
+  **Response Mapping** object: `{ input, from: [min, max], to: [start, end], curve? }`. `from[0]`
+  must be less than `from[1]`; `to` may be inverted. The source is clamped to `from` and an optional
+  curve (using the standard curve stops) is clamped to `[0, 1]`. Colors blend in linear light. Both
+  `to` endpoints are validated against the target's legal and capacity ranges, `transform.scale`
+  mappings cannot cross or reach zero, and colors with alpha below 1 are rejected wherever they
+  reach emission tint or a Light color (directly or through nesting).
 - Values win in this order: desired override, mount value, default.
 - Nodes inside a Composition are private. Nothing outside may write to them.
 - The `set-composition-inputs` Scene step applies `resetAll`, then `clear`, then `set`. Clearing

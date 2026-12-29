@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { entityIdSchema } from './authoring-common';
 import { localStageNodePathSchema } from './authoring-material-applications';
+import { materialCurveValueSchema, type MaterialCurveStop } from './authoring-shaders';
 
 const finite = z.number().finite();
 const positive = finite.positive();
@@ -46,7 +47,54 @@ export const compositionSurfaceExportSchema = z
   })
   .strict();
 export const compositionSurfacesSchema = z.record(compositionName, compositionSurfaceExportSchema);
-export const compositionBindingsSchema = z.record(z.string().min(1), compositionName);
+const colorString = z.string().regex(/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/u);
+export type CompositionResponseEndpoint =
+  | number
+  | [number, number]
+  | [number, number, number]
+  | string;
+export type CompositionResponseEndpointKind = 'number' | 'vec2' | 'vec3' | 'color';
+export type CompositionResponseRange =
+  | [number, number]
+  | [[number, number], [number, number]]
+  | [[number, number, number], [number, number, number]]
+  | [string, string];
+export interface CompositionResponseMapping {
+  input: string;
+  from: [number, number];
+  to: CompositionResponseRange;
+  curve?: MaterialCurveStop[];
+}
+export type CompositionBinding = string | CompositionResponseMapping;
+
+export function compositionBindingInput(binding: CompositionBinding): string {
+  return typeof binding === 'string' ? binding : binding.input;
+}
+
+export function compositionResponseEndpointKind(
+  endpoint: CompositionResponseEndpoint,
+): CompositionResponseEndpointKind {
+  if (typeof endpoint === 'number') return 'number';
+  if (typeof endpoint === 'string') return 'color';
+  return endpoint.length === 2 ? 'vec2' : 'vec3';
+}
+
+export const compositionResponseMappingSchema = z
+  .object({
+    input: compositionName,
+    from: z.tuple([finite, finite]),
+    to: z.union([
+      z.tuple([finite, finite]),
+      z.tuple([vec2, vec2]),
+      z.tuple([vec3, vec3]),
+      z.tuple([colorString, colorString]),
+    ]),
+    curve: materialCurveValueSchema.optional(),
+  })
+  .strict();
+
+export const compositionBindingSchema = z.union([compositionName, compositionResponseMappingSchema]);
+export const compositionBindingsSchema = z.record(z.string().min(1), compositionBindingSchema);
 export const motionTrackRefSchema = z
   .object({
     $ref: z.object({ collection: z.literal('motion-tracks'), id: entityIdSchema }).strict(),

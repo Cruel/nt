@@ -1643,6 +1643,19 @@ class Validator {
                     if (bindings && bindings->is_object())
                         for (const auto& binding : bindings->object_range()) {
                             const std::string target(binding.key());
+                            const auto& value = binding.value();
+                            if (value.is_object()) {
+                                if (const auto* from = field(value, "from");
+                                    from && from->is_array() && from->size() == 2 &&
+                                    from->at(0).is_number() && from->at(1).is_number() &&
+                                    !(from->at(0).template as<double>() <
+                                      from->at(1).template as<double>())) {
+                                    issue(errors,
+                                          location + "/bindings/" + pointer_token(target) + "/from",
+                                          "semantic." + id,
+                                          "Response Mapping requires from[0] < from[1].");
+                                }
+                            }
                             if (!target.starts_with("motion."))
                                 continue;
                             const auto separator = target.rfind('.');

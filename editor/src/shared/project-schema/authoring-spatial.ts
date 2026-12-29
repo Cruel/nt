@@ -1659,7 +1659,7 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
                 message: 'An Ambient Motion Entry needs a track or a binding that supplies one.',
               });
           });
-          for (const target of Object.keys(node.bindings ?? {})) {
+          for (const [target, binding] of Object.entries(node.bindings ?? {})) {
             if (
               target.startsWith('motion.') &&
               !entries.some((entry) =>
@@ -1674,6 +1674,15 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
                 message:
                   'A motion binding must be motion.<entry>.track, .enabled or .playbackRate for an entry of this Node.',
               });
+            if (binding && typeof binding === 'object' && 'from' in binding) {
+              const from = (binding as { from: [number, number] }).from;
+              if (!(from[0] < from[1]))
+                ctx.addIssue({
+                  code: 'custom',
+                  path: [...nodePath, 'bindings', target, 'from'],
+                  message: 'Response Mapping requires from[0] < from[1].',
+                });
+            }
           }
           if (node.children) visit(node.children, [...nodePath, 'children']);
         });

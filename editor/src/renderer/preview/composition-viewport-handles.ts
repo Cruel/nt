@@ -45,7 +45,8 @@ export function mountedInputHandles(
     for (const node of nodes) {
       const path = [...prefix, node.id];
       for (const field of ['position', 'scale', 'pivot'] as const) {
-        const name = node.bindings?.['transform.' + field];
+        const binding = node.bindings?.['transform.' + field];
+        const name = typeof binding === 'string' ? binding : undefined;
         const declaration = name && composition.data.inputs?.[name];
         if (
           name &&

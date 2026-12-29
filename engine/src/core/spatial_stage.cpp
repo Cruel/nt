@@ -606,14 +606,178 @@ bool bind_material(compiled::MaterialApplication& application, std::string_view 
     return false;
 }
 
-Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
-                                                     const CompositionContract* contract,
-                                                     const CompositionInputs& inputs,
-                                                     const CompositionContract* nested,
-                                                     const std::string& path)
+bool scale_crosses_zero(const CompositionResponseEndpoint& a,
+                        const CompositionResponseEndpoint& b) noexcept
+{
+    const auto crosses = [](double v0, double v1) {
+        return v0 == 0.0 || v1 == 0.0 || (v0 < 0.0) != (v1 < 0.0);
+    };
+    if (const auto* va = std::get_if<Vec2>(&a)) {
+        const auto& vb = std::get<Vec2>(b);
+        return crosses(va->x, vb.x) || crosses(va->y, vb.y);
+    }
+    if (const auto* va = std::get_if<Vec3>(&a)) {
+        const auto& vb = std::get<Vec3>(b);
+        return crosses(va->x, vb.x) || crosses(va->y, vb.y) || crosses(va->z, vb.z);
+    }
+    return false;
+}
+
+bool valid_response_mapping_target(const StageNode& node, std::string_view target,
+                                   const CompositionResponseMapping& mapping,
+                                   const CompositionInputType& endpoint_type,
+                                   const CompositionContract* nested, std::string& reason)
 {
     using K = CompositionInputKind;
-    for (const auto& [target, name] : node.bindings) {
+    const auto check_endpoint = [&](const CompositionValue& endpoint) -> bool {
+        if (target.starts_with("motion.")) {
+            const auto separator = target.rfind('.');
+            const auto field = target.substr(separator + 1);
+            const auto id = separator > 7 ? target.substr(7, separator - 7) : std::string_view{};
+            const auto entry = std::ranges::find_if(
+                node.motion, [&](const auto& candidate) { return candidate.id.text() == id; });
+            if (entry == node.motion.end() || field != "playbackRate" ||
+                endpoint_type.kind != K::Number)
+                return false;
+            const auto rate = std::get<double>(endpoint);
+            return std::isfinite(rate) && rate >= 0.0;
+        }
+        if (target.starts_with("inputs.") && nested) {
+            const auto child = std::string(target.substr(7));
+            const auto found = nested->inputs.find(child);
+            return found != nested->inputs.end() &&
+                   composition_type_assignable(endpoint_type, found->second.type) &&
+                   !node.inputs.contains(child);
+        }
+        if (target.starts_with("compositing.") || target.starts_with("deformation.") ||
+            target.starts_with("audioSource.") || target == simulation_time_scale_parameter ||
+            target == particle_rate_scale_parameter || target == particle_speed_scale_parameter) {
+            std::optional<StageParameterValue> parameter;
+            if (endpoint_type.kind == K::Vec2) {
+                const auto v = std::get<Vec2>(endpoint);
+                parameter = std::array<double, 2>{v.x, v.y};
+            } else if (endpoint_type.kind == K::Color) {
+                const auto v = std::get<Color>(endpoint);
+                if (target == "compositing.emission.tint" && v.a < 1.0f) {
+                    reason = "Emission tint binding rejects colors with alpha below 1";
+                    return false;
+                }
+                if (v.a == 1.0f)
+                    parameter = StageRgb{v.r, v.g, v.b};
+            } else if (endpoint_type.kind == K::Number) {
+                parameter = std::get<double>(endpoint);
+            }
+            return parameter &&
+                   valid_stage_parameter(target, *parameter,
+                                         stage_node_registry::ParameterWriter::compositionInput);
+        }
+        if (target.starts_with("transform.")) {
+            if (endpoint_type.kind != K::Vec2 && endpoint_type.kind != K::Vec3)
+                return false;
+            if (target == "transform.rotationDeg")
+                return endpoint_type.kind == K::Vec3;
+            return target == "transform.position" || target == "transform.scale" ||
+                   target == "transform.pivot";
+        }
+        if (target.starts_with("materialApplication.") ||
+            target.starts_with("flattenMaterialApplication.")) {
+            const bool flatten = target.starts_with("flattenMaterialApplication.");
+            const compiled::MaterialApplication* application = nullptr;
+            if (flatten && node.flatten_material)
+                application = &*node.flatten_material;
+            if (!flatten)
+                for (const auto& attachment : node.attachments) {
+                    if (const auto* visual = std::get_if<Visual>(&attachment);
+                        visual && visual->material)
+                        application = &*visual->material;
+                    else if (const auto* mesh = std::get_if<Mesh>(&attachment);
+                             mesh && mesh->material)
+                        application = &*mesh->material;
+                }
+            if (!application)
+                return false;
+            auto probe = *application;
+            return bind_material(probe, target.substr(flatten ? 27 : 20), endpoint_type, endpoint);
+        }
+        if (target.starts_with("model.morphWeight.")) {
+            const auto key =
+                std::string(target.substr(std::string_view("model.morphWeight.").size()));
+            const auto it = std::ranges::find_if(node.attachments, [](const auto& attachment) {
+                return std::holds_alternative<Model>(attachment);
+            });
+            if (endpoint_type.kind != K::Number || it == node.attachments.end())
+                return false;
+            const auto& model = std::get<Model>(*it);
+            ModelPlayback probe;
+            return model.playback_catalog &&
+                   probe.set_morph_weight(*model.playback_catalog, key, std::get<double>(endpoint));
+        }
+        if (target.starts_with("light.")) {
+            const auto it = std::ranges::find_if(node.attachments, [](const auto& attachment) {
+                return std::holds_alternative<Light>(attachment);
+            });
+            if (it == node.attachments.end())
+                return false;
+            const auto& light = std::get<Light>(*it);
+            const auto kind = light.kind;
+            if (endpoint_type.kind == K::Color) {
+                const auto color = std::get<Color>(endpoint);
+                if (color.a < 1.0f) {
+                    reason = "Light color binding rejects colors with alpha below 1";
+                    return false;
+                }
+                return (target == "light.color" && kind != LightKind::Hemisphere) ||
+                       (target == "light.skyColor" && kind == LightKind::Hemisphere) ||
+                       (target == "light.groundColor" && kind == LightKind::Hemisphere);
+            }
+            if (endpoint_type.kind == K::Number) {
+                const double v = std::get<double>(endpoint);
+                if (!std::isfinite(v) || std::abs(v) > std::numeric_limits<float>::max())
+                    return false;
+                const auto n = static_cast<float>(v);
+                if (target == "light.intensity")
+                    return n >= 0.0f;
+                if (target == "light.range" &&
+                    (kind == LightKind::Point || kind == LightKind::Spot))
+                    return n > 0.0f;
+                if ((target == "light.innerConeAngleDeg" || target == "light.outerConeAngleDeg") &&
+                    kind == LightKind::Spot)
+                    return n >= 0.0f && n < 90.0f;
+            }
+            return false;
+        }
+        if (target == "text.reveal") {
+            if (endpoint_type.kind != K::Number)
+                return false;
+            const double v = std::get<double>(endpoint);
+            return std::isfinite(v) && v >= 0.0 && v <= 1.0;
+        }
+        if (target == "visual.tint") {
+            return endpoint_type.kind == K::Color &&
+                   std::ranges::any_of(node.attachments, [](const auto& attachment) {
+                       return std::holds_alternative<Visual>(attachment);
+                   });
+        }
+        return false;
+    };
+    if (target == "transform.scale" && scale_crosses_zero(mapping.to[0], mapping.to[1])) {
+        reason = "Response Mapping for transform.scale cannot cross or reach zero";
+        return false;
+    }
+    return check_endpoint(composition_response_endpoint_value(mapping.to[0])) &&
+           check_endpoint(composition_response_endpoint_value(mapping.to[1]));
+}
+
+Result<void, Diagnostics>
+apply_composition_bindings(StageNode& node, const CompositionContract* contract,
+                           const CompositionInputs& inputs, const CompositionContract* nested,
+                           const std::string& path,
+                           const std::set<std::string>* translucent_inputs = nullptr,
+                           std::set<std::string>* nested_translucent_inputs = nullptr)
+{
+    using K = CompositionInputKind;
+    for (const auto& [target, binding] : node.bindings) {
+        const auto& name = binding.input;
         const auto p = composition_pointer_child(path + "/bindings", target);
         const auto reject = [&](std::string message) {
             return Result<void, Diagnostics>::failure({Diagnostic{
@@ -625,8 +789,36 @@ Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
         const auto effective = inputs.find(name);
         if (declared == contract->inputs.end() || effective == inputs.end())
             return reject("Binding must name an input of its owning Composition");
-        const auto& type = declared->second.type;
-        const auto& value = effective->second;
+        CompositionInputType type = declared->second.type;
+        CompositionValue value = effective->second;
+        const bool input_translucent = translucent_inputs && translucent_inputs->contains(name);
+        bool value_may_be_translucent = input_translucent;
+        if (binding.mapping) {
+            if (auto valid = validate_response_mapping(*binding.mapping, declared->second.type, p);
+                !valid)
+                return valid;
+            const auto endpoint_type = CompositionInputType{
+                .kind = composition_response_endpoint_kind(binding.mapping->to[0])};
+            if (declared->second.viewport_handle)
+                return reject("Viewport handle must bind a direct invertible transform field");
+            std::string reason;
+            if (!valid_response_mapping_target(node, target, *binding.mapping, endpoint_type,
+                                               nested, reason))
+                return reject(reason.empty()
+                                  ? "Response Mapping endpoints are invalid for target '" + target +
+                                        "'"
+                                  : std::move(reason));
+            auto mapped = evaluate_response_mapping(*binding.mapping, effective->second);
+            if (!mapped)
+                return reject("Response Mapping failed to evaluate source value");
+            if (endpoint_type.kind == K::Color) {
+                const auto& c0 = std::get<Color>(binding.mapping->to[0]);
+                const auto& c1 = std::get<Color>(binding.mapping->to[1]);
+                value_may_be_translucent = (c0.a < 1.0f || c1.a < 1.0f);
+            }
+            type = endpoint_type;
+            value = std::move(*mapped);
+        }
         if (target == "visible" && type.kind == K::Boolean) {
             node.visible = std::get<bool>(value);
         } else if (target.starts_with("motion.")) {
@@ -656,6 +848,8 @@ Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
                 !composition_type_assignable(type, found->second.type) ||
                 node.inputs.contains(child))
                 return reject("Invalid or multiply authored nested Composition input binding");
+            if (value_may_be_translucent && nested_translucent_inputs)
+                nested_translucent_inputs->insert(child);
             node.inputs.emplace(child, value);
         } else if (target == "audioSource.playing") {
             const auto it = std::ranges::find_if(node.attachments, [](const auto& attachment) {
@@ -698,6 +892,8 @@ Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
             } else if (type.kind == K::Color) {
                 // A translucent color has no opaque tint, so it is rejected below.
                 const auto v = std::get<Color>(value);
+                if (value_may_be_translucent || v.a < 1.0f)
+                    return reject("Emission tint binding rejects colors with alpha below 1");
                 if (v.a == 1)
                     parameter = StageRgb{v.r, v.g, v.b};
             } else if (type.kind == K::Number || type.kind == K::Integer)
@@ -775,11 +971,14 @@ Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
             if (target == "light.enabled" && type.kind == K::Boolean)
                 light.enabled = std::get<bool>(value);
             else if (type.kind == K::Color) {
+                const auto color = std::get<Color>(value);
+                if (value_may_be_translucent || color.a < 1.0f)
+                    return reject("Light color binding rejects colors with alpha below 1");
                 if ((target == "light.color" && kind != LightKind::Hemisphere) ||
                     (target == "light.skyColor" && kind == LightKind::Hemisphere))
-                    light.color = std::get<Color>(value);
+                    light.color = color;
                 else if (target == "light.groundColor" && kind == LightKind::Hemisphere)
-                    light.ground_color = std::get<Color>(value);
+                    light.ground_color = color;
                 else
                     return reject("Invalid Light color binding for this kind");
             } else if (type.kind == K::Number) {
@@ -979,9 +1178,9 @@ public:
             if (depth >= max_stage_node_depth)
                 return;
             for (const auto& node : nodes) {
-                for (const auto& [target, name] : node.bindings) {
+                for (const auto& [target, binding] : node.bindings) {
                     (void)target;
-                    ++handle_bindings[name];
+                    ++handle_bindings[binding.input];
                 }
                 self(self, node.children, depth + 1);
             }
@@ -1390,7 +1589,8 @@ private:
                const std::vector<StageNodePath>& instances, const StageNodePath& prefix,
                std::optional<std::size_t> parent, std::size_t depth,
                const CompositionContract* contract, const CompositionInputs& inputs,
-               const std::string& nodes_path)
+               const std::string& nodes_path,
+               const std::set<std::string>* translucent_inputs = nullptr)
     {
         if (nodes.empty())
             return true;
@@ -1411,6 +1611,7 @@ private:
             const auto* nested_contract =
                 nested == m_definitions.compositions.end() ? nullptr : &nested->second.contract;
             std::optional<StageNode> bound;
+            std::set<std::string> nested_translucent_inputs;
             const bool emits = std::ranges::any_of(node.attachments, [](const auto& attachment) {
                 const auto* region = std::get_if<InputRegion>(&attachment);
                 return region && region->signal.has_value();
@@ -1433,8 +1634,9 @@ private:
                                         node.bindings,
                                         node.motion,
                                         node.reactive_drivers});
-                auto applied = apply_composition_bindings(*bound, contract, inputs, nested_contract,
-                                                          node_path);
+                auto applied =
+                    apply_composition_bindings(*bound, contract, inputs, nested_contract, node_path,
+                                               translucent_inputs, &nested_translucent_inputs);
                 if (!applied) {
                     m_errors = std::move(applied.error());
                     return false;
@@ -1569,12 +1771,14 @@ private:
                 if (!visit(found->second.nodes, found->first, nested_instances, {}, index,
                            depth + 1, &found->second.contract, resolved.value(),
                            record_path(m_definitions.compositions, found->first, "compositions") +
-                               "/nodes"))
+                               "/nodes",
+                           nested_translucent_inputs.empty() ? nullptr
+                                                             : &nested_translucent_inputs))
                     return false;
                 m_active_compositions.erase(*node.composition);
             }
             if (!visit(node.children, record, instances, path, index, depth + 1, contract, inputs,
-                       node_path + "/children"))
+                       node_path + "/children", translucent_inputs))
                 return false;
         }
         return true;
@@ -3623,7 +3827,7 @@ Result<void, Diagnostics> validate_ambient_conflicts(const SpatialDefinitions& d
             node.bindings.find("motion." + entry.id.text() + "." + std::string(field));
         if (!contract || binding == node.bindings.end())
             return nullptr;
-        const auto input = contract->inputs.find(binding->second);
+        const auto input = contract->inputs.find(binding->second.input);
         return input == contract->inputs.end() ? nullptr : &input->second.default_value;
     };
     Diagnostics errors;
@@ -4539,11 +4743,12 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
                     return fail<StageOccurrences>("spatial.missing_composition",
                                                   "Unknown Composition: " + id->text());
                 const auto& contract = composition->second.contract;
-                for (const auto& [target, name] : entry.definition->bindings) {
+                for (const auto& [target, binding] : entry.definition->bindings) {
                     if (target == stage_blur_parameter)
                         mounted.nodes.back().reserve_blur = true;
-                    if (!target.starts_with("transform."))
+                    if (!target.starts_with("transform.") || binding.mapping)
                         continue;
+                    const auto& name = binding.input;
                     const auto input = contract.inputs.find(name);
                     if (input == contract.inputs.end())
                         continue;

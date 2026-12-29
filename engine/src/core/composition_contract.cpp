@@ -43,6 +43,17 @@ std::optional<Color> parse_color(std::string_view value)
     return Color::from_rgba8(channels[0], channels[1], channels[2], channels[3]);
 }
 
+double srgb_to_linear(double value) noexcept
+{
+    return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+}
+
+double linear_to_srgb(double value) noexcept
+{
+    const double clamped = std::clamp(value, 0.0, 1.0);
+    return clamped <= 0.0031308 ? clamped * 12.92 : 1.055 * std::pow(clamped, 1.0 / 2.4) - 0.055;
+}
+
 CompositionValue normalized(const CompositionInputType& type, const CompositionValue& value)
 {
     if (type.kind == CompositionInputKind::Color)
@@ -272,6 +283,119 @@ bool composition_type_assignable(const CompositionInputType& source,
     return subset(source.enum_values, destination.enum_values) &&
            subset(source.allowed_kinds, destination.allowed_kinds) &&
            subset(source.allowed_styles, destination.allowed_styles);
+}
+
+CompositionInputKind
+composition_response_endpoint_kind(const CompositionResponseEndpoint& endpoint) noexcept
+{
+    using K = CompositionInputKind;
+    if (std::holds_alternative<double>(endpoint))
+        return K::Number;
+    if (std::holds_alternative<Vec2>(endpoint))
+        return K::Vec2;
+    if (std::holds_alternative<Vec3>(endpoint))
+        return K::Vec3;
+    return K::Color;
+}
+
+CompositionValue
+composition_response_endpoint_value(const CompositionResponseEndpoint& endpoint) noexcept
+{
+    return std::visit([](const auto& item) -> CompositionValue { return item; }, endpoint);
+}
+
+double evaluate_material_curve(const MaterialCurveValue& curve, double t) noexcept
+{
+    if (curve.stops.empty())
+        return t;
+    const auto clamped = std::clamp(t, 0.0, 1.0);
+    const auto& stops = curve.stops;
+    const auto next = std::upper_bound(stops.begin(), stops.end(), clamped,
+                                       [](double at, const auto& stop) { return at < stop.t; });
+    if (next == stops.begin())
+        return stops.front().value;
+    const auto from = static_cast<std::size_t>(next - stops.begin()) - 1;
+    if (next == stops.end())
+        return stops[from].value;
+    double progress = (clamped - stops[from].t) / (stops[from + 1].t - stops[from].t);
+    if (stops[from].mode == MaterialCurveMode::Smooth)
+        progress = progress * progress * (3.0 - 2.0 * progress);
+    return std::lerp(stops[from].value, stops[from + 1].value, progress);
+}
+
+Result<void, Diagnostics> validate_response_mapping(const CompositionResponseMapping& mapping,
+                                                    const CompositionInputType& source_type,
+                                                    std::string_view path)
+{
+    if (!numeric(source_type.kind))
+        return invalid(composition_pointer_child(path, "input"),
+                       "Response Mapping requires a number or integer input");
+    if (!std::isfinite(mapping.from[0]) || !std::isfinite(mapping.from[1]) ||
+        !(mapping.from[0] < mapping.from[1]))
+        return invalid(composition_pointer_child(path, "from"),
+                       "Response Mapping requires from[0] < from[1]");
+    if (mapping.to[0].index() != mapping.to[1].index())
+        return invalid(composition_pointer_child(path, "to"),
+                       "Response Mapping endpoints must have the same type");
+    const auto endpoint_type =
+        CompositionInputType{.kind = composition_response_endpoint_kind(mapping.to[0])};
+    for (std::size_t i = 0; i < 2; ++i) {
+        if (auto checked = validate_composition_value(
+                endpoint_type, composition_response_endpoint_value(mapping.to[i]),
+                composition_pointer_child(composition_pointer_child(path, "to"),
+                                          std::to_string(i)));
+            !checked)
+            return checked;
+    }
+    if (mapping.curve && !valid_material_curve(*mapping.curve))
+        return invalid(composition_pointer_child(path, "curve"),
+                       "Response Mapping curve stops are invalid");
+    return Result<void, Diagnostics>::success();
+}
+
+std::optional<CompositionValue> evaluate_response_mapping(const CompositionResponseMapping& mapping,
+                                                          const CompositionValue& source) noexcept
+{
+    if (!(mapping.from[0] < mapping.from[1]) || mapping.to[0].index() != mapping.to[1].index())
+        return std::nullopt;
+    double raw = 0.0;
+    if (const auto* number = std::get_if<double>(&source))
+        raw = *number;
+    else if (const auto* integer = std::get_if<std::int64_t>(&source))
+        raw = static_cast<double>(*integer);
+    else
+        return std::nullopt;
+    if (!std::isfinite(raw))
+        return std::nullopt;
+    double t = std::clamp((raw - mapping.from[0]) / (mapping.from[1] - mapping.from[0]), 0.0, 1.0);
+    if (mapping.curve)
+        t = std::clamp(evaluate_material_curve(*mapping.curve, t), 0.0, 1.0);
+    if (const auto* from = std::get_if<double>(&mapping.to[0])) {
+        const double to = std::get<double>(mapping.to[1]);
+        return CompositionValue{std::lerp(*from, to, t)};
+    }
+    if (const auto* from = std::get_if<Vec2>(&mapping.to[0])) {
+        const auto& to = std::get<Vec2>(mapping.to[1]);
+        return CompositionValue{Vec2{static_cast<float>(std::lerp(from->x, to.x, t)),
+                                     static_cast<float>(std::lerp(from->y, to.y, t))}};
+    }
+    if (const auto* from = std::get_if<Vec3>(&mapping.to[0])) {
+        const auto& to = std::get<Vec3>(mapping.to[1]);
+        return CompositionValue{Vec3{static_cast<float>(std::lerp(from->x, to.x, t)),
+                                     static_cast<float>(std::lerp(from->y, to.y, t)),
+                                     static_cast<float>(std::lerp(from->z, to.z, t))}};
+    }
+    const auto& from = std::get<Color>(mapping.to[0]);
+    const auto& to = std::get<Color>(mapping.to[1]);
+    return CompositionValue{Color{
+        static_cast<float>(
+            linear_to_srgb(std::lerp(srgb_to_linear(from.r), srgb_to_linear(to.r), t))),
+        static_cast<float>(
+            linear_to_srgb(std::lerp(srgb_to_linear(from.g), srgb_to_linear(to.g), t))),
+        static_cast<float>(
+            linear_to_srgb(std::lerp(srgb_to_linear(from.b), srgb_to_linear(to.b), t))),
+        static_cast<float>(std::lerp(from.a, to.a, t)),
+    }};
 }
 
 Result<CompositionInputs, Diagnostics>

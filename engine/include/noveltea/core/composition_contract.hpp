@@ -4,11 +4,14 @@
 
 #include "noveltea/core/compiled_types.hpp"
 #include "noveltea/core/composition_value.hpp"
+#include "noveltea/core/material_parameter_lut.hpp"
 
+#include <array>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace noveltea::core {
@@ -66,9 +69,31 @@ struct CompositionContract {
     bool operator==(const CompositionContract&) const = default;
 };
 
+using CompositionResponseEndpoint = std::variant<double, Vec2, Vec3, Color>;
+
+struct CompositionResponseMapping {
+    std::string input;
+    std::array<double, 2> from = {0.0, 1.0};
+    std::array<CompositionResponseEndpoint, 2> to = {0.0, 1.0};
+    std::optional<MaterialCurveValue> curve = std::nullopt;
+    bool operator==(const CompositionResponseMapping&) const = default;
+};
+
+struct CompositionBinding {
+    std::string input;
+    std::optional<CompositionResponseMapping> mapping = std::nullopt;
+    CompositionBinding() = default;
+    CompositionBinding(std::string name) : input(std::move(name)) {}
+    CompositionBinding(const char* name) : input(name) {}
+    CompositionBinding(CompositionResponseMapping map) : input(map.input), mapping(std::move(map))
+    {
+    }
+    bool operator==(const CompositionBinding&) const = default;
+};
+
 // Keys name a local property, never a private descendant address.
 // model.morphWeight.<key> selects a logical morph binding on the local Model.
-using CompositionBindings = std::map<std::string, std::string>;
+using CompositionBindings = std::map<std::string, CompositionBinding>;
 
 struct CompositionInputReference {
     std::string input;
@@ -101,6 +126,17 @@ resolve_composition_inputs(const CompositionContract& contract, const Compositio
                            const CompositionAssetKinds* assets = nullptr);
 [[nodiscard]] bool composition_type_assignable(const CompositionInputType& source,
                                                const CompositionInputType& destination);
+[[nodiscard]] CompositionInputKind
+composition_response_endpoint_kind(const CompositionResponseEndpoint& endpoint) noexcept;
+[[nodiscard]] CompositionValue
+composition_response_endpoint_value(const CompositionResponseEndpoint& endpoint) noexcept;
+[[nodiscard]] double evaluate_material_curve(const MaterialCurveValue& curve, double t) noexcept;
+[[nodiscard]] Result<void, Diagnostics>
+validate_response_mapping(const CompositionResponseMapping& mapping,
+                          const CompositionInputType& source_type, std::string_view path = "");
+[[nodiscard]] std::optional<CompositionValue>
+evaluate_response_mapping(const CompositionResponseMapping& mapping,
+                          const CompositionValue& source) noexcept;
 [[nodiscard]] std::string composition_pointer_child(std::string_view path, std::string_view key);
 
 } // namespace noveltea::core
