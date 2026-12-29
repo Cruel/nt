@@ -611,7 +611,8 @@ ValidationResult validate_dialogue_scene_dependencies(
                             safe = false;
                             break;
                         }
-                        if (type == "stage-motion" && str(&step, "mode") == "once" &&
+                        if (((type == "stage-motion" && str(&step, "mode") == "once") ||
+                             type == "set-composition-inputs") &&
                             field(&step, "await") && step.at("await") == true) {
                             safe = false;
                             break;

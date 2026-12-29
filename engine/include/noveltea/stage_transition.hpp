@@ -149,10 +149,20 @@ private:
         std::map<std::size_t, core::MountedCompositionSignal> composition_signals = {};
         core::PreparedMotionTrack prepared;
     };
-    using Effect =
-        std::variant<WholeStage, NodeBlend, CameraBlend, WorldCameraBlend, CameraFocus, CameraShake,
-                     CameraPunch, CameraFlash, core::LayoutOperationTarget, PreparedStageMotion,
-                     SpriteTrackEffect, MaterialBlend, StageMotionEffect, RoomCameraEffect>;
+    struct CompositionInputEase {
+        struct Input {
+            std::uint64_t serial = 0;
+            // Absent when the picture already shows the final value.
+            std::optional<core::MotionValue> from = std::nullopt;
+            std::optional<core::MotionValue> to = std::nullopt;
+        };
+        core::StageNodeOperationTarget target;
+        std::map<std::string, Input> inputs = {};
+    };
+    using Effect = std::variant<WholeStage, NodeBlend, CameraBlend, WorldCameraBlend, CameraFocus,
+                                CameraShake, CameraPunch, CameraFlash, core::LayoutOperationTarget,
+                                PreparedStageMotion, SpriteTrackEffect, MaterialBlend,
+                                StageMotionEffect, CompositionInputEase, RoomCameraEffect>;
     struct Active {
         core::PresentationOperationMetadata metadata;
         core::FinitePresentationOperationCommon common;
@@ -179,6 +189,17 @@ private:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     apply_room_camera_sample(const RealizedStageFrame& frame, RealizedStageOutput& output,
                              const core::StageViewOverride& view) const;
+    [[nodiscard]] core::Result<CompositionInputEase, core::Diagnostics>
+    prepare_input_ease(const RealizedStageFrame& source, const RealizedStageFrame& target,
+                       const core::StageNodeOperationTarget& node,
+                       const core::CompositionInputEasing& easing) const;
+    // Later changes took every input over.
+    [[nodiscard]] bool input_ease_replaced(const CompositionInputEase& ease) const;
+    // Returns false when it changes nothing on this Stage.
+    static bool accumulate_input_ease(const RealizedStageFrame& frame,
+                                      const core::MountedStage& stage,
+                                      const CompositionInputEase& ease, double progress,
+                                      core::StageMotionNodeSamples& samples);
     void acknowledge(const core::PresentationOperationMetadata& metadata,
                      core::BackendOperationFact fact);
     void update_whole_stage();

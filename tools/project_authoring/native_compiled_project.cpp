@@ -761,9 +761,12 @@ Json compile_native_compiled_project(const Json& project, const Json* source_rev
         throw NativeCompileDiagnostic(
             authoring_diagnostic_path(wire, project, messages, path, code), code, message);
     }
-    if (warnings && decoded.value().spatial())
+    if (warnings && decoded.value().spatial()) {
+        const auto& spatial = *decoded.value().spatial();
+        core::append_diagnostics(*warnings, core::hidden_binding_diagnostics(spatial));
         core::append_diagnostics(*warnings,
-                                 core::hidden_binding_diagnostics(*decoded.value().spatial()));
+                                 core::eased_input_diagnostics(spatial, decoded.value().scenes()));
+    }
     if (effective_materials && warnings && decoded.value().feature_contract())
         core::append_diagnostics(*warnings,
                                  decoded.value().feature_contract()->shadow_caster_diagnostics(

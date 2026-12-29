@@ -80,6 +80,49 @@ const core::StageActivityContract* activity_contract(const core::CompiledProject
     return primary ? &*primary->activity_contract : nullptr;
 }
 
+// The named inputs of a cue whose picture can ease, without serials. The cue is already saved.
+core::Result<core::CompositionInputEasing, core::Diagnostics>
+eased_composition_inputs(const core::CompiledProject& project, const core::SessionState& state,
+                         const core::PresentationOwner& owner, const core::StageNodeKey& key,
+                         const core::compiled::SetCompositionInputsInstruction& cue,
+                         const std::set<std::string>& written)
+{
+    using Result = core::Result<core::CompositionInputEasing, core::Diagnostics>;
+    const auto unavailable = [] {
+        return Result::failure(execution_error("composition.invalid_desired_target",
+                                               "Composition Input easing target is unavailable."));
+    };
+    const auto* spatial = project.spatial();
+    const auto mount = resolve_model_playback_mount(project, state, owner, cue.target.slot);
+    if (!spatial || !mount)
+        return unavailable();
+    core::StageOccurrences empty;
+    auto mounted = empty.prepare_with_composition_inputs(*spatial, {{key.mount, mount->stage}}, {},
+                                                         state.stage_composition_inputs());
+    if (!mounted)
+        return Result::failure(std::move(mounted).error());
+    const auto* node = mounted.value().resolve(key);
+    if (!node)
+        return unavailable();
+    const auto& stage = mounted.value().snapshot().stages.front();
+    const auto index = static_cast<std::size_t>(
+        std::ranges::find(stage.nodes, node->occurrence, &core::MountedStageNode::occurrence) -
+        stage.nodes.begin());
+    core::CompositionInputEasing easing;
+    const auto routes = stage.input_routes.find(index);
+    if (routes == stage.input_routes.end())
+        return Result::success(std::move(easing));
+    for (const auto& [name, input] : routes->second) {
+        // The phase of an ambient entry must not depend on the history of an easing.
+        if (!input.rate_binding.empty() || (!cue.reset_all && !written.contains(name)))
+            continue;
+        auto& eased = easing.inputs[name];
+        if (cue.set.contains(name))
+            eased.to = node->composition_inputs.at(name);
+    }
+    return Result::success(std::move(easing));
+}
+
 core::Result<core::CompositionInputs, core::Diagnostics>
 resolve_activity_inputs(const core::CompiledProject& project, core::SessionState& state,
                         const core::SceneFrame& frame,
@@ -3127,6 +3170,44 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         m_state.set_stage_composition_inputs(m_project, key, std::move(next));
                     if (!changed)
                         return fault(changed.error());
+                    std::set<std::string> written(value.clear.begin(), value.clear.end());
+                    for (const auto& [name, _] : value.set)
+                        written.insert(name);
+                    core::CompositionInputEasing easing;
+                    if (value.duration_ms != 0 && !(fast_forward && value.skippable)) {
+                        auto eased = eased_composition_inputs(m_project, m_state, *owner.value_if(),
+                                                              key, value, written);
+                        if (!eased) {
+                            m_state = source_state;
+                            return fault(eased.error());
+                        }
+                        easing = std::move(eased).value();
+                    }
+                    for (const auto& [name, _] : easing.inputs)
+                        written.insert(name);
+                    const auto serial =
+                        m_state.mark_stage_composition_input_writes(key, written, value.reset_all);
+                    if (!easing.inputs.empty()) {
+                        for (auto& [_, input] : easing.inputs)
+                            input.serial = serial;
+                        auto completion = advance_scene_for_presentation(frame->scene, step,
+                                                                         sequential, value.wait);
+                        if (!completion) {
+                            m_state = source_state;
+                            return fault(completion.error());
+                        }
+                        stage_pending_presentation(
+                            PendingCompositionInputOperation{
+                                core::StageNodeOperationTarget{key.address, key.mount},
+                                std::move(easing), std::chrono::milliseconds{value.duration_ms},
+                                value.skippable, value.clock, value.easing, *completion.value_if()},
+                            source_state, source_room);
+                        return completion.value_if()->has_value()
+                                   ? std::optional<core::FlowRunOutcome>{core::FlowBlockedOutcome{
+                                         *m_state.blocker()}}
+                                   : std::optional<core::FlowRunOutcome>{
+                                         core::FlowPresentationBoundaryOutcome{}};
+                    }
                     if (auto advanced =
                             commit(frame->scene, step, {sequential, core::SceneStepReady{}})) {
                         m_state = source_state;
@@ -3789,6 +3870,10 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                     m_state = source_state;
                                     return fault(committed.error());
                                 }
+                                std::set<std::string> written;
+                                for (const auto& [name, _] : writes)
+                                    written.insert(name);
+                                m_state.mark_stage_composition_input_writes(node->key, written);
                             }
                             const auto& parameter_updates =
                                 additive ? samples.eval.parameter_motion_additive

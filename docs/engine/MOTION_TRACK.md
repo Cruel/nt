@@ -147,8 +147,9 @@ replaces. A `number` input also accepts `oscillate` with `kind: compositionInput
     - { timeMs: 2000, value: 1 }
 ```
 
-- **Order:** a replace track applies over the saved override (or mount value or default), then a finite
-  cue, then additive tracks. The result feeds each binding at the authored layer of its parameter, so a
+- **Order:** a replace track applies over the saved override (or mount value or default), then an
+  [easing](SCENE.md#easing-composition-inputs) or finite cue, then additive tracks. If an easing and a
+  finite cue run on one input, the one that started last shows. The result feeds each binding at the authored layer of its parameter, so a
   saved override of that parameter and the Node's own tracks still apply on top.
 - **Evaluation:** composing a Stage builds `MountedStage::input_routes`, a table of the bindings that read
   each animatable input. `resolve_stage_input_motion` writes only the dependent values into
@@ -162,8 +163,9 @@ replaces. A `number` input also accepts `oscillate` with `kind: compositionInput
   that reaches an entry's `playbackRate`, also through nesting, and points at the binding.
   `motion.input_translucent` rejects keys with alpha below 1 when the input reaches an emission tint or
   Light color.
-- **Warning:** `motion.binding_hidden` reports a binding that an enabled ambient replace track always
-  covers.
+- **Warnings:** `motion.binding_hidden` reports a binding that an enabled ambient replace track always
+  covers. `motion.ease_returns_to_ambient` reports a Scene easing of an input that such a track covers,
+  because the picture goes back to the track when the easing ends.
 
 ## Live realization, Scene cues, and persistence
 

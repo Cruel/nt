@@ -490,6 +490,170 @@ TEST_CASE("Animated Composition Inputs reach the drawn transform, tint and Mater
           Catch::Approx(0.5f).margin(0.01f));
 }
 
+TEST_CASE("Eased Composition Inputs start at the picture and yield single inputs to later changes",
+          "[stage-transition][stage-presentation][composition]")
+{
+    MotionTestResources resources;
+    StagePresentationBackend stages(resources);
+    StageTransitionBackend transitions(stages);
+    PresentationCoordinator coordinator;
+    const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                              id<StageMountSlotId>("main")};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{400.0f, 300.0f}, 1.0f, 100.0f}});
+    StageNode sprite{.id = id<StageNodeId>("sprite")};
+    sprite.attachments.emplace_back(Visual{
+        .source = compiled::ImageVisual{id<AssetId>("sprite-a")},
+        .color = Color{1.0f, 1.0f, 1.0f, 1.0f},
+        .bounds = Rect{0.0f, 0.0f, 40.0f, 40.0f},
+    });
+    sprite.bindings = {{"transform.position", "offset"}, {"visual.tint", "tint"}};
+    Composition composition{id<CompositionId>("lamp"), {sprite}};
+    composition.contract.inputs = {
+        {"offset", {.type = {CompositionInputKind::Vec2}, .default_value = Vec2{}}},
+        {"tint", {.type = {CompositionInputKind::Color}, .default_value = Color{0, 0, 0, 1}}}};
+    StageNode lamp{.id = id<StageNodeId>("lamp"), .composition = composition.id};
+    const StageNodeKey key{mount, {{}, {lamp.id}}};
+    const auto stage_id = id<StageId>("stage");
+    SpatialDefinitions defs;
+    defs.compositions.emplace(composition.id, composition);
+    defs.stages.emplace(stage_id, Stage{stage_id,
+                                        StageSpace::Canvas2D,
+                                        {camera, lamp},
+                                        {{{{}, {camera.id}}, ViewportOutput{}}}});
+    const auto track_id = id<MotionTrackId>("sway");
+
+    StageOccurrences occurrences;
+    CompositionInputs saved;
+    CompositionInputWrites writes;
+    std::uint64_t revision = 0;
+    std::optional<StageOccurrenceId> drawn;
+    // Publishes the saved inputs, with one change to the named inputs.
+    const auto publish = [&](std::uint64_t serial, std::initializer_list<const char*> names) {
+        for (const auto* name : names)
+            writes.insert_or_assign(name, serial);
+        CompositionDesiredInputs desired;
+        if (!saved.empty())
+            desired.emplace(key, saved);
+        auto next =
+            occurrences.prepare_with_composition_inputs(defs, {{mount, stage_id}}, {}, desired);
+        REQUIRE(next);
+        occurrences = std::move(next).value();
+        occurrences.bind_composition_input_writes({{key, writes}});
+        drawn = occurrences.snapshot().stages[0].nodes[2].occurrence;
+        REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                                 PresentationSnapshotRevision::from_number(++revision),
+                                 Size{400.0f, 300.0f}));
+    };
+    const auto ease = [&](std::uint64_t serial, CompositionInputEasing easing) {
+        for (auto& [_, input] : easing.inputs)
+            input.serial = serial;
+        const auto lifecycle = coordinator.accept(CompositionInputOperation{
+            .common = {.id = PresentationOperationId::from_number(serial),
+                       .duration = std::chrono::milliseconds{1000},
+                       .revisions = {PresentationSnapshotRevision::from_number(revision - 1),
+                                     PresentationSnapshotRevision::from_number(revision)}},
+            .target = StageNodeOperationTarget{key.address, mount},
+            .easing = std::move(easing),
+            .completion = std::nullopt});
+        REQUIRE(lifecycle);
+        CHECK(coordinator.checkpoint_status().active_barriers.empty());
+        const auto delivery =
+            coordinator.pending_finite_delivery(PresentationOperationId::from_number(serial));
+        REQUIRE(delivery);
+        REQUIRE(transitions.realize(*delivery));
+    };
+    std::int64_t now = 0;
+    const auto advance = [&](std::int64_t delta) {
+        now += delta;
+        const auto clock = make_clock(now, now, delta, delta);
+        transitions.advance(clock);
+        stages.realize(clock);
+    };
+    const auto completed = [&] {
+        std::set<std::uint64_t> result;
+        for (const auto& item : transitions.take_acknowledgements())
+            if (std::holds_alternative<BackendOperationCompleted>(item.fact))
+                result.insert(std::get<PresentationOperationId>(item.operation).number());
+        return result;
+    };
+    const auto picture = [&] {
+        const auto outputs =
+            transitions.compose(PresentationSnapshotRevision::from_number(revision));
+        REQUIRE(outputs);
+        const auto* command = find_node_command(outputs.value(), *drawn);
+        REQUIRE(command);
+        return std::pair{command_origin(*command).x, command->color.r};
+    };
+    const auto at = [](float value) { return Catch::Approx(value).margin(0.1f); };
+
+    publish(0, {});
+    advance(0);
+    saved = {{"offset", Vec2{100, 0}}, {"tint", Color{1, 1, 1, 1}}};
+    publish(1, {"offset", "tint"});
+    ease(1, {{{"offset", {.to = Vec2{100, 0}}}, {"tint", {.to = Color{1, 1, 1, 1}}}}});
+    CHECK(picture().first == at(0));
+    advance(500);
+    CHECK(picture().first == at(50));
+    CHECK(picture().second == Catch::Approx(0.7354f).margin(0.01f));
+
+    // A second easing starts at the picture and leaves the tint to the first one.
+    saved["offset"] = Vec2{0, 0};
+    publish(2, {"offset"});
+    ease(2, {{{"offset", {.to = Vec2{0, 0}}}}});
+    CHECK(picture().first == at(50));
+    advance(250);
+    CHECK(picture().first == at(37.5f));
+    CHECK(picture().second > 0.8f);
+    CHECK(completed().empty());
+
+    // An instant change takes over the last input of the first easing, which then ends.
+    saved["tint"] = Color{0, 0, 0, 1};
+    publish(3, {"tint"});
+    CHECK(picture().second == at(0));
+    advance(0);
+    CHECK(completed() == std::set<std::uint64_t>{1});
+    CHECK(picture().first == at(37.5f));
+
+    // A cleared input follows the mount value underneath, which changes on the way.
+    saved.erase("offset");
+    publish(4, {"offset"});
+    ease(4, {{{"offset", {}}}});
+    advance(500);
+    CHECK(picture().first == at(18.75f));
+    defs.stages.at(stage_id).nodes[1].inputs["offset"] = Vec2{200, 0};
+    publish(4, {});
+    CHECK(picture().first == at(18.75f + 100));
+    advance(500);
+    CHECK(completed().contains(4));
+    CHECK(picture().first == at(200));
+
+    // An ambient replace track runs under the easing and returns when it ends.
+    MotionTrack sway{
+        .id = track_id,
+        .duration_ms = 1000,
+        .root =
+            MotionSegment{1000, MotionKeyframes{{{}, MotionProperty::CompositionInput, "offset"},
+                                                {{0, std::array<double, 2>{300, 0}},
+                                                 {1000, std::array<double, 2>{300, 0}}}}},
+        .loop = MotionTrackLoop::Loop};
+    defs.stages.at(stage_id).motion_tracks = {sway};
+    defs.stages.at(stage_id).nodes[1].motion = {
+        AmbientMotionEntry{.id = id<AmbientMotionEntryId>("sway"),
+                           .track = MotionTrackRef{MotionTrackRefKind::Inline, track_id}}};
+    publish(4, {});
+    advance(0);
+    CHECK(picture().first == at(300));
+    saved["offset"] = Vec2{100, 0};
+    publish(5, {"offset"});
+    ease(5, {{{"offset", {.to = Vec2{100, 0}}}}});
+    advance(500);
+    CHECK(picture().first == at(200));
+    // Skip and Load drop the easing, so only the layers underneath remain.
+    transitions.skip_operation(PresentationOperationId::from_number(5));
+    CHECK(picture().first == at(300));
+}
+
 TEST_CASE("Live ambient entries on one Node keep separate epochs and blend layers",
           "[motion-track][stage-presentation]")
 {

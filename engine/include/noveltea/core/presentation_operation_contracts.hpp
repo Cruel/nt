@@ -13,8 +13,11 @@
 #include <chrono>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
+#include <map>
 #include <optional>
 #include <set>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -66,6 +69,11 @@ struct CinematicVideoOperationTarget {
     PresentationOperationId id;
     auto operator<=>(const CinematicVideoOperationTarget&) const = default;
 };
+// Easings on one mount take over single inputs, so none replaces another as a whole.
+struct CompositionInputOperationTarget {
+    PresentationOperationId id;
+    auto operator<=>(const CompositionInputOperationTarget&) const = default;
+};
 struct EnvironmentMotionOperationTarget {
     PresentationEnvironmentInstanceId environment;
     PresentationOwner owner;
@@ -94,7 +102,7 @@ using MotionOperationTarget =
 using FinitePresentationOperationTarget =
     std::variant<WholeStageOperationTarget, StageNodeOperationTarget, CameraOperationTarget,
                  LayoutOperationTarget, MaterialParameterOperationTarget,
-                 CinematicVideoOperationTarget>;
+                 CinematicVideoOperationTarget, CompositionInputOperationTarget>;
 
 using PresentationEasing = compiled::TransitionEasing;
 
@@ -303,6 +311,26 @@ struct StageMotionOperation {
     bool operator==(const StageMotionOperation&) const = default;
 };
 
+struct CompositionInputEasing {
+    struct Input {
+        // Names the change that started the easing. A later change takes the input over.
+        std::uint64_t serial = 0;
+        // Absent when the input was cleared.
+        std::optional<CompositionValue> to = std::nullopt;
+        bool operator==(const Input&) const = default;
+    };
+    std::map<std::string, Input> inputs;
+    bool operator==(const CompositionInputEasing&) const = default;
+};
+// Eases the picture of the target mount. Its saved inputs already hold the final state.
+struct CompositionInputOperation {
+    FinitePresentationOperationCommon common;
+    StageNodeOperationTarget target;
+    CompositionInputEasing easing;
+    std::optional<PresentationFlowCompletion> completion;
+    bool operator==(const CompositionInputOperation&) const = default;
+};
+
 struct PlayVideoOperation {
     FinitePresentationOperationCommon common;
     PresentationOwner owner;
@@ -359,7 +387,8 @@ using AuthoredPresentationOperationVariant =
                  CameraPunchOperation, CameraFlashOperation, ActorPresentationOperation,
                  CharacterGestureOperation, PlayMotionOperation, TransitionMotionOperation,
                  LayoutFinitePresentationOperation, MaterialParameterTransitionOperation,
-                 WorldCameraPoseOperation, StageMotionOperation, PlayVideoOperation>;
+                 WorldCameraPoseOperation, StageMotionOperation, CompositionInputOperation,
+                 PlayVideoOperation>;
 
 struct AuthoredPresentationOperation {
     AuthoredPresentationOperationVariant value;
@@ -447,7 +476,7 @@ struct StageMotionTrackPlayback {
 struct StageNodeFiniteEffect {
     StageNodeOperationTarget target;
     std::variant<StageNodeBlendKind, SpriteTrackPlayback, RasterMotionPlayback,
-                 WorldCameraPoseBlend, StageMotionTrackPlayback>
+                 WorldCameraPoseBlend, StageMotionTrackPlayback, CompositionInputEasing>
         effect;
     bool operator==(const StageNodeFiniteEffect&) const = default;
 };

@@ -282,6 +282,12 @@ std::string scene_frontier(const Json& instruction)
         return json_access::value_or(instruction, "durationMs", 0) <= 2000 ? "short-wait"
                                                                            : "strong-wait";
     }
+    if (kind == "set-composition-inputs") {
+        const auto duration = json_access::value_or(instruction, "durationMs", 0);
+        if (!json_access::value_or(instruction, "await", false) || duration == 0)
+            return "normal";
+        return duration <= 2000 ? "short-wait" : "strong-wait";
+    }
     if (kind == "stage-motion") {
         if (str(instruction, "mode") == "once" &&
             json_access::value_or(instruction, "await", false))

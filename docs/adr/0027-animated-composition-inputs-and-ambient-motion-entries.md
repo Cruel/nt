@@ -1,6 +1,6 @@
 # Animate Composition Inputs as values, and give Nodes named ambient motion entries
 
-Status: accepted design for [Parameter Coordination](../rendering/plans/PRESENTATION_ROADMAP.md#4-parameter-coordination-unified-binding--integrated-reference-witness) ([#1021](https://github.com/Cruel/nt/issues/1021)). Several ambient tracks per Node ([#1022](https://github.com/Cruel/nt/issues/1022)) and named entries ([#1023](https://github.com/Cruel/nt/issues/1023)) and Motion Tracks on inputs ([#1025](https://github.com/Cruel/nt/issues/1025)) are implemented; the rest is not yet.
+Status: accepted design for [Parameter Coordination](../rendering/plans/PRESENTATION_ROADMAP.md#4-parameter-coordination-unified-binding--integrated-reference-witness) ([#1021](https://github.com/Cruel/nt/issues/1021)). Several ambient tracks per Node ([#1022](https://github.com/Cruel/nt/issues/1022)), named entries ([#1023](https://github.com/Cruel/nt/issues/1023)), Motion Tracks on inputs ([#1025](https://github.com/Cruel/nt/issues/1025)) and eased Scene changes ([#1026](https://github.com/Cruel/nt/issues/1026)) are implemented; the rest is not yet.
 
 This amends [ADR 0005](0005-declarative-motion-and-composition-contracts.md), which let a Node bind one ambient Motion Track and applied Composition Inputs only when a Stage was composed. Its evaluation order and its split between saved, finite and disposable state still hold.
 

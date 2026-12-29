@@ -1,5 +1,6 @@
 import { registerWorkbenchTargetHandler } from '@/workbench/workbench-navigation';
 import { initialStageImpulse, StageImpulseFields } from './StageImpulseFields';
+import { SceneInputEasingFields } from './SceneInputEasingFields';
 import { StageMotionFields } from './StageMotionFields';
 import { particleEmitterTargets, StageParticleFields } from './StageParticleFields';
 import {
@@ -1534,6 +1535,9 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                   )}
                 </Select>
               </Label>
+            )}
+            {selected.type === 'set-composition-inputs' && (
+              <SceneInputEasingFields sceneId={sceneId} step={selected} replace={replaceStep} />
             )}
             {selected.type === 'inject-stage-impulse' && (
               <StageImpulseFields

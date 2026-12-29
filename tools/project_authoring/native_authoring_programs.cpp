@@ -574,6 +574,11 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
             result["clear"] = Json::array();
         if (!result.contains("resetAll"))
             result["resetAll"] = false;
+        for (const auto& [name, fallback] :
+             {std::pair{"durationMs", Json(0)}, std::pair{"easing", Json("linear")},
+              std::pair{"clock", Json("gameplay")}, std::pair{"skippable", Json(true)},
+              std::pair{"await", Json(false)}})
+            result[name] = step.contains(name) ? step.at(name) : fallback;
     } else if (type == "stage-motion") {
         result["owner"] = step.at("owner");
         result["target"] = step.at("target");

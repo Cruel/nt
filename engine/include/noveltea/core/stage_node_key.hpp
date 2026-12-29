@@ -90,6 +90,10 @@ struct ModelMotionPhase {
 using ModelMotionPhases = std::map<AmbientMotionEntryId, ModelMotionPhase>;
 using ModelMotionPhaseState = std::map<StageNodeKey, ModelMotionPhases>;
 using CompositionDesiredInputs = std::map<StageNodeKey, CompositionInputs>;
+// Serial of the latest change per input. An easing owns an input only while its serial is the
+// latest. Disposable, so a Save File has none.
+using CompositionInputWrites = std::map<std::string, std::uint64_t>;
+using StageCompositionInputWrites = std::map<StageNodeKey, CompositionInputWrites>;
 
 [[nodiscard]] inline bool valid_stage_node_address(const StageNodeAddress& address) noexcept
 {

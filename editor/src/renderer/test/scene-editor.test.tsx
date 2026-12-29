@@ -178,6 +178,49 @@ describe('SceneEditor', () => {
     expect(current()?.impulse).toMatchObject({ velocity: [0, 0, 0] });
   });
 
+  it('turns an instant Composition Input step into an awaited easing', async () => {
+    const step = defaultSceneStep('set-composition-inputs');
+    const easing = {
+      durationMs: 0,
+      easing: 'linear',
+      clock: 'gameplay',
+      skippable: true,
+      await: false,
+    };
+    expect(step).toMatchObject(easing);
+    const {
+      durationMs,
+      easing: curve,
+      clock,
+      skippable,
+      await: waits,
+      ...authored
+    } = step as Extract<SceneStepData, { type: 'set-composition-inputs' }>;
+    expect({ durationMs, easing: curve, clock, skippable, await: waits }).toEqual(easing);
+    expect(sceneStepDataSchema.parse(authored)).toEqual(step);
+
+    const project = createAuthoringProject();
+    project.scenes.opening = {
+      id: 'opening',
+      label: 'Opening',
+      data: { ...defaultSceneData('Opening'), events: [step] },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<SceneEditor tab={tab} />);
+    const current = () =>
+      useProjectStore.getState().admittedProject?.scenes.opening?.data.events[0];
+    const duration = await screen.findByLabelText('Easing duration (ms)');
+    expect(screen.getByRole('switch', { name: 'Wait for the easing' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    fireEvent.change(duration, { target: { value: '3000' } });
+    fireEvent.blur(duration);
+    await waitFor(() => expect(current()).toMatchObject({ durationMs: 3000 }));
+    await userEvent.click(screen.getByRole('switch', { name: 'Wait for the easing' }));
+    await waitFor(() => expect(current()).toMatchObject({ durationMs: 3000, await: true }));
+  });
+
   it('authors particle steps and impulses on a Particle Emitter', async () => {
     const project = createAuthoringProject();
     const stage = defaultStageData();

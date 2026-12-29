@@ -123,6 +123,12 @@ const core::MountedStageNode* operation_node(const RealizedStageFrame& frame,
     return found == stage.nodes.end() ? nullptr : &*found;
 }
 
+bool owns_input(const core::MountedStageNode& mount, const std::string& name, std::uint64_t serial)
+{
+    const auto latest = mount.composition_input_writes.find(name);
+    return latest != mount.composition_input_writes.end() && latest->second == serial;
+}
+
 bool descendant(const core::MountedStage& stage, core::StageOccurrenceId id,
                 const core::MountedStageNode* root)
 {
@@ -861,6 +867,119 @@ StageTransitionBackend::apply_room_camera_sample(const RealizedStageFrame& frame
     return Result::success();
 }
 
+bool StageTransitionBackend::accumulate_input_ease(const RealizedStageFrame& frame,
+                                                   const core::MountedStage& stage,
+                                                   const CompositionInputEase& ease,
+                                                   double progress, StageMotionNodeSamples& samples)
+{
+    const auto* mount = operation_node(frame, stage, ease.target);
+    if (!mount)
+        return false;
+    bool changed = false;
+    for (const auto& [name, input] : ease.inputs) {
+        if (!input.from || !owns_input(*mount, name, input.serial))
+            continue;
+        changed = true;
+        auto& layers = samples.eval.input_motion[mount->occurrence][name];
+        layers.finite.reset();
+        layers.ease = core::StageInputMotion::Ease{*input.from, input.to, progress};
+    }
+    return changed;
+}
+
+bool StageTransitionBackend::input_ease_replaced(const CompositionInputEase& ease) const
+{
+    const auto revision = m_stages.revision();
+    const auto* frame = revision ? m_stages.frame(*revision) : nullptr;
+    if (!frame)
+        return false;
+    for (const auto& stage : frame->snapshot->stages)
+        if (const auto* mount = operation_node(*frame, stage, ease.target))
+            return std::ranges::none_of(ease.inputs, [&](const auto& item) {
+                return owns_input(*mount, item.first, item.second.serial);
+            });
+    return false;
+}
+
+core::Result<StageTransitionBackend::CompositionInputEase, core::Diagnostics>
+StageTransitionBackend::prepare_input_ease(const RealizedStageFrame& source,
+                                           const RealizedStageFrame& target,
+                                           const core::StageNodeOperationTarget& target_node,
+                                           const core::CompositionInputEasing& easing) const
+{
+    using Result = core::Result<CompositionInputEase, core::Diagnostics>;
+    const auto find = [&](const RealizedStageFrame& frame)
+        -> std::pair<const core::MountedStage*, const core::MountedStageNode*> {
+        for (const auto& stage : frame.snapshot->stages)
+            if (const auto* found = operation_node(frame, stage, target_node))
+                return {&stage, found};
+        return {};
+    };
+    const auto [target_stage, mount] = find(target);
+    if (!mount)
+        return Result::failure({diagnostic("stage.transition_node_missing",
+                                           "Composition Input easing has no mounted Stage Node")});
+    CompositionInputEase effect{target_node};
+    for (const auto& [name, input] : easing.inputs)
+        effect.inputs[name].serial = input.serial;
+    const auto [source_stage, previous] = find(source);
+    // Without a predecessor picture there is no displayed value to ease from.
+    if (!previous)
+        return Result::success(std::move(effect));
+
+    auto samples = source.ambient_samples;
+    auto desired = source.snapshot->desired;
+    for (const auto& active : m_active) {
+        if (const auto* ease = std::get_if<CompositionInputEase>(&active.effect)) {
+            (void)accumulate_input_ease(source, *source_stage, *ease, progress(active), samples);
+            continue;
+        }
+        const auto* motion = std::get_if<StageMotionEffect>(&active.effect);
+        const auto* bound =
+            motion ? operation_node(source, *source_stage, motion->target) : nullptr;
+        if (!bound)
+            continue;
+        const double end_ms =
+            static_cast<double>(motion->track.duration_ms) / motion->track.playback_rate;
+        if (motion->persistence == core::compiled::StageMotionPersistence::Commit) {
+            auto terminal = motion->prepared.sample_at(end_ms);
+            if (!terminal)
+                return Result::failure(std::move(terminal).error());
+            apply_commit_source_desired(
+                *source_stage, m_stages.frame(active.common.revisions.source), bound->occurrence,
+                motion->track_kind, terminal.value(), desired, samples.eval);
+        }
+        auto sampled = motion->prepared.sample_at(end_ms * progress(active));
+        if (!sampled)
+            return Result::failure(std::move(sampled).error());
+        stage_detail::accumulate_motion_track_sample(
+            *source_stage, bound->occurrence, motion->track_kind, sampled.value(), true, samples);
+    }
+    const auto animated = samples.eval.input_motion.find(previous->occurrence);
+    for (const auto& [name, input] : easing.inputs) {
+        const auto before = previous->composition_inputs.find(name);
+        const auto after = mount->composition_inputs.find(name);
+        if (before == previous->composition_inputs.end() ||
+            after == mount->composition_inputs.end())
+            continue;
+        core::StageInputMotion layers;
+        if (animated != samples.eval.input_motion.end())
+            if (const auto found = animated->second.find(name); found != animated->second.end())
+                layers = found->second;
+        // Additive tracks keep playing over the easing.
+        layers.additive.reset();
+        const auto displayed = layers.apply(core::input_motion_value(before->second));
+        auto& eased = effect.inputs[name];
+        if (input.to)
+            eased.to = core::input_motion_value(*input.to);
+        // Easing toward the value that is already underneath would freeze its track.
+        else if (displayed == layers.replace.value_or(core::input_motion_value(after->second)))
+            continue;
+        eased.from = displayed;
+    }
+    return Result::success(std::move(effect));
+}
+
 void StageTransitionBackend::acknowledge(const core::PresentationOperationMetadata& metadata,
                                          core::BackendOperationFact fact)
 {
@@ -1341,6 +1460,14 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
                 diagnostic("stage.transition_node_missing",
                            "Finite stage-motion target has no mounted Stage Node")};
             return std::nullopt;
+        } else if constexpr (std::is_same_v<T, core::CompositionInputEasing>) {
+            const auto& node = std::get<core::StageNodeFiniteEffect>(request->effect).target;
+            auto ease = prepare_input_ease(*source, *target, node, value);
+            if (!ease) {
+                preparation_failure = std::move(ease).error();
+                return std::nullopt;
+            }
+            return std::move(ease).value();
         } else {
             return std::nullopt;
         }
@@ -1445,6 +1572,13 @@ void StageTransitionBackend::advance(const core::RuntimeClockUpdate& clocks)
     m_gameplay.advance(clocks.gameplay_delta);
     m_unscaled.advance(clocks.unscaled_presentation_delta);
     for (auto it = m_active.begin(); it != m_active.end();) {
+        if (const auto* ease = std::get_if<CompositionInputEase>(&it->effect);
+            ease && input_ease_replaced(*ease)) {
+            (void)clock(it->common.clock).cancel(it->tween);
+            acknowledge(it->metadata, core::BackendOperationCompleted{});
+            it = m_active.erase(it);
+            continue;
+        }
         const auto sample = clock(it->common.clock).sample(it->tween);
         if (sample) {
             emit_cues(*it,
@@ -1822,9 +1956,19 @@ StageTransitionBackend::sample_active_world_outputs(
         finite ? std::get_if<core::StageNodeFiniteEffect>(&finite->effect) : nullptr;
     const auto* pending_track =
         node_effect ? std::get_if<core::StageMotionTrackPlayback>(&node_effect->effect) : nullptr;
+    std::optional<CompositionInputEase> pending_ease;
+    if (const auto* easing =
+            node_effect ? std::get_if<core::CompositionInputEasing>(&node_effect->effect) : nullptr)
+        if (const auto* source = m_stages.frame(finite->common.revisions.source)) {
+            auto prepared = prepare_input_ease(*source, candidate, node_effect->target, *easing);
+            if (!prepared)
+                return Result::failure(std::move(prepared).error());
+            pending_ease = std::move(prepared).value();
+        }
     const bool has_stage_motion =
-        pending_track || std::ranges::any_of(m_active, [](const auto& active) {
-            return std::holds_alternative<StageMotionEffect>(active.effect);
+        pending_track || pending_ease || std::ranges::any_of(m_active, [](const auto& active) {
+            return std::holds_alternative<StageMotionEffect>(active.effect) ||
+                   std::holds_alternative<CompositionInputEase>(active.effect);
         });
     auto outputs = candidate.outputs;
     for (auto& output : outputs) {
@@ -1879,6 +2023,11 @@ StageTransitionBackend::sample_active_world_outputs(
             return R::success();
         };
         for (const auto& active : m_active) {
+            if (const auto* ease = std::get_if<CompositionInputEase>(&active.effect)) {
+                has_motion |=
+                    accumulate_input_ease(candidate, *stage, *ease, progress(active), samples);
+                continue;
+            }
             const auto* motion = std::get_if<StageMotionEffect>(&active.effect);
             if (!motion)
                 continue;
@@ -1904,6 +2053,8 @@ StageTransitionBackend::sample_active_world_outputs(
                     return Result::failure(std::move(sampled).error());
             }
         }
+        if (pending_ease)
+            has_motion |= accumulate_input_ease(candidate, *stage, *pending_ease, 0, samples);
         if (has_motion) {
             core::resolve_stage_input_motion(*stage, samples);
             for (const auto& active : m_active)
@@ -2094,6 +2245,11 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                                         "Model Gesture pose could not be evaluated")});
                     input->second = std::move(sampled);
                     matched = true;
+                    continue;
+                }
+                if (const auto* ease = std::get_if<CompositionInputEase>(&active.effect)) {
+                    matched |= accumulate_input_ease(*current, *current_stage, *ease,
+                                                     progress(active), merged_samples);
                     continue;
                 }
                 const auto* stage_motion = std::get_if<StageMotionEffect>(&active.effect);

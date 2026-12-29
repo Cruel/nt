@@ -46,6 +46,35 @@ default to `{ trackId: main, startMs: 0, durationMs: 0 }`; authors may omit the 
 any default member. Stable IDs and operation discriminators stay explicit, as do non-default
 gameplay policies. The normalized model retains the expanded labels and timeline values.
 
+### Easing Composition Inputs
+
+`set-composition-inputs` changes inputs at once by default. With `durationMs` above 0, the picture eases
+from the displayed value to the new one:
+
+```yaml
+- id: storm
+  type: set-composition-inputs
+  owner: active-room
+  target: { slotId: main, address: { compositionInstances: [], terminal: [weather] } }
+  set: { rain-intensity: 0.8, sky: { $ref: { collection: assets, id: night-sky } } }
+  durationMs: 3000
+  easing: ease-out
+  await: true
+```
+
+- **Fields:** `durationMs` (0), `easing` (`linear`), `clock` (`gameplay` or `unscaled`), `skippable`
+  (`true`) and `await` (`false`).
+- **State:** the final values are saved when the step starts. Load and Rollback show them.
+- **What eases:** `number`, `vec2`, `vec3` and `color` inputs. Other inputs, and inputs that reach an
+  entry's `playbackRate`, switch at the start. A step in which nothing eases does not wait.
+- **`clear` and `resetAll`** ease toward the value underneath and follow it if it changes.
+- **Takeover:** a later change, eased or instant, takes over only the inputs it names. `resetAll` names
+  all of them. An awaited easing ends early when every input is taken over.
+- **Saving:** an awaited easing blocks checkpoints until it ends. Any other easing does not.
+
+Each change gives its inputs a new serial in `SessionState`. The serials are not saved. The easing in
+`StageTransitionBackend` moves an input only while its own serial is the latest.
+
 ### Stage playback
 
 Choose **Stage playback**, select the presentation owner, then pick a mount slot and node.

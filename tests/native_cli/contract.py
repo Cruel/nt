@@ -785,6 +785,8 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
             cue, wait = [event['instruction'] for event in compiled_scene['program']['events']]
             assert cue['kind'] == 'set-composition-inputs'
             assert cue['set'] == {'portrait': {'kind': 'asset', 'id': 'stress-image-2'}}
+            assert {name: cue[name] for name in ('durationMs', 'easing', 'clock', 'skippable', 'await')} == {
+                'durationMs': 0, 'easing': 'linear', 'clock': 'gameplay', 'skippable': True, 'await': False}
             assert wait['kind'] == 'wait-composition-signal'
             assert wait['target']['address']['terminal'] == ['prop']
             assert game['saveContract'].startswith('sc2:')

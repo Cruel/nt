@@ -4097,13 +4097,103 @@ Result<void, Diagnostics> validate_ambient_conflicts(const SpatialDefinitions& d
     return errors.empty() ? Result<void, Diagnostics>::success()
                           : Result<void, Diagnostics>::failure(std::move(errors));
 }
+
+// Channels that an ambient replace track always covers, with the entry that plays it.
+std::map<MotionChannel, std::string>
+ambient_replace_writers(const SpatialDefinitions& definitions, const std::vector<StageNode>& roots,
+                        std::span<const MotionTrack> inline_tracks)
+{
+    std::map<MotionChannel, std::string> writers;
+    const auto visit = [&](const auto& self, const std::vector<StageNode>& nodes,
+                           const StageNodePath& prefix) -> void {
+        for (const auto& node : nodes) {
+            auto address = prefix;
+            address.push_back(node.id);
+            for (const auto& entry : node.motion) {
+                // A bound entry can be switched off or changed, so it hides nothing for good.
+                const auto field = "motion." + entry.id.text() + ".";
+                if (!entry.enabled || !entry.track || node.bindings.contains(field + "enabled") ||
+                    node.bindings.contains(field + "track"))
+                    continue;
+                const auto* track =
+                    find_motion_track(definitions.motion_tracks, inline_tracks, *entry.track);
+                if (!track || track->blend != MotionBlend::Replace)
+                    continue;
+                const auto channels = motion_track_channels(*track);
+                if (!channels)
+                    continue;
+                for (auto channel : channels.value()) {
+                    if (entry.track->kind == MotionTrackRefKind::Record || channel.target.empty())
+                        channel.target.insert(channel.target.begin(), address.begin(),
+                                              address.end());
+                    writers.try_emplace(std::move(channel), entry.id.text());
+                }
+            }
+            self(self, node.children, address);
+        }
+    };
+    visit(visit, roots, {});
+    return writers;
+}
 } // namespace
+
+Diagnostics eased_input_diagnostics(const SpatialDefinitions& definitions,
+                                    std::span<const compiled::SceneDefinition> scenes)
+{
+    Diagnostics warnings;
+    for (const auto& scene : scenes)
+        for (const auto& instruction : scene.program.instructions) {
+            const auto* cue = std::get_if<compiled::SetCompositionInputsInstruction>(&instruction);
+            if (!cue || cue->duration_ms == 0 || cue->set.empty())
+                continue;
+            std::set<StageId> stages;
+            const auto collect = [&](const RoomId& room) {
+                const auto mounts = definitions.room_mounts.find(room);
+                if (mounts == definitions.room_mounts.end())
+                    return;
+                for (const auto& mount : mounts->second)
+                    if (mount.slot == cue->target.slot &&
+                        find_public_composition_mount(definitions, room, mount.slot,
+                                                      cue->target.address))
+                        stages.insert(mount.stage);
+            };
+            if (cue->owner == compiled::ScenePresentationOwner::Invocation) {
+                if (const auto* staged = std::get_if<compiled::StagedRoomSceneStage>(&scene.stage))
+                    collect(staged->room);
+            } else
+                for (const auto& [room, _] : definitions.room_mounts)
+                    collect(room);
+            std::map<std::string, std::string> covered;
+            for (const auto& id : stages) {
+                const auto stage = definitions.stages.find(id);
+                if (stage == definitions.stages.end())
+                    continue;
+                const auto writers = ambient_replace_writers(definitions, stage->second.nodes,
+                                                             stage->second.motion_tracks);
+                for (const auto& [name, _] : cue->set)
+                    if (const auto writer = writers.find(
+                            {cue->target.address.terminal, MotionProperty::CompositionInput, name});
+                        writer != writers.end())
+                        covered.try_emplace(name, writer->second);
+            }
+            for (const auto& [name, entry] : covered)
+                warnings.push_back(
+                    {.code = "motion.ease_returns_to_ambient",
+                     .message = "Ambient Motion Entry '" + entry + "' replaces input '" + name +
+                                "', so the picture returns to its track when the easing ends.",
+                     .severity = ErrorSeverity::Warning,
+                     .json_pointer =
+                         "/scenes/" + scene.identity.id.text() + "/program/" + cue->id.text()});
+        }
+    return warnings;
+}
 
 Diagnostics hidden_binding_diagnostics(const SpatialDefinitions& definitions)
 {
     Diagnostics warnings;
     for (const auto& [id, composition] : definitions.compositions) {
-        std::map<MotionChannel, std::string> writers;
+        const auto writers =
+            ambient_replace_writers(definitions, composition.nodes, composition.motion_tracks);
         std::vector<std::pair<MotionChannel, std::string>> bindings;
         const auto visit = [&](const auto& self, const std::vector<StageNode>& nodes,
                                const StageNodePath& prefix, const std::string& path) -> void {
@@ -4119,28 +4209,6 @@ Diagnostics hidden_binding_diagnostics(const SpatialDefinitions& definitions)
                             std::move(*channel),
                             composition_pointer_child(node_path + "/bindings", target));
                     }
-                for (const auto& entry : node.motion) {
-                    // A bound entry can be switched off or changed, so it hides nothing for good.
-                    const auto field = "motion." + entry.id.text() + ".";
-                    if (!entry.enabled || !entry.track ||
-                        node.bindings.contains(field + "enabled") ||
-                        node.bindings.contains(field + "track"))
-                        continue;
-                    const auto* track = find_motion_track(definitions.motion_tracks,
-                                                          composition.motion_tracks, *entry.track);
-                    if (!track || track->blend != MotionBlend::Replace)
-                        continue;
-                    const auto channels = motion_track_channels(*track);
-                    if (!channels)
-                        continue;
-                    for (auto channel : channels.value()) {
-                        if (entry.track->kind == MotionTrackRefKind::Record ||
-                            channel.target.empty())
-                            channel.target.insert(channel.target.begin(), address.begin(),
-                                                  address.end());
-                        writers.try_emplace(std::move(channel), entry.id.text());
-                    }
-                }
                 self(self, node.children, address, node_path + "/children");
             }
         };
@@ -5447,6 +5515,27 @@ void StageOccurrences::bind_audio_triggers(const StageAudioTriggers& triggers)
         for (auto& node : stage.nodes)
             if (const auto found = latest.find(node.occurrence); found != latest.end())
                 node.audio_trigger = found->second;
+}
+
+void StageOccurrences::bind_composition_input_writes(const StageCompositionInputWrites& writes)
+{
+    std::map<StageOccurrenceId, CompositionInputWrites> latest;
+    for (const auto& [key, inputs] : writes) {
+        const auto alias = m_snapshot.operation_aliases.find(key);
+        const auto* node =
+            alias == m_snapshot.operation_aliases.end() ? nullptr : resolve(alias->second);
+        if (!node)
+            node = resolve(key);
+        if (!node)
+            continue;
+        auto& bound = latest[node->occurrence];
+        for (const auto& [name, serial] : inputs)
+            bound[name] = std::max(bound[name], serial);
+    }
+    for (auto& stage : m_snapshot.stages)
+        for (auto& node : stage.nodes)
+            if (const auto found = latest.find(node.occurrence); found != latest.end())
+                node.composition_input_writes = found->second;
 }
 
 Result<std::set<StageOccurrenceId>, Diagnostics> stage_blur_writers(const StageSnapshot& snapshot,

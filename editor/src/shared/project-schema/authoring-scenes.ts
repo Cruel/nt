@@ -703,6 +703,18 @@ const setCompositionInputsStepSchema = strict({
   set: compositionSchemas.values.default({}),
   clear: z.array(z.string().min(1)).default([]),
   resetAll: z.boolean().default(false),
+  durationMs: z
+    .number()
+    .int()
+    .nonnegative()
+    .default(0)
+    .describe(
+      'Eases the picture from the displayed value. Number, vector and color inputs ease. Other inputs, and inputs that reach a playback rate, switch at the start.',
+    ),
+  easing: z.enum(sceneMaterialEasingValues).default('linear'),
+  clock: z.enum(['gameplay', 'unscaled']).default('gameplay'),
+  skippable: z.boolean().default(true),
+  await: z.boolean().default(false).describe('Waits until the easing ends.'),
 });
 const setStageLightStepSchema = strict({
   ...commonRuntimeStep,
@@ -1237,6 +1249,11 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
         set: {},
         clear: [],
         resetAll: true,
+        durationMs: 0,
+        easing: 'linear',
+        clock: 'gameplay',
+        skippable: true,
+        await: false,
       };
     case 'set-stage-light':
       return {

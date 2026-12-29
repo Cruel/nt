@@ -1310,6 +1310,8 @@ void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) 
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_stage_composition_inputs,
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
+    std::erase_if(m_stage_composition_input_writes,
+                  [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_motion_selections,
                   [&owner](const auto& value) { return value.owner == owner; });
     std::erase_if(m_material_selections,
@@ -1389,6 +1391,8 @@ Result<void, Diagnostics> SessionState::remove_mounted_stage(const StageMountKey
     std::erase_if(m_model_playback, [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_stage_composition_inputs,
                   [&](const auto& entry) { return entry.first.mount == key; });
+    std::erase_if(m_stage_composition_input_writes,
+                  [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_stage_features, [&](const auto& entry) { return entry.first.mount == key; });
     return Result<void, Diagnostics>::success();
 }
@@ -1436,6 +1440,8 @@ Result<void, Diagnostics> SessionState::upsert_mounted_stage(const CompiledProje
             std::erase_if(m_model_playback,
                           [&](const auto& entry) { return entry.first.mount == key; });
             std::erase_if(m_stage_composition_inputs,
+                          [&](const auto& entry) { return entry.first.mount == key; });
+            std::erase_if(m_stage_composition_input_writes,
                           [&](const auto& entry) { return entry.first.mount == key; });
             std::erase_if(m_stage_features,
                           [&](const auto& entry) { return entry.first.mount == key; });
@@ -1943,6 +1949,22 @@ Result<void, Diagnostics> SessionState::set_stage_composition_inputs(const Compi
     else
         m_stage_composition_inputs.insert_or_assign(std::move(key), std::move(inputs));
     return Result<void, Diagnostics>::success();
+}
+
+std::uint64_t SessionState::mark_stage_composition_input_writes(const StageNodeKey& key,
+                                                                const std::set<std::string>& names,
+                                                                bool all)
+{
+    // Serials never repeat across Sessions, so no easing can match a later Session's change.
+    static std::atomic<std::uint64_t> next_serial{0};
+    const auto serial = ++next_serial;
+    auto& writes = m_stage_composition_input_writes[key];
+    if (all)
+        for (auto& [_, latest] : writes)
+            latest = serial;
+    for (const auto& name : names)
+        writes.insert_or_assign(name, serial);
+    return serial;
 }
 
 void SessionState::remove_scene_presentation(const FlowFrame& frame) noexcept

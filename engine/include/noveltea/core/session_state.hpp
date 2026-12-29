@@ -154,6 +154,7 @@ protected:
     ModelMotionPhaseState m_model_motion_phases;
     ModelPlaybackState m_model_playback;
     CompositionDesiredInputs m_stage_composition_inputs;
+    StageCompositionInputWrites m_stage_composition_input_writes;
     std::vector<DesiredMotionSelection> m_motion_selections;
     std::vector<DesiredMaterialSelection> m_material_selections;
     std::vector<DesiredMaterialParameter> m_material_parameters;
@@ -470,6 +471,15 @@ public:
     [[nodiscard]] Result<void, Diagnostics>
     set_stage_composition_inputs(const CompiledProject& project, StageNodeKey key,
                                  CompositionInputs inputs);
+    [[nodiscard]] const StageCompositionInputWrites& stage_composition_input_writes() const noexcept
+    {
+        return m_stage_composition_input_writes;
+    }
+    // Takes the named inputs over from any easing and returns the serial of this change. `all` also
+    // takes over every input changed before.
+    std::uint64_t mark_stage_composition_input_writes(const StageNodeKey& key,
+                                                      const std::set<std::string>& names,
+                                                      bool all = false);
     [[nodiscard]] Result<void, Diagnostics> set_stage_node_transform(const CompiledProject& project,
                                                                      StageNodeKey key,
                                                                      TransformOverride value);

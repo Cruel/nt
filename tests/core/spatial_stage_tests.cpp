@@ -191,7 +191,8 @@ CompiledProject scene_project(bool composition_mounts = false, bool composition_
                       {"id":"cue","timeline":{"trackId":"main","startMs":0,"durationMs":0},"completionDependencies":[],
                        "instruction":{"kind":"set-composition-inputs","id":"cue","owner":"invocation",
                        "target":{"slotId":"main","address":{"compositionInstances":[],"terminal":["instance-a"]}},
-                       "set":{"image":{"kind":"asset","id":"data-config"}},"clear":[],"resetAll":false}}
+                       "set":{"image":{"kind":"asset","id":"data-config"}},"clear":[],"resetAll":false,
+         "durationMs":0,"easing":"linear","clock":"gameplay","skippable":true,"await":false}}
                     ])json")
                                                      .value();
                 }

@@ -2919,6 +2919,7 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
             return Result<PresentationLoweringDraft, Diagnostics>::failure(
                 std::move(desired_emitting).error());
         candidate.value_if()->bind_audio_triggers(state.stage_audio_triggers());
+        candidate.value_if()->bind_composition_input_writes(state.stage_composition_input_writes());
         candidate.value_if()->bind_blur_reservations(state.stage_blur_reservations());
         if (!desired_motion)
             return Result<PresentationLoweringDraft, Diagnostics>::failure(

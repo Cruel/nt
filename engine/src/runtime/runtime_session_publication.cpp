@@ -117,6 +117,12 @@ std::optional<core::PresentationOperation> materialize_operation(
                     return core::StageMotionOperation{motion_common,     value.target,
                                                       value.track,       value.track_kind,
                                                       value.persistence, value.completion};
+                } else if constexpr (std::is_same_v<T, PendingCompositionInputOperation>) {
+                    auto input_common = common;
+                    input_common.clock = value.clock;
+                    input_common.easing = value.easing;
+                    return core::CompositionInputOperation{input_common, value.target, value.inputs,
+                                                           value.completion};
                 } else if constexpr (std::is_same_v<T, PendingPlayVideoOperation>) {
                     auto video_common = common;
                     video_common.skippable = value.skippable;
@@ -389,7 +395,8 @@ void RuntimeSession::Impl::project_publication(WorkResult& work,
             auto projected_source = m_presentation_model.project(
                 m_project, m_kernel->world(), *source_state,
                 source_room == nullptr ? nullptr : &source_room->presentation,
-                std::holds_alternative<PendingSpatialCutOperation>(*pending)
+                std::holds_alternative<PendingSpatialCutOperation>(*pending) ||
+                        std::holds_alternative<PendingCompositionInputOperation>(*pending)
                     ? &m_kernel->scene_stage_presentations()
                     : nullptr,
                 &source_stages);

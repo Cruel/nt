@@ -68,6 +68,8 @@ FinitePresentationOperation lower_finite_operation(const AuthoredPresentationOpe
                         StageNodeFiniteEffect{
                             value.target, StageMotionTrackPlayback{value.track, value.track_kind,
                                                                    value.persistence}}};
+            else if constexpr (std::is_same_v<T, CompositionInputOperation>)
+                return {value.common, StageNodeFiniteEffect{value.target, value.easing}};
             else if constexpr (std::is_same_v<T, CameraPanOperation> ||
                                std::is_same_v<T, CameraZoomOperation> ||
                                std::is_same_v<T, CameraRotationOperation>)
@@ -104,7 +106,7 @@ FinitePresentationOperation lower_finite_operation(const AuthoredPresentationOpe
 FinitePresentationOperationTarget operation_target(const FinitePresentationOperation& operation)
 {
     return std::visit(
-        [](const auto& value) -> FinitePresentationOperationTarget {
+        [&](const auto& value) -> FinitePresentationOperationTarget {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, WholeStageFiniteEffect>)
                 return WholeStageOperationTarget{};
@@ -112,6 +114,11 @@ FinitePresentationOperationTarget operation_target(const FinitePresentationOpera
                 return CameraOperationTarget{};
             else if constexpr (std::is_same_v<T, CinematicVideoFiniteEffect>)
                 return CinematicVideoOperationTarget{value.id};
+            else if constexpr (std::is_same_v<T, StageNodeFiniteEffect>)
+                return std::holds_alternative<CompositionInputEasing>(value.effect)
+                           ? FinitePresentationOperationTarget{CompositionInputOperationTarget{
+                                 operation.common.id}}
+                           : FinitePresentationOperationTarget{value.target};
             else
                 return value.target;
         },

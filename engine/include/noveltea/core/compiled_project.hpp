@@ -2065,6 +2065,11 @@ struct SetCompositionInputsInstruction {
     CompositionInputs set;
     std::vector<std::string> clear;
     bool reset_all = false;
+    std::uint64_t duration_ms = 0;
+    TransitionEasing easing = TransitionEasing::Linear;
+    LayoutClockDomain clock = LayoutClockDomain::Gameplay;
+    bool skippable = true;
+    PresentationInstructionWait wait = ImmediateWait{};
 };
 struct SetStageLightInstruction {
     SceneStepId id;

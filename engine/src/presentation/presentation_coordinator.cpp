@@ -192,6 +192,28 @@ Result<PresentationOperationMetadata, Diagnostics> normalize(const StageMotionOp
          .completion = completion_target(operation.completion)});
 }
 
+Result<PresentationOperationMetadata, Diagnostics>
+normalize(const CompositionInputOperation& operation)
+{
+    auto valid = validate_finite_common(operation.common.id, operation.common.duration,
+                                        operation.common.clock, operation.common.revisions,
+                                        operation.common.easing, true);
+    if (!valid || !operation.target.mount || !valid_stage_node_address(operation.target.address) ||
+        operation.easing.inputs.empty())
+        return Result<PresentationOperationMetadata, Diagnostics>::failure(
+            valid ? Diagnostics{diagnostic(
+                        "presentation.invalid_composition_input_operation",
+                        "A Composition Input easing requires an exact mount and an input")}
+                  : valid.error());
+    return Result<PresentationOperationMetadata, Diagnostics>::success(
+        {.operation = operation.common.id,
+         .sequence = PresentationOperationSequence::from_number(1),
+         .owner = PresentationOperationOwner::GameplayRuntime,
+         .checkpoint_class =
+             operation.completion ? CheckpointClass::CausalBarrier : CheckpointClass::Disposable,
+         .completion = completion_target(operation.completion)});
+}
+
 Result<PresentationOperationMetadata, Diagnostics> normalize(const PlayVideoOperation& operation)
 {
     auto valid = validate_finite_common(operation.common.id, operation.common.duration,

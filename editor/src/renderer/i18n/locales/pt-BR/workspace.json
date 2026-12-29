@@ -94,6 +94,19 @@
     "clear": "Limpar substituição",
     "count": "Partículas da rajada"
   },
+  "inputEasing": {
+    "duration": "Duração da suavização (ms)",
+    "easing": "Suavização",
+    "clock": "Relógio",
+    "gameplay": "Jogabilidade",
+    "unscaled": "Sem escala",
+    "skippable": "Pode ser pulado",
+    "linear": "Linear",
+    "await": "Aguardar a suavização",
+    "ease-in": "Aceleração",
+    "ease-out": "Desaceleração",
+    "ease-in-out": "Aceleração/desaceleração"
+  },
   "stageImpulse": {
     "title": "Injetar impulso no palco",
     "add": "Adicionar impulso ao palco",

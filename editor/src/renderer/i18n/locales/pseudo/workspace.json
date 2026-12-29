@@ -94,6 +94,19 @@
     "clear": "⟦Clear override⟧",
     "count": "⟦Burst particles⟧"
   },
+  "inputEasing": {
+    "duration": "⟦Easing duration (ms)⟧",
+    "easing": "⟦Easing⟧",
+    "clock": "⟦Clock⟧",
+    "gameplay": "⟦Gameplay⟧",
+    "unscaled": "⟦Unscaled⟧",
+    "skippable": "⟦Skippable⟧",
+    "linear": "⟦Linear⟧",
+    "await": "⟦Wait for the easing⟧",
+    "ease-in": "⟦Ease in⟧",
+    "ease-out": "⟦Ease out⟧",
+    "ease-in-out": "⟦Ease in/out⟧"
+  },
   "stageImpulse": {
     "title": "⟦Inject Stage impulse⟧",
     "add": "⟦Add Stage impulse⟧",

@@ -270,9 +270,13 @@ CompositionValue input_composition_value(const MotionValue& value) noexcept
 
 MotionValue StageInputMotion::apply(MotionValue base) const noexcept
 {
-    for (const auto* layer : {&source, &replace, &finite})
+    for (const auto* layer : {&source, &replace})
         if (*layer)
             base = **layer;
+    if (ease)
+        base = interpolate_input_value(ease->from, ease->to.value_or(base), ease->progress);
+    if (finite)
+        base = *finite;
     if (additive)
         base = add_input_values(base, *additive);
     return base;
@@ -720,8 +724,11 @@ void accumulate_motion_track_sample(const MountedStage& stage, StageOccurrenceId
             if (sample.blend == MotionBlend::Additive)
                 input.additive = input.additive ? add_input_values(*input.additive, ch_sample.value)
                                                 : ch_sample.value;
-            else
-                (as_finite ? input.finite : input.replace) = ch_sample.value;
+            else if (as_finite) {
+                input.finite = ch_sample.value;
+                input.ease.reset();
+            } else
+                input.replace = ch_sample.value;
             continue;
         }
         if (channel.property == MotionProperty::StageParameter) {

@@ -296,6 +296,9 @@ validate_model_motion_targets(const MotionTrack& track, const ModelMotionTargetR
                                                                   const MotionValue& base,
                                                                   const MotionValue& sample,
                                                                   MotionBlend blend);
+// Blend two values of one Composition Input. Colors blend in linear light.
+[[nodiscard]] MotionValue interpolate_input_value(const MotionValue& from, const MotionValue& to,
+                                                  double fraction) noexcept;
 [[nodiscard]] Result<MotionTrackSample, Diagnostics> evaluate_motion_track(const MotionTrack& track,
                                                                            std::int64_t time_ms);
 // Continuous-time evaluation for live playback clocks (fractional milliseconds).

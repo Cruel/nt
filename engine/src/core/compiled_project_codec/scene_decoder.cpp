@@ -2899,7 +2899,8 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
             std::move(*id), std::move(condition), *owner, {*slot, std::move(address)}, fields}};
     }
     if (*kind == "set-composition-inputs") {
-        SCENE_FIELDS("owner", "target", "set", "clear", "resetAll");
+        SCENE_FIELDS("await", "clear", "clock", "durationMs", "easing", "owner", "resetAll", "set",
+                     "skippable", "target");
         const auto* owner_value = decoder.member(value, "owner", pointer);
         const auto* target_value = decoder.member(value, "target", pointer);
         const auto* set_value = decoder.member(value, "set", pointer);
@@ -2959,15 +2960,52 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                 return std::nullopt;
             set.emplace(name, std::move(*decoded));
         }
-        if (!owner || !slot || !path || !clear || !reset)
+        const auto* duration_value = decoder.member(value, "durationMs", pointer);
+        const auto* easing_value = decoder.member(value, "easing", pointer);
+        const auto* clock_value = decoder.member(value, "clock", pointer);
+        const auto* skippable_value = decoder.member(value, "skippable", pointer);
+        const auto* await_value = decoder.member(value, "await", pointer);
+        const auto duration = duration_value
+                                  ? decoder.unsigned_integer<std::uint64_t>(
+                                        *duration_value, pointer_child(pointer, "durationMs"))
+                                  : std::nullopt;
+        const auto easing = easing_value ? decoder.enumeration<TransitionEasing>(
+                                               *easing_value, pointer_child(pointer, "easing"),
+                                               {{"linear", TransitionEasing::Linear},
+                                                {"ease-in", TransitionEasing::EaseIn},
+                                                {"ease-out", TransitionEasing::EaseOut},
+                                                {"ease-in-out", TransitionEasing::EaseInOut}})
+                                         : std::nullopt;
+        const auto clock = clock_value
+                               ? decoder.enumeration<LayoutClockDomain>(
+                                     *clock_value, pointer_child(pointer, "clock"),
+                                     {{"gameplay", LayoutClockDomain::Gameplay},
+                                      {"unscaled", LayoutClockDomain::UnscaledPresentation}})
+                               : std::nullopt;
+        const auto skippable =
+            skippable_value ? decoder.boolean(*skippable_value, pointer_child(pointer, "skippable"))
+                            : std::nullopt;
+        const auto await_flag = await_value
+                                    ? decoder.boolean(*await_value, pointer_child(pointer, "await"))
+                                    : std::nullopt;
+        if (!owner || !slot || !path || !clear || !reset || !duration || !easing || !clock ||
+            !skippable || !await_flag)
             return std::nullopt;
+        PresentationInstructionWait wait = ImmediateWait{};
+        if (*await_flag)
+            wait = PresentationCompletionWait{};
         return SceneInstruction{SetCompositionInputsInstruction{std::move(*id),
                                                                 std::move(condition),
                                                                 *owner,
                                                                 {*slot, {{}, std::move(*path)}},
                                                                 std::move(set),
                                                                 std::move(*clear),
-                                                                *reset}};
+                                                                *reset,
+                                                                *duration,
+                                                                *easing,
+                                                                *clock,
+                                                                *skippable,
+                                                                wait}};
     }
     if (*kind == "stage-motion") {
         const auto* mode_value = decoder.member(value, "mode", pointer);

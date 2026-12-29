@@ -3071,7 +3071,8 @@ TEST_CASE(
     cue["instruction"] = noveltea::core::json_access::parse(R"json({
         "id":"composition-cue","kind":"set-composition-inputs","owner":"invocation",
         "target":{"slotId":"mounted","address":{"compositionInstances":[],"terminal":["instance"]}},
-        "set":{"image":{"kind":"asset","id":"composition-cue"}},"clear":[],"resetAll":false
+        "set":{"image":{"kind":"asset","id":"composition-cue"}},"clear":[],"resetAll":false,
+         "durationMs":0,"easing":"linear","clock":"gameplay","skippable":true,"await":false
     })json")
                              .value();
     scene["program"]["events"].insert((scene["program"]["events"]).array_range().begin(), cue);

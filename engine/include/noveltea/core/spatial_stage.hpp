@@ -1285,6 +1285,7 @@ struct MountedStageNode {
     bool anchor = false;
     // Latest one-shot trigger, or 0. Playback fires each serial once.
     std::uint64_t audio_trigger = 0;
+    CompositionInputWrites composition_input_writes = {};
 };
 
 // One binding that reads an animatable Composition Input.
@@ -1836,6 +1837,14 @@ struct StageInputMotion {
     // Commit predecessor. It stands in for the committed value.
     std::optional<MotionValue> source = std::nullopt;
     std::optional<MotionValue> replace = std::nullopt;
+    struct Ease {
+        MotionValue from;
+        // Absent when the input was cleared, so the easing follows the value underneath.
+        std::optional<MotionValue> to = std::nullopt;
+        double progress = 0;
+    };
+    // At most one of `ease` and `finite` is set, by the operation that started last.
+    std::optional<Ease> ease = std::nullopt;
     std::optional<MotionValue> finite = std::nullopt;
     std::optional<MotionValue> additive = std::nullopt;
     [[nodiscard]] MotionValue apply(MotionValue base) const noexcept;
@@ -2228,6 +2237,10 @@ validate_stage_node(const StageNode& node, std::optional<StageSpace> space = std
 validate_stage_ambient_motion(const SpatialDefinitions& definitions, const Stage& stage);
 // Warnings for bindings that an enabled ambient replace track always hides.
 [[nodiscard]] Diagnostics hidden_binding_diagnostics(const SpatialDefinitions& definitions);
+// Warns about Scene easings of an input that an ambient replace track covers.
+[[nodiscard]] Diagnostics
+eased_input_diagnostics(const SpatialDefinitions& definitions,
+                        std::span<const compiled::SceneDefinition> scenes);
 [[nodiscard]] Result<void, Diagnostics>
 validate_stage_definition(const SpatialDefinitions& definitions, const Stage& stage);
 [[nodiscard]] Result<void, Diagnostics> validate_composition_definition(
@@ -2289,6 +2302,7 @@ public:
     [[nodiscard]] Result<void, Diagnostics>
     bind_desired_particle_emitting(const StageParticleEmittingState& desired);
     void bind_audio_triggers(const StageAudioTriggers& triggers);
+    void bind_composition_input_writes(const StageCompositionInputWrites& writes);
     // Groups that a running finite operation may blur.
     void bind_blur_reservations(const std::set<StageNodeKey>& nodes);
     void bind_mesh_material_parameter(const StageNodeKey& key, const MaterialId& material,

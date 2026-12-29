@@ -55,6 +55,11 @@ shapes live in [`../reference/records/characters.md`](../reference/records/chara
   `stage-playback`, `video-playback`, and `wait` (`waitKind: playback`). `set-particle-emitting` is saved.
   `trigger-particle-burst` and `inject-stage-impulse` are momentary, and Semantic Skip drops them.
   `curve` and `gradient` Material parameters cannot change during a Scene.
+- `set-composition-inputs` is instant by default. Set `durationMs` to ease `number`, `vec2`, `vec3` and `color`
+  inputs from the displayed value, with optional `easing`, `clock` (`gameplay` or `unscaled`), `skippable` and
+  `await`. Other inputs in the step switch at the start. The final values are saved at once. `clear` and `resetAll`
+  ease back to the value underneath. A later change takes over only the inputs it names. Do not ease an input that an
+  ambient replace track covers, because the picture returns to the track.
 - An `audio-cue`, and a Dialogue `voice` or `sound-effect` cue, can take a position from `spatialBinding`. See
   [`audio-and-video.md`](audio-and-video.md).
 - `call-interaction` binds exact live subject identities (Interactable **Instances**, never

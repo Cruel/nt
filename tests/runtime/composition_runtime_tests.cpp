@@ -46,6 +46,7 @@ public:
     bool defer_operations = true;
     std::optional<PresentationOperationId> pending;
     std::optional<StageMotionOperation> motion;
+    std::optional<CompositionInputOperation> easing;
     std::vector<CompositionSignalInput> deliveries;
     bool composition_signal_deliveries_pending() const noexcept override
     {
@@ -78,6 +79,8 @@ public:
     Result<runtime::PresentationAcceptance, Diagnostics>
     accept(const PresentationOperation& operation) override
     {
+        if (const auto* finite = operation.get_if<CompositionInputOperation>())
+            easing = *finite;
         if (const auto* finite = operation.get_if<StageMotionOperation>()) {
             motion = *finite;
             status.active_barriers = {{CheckpointBarrierId::from_number(1),
@@ -114,7 +117,8 @@ jsoncons::json document()
           {"id":"cue","timeline":{"trackId":"main","startMs":0,"durationMs":0},"completionDependencies":[],
            "instruction":{"id":"cue","kind":"set-composition-inputs","owner":"invocation",
            "target":{"slotId":"main","address":{"compositionInstances":[],"terminal":["a"]}},
-           "set":{"count":9},"clear":[],"resetAll":false}},
+           "set":{"count":9},"clear":[],"resetAll":false,
+         "durationMs":0,"easing":"linear","clock":"gameplay","skippable":true,"await":false}},
           {"id":"wait","timeline":{"trackId":"main","startMs":0,"durationMs":0},"completionDependencies":[],
            "instruction":{"id":"wait","kind":"wait-composition-signal","owner":"invocation",
            "target":{"kind":"instance","slotId":"main","address":{"compositionInstances":[],"terminal":["a"]}},
@@ -196,7 +200,8 @@ TEST_CASE("Profile commands and conditions share one speculative runtime transac
          "completionDependencies":[],"instruction":{"id":"cue","kind":"set-composition-inputs",
          "condition":{"kind":"profile-property","propertyId":"count","operator":"equal","value":3},
          "owner":"invocation","target":{"slotId":"main","address":{"compositionInstances":[],
-         "terminal":["a"]}},"set":{"count":9},"clear":[],"resetAll":false}},
+         "terminal":["a"]}},"set":{"count":9},"clear":[],"resetAll":false,
+         "durationMs":0,"easing":"linear","clock":"gameplay","skippable":true,"await":false}},
         {"id":"wait","timeline":{"trackId":"main","startMs":0,"durationMs":0},
          "completionDependencies":[],"instruction":{"id":"wait","kind":"wait-input","skippable":false}},
         {"id":"clear","timeline":{"trackId":"main","startMs":0,"durationMs":0},
@@ -342,7 +347,8 @@ TEST_CASE("Seen text and choices stay local until the runtime admission succeeds
         {"id":"cue","timeline":{"trackId":"main","startMs":0,"durationMs":0},
          "completionDependencies":[],"instruction":{"id":"cue","kind":"set-composition-inputs",
          "owner":"invocation","target":{"slotId":"main","address":{"compositionInstances":[],
-         "terminal":["a"]}},"set":{"count":9},"clear":[],"resetAll":false}},
+         "terminal":["a"]}},"set":{"count":9},"clear":[],"resetAll":false,
+         "durationMs":0,"easing":"linear","clock":"gameplay","skippable":true,"await":false}},
         {"id":"after","timeline":{"trackId":"main","startMs":0,"durationMs":0},
          "completionDependencies":[],"instruction":{"id":"after","kind":"wait-input","skippable":false}}
     ])json")
@@ -986,4 +992,143 @@ TEST_CASE("Finite input cues save the final value only when they commit",
     }
     REQUIRE(inputs.size() == 1);
     CHECK(inputs.begin()->second == CompositionInputs{{"rain", .75}});
+}
+
+TEST_CASE("An eased input cue saves its final state first and eases only what can blend",
+          "[composition][runtime]")
+{
+    const bool awaited = GENERATE(false, true);
+    const bool skip = GENERATE(false, true);
+    CAPTURE(awaited, skip);
+    auto doc = document();
+    doc["compositions"][0]["inputs"]["rain"] =
+        noveltea::core::json_access::parse(R"json({"type":"number","default":0.25})json").value();
+    doc["compositions"][0]["inputs"]["wind"] =
+        noveltea::core::json_access::parse(R"json({"type":"number","default":0})json").value();
+    auto& events = doc["definitions"]["scenes"][0]["program"]["events"];
+    const auto step = [&](const char* name, const char* set, std::int64_t duration) {
+        auto event = jsoncons::json(events[0]);
+        event["id"] = name;
+        event["instruction"]["id"] = name;
+        event["instruction"]["set"] = noveltea::core::json_access::parse(set).value();
+        event["instruction"]["durationMs"] = duration;
+        return event;
+    };
+    auto eased = step("eased", R"json({"rain":0.8,"count":9})json", 3000);
+    eased["instruction"]["await"] = awaited;
+    eased["instruction"]["easing"] = "ease-out";
+    eased["instruction"]["clock"] = "unscaled";
+    auto reset = step("reset", R"json({"count":4})json", 500);
+    reset["instruction"]["resetAll"] = true;
+    // Nothing in this step can blend, so it has nothing to wait for.
+    auto switched = step("switched", R"json({"count":5})json", 500);
+    switched["instruction"]["await"] = true;
+    auto after = jsoncons::json(events[2]);
+    auto last = after;
+    after["instruction"]["skippable"] = true;
+    events = jsoncons::json::array({eased, after, reset, switched});
+    last["id"] = "last";
+    last["instruction"]["id"] = "last";
+    events.push_back(last);
+
+    auto decoded = decode_compiled_project(doc, "composition-input-easing.json");
+    REQUIRE(decoded);
+    auto& project = decoded.value();
+    Scripts scripts;
+    Presentation port;
+    port.defer_operations = false;
+    presentation::RuntimePresentationModel model;
+    TypedMemorySaveSlotStore saves;
+    auto created = runtime::RuntimeSession::create(project, scripts, model, port, saves);
+    REQUIRE(created);
+    auto& session = *created.value();
+    const auto started = session.dispatch(StartRuntimeInput{});
+    for (const auto& item : started.diagnostics)
+        UNSCOPED_INFO(item.code << ": " << item.message);
+    REQUIRE(started.accepted());
+    REQUIRE(port.easing);
+    const auto first = *port.easing;
+    CHECK(first.common.duration == std::chrono::milliseconds{3000});
+    CHECK(first.common.easing == PresentationEasing::EaseOut);
+    CHECK(first.common.clock == LayoutClockDomain::UnscaledPresentation);
+    REQUIRE(first.easing.inputs.size() == 1);
+    CHECK(first.easing.inputs.at("rain").to == CompositionValue{.8});
+    CHECK(first.completion.has_value() == awaited);
+
+    const auto saved = [](const SessionState& state) {
+        REQUIRE(state.stage_composition_inputs().size() == 1);
+        return state.stage_composition_inputs().begin()->second;
+    };
+    const CompositionInputs final_state{{"count", std::int64_t{9}}, {"rain", .8}};
+    CHECK(saved(session.presentation_state()) == final_state);
+    CHECK(scene(session).position.next_step == id<SceneStepId>(awaited ? "eased" : "after"));
+    if (awaited) {
+        REQUIRE(session
+                    .dispatch(CompletePresentationInput{first.common.id, first.completion->owner,
+                                                        first.completion->blocker})
+                    .accepted());
+        CHECK(scene(session).position.next_step == id<SceneStepId>("after"));
+    } else {
+        auto encoded = make_save_state(project, session.presentation_state());
+        REQUIRE(encoded);
+        auto restored = FlowExecutor::restore_session(project, encoded.value());
+        REQUIRE(restored);
+        CHECK(saved(restored.value()) == final_state);
+        CHECK(restored.value().stage_composition_input_writes().empty());
+    }
+
+    port.easing.reset();
+    REQUIRE(session.dispatch(AdvanceTimeInput{}).accepted());
+    if (skip) {
+        REQUIRE(session.dispatch(FastForwardInput{}).accepted());
+        CHECK_FALSE(port.easing);
+    } else {
+        REQUIRE(session.dispatch(ContinueInput{}).accepted());
+        REQUIRE(port.easing);
+        const auto& second = port.easing->easing.inputs;
+        REQUIRE(second.size() == 2);
+        CHECK_FALSE(second.at("rain").to);
+        CHECK_FALSE(second.at("wind").to);
+        CHECK(second.at("rain").serial > first.easing.inputs.at("rain").serial);
+        CHECK(port.easing->common.duration == std::chrono::milliseconds{500});
+    }
+    REQUIRE(session.dispatch(AdvanceTimeInput{}).accepted());
+    REQUIRE(session.dispatch(AdvanceTimeInput{}).accepted());
+    CHECK(saved(session.presentation_state()) == CompositionInputs{{"count", std::int64_t{5}}});
+    CHECK(scene(session).position.next_step == id<SceneStepId>("last"));
+}
+
+TEST_CASE("Validation warns when an easing returns to an ambient replace track", "[composition]")
+{
+    auto doc = document();
+    doc["compositions"][0]["inputs"]["rain"] =
+        noveltea::core::json_access::parse(R"json({"type":"number","default":0.25})json").value();
+    doc["motionTracks"] = noveltea::core::json_access::parse(R"json([{
+        "id":"storm","durationMs":100,"loop":"loop","blend":"replace",
+        "root":{"type":"keyframes","durationMs":100,"target":"self",
+          "property":"compositionInput","parameter":"rain",
+          "frames":[{"timeMs":0,"value":0},{"timeMs":100,"value":0.5}]}
+    }])json")
+                              .value();
+    doc["stages"][0]["nodes"][0]["motion"] =
+        noveltea::core::json_access::parse(
+            R"json([{"id":"storm","track":{"kind":"record","id":"storm"}}])json")
+            .value();
+    auto& cue = doc["definitions"]["scenes"][0]["program"]["events"][0]["instruction"];
+    cue["set"] = noveltea::core::json_access::parse(R"json({"rain":0.8})json").value();
+    const auto warnings = [&](std::int64_t duration) {
+        cue["durationMs"] = duration;
+        auto decoded = decode_compiled_project(doc, "composition-input-warning.json");
+        if (!decoded)
+            for (const auto& item : decoded.error())
+                UNSCOPED_INFO(item.json_pointer << ": " << item.message);
+        REQUIRE(decoded);
+        return eased_input_diagnostics(*decoded.value().spatial(), decoded.value().scenes());
+    };
+    CHECK(warnings(0).empty());
+    const auto found = warnings(1000);
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].code == "motion.ease_returns_to_ambient");
+    CHECK(found[0].severity == ErrorSeverity::Warning);
+    CHECK(found[0].json_pointer == "/scenes/opening/program/cue");
 }

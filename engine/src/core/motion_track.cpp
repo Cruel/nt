@@ -948,6 +948,31 @@ Result<MotionTrackSample, Diagnostics> evaluate_motion_track_at(const MotionTrac
     return R::success(std::move(owned));
 }
 
+MotionValue interpolate_input_value(const MotionValue& from, const MotionValue& to,
+                                    double fraction) noexcept
+{
+    if (from.index() != to.index())
+        return to;
+    return std::visit(
+        [&](const auto& left) -> MotionValue {
+            using T = std::decay_t<decltype(left)>;
+            const auto& right = std::get<T>(to);
+            if constexpr (std::is_same_v<T, compiled::MaterialColorValue>)
+                return SrgbInterpolation{}.interpolate(left, right, fraction);
+            else if constexpr (std::is_same_v<T, double>)
+                return std::lerp(left, right, fraction);
+            else if constexpr (std::is_same_v<T, std::array<double, 2>> ||
+                               std::is_same_v<T, std::array<double, 3>>) {
+                T result;
+                for (std::size_t i = 0; i < result.size(); ++i)
+                    result[i] = std::lerp(left[i], right[i], fraction);
+                return result;
+            } else
+                return right;
+        },
+        from);
+}
+
 Result<MotionTrackSample, Diagnostics> evaluate_motion_track(const MotionTrack& track,
                                                              std::int64_t time_ms)
 {

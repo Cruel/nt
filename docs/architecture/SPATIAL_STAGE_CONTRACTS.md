@@ -46,7 +46,7 @@ fields.
 - Nodes inside a Composition are private. Nothing outside may write to them.
 - The `set-composition-inputs` Scene step applies `resetAll`, then `clear`, then `set`. Clearing
   returns to the mount value or default. A rejected step restores the old values and the Flow
-  position.
+  position. The step may [ease the picture](../engine/SCENE.md#easing-composition-inputs).
 - Resource inputs use a typed reference, `{ $ref: { collection: assets, id: portrait } }`, so a string
   is never mistaken for one. A `text-style` input lists its `allowedStyles`.
 - `wait-composition-signal` waits for a signal from one instance or from any instance of a
