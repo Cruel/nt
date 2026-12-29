@@ -279,7 +279,7 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
          !exact_keys(request, {"schema", "version", "operation", "requestId", "backend",
                                "timeoutMs", "sourceRevision", "subject", "id", "locale", "timeMs",
                                "width", "height", "document", "resourceRoot", "fps", "frameCount",
-                               "warmupTicks"})) ||
+                               "warmupTicks", "maxBytes"})) ||
         (frame &&
          !exact_keys(request, {"schema", "version", "operation", "requestId", "backend",
                                "timeoutMs", "sourceRevision", "subject", "id", "locale", "timeMs",
@@ -331,15 +331,17 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
     std::optional<std::uint64_t> time_ms;
     auto width = std::uint32_t{64}, height = std::uint32_t{36};
     const auto project_root = private_root / "resources";
-    std::uint64_t ticks_per_frame = 0, frame_count = 0, warmup_ticks = 0;
+    std::uint64_t ticks_per_frame = 0, frame_count = 0, warmup_ticks = 0, max_bytes = 0;
     if (capture) {
         const auto fps = uint_field(request, "fps"), count = uint_field(request, "frameCount"),
-                   warmup = uint_field(request, "warmupTicks");
+                   warmup = uint_field(request, "warmupTicks"),
+                   bytes = uint_field(request, "maxBytes");
         if (!fps || *fps == 0 || *fps > capture_tick_rate || capture_tick_rate % *fps || !count ||
             *count == 0 || *count > capture_max_frames || !warmup ||
             *warmup > capture_max_warmup_ms * capture_tick_rate / 1000 ||
-            uint_field(request, "timeMs") != 0)
+            !bytes || *bytes > capture_max_bytes || uint_field(request, "timeMs") != 0)
             return 2;
+        max_bytes = *bytes;
         ticks_per_frame = capture_tick_rate / *fps;
         frame_count = *count;
         warmup_ticks = *warmup;
@@ -634,8 +636,10 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
             if (const auto failed = draw())
                 return *failed;
             total_bytes += png.size();
-            if (total_bytes > capture_max_bytes)
-                return fail(4, "capture.size_limit", "The capture exceeds 4 GiB.");
+            if (total_bytes > max_bytes)
+                return fail(4, "capture.size_limit",
+                            "The capture exceeds 4 GiB. Use a smaller --width, --height, --fps or "
+                            "--duration-ms.");
             if (!write_private_file(private_root / "frames" / capture_frame_name(index), png))
                 return fail(6, "render.private_write", "Cannot write private frame PNG.");
             hashes.push_back(digest(png));

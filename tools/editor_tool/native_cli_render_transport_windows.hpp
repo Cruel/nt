@@ -563,12 +563,17 @@ struct Destination {
     }
 };
 
-// A folder that appears complete or not at all. Only a missing or empty folder is accepted.
+// A folder that appears complete or not at all. It may replace an empty folder or one that carries
+// the marker. The earlier folder is only moved aside once the finished one is ready.
 struct DirectoryDestination {
-    fs::path original_parent, path, temporary;
+    // leftover names an earlier folder that was replaced but could not be deleted.
+    fs::path original_parent, path, temporary, leftover;
+    FolderMarker marker;
+    bool replace = false;
     std::vector<Handle> ancestors;
     std::optional<FileIdentity> existing;
-    explicit DirectoryDestination(const fs::path& requested)
+    DirectoryDestination(const fs::path& requested, FolderMarker expected)
+        : marker(std::move(expected))
     {
         auto absolute = fs::absolute(requested);
         if (!absolute.has_filename())
@@ -578,6 +583,11 @@ struct DirectoryDestination {
         ancestors = open_parent(original_parent);
         path = final_path(ancestors.back()) / absolute.filename();
         existing = inspect();
+        std::error_code error;
+        replace = existing && !fs::is_empty(path, error);
+        if (error || (replace && !recognized()))
+            fail(5, "render.destination",
+                 "Output folder must be missing, empty or an earlier result.");
     }
     ~DirectoryDestination()
     {
@@ -595,11 +605,17 @@ struct DirectoryDestination {
             fail(5, "render.destination", "Cannot inspect output destination.");
         }
         FileIdentity identity;
-        std::error_code error;
-        if (!identify(folder, identity) || !directory(identity) || !fs::is_empty(path, error) ||
-            error)
-            fail(5, "render.destination", "Output folder must be missing or empty.");
+        if (!identify(folder, identity) || !directory(identity))
+            fail(5, "render.destination", "Output folder is a file or a link.");
         return identity;
+    }
+    bool recognized() const
+    {
+        try {
+            return marker.accepts(read_bounded(path / marker.file, folder_marker_limit, 5));
+        } catch (const Failure&) {
+            return false;
+        }
     }
     bool aliases(const fs::path& candidate) const
     {
@@ -624,21 +640,47 @@ struct DirectoryDestination {
         if (!output)
             fail(5, "render.destination", "Cannot create output file.");
         write_all(output.value, bytes, 5);
+        // The earlier folder is deleted after the swap, so the new one must be on disk.
+        if (!FlushFileBuffers(output.value))
+            fail(5, "render.destination", "Cannot flush output file.");
     }
     void publish(const Deadline& deadline)
     {
-        // The retained ancestor handles already pin the parent. Windows cannot rename over a
-        // folder, but RemoveDirectory only succeeds on an empty one.
-        const bool replace = inspect().has_value();
+        // The retained ancestor handles already pin the parent.
+        const auto target = inspect();
+        if (replace && (!target || !same_inode(*existing, *target) || !recognized()))
+            fail(5, "render.destination", "Output folder changed during render.");
         deadline.check();
-        if (replace && !RemoveDirectoryW(path.c_str()))
-            fail(5, "render.destination", "Output folder must be missing or empty.");
+        if (!replace) {
+            // Windows cannot rename over a folder, but RemoveDirectory only succeeds on an
+            // empty one.
+            if (target && !RemoveDirectoryW(path.c_str()))
+                fail(5, "render.destination",
+                     "Output folder must be missing, empty or an earlier result.");
+            if (!MoveFileExW(temporary.c_str(), path.c_str(), 0)) {
+                if (target)
+                    CreateDirectoryW(path.c_str(), nullptr);
+                fail(5, "render.destination", "Atomic folder publication failed.");
+            }
+            temporary.clear();
+            return;
+        }
+        // Windows cannot exchange two folders, so move the earlier one aside and restore it if
+        // the finished one cannot take its place.
+        const auto earlier = path.parent_path() / (L".noveltea-render-" + nonce());
+        if (!MoveFileExW(path.c_str(), earlier.c_str(), 0))
+            fail(5, "render.destination", "Cannot replace the output folder. Is it in use?");
         if (!MoveFileExW(temporary.c_str(), path.c_str(), 0)) {
-            if (replace)
-                CreateDirectoryW(path.c_str(), nullptr);
+            if (!MoveFileExW(earlier.c_str(), path.c_str(), 0))
+                fail(5, "render.destination",
+                     "Folder replacement failed. The earlier folder is now " + path_text(earlier));
             fail(5, "render.destination", "Atomic folder publication failed.");
         }
         temporary.clear();
+        std::error_code error;
+        fs::remove_all(earlier, error);
+        if (error)
+            leftover = earlier;
     }
 };
 

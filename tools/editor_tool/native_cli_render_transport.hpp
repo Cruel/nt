@@ -38,6 +38,13 @@ struct ProcessResult {
     std::string log;
 };
 
+// Recognizes a folder NovelTea published by the content of one file it always contains.
+struct FolderMarker {
+    std::string file;
+    std::function<bool(std::string_view)> accepts;
+};
+inline constexpr std::size_t folder_marker_limit = 64 * 1024 * 1024;
+
 inline std::string path_text(const fs::path& path)
 {
     const auto text = path.u8string();
@@ -300,14 +307,14 @@ inline ProcessResult supervise(const Deadline& deadline, const fs::path& program
     }
 }
 
-inline std::string read_bounded(const fs::path& path, std::size_t limit, int code)
+inline std::string read_bounded(const Fd& input, const std::string& name, std::size_t limit,
+                                int code)
 {
-    Fd input(open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
     struct stat stat {};
     if (!input || fstat(input.value, &stat) != 0 || !S_ISREG(stat.st_mode) || stat.st_size < 0 ||
         static_cast<std::uint64_t>(stat.st_size) > limit)
         fail(code, "render.invalid_file",
-             "Invalid or oversized render file: " + path.filename().string());
+             "Invalid or oversized render file: " + name);
     std::string bytes(static_cast<std::size_t>(stat.st_size), '\0');
     std::size_t offset = 0;
     while (offset < bytes.size()) {
@@ -322,6 +329,12 @@ inline std::string read_bounded(const fs::path& path, std::size_t limit, int cod
     if (read(input.value, &extra, 1) != 0)
         fail(code, "render.invalid_file", "Render file changed during read.");
     return bytes;
+}
+
+inline std::string read_bounded(const fs::path& path, std::size_t limit, int code)
+{
+    const Fd input(open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
+    return read_bounded(input, path.filename().string(), limit, code);
 }
 
 inline void write_all(int fd, std::string_view bytes, int code)
@@ -520,15 +533,20 @@ struct Destination {
     }
 };
 
-// A folder that appears complete or not at all. Only a missing or empty folder is accepted.
+// A folder that appears complete or not at all. It may replace an empty folder or one that carries
+// the marker. The earlier folder stays in place until the finished one is exchanged for it.
 struct DirectoryDestination {
-    fs::path original_parent, path;
+    // leftover names an earlier folder that was replaced but could not be deleted.
+    fs::path original_parent, path, leftover;
+    FolderMarker marker;
+    bool replace = false;
     Fd directory, staged;
     struct stat directory_identity {};
     std::optional<struct stat> existing;
     std::string name, temporary;
     std::vector<std::string> files;
-    explicit DirectoryDestination(const fs::path& requested)
+    DirectoryDestination(const fs::path& requested, FolderMarker expected)
+        : marker(std::move(expected))
     {
         auto absolute = fs::absolute(requested);
         if (!absolute.has_filename())
@@ -551,8 +569,12 @@ struct DirectoryDestination {
         struct stat stat {};
         if (fstatat(directory.value, name.c_str(), &stat, AT_SYMLINK_NOFOLLOW) == 0) {
             std::error_code error;
-            if (!S_ISDIR(stat.st_mode) || !fs::is_empty(path, error) || error)
-                fail(5, "render.destination", "Output folder must be missing or empty.");
+            if (!S_ISDIR(stat.st_mode))
+                fail(5, "render.destination", "Output folder is a file or a link.");
+            replace = !fs::is_empty(path, error);
+            if (error || (replace && !recognized(stat)))
+                fail(5, "render.destination",
+                     "Output folder must be missing, empty or an earlier result.");
             existing = stat;
         } else if (errno != ENOENT)
             fail(5, "render.destination", "Cannot inspect output destination.");
@@ -569,6 +591,21 @@ struct DirectoryDestination {
     {
         struct stat stat {};
         return existing && ::stat(candidate.c_str(), &stat) == 0 && same_inode(*existing, stat);
+    }
+    bool recognized(const struct stat& expected) const
+    {
+        const Fd folder(openat(directory.value, name.c_str(),
+                               O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+        struct stat stat {};
+        if (!folder || fstat(folder.value, &stat) != 0 || !same_inode(stat, expected))
+            return false;
+        const Fd file(openat(folder.value, marker.file.c_str(),
+                             O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
+        try {
+            return marker.accepts(read_bounded(file, marker.file, folder_marker_limit, 5));
+        } catch (const Failure&) {
+            return false;
+        }
     }
     void add(const std::string& file, std::string_view bytes)
     {
@@ -589,6 +626,9 @@ struct DirectoryDestination {
             fail(5, "render.destination", "Cannot create output file.");
         files.push_back(file);
         write_all(output.value, bytes, 5);
+        // The earlier folder is deleted after the exchange, so the new one must be on disk.
+        if (fsync(output.value) != 0)
+            fail(5, "render.destination", "Cannot flush output file.");
     }
     void publish(const Deadline& deadline)
     {
@@ -596,11 +636,42 @@ struct DirectoryDestination {
         struct stat parent {};
         if (fstat(current.value, &parent) != 0 || !same_inode(parent, directory_identity))
             fail(5, "render.destination", "Output parent changed during render.");
+        if (replace && !recognized(*existing))
+            fail(5, "render.destination", "Output folder changed during render.");
         deadline.check();
-        // rename() replaces an empty folder and refuses a file, a link or a used folder.
-        if (renameat(directory.value, temporary.c_str(), directory.value, name.c_str()) != 0)
-            fail(5, "render.destination", "Output folder must be missing or empty.");
-        temporary.clear();
+        if (!replace) {
+            // rename() replaces an empty folder and refuses a file, a link or a used folder.
+            if (renameat(directory.value, temporary.c_str(), directory.value, name.c_str()) != 0)
+                fail(5, "render.destination",
+                     "Output folder must be missing, empty or an earlier result.");
+            temporary.clear();
+            return;
+        }
+        if (!exchange())
+            fail(5, "render.destination",
+                 "The file system cannot replace the output folder atomically. Use a new folder.");
+        struct stat displaced {};
+        if (fstatat(directory.value, temporary.c_str(), &displaced, AT_SYMLINK_NOFOLLOW) != 0 ||
+            !same_inode(displaced, *existing)) {
+            if (!exchange())
+                temporary.clear(); // The name now holds someone else's folder.
+            fail(5, "render.destination", "Output folder changed during render.");
+        }
+        const auto earlier = path.parent_path() / std::exchange(temporary, {});
+        std::error_code error;
+        fs::remove_all(earlier, error);
+        if (error)
+            leftover = earlier;
+    }
+    bool exchange() const
+    {
+#if defined(__APPLE__)
+        return renameatx_np(directory.value, temporary.c_str(), directory.value, name.c_str(),
+                            RENAME_SWAP) == 0;
+#else
+        return syscall(SYS_renameat2, directory.value, temporary.c_str(), directory.value,
+                       name.c_str(), RENAME_EXCHANGE) == 0;
+#endif
     }
 };
 

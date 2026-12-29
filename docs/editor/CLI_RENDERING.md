@@ -62,8 +62,31 @@ uninterrupted simulation, with a Capture Manifest. Backends, exit codes and publ
 Limits: 60 s, 3,600 frames, 4 GiB of PNGs, 1920×1920. `--timeout-ms` defaults to 600000 and may be at most
 3600000. A single option outside its range exits with 2. A combination that is too large exits with 4.
 
-The output folder must be missing or empty, and its parent must exist. It appears only when the capture is
-complete.
+The size of the PNGs is checked before each frame is written.
+With software rendering, long captures at the largest size need a higher `--timeout-ms` than the default.
+
+### Replacing an earlier capture
+
+Running a capture again replaces the earlier result. The parent of the output folder must exist. The folder
+itself must be one of these; anything else exits with 5:
+
+- missing or empty
+- an earlier capture: it holds a regular `capture.json` with the current manifest schema and version
+
+A folder reached through a symbolic link, one that contains the Project or a source the capture uses, and
+the usual authored folders and caches are always refused.
+
+**Replacing deletes everything in the earlier folder**, including files someone else added. The new folder
+is first completed and flushed beside the output as `.noveltea-render-*`, and the sources are checked again.
+Then the two folders are exchanged and the earlier one is deleted. Until the exchange, any failure, timeout
+or interruption keeps the earlier folder. If it cannot be deleted afterwards, the capture succeeds with a
+`capture.leftover` warning that names it.
+
+Linux and macOS exchange the folders in one step. A file system that cannot do this exits with 5; use a new
+folder there. Windows moves the earlier folder aside first and puts it back if the second move fails.
+
+A killed process (`SIGKILL`, power loss) can leave `.noveltea-render-*` folders beside the output. On
+Windows, one of them may be the earlier capture.
 
 ### Capture Manifest
 
@@ -124,7 +147,7 @@ With `--json`, `render` appears only after the PNG was published, and `render st
 | 2 | Wrong usage |
 | 3 | The Project could not be opened |
 | 4 | Record, input, dependency, script or size rejected |
-| 5 | Sources changed during the render, or the PNG could not be published |
+| 5 | Sources changed during the render, or the output could not be published |
 | 6 | No usable graphics, worker or system Asset; preparation process failure; timeout |
 | 70 | Invalid worker response or internal error |
 | 130 | Interrupted |

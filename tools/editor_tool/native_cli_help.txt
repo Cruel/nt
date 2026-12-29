@@ -104,7 +104,8 @@ Commands:
                [--width <1..1920>] [--height <1..1920>]
                [--backend <auto|hardware|software>] [--timeout-ms <N>]
                Evenly timed PNG frames of one uninterrupted simulation, and capture.json.
-               The folder must be missing or empty. Without --vrma, --duration-ms is required.
+               Replaces an earlier capture, deleting everything in its folder. Refuses any other
+               folder that is not empty. Without --vrma, --duration-ms is required.
   daemon status
   daemon stop
   test run [<test-id>] [--verify-spatial]

@@ -7,8 +7,11 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
+import time
 
 from procedural_vrm_fixtures import generate
 
@@ -16,11 +19,39 @@ SOURCE = Path(__file__).resolve().parents[1] / "projects/humanoid-character-refe
 SIZE = ("--width", 160, "--backend", "software")
 
 
-def capture(cli, project, output, *args, code=0, asset="avatar"):
+# Stands in for the engine worker, to act between preparation and publishing.
+WORKER = """#!{python}
+import json, os, subprocess, sys, time
+from pathlib import Path
+Path({pid!r}).write_text(str(os.getpid()))
+mode, request = os.environ["CAPTURE_TEST_MODE"], Path(sys.argv[2])
+if mode == "bytes":
+    value = json.loads(request.read_text())
+    value["maxBytes"] = int(os.environ["CAPTURE_TEST_BYTES"])
+    request.write_text(json.dumps(value))
+status = subprocess.run([{worker!r}, *sys.argv[1:]]).returncode
+if mode == "bytes":
+    Path({pid!r}).write_text(str(len(list((request.parent / "frames").iterdir()))))
+if mode == "drift":
+    with open({source!r}, "a") as source:
+        source.write("\\n# changed\\n")
+if mode == "hang":
+    Path({pid!r} + ".ready").touch()
+    time.sleep(600)
+sys.exit(status)
+"""
+
+
+def command(cli, project, output, *args, asset="avatar"):
+    return [str(cli), "--json", "--project", str(project), "capture", "model", asset,
+            "--output-dir", str(output), *map(str, args)]
+
+
+def capture(cli, project, output, *args, code=0, asset="avatar", env=None):
     result = subprocess.run(
-        [str(cli), "--json", "--project", str(project), "capture", "model", asset,
-         "--output-dir", str(output), *map(str, args)],
-        env={**os.environ, "NOVELTEA_NO_DAEMON": "1"}, capture_output=True, text=True, timeout=300)
+        command(cli, project, output, *args, asset=asset),
+        env={**os.environ, "NOVELTEA_NO_DAEMON": "1", **(env or {})}, capture_output=True,
+        text=True, timeout=300)
     assert result.returncode == code and not result.stderr, (args, result.stdout, result.stderr)
     response = json.loads(result.stdout)
     assert response["success"] == (code == 0) and response["exitCode"] == code, response
@@ -40,6 +71,88 @@ def capture(cli, project, output, *args, code=0, asset="avatar"):
 
 def hashes(manifest):
     return [frame["sha256"] for frame in manifest["frames"]]
+
+
+def contents(folder):
+    return {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+def replacement(cli, project, root, output, motion):
+    """A rerun replaces the earlier capture, and every failure keeps it."""
+    before = contents(output)
+    private = root / "private"
+    private.mkdir()
+    pid, source = root / "worker.pid", project / "project.yaml"
+    worker = root / "worker"
+    worker.write_text(WORKER.format(
+        python=sys.executable, pid=str(pid), source=str(source),
+        worker=str(cli.parent / "noveltea-engine-worker")))
+    worker.chmod(0o755)
+
+    def env(mode):
+        return {"NOVELTEA_ENGINE_WORKER": str(worker), "CAPTURE_TEST_MODE": mode,
+                "TMPDIR": str(private), "NOVELTEA_NO_DAEMON": "1"}
+
+    def kept(what):
+        assert contents(output) == before, what
+        assert not list(root.glob(".noveltea-render-*")), what
+        assert not list(private.glob("noveltea-render-*")), what
+
+    short = ("--duration-ms", 300, "--fps", 10, *SIZE)
+    capture(cli, project, output, "--vrma", "motion:Missing", *SIZE, code=4, env=env("none"))
+    kept("invalid input")
+    # Room for one and a half frames of the same resting model.
+    frame = (root / "empty/frame-000000.png").stat().st_size
+    refused = capture(cli, project, output, *short, code=4,
+                      env={**env("bytes"), "CAPTURE_TEST_BYTES": str(frame * 3 // 2)})
+    assert refused["diagnostics"][-1]["code"] == "capture.size_limit", refused
+    assert int(pid.read_text()) == 1, "A frame past the size limit was written"
+    kept("output size")
+    authored = source.read_bytes()
+    drifted = capture(cli, project, output, *short, code=5, env=env("drift"))
+    assert drifted["diagnostics"][-1]["code"] == "render.source_drift", drifted
+    source.write_bytes(authored)
+    kept("changed sources")
+
+    ready = Path(str(pid) + ".ready")
+    for code, extra in ((130, ()), (6, ("--timeout-ms", 20000))):
+        ready.unlink(missing_ok=True)
+        process = subprocess.Popen(command(cli, project, output, *short, *extra),
+                                   env={**os.environ, **env("hang")}, stdout=subprocess.PIPE)
+        end = time.monotonic() + 60
+        while not ready.exists():
+            assert time.monotonic() < end and process.poll() is None, "Capture did not start"
+            time.sleep(0.02)
+        if code == 130:
+            process.send_signal(signal.SIGINT)
+        process.communicate(timeout=60)
+        assert process.returncode == code, (code, process.returncode)
+        try:
+            os.kill(int(pid.read_text()), 0)
+            raise AssertionError("The worker outlived the capture")
+        except ProcessLookupError:
+            pass
+        kept(f"exit {code}")
+
+    # Folders that only look like ours, are links, or hold the Project are refused.
+    manifest = (output / "capture.json").read_bytes()
+    foreign, link = root / "foreign", root / "link"
+    foreign.mkdir()
+    (foreign / "notes.txt").write_text("mine")
+    link.symlink_to(output)
+    (root / "capture.json").write_bytes(manifest)
+    for folder in (foreign, link, root):
+        capture(cli, project, folder, *short, code=5)
+    (root / "capture.json").unlink()
+    (project / "capture.json").write_bytes(manifest)
+    capture(cli, project, project, *short, code=5)
+    (project / "capture.json").unlink()
+    assert (foreign / "notes.txt").read_text() == "mine" and link.is_symlink()
+    kept("refused folders")
+
+    again = capture(cli, project, output, *short)
+    assert len(again["frames"]) == 3
+    assert not list(root.glob(".noveltea-render-*"))
 
 
 def main():
@@ -108,10 +221,8 @@ def main():
         ):
             capture(cli, project, refused, *args, code=code, asset=asset)
             assert not refused.exists(), args
-        before = {p: p.read_bytes() for p in (root / "long").iterdir()}
-        capture(cli, project, root / "long", *motion, *SIZE, code=5)
+        replacement(cli, project, root, root / "long", motion)
         capture(cli, project, project / "assets/frames", *motion, *SIZE, code=5)
-        assert before == {p: p.read_bytes() for p in (root / "long").iterdir()}
         assert not list(root.glob(".noveltea-render-*"))
 
         after = {p: p.read_bytes() for p in project.rglob("*")

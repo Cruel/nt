@@ -408,28 +408,97 @@ void publication_tests(const fs::path& root)
     rejected(5, [&] { Destination destination(directory); });
     {
         const auto folder = directory / "capture";
+        const auto marker = capture_folder_marker();
+        const std::string manifest = R"({"schema":"noveltea.capture-manifest","version":1})";
         const auto count = [&] {
             return std::distance(fs::directory_iterator(directory), fs::directory_iterator{});
         };
         const auto before = count();
         {
-            DirectoryDestination abandoned(folder);
+            DirectoryDestination abandoned(folder, marker);
             abandoned.add("a", "partial");
         }
         require(count() == before, "Abandoned folder was left behind.");
         fs::create_directory(folder);
-        DirectoryDestination loser(folder / "");
+        DirectoryDestination loser(folder / "", marker);
         loser.add("a", "loser");
         {
-            DirectoryDestination winner(folder);
+            DirectoryDestination winner(folder, marker);
             winner.add("a", "winner");
             require(fs::is_empty(folder), "Staged folder was visible prematurely.");
             winner.publish(deadline);
         }
         rejected(5, [&] { loser.publish(deadline); });
         require(read_bounded(folder / "a", 64, 70) == "winner", "Published folder was replaced.");
-        rejected(5, [&] { DirectoryDestination destination(folder); });
-        rejected(5, [&] { DirectoryDestination destination(output); });
+        rejected(5, [&] { DirectoryDestination destination(folder, marker); });
+        rejected(5, [&] { DirectoryDestination destination(output, marker); });
+
+        // Only a regular marker file with the current identity makes a folder replaceable.
+        for (const auto* bytes : {"", "{}", "[]", R"({"schema":"other","version":1})",
+                                  R"({"schema":"noveltea.capture-manifest","version":2})"}) {
+            write_private(folder / "capture.json", bytes);
+            rejected(5, [&] { DirectoryDestination destination(folder, marker); });
+            fs::remove(folder / "capture.json");
+        }
+        std::error_code link_error;
+        write_private(directory / "foreign.json", manifest);
+        fs::create_symlink(directory / "foreign.json", folder / "capture.json", link_error);
+        if (!link_error) {
+            rejected(5, [&] { DirectoryDestination destination(folder, marker); });
+            fs::remove(folder / "capture.json");
+        }
+        fs::remove(directory / "foreign.json");
+        write_private(folder / "capture.json", manifest);
+        fs::create_directory_symlink(folder, directory / "linked", link_error);
+        if (!link_error) {
+            rejected(5, [&] { DirectoryDestination destination(directory / "linked", marker); });
+            fs::remove(directory / "linked");
+        }
+
+        const auto stage = [&](DirectoryDestination& destination, std::string_view bytes) {
+            destination.add("b", bytes);
+            destination.add("capture.json", manifest);
+        };
+        const auto earlier = [&] {
+            return read_bounded(folder / "a", 64, 70) == "winner" && !fs::exists(folder / "b");
+        };
+        const auto entries = count();
+        for (const auto expected : {6, 130}) {
+            DirectoryDestination destination(folder, marker);
+            stage(destination, "late");
+            const Deadline ending(expected == 6 ? 0 : 15000);
+            if (expected == 130)
+                interrupted = 1;
+            rejected(expected, [&] { destination.publish(ending); });
+            interrupted = 0;
+            require(earlier(), "A failed replacement changed the earlier folder.");
+        }
+        require(count() == entries, "A failed replacement left private files.");
+        {
+            // The folder stops being ours while the new one is prepared.
+            DirectoryDestination destination(folder, marker);
+            stage(destination, "stale");
+            fs::rename(folder, directory / "aside");
+            fs::create_directory(folder);
+            write_private(folder / "capture.json", manifest);
+            rejected(5, [&] { destination.publish(deadline); });
+            fs::remove_all(folder);
+            fs::rename(directory / "aside", folder);
+            fs::remove(folder / "capture.json");
+            rejected(5, [&] { destination.publish(deadline); });
+            write_private(folder / "capture.json", manifest);
+            require(earlier(), "A refused replacement changed the folder.");
+        }
+        {
+            DirectoryDestination destination(folder, marker);
+            stage(destination, "new");
+            require(earlier(), "The earlier folder changed before publishing.");
+            destination.publish(deadline);
+            require(destination.leftover.empty(), "The earlier folder was not deleted.");
+        }
+        require(read_bounded(folder / "b", 64, 70) == "new" && !fs::exists(folder / "a"),
+                "Replacement kept earlier files.");
+        require(count() == entries, "Replacement left private files.");
     }
     rejected(70, [&] { (void)read_bounded(directory, 64, 70); });
     {

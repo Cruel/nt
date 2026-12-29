@@ -335,10 +335,18 @@ void reject_sources(const Target& destination, const fs::path& root, const Json&
             revisions.contains(std::string(generic.begin(), generic.end())))
             fail(5, "render.destination", "Output aliases an authored source or Project cache.");
     }
+    // Replacing a folder deletes everything in it, so it must not contain the Project or a source.
+    for (auto parent = root;; parent = parent.parent_path()) {
+        if (destination.aliases(parent))
+            fail(5, "render.destination", "Output folder contains the Project.");
+        if (parent == parent.parent_path())
+            break;
+    }
     for (const auto& [source, revision] : revisions.object_range()) {
         (void)revision;
-        if (destination.aliases(root / native_path_from_utf8(source)))
-            fail(5, "render.destination", "Output aliases an admitted source.");
+        for (auto path = native_path_from_utf8(source); !path.empty(); path = path.parent_path())
+            if (destination.aliases(root / path))
+                fail(5, "render.destination", "Output aliases or contains an admitted source.");
     }
 }
 
@@ -927,7 +935,7 @@ std::optional<Json> plan_capture(const Options& options, const PreparedFocusedSt
     sample["durationMs"] = duration;
     result["modelSample"] = std::move(sample);
     return Json::object(
-        {{"fps", capture.fps}, {"frameCount", frames}, {"warmupTicks", warmup_ticks}});
+        {{"fps", capture.fps}, {"frameCount", frames}, {"warmupTicks", warmup_ticks}, {"maxBytes", capture_max_bytes}});
 }
 
 int prepare_body(const Options& options, const fs::path& root, const fs::path& staging)
@@ -1328,7 +1336,7 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
                 fail(6, "render.private_root", "Focused media work directory already exists.");
             staging.media_work = media_work;
             if (options->capture) {
-                folder.emplace(options->output);
+                folder.emplace(options->output, capture_folder_marker());
                 reject_sources(*folder, root, Json::object());
             } else {
                 destination.emplace(options->output);
@@ -1371,6 +1379,12 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
                         reprove(*options, root, staging.path, proof, fence, deadline);
                         reject_sources(*folder, root, proof.at("sourceRevisions"));
                     });
+                if (!folder->leftover.empty())
+                    envelope["diagnostics"].push_back(diagnostic(
+                        "capture.leftover",
+                        "The earlier capture was replaced but could not be deleted: " +
+                            path_text(folder->leftover),
+                        "warning"));
                 message = "Captured " + std::to_string(response.at("frames").size()) +
                           " frames in " + path_text(folder->path) + ".";
                 envelope["success"] = true;

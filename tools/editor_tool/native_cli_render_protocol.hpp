@@ -41,6 +41,17 @@ inline Json read_json(const fs::path& path, std::size_t limit = wire_limit)
     return parse_unique_object(read_bounded(path, limit, 70), 70);
 }
 
+// The file that marks a folder as an earlier capture, which a new capture may replace.
+inline FolderMarker capture_folder_marker()
+{
+    return {"capture.json", [](std::string_view bytes) {
+                const auto manifest = decode_unique_object(bytes);
+                return manifest && manifest->contains("schema") && manifest->contains("version") &&
+                       manifest->at("schema") == "noveltea.capture-manifest" &&
+                       manifest->at("version") == 1;
+            }};
+}
+
 inline bool exact_keys(const Json& value, std::initializer_list<const char*> keys)
 {
     return value.is_object() && value.size() == keys.size() &&
