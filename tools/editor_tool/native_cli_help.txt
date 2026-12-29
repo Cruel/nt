@@ -101,10 +101,15 @@ Commands:
   capture model <asset-id> --output-dir <folder> [--vrma <asset-id>[:<clip-name>]] [--loop]
                [--duration-ms <1..60000>] [--fps <10|12|15|20|24|30|40|60|120>]
                [--warmup-ms <0..60000>] [--springs <live|neutral>] [--dump-pose]
+               [--wind <x,y,z>] [--expression <name=weight>]... [--gaze-target <target>]
                [--width <1..1920>] [--height <1..1920>]
                [--backend <auto|hardware|software>] [--timeout-ms <N>]
+               Camera options (choose one form):
+                 [--view <front|back|left|right|three-quarter>] [--margin <fraction>]
+                 --camera-position <x,y,z> --camera-target <x,y,z> --camera-fov <degrees>
                Evenly timed PNG frames of one uninterrupted simulation, capture.json, and optional
                poses.jsonl (local and model-space transforms in metres, glTF axes, xyzw quaternions).
+               Camera stays fixed. Left and right are the avatar's own sides.
                Replaces an earlier capture, deleting everything in its folder. Refuses any other
                folder that is not empty. Without --vrma, --duration-ms is required.
   daemon status

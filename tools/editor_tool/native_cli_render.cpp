@@ -7,11 +7,13 @@
 
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/core/json_access.hpp>
+#include <fast_float/fast_float.h>
 #include <miniz/miniz.h>
 
 #include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <cstdlib>
 #include <fstream>
@@ -42,6 +44,7 @@ struct CaptureOptions {
     std::uint64_t warmup_ms = 1000;
     std::optional<std::uint64_t> duration_ms;
     bool dump_pose = false;
+    std::vector<std::string> overrides;
 };
 
 struct Options {
@@ -69,12 +72,37 @@ void select_vrma(Options& options, const std::string& value)
     options.input_owners.insert("assets/" + asset);
 }
 
+float finite_capture_value(std::string_view value, std::string_view flag)
+{
+    float number = 0;
+    const auto end = value.data() + value.size();
+    const auto parsed = fast_float::from_chars(value.data(), end, number);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(number))
+        usage("Expected a finite number for " + std::string(flag) + ".");
+    return number == 0 ? 0 : number;
+}
+
+std::array<float, 3> capture_vector(std::string_view value, std::string_view flag)
+{
+    std::array<float, 3> result;
+    for (std::size_t i = 0; i < result.size(); ++i) {
+        const auto comma = value.find(',');
+        if ((i + 1 == result.size()) != (comma == value.npos))
+            usage("Expected " + std::string(flag) + " x,y,z.");
+        result[i] = finite_capture_value(value.substr(0, comma), flag);
+        if (comma != value.npos)
+            value.remove_prefix(comma + 1);
+    }
+    return result;
+}
+
 Options parse_capture_options(const std::vector<std::string>& args)
 {
     if (args.size() < 3 || args[1] != "model" || args[2].empty() || args[2].starts_with("--"))
         usage("Expected capture model <asset-id> --output-dir <folder>.");
     Options result;
     auto& capture = result.capture.emplace();
+    auto& camera = result.stage.capture_camera.emplace();
     result.timeout_ms = 600'000;
     result.stage.subject = "model";
     result.stage.id = args[2];
@@ -82,7 +110,7 @@ Options parse_capture_options(const std::vector<std::string>& args)
     std::set<std::string> seen;
     for (std::size_t index = 3; index < args.size();) {
         const auto flag = args[index++];
-        if (!seen.insert(flag).second)
+        if (flag != "--expression" && !seen.insert(flag).second)
             usage("Repeated capture option: " + flag);
         if (flag == "--loop") {
             result.stage.vrma_loop = true;
@@ -132,8 +160,52 @@ Options parse_capture_options(const std::vector<std::string>& args)
             result.backend = value;
         } else if (flag == "--timeout-ms")
             result.timeout_ms = number(1, capture_max_timeout_ms);
-        else
-            usage("Unknown capture option: " + flag);
+        else if (flag == "--gaze-target")
+            result.stage.gaze_target = value;
+        else {
+            if (flag == "--view") {
+                constexpr std::string_view views[] = {"front", "back", "left", "right",
+                                                      "three-quarter"};
+                if (std::ranges::find(views, value) == std::end(views))
+                    usage("Expected --view front|back|left|right|three-quarter.");
+                camera.view = value;
+            } else if (flag == "--margin") {
+                camera.margin = finite_capture_value(value, flag);
+                if (camera.margin < 0)
+                    usage("Expected a nonnegative --margin.");
+            } else if (flag == "--camera-position")
+                camera.position = capture_vector(value, flag);
+            else if (flag == "--camera-target")
+                camera.target = capture_vector(value, flag);
+            else if (flag == "--camera-fov") {
+                camera.vertical_fov = finite_capture_value(value, flag);
+                if (camera.vertical_fov <= 0 || camera.vertical_fov >= 180)
+                    usage("Expected --camera-fov in degrees, greater than 0 and less than 180.");
+            } else if (flag == "--wind")
+                result.stage.capture_wind = capture_vector(value, flag);
+            else if (flag == "--expression") {
+                const auto separator = value.find('=');
+                if (separator == 0 || separator == value.npos)
+                    usage("Expected --expression name=weight.");
+                const auto weight =
+                    finite_capture_value(std::string_view(value).substr(separator + 1), flag);
+                if (weight < 0 || weight > 1)
+                    usage("Expected --expression weight from 0 to 1.");
+                if (result.stage.expression_weights.is_null())
+                    result.stage.expression_weights = Json::object();
+                result.stage.expression_weights[value.substr(0, separator)] = weight;
+            } else
+                usage("Unknown capture option: " + flag);
+            capture.overrides.insert(capture.overrides.end(), {flag, value});
+        }
+    }
+    if (camera.position || seen.contains("--camera-target") || seen.contains("--camera-fov")) {
+        if (seen.contains("--view") || seen.contains("--margin"))
+            usage("--view and --margin cannot be combined with an exact camera.");
+        if (!camera.position || !seen.contains("--camera-target") || !seen.contains("--camera-fov"))
+            usage("An exact camera requires --camera-position, --camera-target and --camera-fov.");
+        if (*camera.position == camera.target)
+            usage("--camera-position and --camera-target must differ.");
     }
     if (result.output.empty())
         usage("capture requires --output-dir <folder>.");
@@ -1076,6 +1148,8 @@ ProcessResult run_preparation(const Options& options, const fs::path& root, cons
             args.emplace_back("--loop");
         if (options.capture->dump_pose)
             args.emplace_back("--dump-pose");
+        args.insert(args.end(), options.capture->overrides.begin(),
+                    options.capture->overrides.end());
     }
     if (!options.stage.locale.empty())
         add("--locale", options.stage.locale);
@@ -1199,27 +1273,29 @@ Json publish_capture(const Options& options, const Json& request, const Json& re
         fs::remove(staging / capture_pose_file);
         pose_file = capture_pose_file;
     }
-    const Json manifest = Json::object(
-        {{"schema", "noveltea.capture-manifest"},
-         {"version", 1},
-         {"model", Json::object({{"assetId", sample.at("assetId")},
-                                 {"sourceRevision", sample.at("sourceRevision")}})},
-         {"clip", sample.at("clip")},
-         {"camera", sample.at("camera")},
-         {"width", width},
-         {"height", height},
-         {"fps", fps},
-         {"durationMs", sample.at("durationMs")},
-         {"simulation",
-          Json::object({{"ticksPerSecond", capture_tick_rate},
-                        {"warmupTicks", request.at("warmupTicks")},
-                        {"springs", *options.stage.spring_bone_preview}})},
-         {"pose", pose_file},
-         {"requestedBackend", options.backend},
-         {"renderer", response.at("renderer")},
-         {"sourceRevision", request.at("sourceRevision")},
-         {"sources", proof.at("sourceRevisions")},
-         {"frames", frames}});
+    const Json manifest =
+        Json::object({{"schema", "noveltea.capture-manifest"},
+                      {"version", 1},
+                      {"model", Json::object({{"assetId", sample.at("assetId")},
+                                              {"sourceRevision", sample.at("sourceRevision")}})},
+                      {"clip", sample.at("clip")},
+                      {"camera", sample.at("camera")},
+                      {"width", width},
+                      {"height", height},
+                      {"fps", fps},
+                      {"durationMs", sample.at("durationMs")},
+                      {"simulation", Json::object({{"ticksPerSecond", capture_tick_rate},
+                                                   {"warmupTicks", request.at("warmupTicks")},
+                                                   {"springs", *options.stage.spring_bone_preview},
+                                                   {"wind", sample.at("wind")}})},
+                      {"expressions", sample.at("expressions")},
+                      {"gazeTarget", sample.at("gazeTarget")},
+                      {"pose", pose_file},
+                      {"requestedBackend", options.backend},
+                      {"renderer", response.at("renderer")},
+                      {"sourceRevision", request.at("sourceRevision")},
+                      {"sources", proof.at("sourceRevisions")},
+                      {"frames", frames}});
     std::string text;
     manifest.dump(text, jsoncons::indenting::indent);
     destination.add("capture.json", text + "\n");

@@ -339,7 +339,7 @@ target_include_directories(noveltea-native-cli PRIVATE "${CMAKE_SOURCE_DIR}/tool
 target_include_directories(noveltea-native-cli PRIVATE "${CMAKE_BINARY_DIR}/tools/project_authoring")
 target_link_libraries(noveltea-native-cli PRIVATE noveltea_tooling_native noveltea_native_project_compiler
     noveltea_focused_preview_preparation noveltea_cli_platform_stage
-    noveltea_jsoncons miniz::miniz noveltea_cli_windows_pe noveltea_narrative)
+    noveltea_jsoncons miniz::miniz noveltea_cli_windows_pe noveltea_narrative FastFloat::fast_float)
 add_executable(noveltea-focused-preparation-certify EXCLUDE_FROM_ALL
     "${CMAKE_SOURCE_DIR}/tests/tooling/focused_preview_preparation_tests.cpp")
 target_link_libraries(noveltea-focused-preparation-certify PRIVATE

@@ -26,6 +26,8 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <limits>
+#include <numbers>
 #include <fstream>
 #include <span>
 #include <stdexcept>
@@ -761,7 +763,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                         !std::isfinite(coordinate) || (i == 2) != (comma == point.npos))
                         throw Failure(
                             4, "Expected --gaze-target world:x,y,z with finite coordinates.");
-                    coordinates.push_back(coordinate);
+                    coordinates.push_back(coordinate == 0 ? 0.f : coordinate);
                     if (comma != point.npos)
                         point.remove_prefix(comma + 1);
                 }
@@ -1361,24 +1363,96 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 0.001,
                 std::hypot(double(b[0]) - a[0], double(b[1]) - a[1], double(b[2]) - a[2]) / 2);
             const double distance = radius * 3 * std::max(1.0, double(height) / width);
-            const Json position =
-                Json::array({(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2 + distance});
+            const std::array<double, 3> center{(a[0] + b[0]) / 2, (a[1] + b[1]) / 2,
+                                               (a[2] + b[2]) / 2};
+            auto target = center;
+            auto position = center;
+            position[2] += distance;
+            double near_clip = distance / 100;
+            double far_clip = distance * 3;
+            double fov = 50;
+            Json framing = Json::null();
+            Json transform = Json::object();
+            if (const auto& shot = options.capture_camera) {
+                if (shot->position) {
+                    std::ranges::copy(*shot->position, position.begin());
+                    std::ranges::copy(shot->target, target.begin());
+                    fov = shot->vertical_fov;
+                    const auto focus_distance = std::hypot(
+                        position[0] - target[0], position[1] - target[1], position[2] - target[2]);
+                    near_clip = std::min(near_clip, std::max(0.00001, focus_distance / 100));
+                    far_clip = std::max(radius,
+                                        std::hypot(position[0] - center[0], position[1] - center[1],
+                                                   position[2] - center[2])) +
+                               radius * 3;
+                    framing = Json::object({{"mode", "exact"}});
+                } else {
+                    const double offset = distance * (1 + double(shot->margin));
+                    position = center;
+                    // VRM faces +Z, so the avatar's left is +X.
+                    if (shot->view == "left")
+                        position[0] += offset;
+                    else if (shot->view == "right")
+                        position[0] -= offset;
+                    else if (shot->view == "back")
+                        position[2] -= offset;
+                    else if (shot->view == "three-quarter") {
+                        position[0] += offset / std::numbers::sqrt2;
+                        position[2] += offset / std::numbers::sqrt2;
+                    } else
+                        position[2] += offset;
+                    far_clip = offset * 3;
+                    framing = Json::object(
+                        {{"mode", "automatic"}, {"view", shot->view}, {"margin", shot->margin}});
+                }
+                if (far_clip > std::numeric_limits<float>::max())
+                    throw Failure(4, "Capture camera is too far from the Model.");
+                const auto dx = position[0] - target[0];
+                const auto dy = position[1] - target[1];
+                const auto dz = position[2] - target[2];
+                constexpr double degrees = 180 / std::numbers::pi;
+                // Preserve the document digest across JSON decoding, which normalizes signed zero.
+                const auto pitch = dy == 0 ? 0 : -std::atan2(dy, std::hypot(dx, dz)) * degrees;
+                const auto yaw = dx == 0 ? (dz < 0 ? 180 : 0) : std::atan2(dx, dz) * degrees;
+                transform["rotationDeg"] = Json::array({pitch, yaw, 0});
+            }
+            const auto point = [](const std::array<double, 3>& p) {
+                return Json::array({p[0], p[1], p[2]});
+            };
+            transform["position"] = point(position);
             const Json camera =
                 Json::object({{"id", "camera"},
-                              {"transform", Json::object({{"position", position}})},
+                              {"transform", transform},
                               {"camera", Json::object({{"projection", "perspective-3d"},
-                                                       {"fovDeg", 50},
-                                                       {"near", distance / 100},
-                                                       {"far", distance * 3}})}});
-            model_sample = Json::object(
-                {{"assetId", options.id},
-                 {"sourceRevision", prepared.binding_source.source_revision},
-                 {"clip", vrma_sample},
-                 {"camera",
-                  Json::object({{"position", position},
-                                {"target", Json::array({(a[0] + b[0]) / 2, (a[1] + b[1]) / 2,
-                                                        (a[2] + b[2]) / 2})},
-                                {"verticalFovDeg", 50}})}});
+                                                       {"fovDeg", fov},
+                                                       {"near", near_clip},
+                                                       {"far", far_clip}})}});
+            Json camera_sample = Json::object({{"position", point(position)},
+                                               {"target", point(target)},
+                                               {"verticalFovDeg", fov}});
+            if (options.capture_camera) {
+                camera_sample.merge(framing);
+                camera_sample["rotationDeg"] = transform.at("rotationDeg");
+                camera_sample["near"] = near_clip;
+                camera_sample["far"] = far_clip;
+            }
+            model_sample =
+                Json::object({{"assetId", options.id},
+                              {"sourceRevision", prepared.binding_source.source_revision},
+                              {"clip", vrma_sample},
+                              {"camera", camera_sample}});
+            if (options.capture_camera) {
+                const auto wind = options.capture_wind.value_or(std::array<float, 3>{});
+                model_sample["wind"] = Json::array({wind[0], wind[1], wind[2]});
+                model_sample["expressions"] = options.expression_weights.is_null()
+                                                  ? Json::object()
+                                                  : options.expression_weights;
+                model_sample["gazeTarget"] =
+                    options.gaze_target ? Json(*options.gaze_target) : Json::null();
+                for (const auto& [name, weight] : model_sample.at("expressions").object_range())
+                    if (!model.vrm || !model.vrm->expressions.contains(name))
+                        throw Failure(4, "Unknown VRM expression: " + std::string(name));
+            }
             Json object_node = Json::object(
                 {{"id", "object"},
                  {"model",
@@ -1423,6 +1497,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 {{"id", local_id},
                  {"data", Json::object({{"space", "world-3d"},
                                         {"nodes", Json::array({camera, object_node})}})}});
+            if (options.capture_wind)
+                project["stages"][local_id]["data"]["springWind"] = model_sample.at("wind");
         }
         if (options.subject == "stage") {
             auto& stage = project.at("stages").at(local_id).at("data");

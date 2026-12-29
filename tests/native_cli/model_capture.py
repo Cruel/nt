@@ -4,6 +4,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -13,6 +14,7 @@ import sys
 import tempfile
 import time
 
+from focused_render import decode_png
 from procedural_vrm_fixtures import generate
 
 SOURCE = Path(__file__).resolve().parents[1] / "projects/humanoid-character-reference"
@@ -179,6 +181,92 @@ def replacement(cli, project, root, output, motion):
     assert not list(root.glob(".noveltea-render-*"))
 
 
+def capture_controls(cli, project, root, motion):
+    short = ("--duration-ms", 1, *SIZE)
+    neutral = ("--springs", "neutral", "--dump-pose")
+    exact = ("--camera-position", "0.7,1.4,3.5", "--camera-target", "0,0.9,0",
+             "--camera-fov", 42)
+    views = {"front": (0, 1), "back": (0, -1), "left": (1, 0), "right": (-1, 0),
+             "three-quarter": (math.sqrt(.5), math.sqrt(.5))}
+    cases = [
+        *((view, "avatar", (*short, "--view", view)) for view in views),
+        ("margin", "avatar", (*short, "--margin", .25)),
+        ("exact", "avatar", (*motion, "--duration-ms", 1001, "--fps", 10, *SIZE, *exact)),
+        ("wind", "avatar", (*short, "--dump-pose", "--wind", "6,0,0")),
+        ("calm", "avatar", (*short, "--dump-pose")),
+        ("neutral-wind", "avatar", (*short, *neutral, "--wind", "6,0,0")),
+        ("neutral-calm", "avatar", (*short, *neutral)),
+        ("expression", "avatar", (*short, *neutral, "--expression", "happy=1",
+                                  "--expression", "aa=0.25")),
+        ("gaze", "bone-gaze", (*short, *neutral, "--gaze-target", "world:1,1.5,2")),
+        ("gaze-none", "bone-gaze", (*short, *neutral, "--gaze-target", "none")),
+        ("gaze-visible", "avatar", (*short, *neutral, "--gaze-target", "world:1,-0,2")),
+    ]
+    with ThreadPoolExecutor(3) as pool:
+        jobs = {name: pool.submit(capture, cli, project, root / name, *args, asset=asset)
+                for name, asset, args in cases}
+        results = {name: job.result() for name, job in jobs.items()}
+
+    def offset(camera):
+        return [p - t for p, t in zip(camera["position"], camera["target"])]
+
+    front = results["front"]["camera"]
+    distance = math.dist(front["position"], front["target"])
+    for view, (x, z) in views.items():
+        camera = results[view]["camera"]
+        assert camera["mode"] == "automatic" and camera["view"] == view
+        assert camera["target"] == front["target"]
+        assert all(math.isclose(got, want, abs_tol=1e-6)
+                   for got, want in zip(offset(camera), (x * distance, 0, z * distance))), camera
+    assert len({hashes(results[view])[0] for view in views}) == len(views)
+    margin = results["margin"]["camera"]
+    assert margin["margin"] == .25 and math.isclose(offset(margin)[2], 1.25 * distance)
+
+    shot = results["exact"]
+    camera = shot["camera"]
+    assert camera["mode"] == "exact" and camera["verticalFovDeg"] == 42
+    assert math.dist(camera["target"], (0, .9, 0)) < 1e-6
+    assert math.dist(camera["position"], (.7, 1.4, 3.5)) < 1e-6
+    assert camera["rotationDeg"][2] == 0 and 0 < camera["near"] < camera["far"]
+
+    def screen_x(frame):
+        width, height, rgba = decode_png(root / "exact" / frame["file"])
+        background = rgba[:4]
+        columns = [i % width for i in range(width * height)
+                   if rgba[4 * i:4 * i + 4] != background]
+        assert columns, f"No visible avatar in {frame['file']}"
+        return (min(columns) + max(columns)) / 2
+
+    # The fixture translates toward +X while the camera holds its original shot.
+    assert screen_x(shot["frames"][-1]) > screen_x(shot["frames"][0]) + 1
+
+    def nodes(name):
+        return {node["name"]: node for node in load_poses(root / name)[0]["nodes"]}
+
+    assert results["wind"]["simulation"]["wind"] == [6, 0, 0]
+    assert nodes("wind")["hair"]["local"] != nodes("calm")["hair"]["local"]
+    assert nodes("neutral-wind") == nodes("neutral-calm")
+    assert hashes(results["neutral-wind"]) == hashes(results["neutral-calm"])
+    assert results["expression"]["expressions"] == {"happy": 1, "aa": .25}
+    assert hashes(results["expression"]) != hashes(results["neutral-calm"])
+    assert results["gaze"]["gazeTarget"] == "world:1,1.5,2"
+    assert nodes("gaze")["leftEye"]["local"] != nodes("gaze-none")["leftEye"]["local"]
+    assert hashes(results["gaze-visible"]) != hashes(results["neutral-calm"])
+
+    for args, code in (
+        ((*exact, "--view", "front"), 2),
+        ((*exact, "--margin", 0), 2),
+        (exact[:-2], 2),
+        (("--camera-position", "0,0,0", "--camera-target", "0,0,0", "--camera-fov", 50), 2),
+        (("--wind", "1,nan,3"), 2),
+        (("--expression", "happy=1.5"), 2),
+        (("--expression", "unknown=0.5"), 4),
+    ):
+        output = root / "refused-controls"
+        capture(cli, project, output, *short, *args, code=code)
+        assert not output.exists(), args
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cli", type=Path, required=True)
@@ -214,7 +302,8 @@ def main():
         assert len(long["frames"]) == 150
         assert [f["tick"] for f in long["frames"]] == [4 * i for i in range(150)]
         assert all(abs(f["timeMs"] - i * 1000 / 30) < 1e-9 for i, f in enumerate(long["frames"]))
-        assert long["simulation"] == {"ticksPerSecond": 120, "warmupTicks": 120, "springs": "live"}
+        assert long["simulation"] == {
+            "ticksPerSecond": 120, "warmupTicks": 120, "springs": "live", "wind": [0, 0, 0]}
         assert long["clip"]["name"] == "Retarget" and long["clip"]["durationMs"] == 1000
         # The one-second clip moves, then holds its last pose while the springs settle.
         live = hashes(long)
@@ -278,6 +367,7 @@ def main():
         ):
             capture(cli, project, refused, *args, code=code, asset=asset)
             assert not refused.exists(), args
+        capture_controls(cli, project, root, motion)
         replacement(cli, project, root, root / "long", motion)
         capture(cli, project, project / "assets/frames", *motion, *SIZE, code=5)
         assert not list(root.glob(".noveltea-render-*"))

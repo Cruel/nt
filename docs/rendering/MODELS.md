@@ -28,6 +28,8 @@ Decisions: [ADR 0013](../adr/0013-prepared-models-and-animation-evaluators.md) (
   escaping paths.
 - Model Assets have no locale variants. To localize a texture, bind the slot to an Image Asset.
 - Only VRM 1.0 and VRMA 1.0 are supported. VRM 0.x is rejected.
+- To inspect an avatar's movement with a fixed camera and compare its drawn pose with Blender,
+  see [Compare a capture in Blender](../editor/CLI_RENDERING.md#compare-a-capture-in-blender).
 - An unknown extension is an error when the file requires it, and a warning when it only uses it.
 - A file may contain several glTF scenes. A missing or ambiguous choice is reported where the model is
   placed, not on import.

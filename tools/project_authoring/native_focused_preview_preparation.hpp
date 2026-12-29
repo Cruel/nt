@@ -6,6 +6,7 @@
 #include <noveltea/core/diagnostic.hpp>
 
 #include <jsoncons/json.hpp>
+#include <array>
 #include <filesystem>
 #include <functional>
 
@@ -66,6 +67,15 @@ struct FocusedStageOptions {
     std::optional<std::string> vrma;
     bool vrma_loop = false;
     std::optional<std::string> spring_bone_preview;
+    struct CaptureCamera {
+        std::string view = "front";
+        float margin = 0;
+        std::optional<std::array<float, 3>> position;
+        std::array<float, 3> target{};
+        float vertical_fov = 50;
+    };
+    std::optional<CaptureCamera> capture_camera;
+    std::optional<std::array<float, 3>> capture_wind;
     jsoncons::json expression_weights = nullptr;
     std::optional<std::string> target_node;
     bool explicit_time_ms = false;
@@ -80,7 +90,7 @@ struct PreparedFocusedStage {
     std::string locale;
     std::uint32_t width = 0;
     std::uint32_t height = 0;
-    // What a standalone Model shows: its source, automatic camera and VRMA clip.
+    // What a standalone Model shows: its source, camera and VRMA clip.
     jsoncons::json model_sample = nullptr;
 };
 

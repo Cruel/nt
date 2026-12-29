@@ -55,7 +55,18 @@ uninterrupted simulation, with a Capture Manifest. Backends, exit codes and publ
 - **Warmup.** `--warmup-ms` (default 1000) holds the first pose while springs run. Material clocks run
   during warmup too. It is rounded up to a whole tick.
 - **Springs.** `--springs live` (default) uses the game's solver. `neutral` leaves them out.
-- **Camera.** The automatic front camera of `render model`, framed on the rest pose and fixed.
+  `--wind x,y,z` sets the world-space spring input and has no effect with neutral springs.
+- **Camera.** `--view front|back|left|right|three-quarter` frames the rest pose and stays fixed
+  throughout the capture. The default is `front`. For a VRM facing +Z, left is +X and right
+  is −X, from the avatar's point of view. Three-quarter is halfway between front and left.
+  `--margin` increases the framing distance by a nonnegative fraction (default 0).
+  For an exact camera, supply all three of `--camera-position x,y,z`, `--camera-target x,y,z`
+  (world coordinates in metres), and `--camera-fov` (vertical degrees between 0 and 180).
+  Combining either automatic framing option with an exact camera is a usage error.
+- **Expressions and gaze.** Repeat `--expression name=weight` to set VRM expression weights
+  from 0 to 1. The last value for a name wins. Unknown expression names are refused.
+  `--gaze-target none|camera|world:x,y,z|node:path|anchor:id` uses the same target syntax as
+  `render`. Node and anchor targets must resolve in the generated Model preview.
 - **Size.** `--width` and `--height` are bounds, as in `render`. The default bounds are 1280×720.
 - **Not run:** gameplay, Controllers and saves.
 
@@ -95,9 +106,10 @@ Windows, one of them may be the earlier capture.
 | Field | Content |
 | --- | --- |
 | `model`, `clip` | Asset ID and the hash of its source. `clip` adds its name, own duration and `loop`, or is `null` |
-| `camera` | World `position` and `target` in metres, and `verticalFovDeg` |
+| `camera` | `mode` (`automatic` or `exact`), world `position` and `target` in metres, `rotationDeg` (XYZ components applied in Y-X-Z matrix order), `verticalFovDeg`, and `near` and `far` clip distances in metres. Automatic framing also records `view` and `margin` |
 | `width`, `height`, `fps`, `durationMs` | What was recorded |
-| `simulation` | `ticksPerSecond`, `warmupTicks` and `springs` |
+| `simulation` | `ticksPerSecond`, `warmupTicks`, `springs` and world-space `wind` (zero by default) |
+| `expressions`, `gazeTarget` | Requested expression weights by name, and the gaze target string or `null` when omitted |
 | `pose` | `"poses.jsonl"` when `--dump-pose` was passed, otherwise `null` |
 | `requestedBackend`, `renderer` | The option, and the actual backend and device |
 | `sourceRevision`, `sources` | The prepared revision, and the hash of every Project file it used |
@@ -118,6 +130,31 @@ captured frame in order:
 - **Node identifiers:** `index` is the glTF node index in the Model, stable for a given avatar file, ordered
   ascending. `name` is the node name and `parent` is its parent's `index` or `null` for a root.
 - **Size limit:** `poses.jsonl` is capped at 256 MiB and counts toward the 4 GiB capture limit.
+
+### Compare a capture in Blender
+
+1. Capture the same avatar and clip you will open in Blender. Include `--dump-pose`, and use
+   `capture.json` for the camera, actual image dimensions, frame rate and warmup. Keep the
+   imported avatar at its original scale and origin. Use square pixels and the captured
+   `width` and `height` at 100% resolution.
+2. For a Blender scene using the usual glTF import orientation, convert NovelTea world
+   positions and directions from `(x, y, z)` to `(x, -z, y)`. Set a perspective camera
+   at the converted `position`. Aim its local −Z toward the converted `target` and keep
+   local +Y as close as possible to Blender world +Z. For a directly vertical shot, align
+   camera local +X with world +X. Use vertical sensor fit and set the focal length to
+   sensor height divided by `2 × tan(verticalFovDeg / 2)`, with the angle converted to
+   radians. Match `near` and `far` and leave camera shift at zero.
+3. Set Blender's output rate to the manifest's `fps`. Align the first exported Blender
+   frame with capture frame zero and the clip's start. Give the spring solver
+   `warmupTicks / ticksPerSecond` seconds before that frame while holding the clip's first
+   pose. Use preroll or substeps to match the duration when it falls between output
+   frames. Match the spring mode and, if used, convert the wind direction and match the
+   expression and gaze settings.
+4. Read one line of `poses.jsonl` per captured frame. Match frames by `tick / ticksPerSecond`
+   and map the glTF node `index` to the imported rig. Use `model` transforms for an
+   avatar-wide comparison after converting axes, and `local` transforms for joint motion
+   after accounting for Blender's imported bone axes. The dump uses metres and xyzw
+   quaternions. Different solvers may move differently even with matching inputs.
 
 ## What may run
 
