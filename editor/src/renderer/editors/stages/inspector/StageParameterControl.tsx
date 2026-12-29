@@ -8,7 +8,7 @@ import {
   type RefObject,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Diamond } from 'lucide-react';
+import { Diamond, Key } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import {
@@ -30,6 +30,8 @@ import {
 import type { StageNodeData } from '../../../../shared/project-schema/authoring-spatial';
 import type { MaterialApplicationParameterOverride } from '../../../../shared/project-schema/authoring-material-applications';
 import { ResponseMappingFields } from '../ResponseMappingFields';
+import { keyAt, keyedTrack, keyProblem, timeInTrack } from '../motion-record';
+import { useMotionRecordStore } from '../motion-record-store';
 import {
   animatableField,
   animateProblem,
@@ -60,6 +62,10 @@ export interface StageParameterContextValue {
   onCommit: (patch: Partial<StageNodeData>, label: string) => Promise<boolean>;
   /** Saves new motion in one step, then opens its lane. */
   onAnimate: (plan: () => MotionPlan, label: string) => Promise<boolean>;
+  /** Keys the shown value of a field in one of the owner's inline tracks. */
+  onKey: (path: string, track: string, label: string) => void;
+  /** Names the timeline of the owner in the record store. */
+  recordKey: string;
   onOpenInput: (name: string) => void;
   onOpenProperty: (id: string) => void;
   /** A field to open and focus once. Its section opens first, so the field may mount later. */
@@ -173,6 +179,7 @@ function SourceMenu({
   onOpenChange,
   finalFocus,
   field,
+  action,
   footer,
   children,
 }: {
@@ -186,6 +193,7 @@ function SourceMenu({
   onOpenChange: (open: boolean) => void;
   finalFocus?: () => HTMLElement | true;
   field: ReactNode;
+  action?: ReactNode;
   footer?: ReactNode;
   children: ReactNode;
 }) {
@@ -207,6 +215,7 @@ function SourceMenu({
         <div data-parameter-field="" className="min-w-0 flex-1">
           {field}
         </div>
+        {action}
         <DropdownMenu open={open} onOpenChange={onOpenChange}>
           <DropdownMenuTrigger
             render={
@@ -383,54 +392,58 @@ function ActiveParameterControl<V>({
         );
       }}
       field={children({ value: shown, readOnly })}
+      action={<KeyButton context={context} path={path} label={label} />}
       footer={
-        draft && (
-          <div
-            data-parameter-mapping=""
-            role="group"
-            aria-label={t('stageInspector.parameter.mapping.title', { label })}
-            className="space-y-1"
-            onKeyDown={(event) => {
-              if (event.key !== 'Escape') return;
-              event.stopPropagation();
-              setDraft(null);
-            }}
-          >
-            <ResponseMappingFields target={label} mapping={draft} onValue={setDraft} />
-            {problem && (
-              <p role="alert" className="text-[11px] text-destructive">
-                {t(`stageInspector.parameter.mapping.problem.${problem}`)}
-              </p>
-            )}
-            <div className="flex flex-wrap gap-1">
-              <Button
-                type="button"
-                size="xs"
-                disabled={Boolean(problem)}
-                onClick={() => void applyMapping()}
-              >
-                {t('stageInspector.parameter.mapping.apply')}
-              </Button>
-              <Button type="button" size="xs" variant="ghost" onClick={() => setDraft(null)}>
-                {t('stageInspector.parameter.mapping.cancel')}
-              </Button>
-              {draftDirect && typeof state.binding === 'object' && (
+        <>
+          <RecordNote context={context} path={path} />
+          {draft && (
+            <div
+              data-parameter-mapping=""
+              role="group"
+              aria-label={t('stageInspector.parameter.mapping.title', { label })}
+              className="space-y-1"
+              onKeyDown={(event) => {
+                if (event.key !== 'Escape') return;
+                event.stopPropagation();
+                setDraft(null);
+              }}
+            >
+              <ResponseMappingFields target={label} mapping={draft} onValue={setDraft} />
+              {problem && (
+                <p role="alert" className="text-[11px] text-destructive">
+                  {t(`stageInspector.parameter.mapping.problem.${problem}`)}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-1">
                 <Button
                   type="button"
                   size="xs"
-                  variant="outline"
-                  onClick={() =>
-                    void commit({ binding: draft.input }, 'bind').then((ok) => {
-                      if (ok) setDraft(null);
-                    })
-                  }
+                  disabled={Boolean(problem)}
+                  onClick={() => void applyMapping()}
                 >
-                  {t('stageInspector.parameter.mapping.remove')}
+                  {t('stageInspector.parameter.mapping.apply')}
                 </Button>
-              )}
+                <Button type="button" size="xs" variant="ghost" onClick={() => setDraft(null)}>
+                  {t('stageInspector.parameter.mapping.cancel')}
+                </Button>
+                {draftDirect && typeof state.binding === 'object' && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() =>
+                      void commit({ binding: draft.input }, 'bind').then((ok) => {
+                        if (ok) setDraft(null);
+                      })
+                    }
+                  >
+                    {t('stageInspector.parameter.mapping.remove')}
+                  </Button>
+                )}
+              </div>
             </div>
-          </div>
-        )
+          )}
+        </>
       }
     >
       {!readOnly && (
@@ -528,6 +541,79 @@ function ActiveParameterControl<V>({
         </DropdownMenuItem>
       )}
     </SourceMenu>
+  );
+}
+
+/** Keys an animated field at the playhead. It shows a filled diamond on an existing key. */
+function KeyButton({
+  context: { owner, recordKey, onKey },
+  path,
+  label,
+}: {
+  context: StageParameterContextValue;
+  path: string;
+  label: string;
+}) {
+  const { t } = useTranslation('workspace');
+  const selected = useMotionRecordStore((state) => state.timelines[recordKey]?.track ?? null);
+  const track = keyedTrack(owner, path, selected);
+  // The playhead moves every frame, so only its effect on this button causes a render.
+  const status = useMotionRecordStore((state) => {
+    if (!track) return null;
+    const time = timeInTrack(owner, track, state.timelines[recordKey]?.timeMs ?? 0);
+    return (
+      keyProblem(owner, path, track, time) ??
+      (keyAt(track, owner.nodePath, path, time) ? 'update' : 'add')
+    );
+  });
+  if (!track || !status) return null;
+  const problem = status === 'add' || status === 'update' ? null : status;
+  const name = problem
+    ? t(`motionRecord.reason.${problem}`)
+    : t(`motionRecord.key.${status}`, { label, track: track.id });
+  return (
+    <button
+      type="button"
+      data-parameter-key=""
+      aria-label={problem ? t('motionRecord.key.add', { label, track: track.id }) : name}
+      aria-disabled={!!problem}
+      title={name}
+      className="flex h-6 w-4 shrink-0 items-center justify-center rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring aria-disabled:opacity-40"
+      onClick={() => {
+        if (!problem) onKey(path, track.id, t('motionRecord.key.command', { label }));
+      }}
+    >
+      <Key
+        className={cn('size-3', status === 'update' && 'fill-current text-primary')}
+        aria-hidden="true"
+      />
+    </button>
+  );
+}
+
+/** Tells the artist in advance that Record cannot take this field. */
+function RecordNote({
+  context: { owner, recordKey },
+  path,
+}: {
+  context: StageParameterContextValue;
+  path: string;
+}) {
+  const { t } = useTranslation('workspace');
+  const problem = useMotionRecordStore((state) => {
+    const timeline = state.timelines[recordKey];
+    const track =
+      timeline?.recording && owner.motionTracks.find((item) => item.id === timeline.track);
+    return track
+      ? keyProblem(owner, path, track, timeInTrack(owner, track, timeline.timeMs))
+      : null;
+  });
+  return (
+    problem && (
+      <p role="note" className="text-[10px] text-muted-foreground">
+        {t('motionRecord.notRecorded', { reason: t(`motionRecord.reason.${problem}`) })}
+      </p>
+    )
   );
 }
 

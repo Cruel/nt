@@ -153,6 +153,9 @@ import {
   StageParameterContext,
   type StageParameterContextValue,
 } from './inspector/StageParameterControl';
+import { commitKey, recordedPose } from './motion-record';
+import { motionOwnerKey, motionTimeline, useMotionRecordStore } from './motion-record-store';
+import { findNodeAtPath } from './stage-tree-refactoring';
 import { MotionTrackTimeline, type TimelineReveal } from './MotionTrackTimeline';
 import type { ConvertPlan } from './motion-animate';
 import { FocusedControllerControls } from './FocusedControllerControls';
@@ -271,6 +274,15 @@ export function StageEditor({
     () => effectiveViewportShortcutBindings(hotkeyOverrides, hotkeyPlatform),
     [hotkeyOverrides, hotkeyPlatform],
   );
+  const recordKey = motionOwnerKey(collection, stageId);
+  const recording = useMotionRecordStore((state) => {
+    const timeline = state.timelines[recordKey];
+    return timeline?.recording ? timeline : null;
+  });
+  useEffect(() => {
+    if (!edit || !persistentActive)
+      useMotionRecordStore.getState().update(recordKey, { recording: false });
+  }, [edit, persistentActive, recordKey]);
   const modelAudition = edit ? undefined : audition?.request;
   const {
     shellLayout,
@@ -1683,6 +1695,26 @@ export function StageEditor({
             >
               <Panel id="canvas" minSize="100px">
                 <div className="relative flex h-full min-h-0 flex-col">
+                  {recording && (
+                    <div
+                      role="status"
+                      className="pointer-events-none absolute top-2 left-2 z-20 max-w-80 rounded bg-destructive px-2 py-1 text-xs text-white"
+                    >
+                      <p className="font-medium">
+                        {t('motionRecord.active', {
+                          track: recording.track,
+                          time: recording.timeMs,
+                        })}
+                      </p>
+                      {recording.unrecorded && (
+                        <p>
+                          {t('motionRecord.baseChanged', {
+                            reason: t(`motionRecord.reason.${recording.unrecorded}`),
+                          })}
+                        </p>
+                      )}
+                    </div>
+                  )}
                   {proof && presented && previewLoading ? (
                     <div className="pointer-events-none absolute top-2 right-2 z-20">
                       <StagePreviewStatus
@@ -1785,6 +1817,7 @@ export function StageEditor({
                   onPlayingChange={setTimelinePlaying}
                   reveal={timelineReveal}
                   onRevealed={clearTimelineReveal}
+                  testInputs={composition?.testInputs}
                   onError={setError}
                 />
               </Panel>
@@ -1909,7 +1942,14 @@ export function StageEditor({
 
               const nodePath = JSON.parse(selection.key) as string[];
               const nodeReadOnly = !edit || Boolean(selection.compositionId);
-              const node = selection.node;
+              // While Record is on, the fields show the pose at the playhead.
+              const node =
+                recording && !nodeReadOnly
+                  ? (findNodeAtPath(
+                      recordedPose(project, collection, stageId, stage.data.nodes),
+                      nodePath,
+                    ) ?? selection.node)
+                  : selection.node;
               const derivedPointerBounds = stageNodeHasPointerBounds(space, node);
               const defaultPointerBounds =
                 node.bounds ??
@@ -3334,6 +3374,24 @@ export function StageEditor({
                       tabId: tab.id,
                       onCommit: applyNodePatch,
                       onAnimate: applyMotion,
+                      recordKey,
+                      onKey: (path, track, label) => {
+                        useMotionRecordStore
+                          .getState()
+                          .update(recordKey, { hold: motionTimeline(recordKey).hold + 1 });
+                        void commitKey(collection, stageId, nodePath, path, track, label)
+                          .then((result) =>
+                            setError(
+                              result.ok
+                                ? null
+                                : (result.diagnostics[0]?.message ??
+                                    t('stageAttachments.rejected')),
+                            ),
+                          )
+                          .catch((reason: unknown) =>
+                            setError(reason instanceof Error ? reason.message : String(reason)),
+                          );
+                      },
                       onOpenInput: (name) => {
                         selectNode(undefined);
                         setOpenInput({ name });

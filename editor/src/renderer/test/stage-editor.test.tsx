@@ -986,6 +986,91 @@ describe('Stage editor viewport command boundary', () => {
     );
   });
 
+  it('records viewport gestures and Inspector edits as keys until the preview plays or the tab changes', async () => {
+    const project = structuredClone(useProjectStore.getState().admittedProject!);
+    const sprite = project.stages.hall!.data.nodes[0]!;
+    admitNativeRendererCommandFixture(project);
+    const view = render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    const record = () => screen.getByRole('button', { name: 'Record' });
+    expect(record()).toBeDisabled();
+    expect(record()).toHaveAccessibleDescription(/Animate/);
+    view.unmount();
+
+    sprite.motion = [{ id: 'fade', track: { kind: 'inline', id: 'fade' } }];
+    project.stages.hall!.data.motionTracks = [
+      {
+        id: 'fade',
+        durationMs: 1000,
+        root: {
+          type: 'keyframes',
+          durationMs: 1000,
+          target: ['sprite'],
+          property: 'visible',
+          frames: [{ timeMs: 0, value: true }],
+        },
+      },
+    ];
+    admitNativeRendererCommandFixture(project);
+    const groupId = useWorkbenchStore.getState().activeGroupId;
+    render(
+      <WorkbenchEditorLocationProvider
+        location={{ tabId: tab.id, groupId, isVisible: true, isActiveInGroup: true }}
+      >
+        <StageEditor tab={tab} />
+      </WorkbenchEditorLocationProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    await waitFor(() => expect(record()).toBeEnabled());
+    expect(record()).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.change(screen.getByLabelText('Preview time in milliseconds'), {
+      target: { value: '500' },
+    });
+    fireEvent.click(record());
+    expect(screen.getByText('Recording to fade at 500 ms')).toBeInTheDocument();
+
+    const config = await editConfiguration();
+    act(() => {
+      emit(config, 'recorded', { phase: 'begin', nodePath: ['sprite'] });
+      emit(config, 'recorded', { phase: 'release', position: [21, 37, 0] });
+    });
+    await act(async () => {
+      await flushSpeculativeGestures();
+    });
+    const data = () => useProjectStore.getState().admittedProject!.stages.hall!.data;
+    expect(data().nodes[0]!.transform).toEqual({ position: [0, 0, 0] });
+    expect(data().motionTracks![0]!.root).toMatchObject({
+      children: [
+        { property: 'visible' },
+        {
+          property: 'position',
+          frames: [
+            { timeMs: 0, value: [0, 0, 0] },
+            { timeMs: 500, value: [21, 37, 0] },
+          ],
+        },
+      ],
+    });
+    expect(useCommandStore.getState().history.entries).toHaveLength(1);
+    // The field shows the recorded pose and marks the key at the playhead.
+    expect(
+      await screen.findByRole('button', { name: 'Update the key for Position in fade' }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    expect(record()).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByText(/Recording to/)).not.toBeInTheDocument();
+
+    fireEvent.click(record());
+    expect(record()).toHaveAttribute('aria-pressed', 'true');
+    try {
+      act(() => useWorkbenchStore.setState({ activeGroupId: 'another-group' }));
+      expect(record()).toHaveAttribute('aria-pressed', 'false');
+    } finally {
+      act(() => useWorkbenchStore.setState({ activeGroupId: groupId }));
+    }
+  });
+
   it('authors Stage continuity and neutral attachments through undoable commands', async () => {
     render(<StageEditor tab={tab} />);
     const data = () => useProjectStore.getState().admittedProject!.stages.hall.data;

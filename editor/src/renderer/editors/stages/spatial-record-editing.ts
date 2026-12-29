@@ -28,7 +28,10 @@ import {
   type StageNodeData,
 } from '../../../shared/project-schema/authoring-spatial';
 import type { MountInputSource } from './MountedInputField';
+import { recordable, recordedPose } from './motion-record';
+import { removeNodeTracks } from './motion-node-tracks';
 import {
+  nodeTreePatches,
   pathStartsWith,
   pathsEqual,
   rewriteNodeAddress,
@@ -274,31 +277,38 @@ export function commitSpatialNodes(
 ) {
   const initial = useProjectStore.getState();
   const initialRecord = spatialEditOwner(initial.admittedProject, collection, id)?.record;
-  const baseline = toJsonValue(structuralBaseline(before));
-  return projectEdits.execute(() => {
-    const latest = useProjectStore.getState();
-    const owner = spatialEditOwner(latest.admittedProject, collection, id);
-    const record = owner?.record;
-    if (
-      latest.projectInstanceId !== initial.projectInstanceId ||
-      !owner ||
-      !record ||
-      !initialRecord ||
-      !jsonValuesEqual(toJsonValue(structuralBaseline(record.data.nodes)), baseline) ||
-      (record.data.kind === 'stage' &&
-        initialRecord.data.kind === 'stage' &&
-        !jsonValuesEqual(toJsonValue(record.data.outputs), toJsonValue(initialRecord.data.outputs)))
-    )
-      throw new Error('Spatial record changed before this edit was applied.');
-    return defaultProjectFieldCommand(
-      {
-        path: buildJsonPointer([...owner.dataPath, 'nodes']),
-        saveUnitId: owner.saveUnitId,
-        label,
-      },
-      toJsonValue(edit(record.data.nodes)),
-    );
-  });
+  const baseline = toJsonValue(
+    structuralBaseline(recordedPose(initial.admittedProject, collection, id, before)),
+  );
+  return projectEdits.execute(
+    recordable(collection, id, (project) => {
+      const latest = useProjectStore.getState();
+      const owner = spatialEditOwner(project, collection, id);
+      const record = owner?.record;
+      if (
+        latest.projectInstanceId !== initial.projectInstanceId ||
+        !owner ||
+        !record ||
+        !initialRecord ||
+        !jsonValuesEqual(toJsonValue(structuralBaseline(record.data.nodes)), baseline) ||
+        (record.data.kind === 'stage' &&
+          initialRecord.data.kind === 'stage' &&
+          !jsonValuesEqual(
+            toJsonValue(record.data.outputs),
+            toJsonValue(initialRecord.data.outputs),
+          ))
+      )
+        throw new Error('Spatial record changed before this edit was applied.');
+      return defaultProjectFieldCommand(
+        {
+          path: buildJsonPointer([...owner.dataPath, 'nodes']),
+          saveUnitId: owner.saveUnitId,
+          label,
+        },
+        toJsonValue(edit(record.data.nodes)),
+      );
+    }),
+  );
 }
 
 /** A Controller edit owns exactly the attachment; unchanged siblings and
@@ -353,71 +363,73 @@ export function commitSpatialNodeField<
   },
 ) {
   const projectId = useProjectStore.getState().projectInstanceId;
-  return projectEdits.execute(() => {
-    const latest = useProjectStore.getState();
-    const owner = spatialEditOwner(latest.admittedProject, collection, id);
-    if (latest.projectInstanceId !== projectId || !owner || !nodePath.length)
-      throw new Error('Spatial record owner no longer exists.');
-    let nodes = owner.record.data.nodes;
-    const pathParts = [...owner.dataPath, 'nodes'];
-    let node: StageNodeData | undefined;
-    for (const [depth, nodeId] of nodePath.entries()) {
-      const index = nodes.findIndex((item) => item.id === nodeId);
-      if (index < 0) throw new Error('Spatial node no longer exists.');
-      node = nodes[index]!;
-      pathParts.push(String(index));
-      if (depth + 1 < nodePath.length) pathParts.push('children');
-      nodes = node.children ?? [];
-    }
-    if (!node || !jsonValuesEqual(toJsonValue(node[field]), toJsonValue(before)))
-      throw new Error('Spatial node field changed before the edit was applied.');
-    const space = owner.record.data.kind === 'stage' ? owner.record.data.space : undefined;
-    const edited = { ...node, [field]: after };
-    const orphanedGridMesh = withoutOrphanedGridMesh(space, edited) !== edited;
-    if (after !== undefined) {
-      const candidate = withoutOrphanedGridMesh(space, edited);
-      if (billboardViolation(space, candidate)) throw new Error('Billboard requires World3D.');
-      const invalid = attachmentViolations(space, candidate);
-      if (invalid.length) throw new Error('Invalid Stage Node attachment: ' + invalid.join(', '));
-    }
-    const path = buildJsonPointer([...pathParts, field]);
-    // Optional authored fields are absent, not JSON null. In particular,
-    // removing the last Model slot override must remove its enclosing map.
-    const nextValue =
-      after === undefined ? undefined : toJsonValue(JSON.parse(JSON.stringify(after)));
-    const patches =
-      nextValue === undefined
-        ? [{ op: 'remove' as const, path }]
-        : before === undefined
-          ? [{ op: 'add' as const, path, value: nextValue }]
-          : nativeFieldJsonPatches(toJsonValue(before), nextValue, path);
-    if (orphanedGridMesh) {
-      patches.push({ op: 'remove', path: buildJsonPointer([...pathParts, 'gridMesh']) });
-      // Nothing is left to deform, for example after a plane became a box.
-      if (node.deformation !== undefined && field !== 'deformation')
-        patches.push({ op: 'remove', path: buildJsonPointer([...pathParts, 'deformation']) });
-    }
-    if (pairedTransform) {
-      if (
-        field !== 'model' ||
-        !jsonValuesEqual(toJsonValue(node.transform), toJsonValue(pairedTransform.before))
-      )
-        throw new Error('Stage transform changed before Model root ownership transfer.');
-      const transformPath = buildJsonPointer([...pathParts, 'transform']);
-      patches.push({
-        op: pairedTransform.before === undefined ? 'add' : 'replace',
-        path: transformPath,
-        value: toJsonValue(pairedTransform.after),
-      });
-    }
-    return {
-      type: 'project.applyPatch',
-      label,
-      payload: patches,
-      originSaveUnitId: owner.saveUnitId,
-      persistencePolicy: 'manual-save' as const,
-    };
-  });
+  return projectEdits.execute(
+    recordable(collection, id, (project) => {
+      const latest = useProjectStore.getState();
+      const owner = spatialEditOwner(project, collection, id);
+      if (latest.projectInstanceId !== projectId || !owner || !nodePath.length)
+        throw new Error('Spatial record owner no longer exists.');
+      let nodes = owner.record.data.nodes;
+      const pathParts = [...owner.dataPath, 'nodes'];
+      let node: StageNodeData | undefined;
+      for (const [depth, nodeId] of nodePath.entries()) {
+        const index = nodes.findIndex((item) => item.id === nodeId);
+        if (index < 0) throw new Error('Spatial node no longer exists.');
+        node = nodes[index]!;
+        pathParts.push(String(index));
+        if (depth + 1 < nodePath.length) pathParts.push('children');
+        nodes = node.children ?? [];
+      }
+      if (!node || !jsonValuesEqual(toJsonValue(node[field]), toJsonValue(before)))
+        throw new Error('Spatial node field changed before the edit was applied.');
+      const space = owner.record.data.kind === 'stage' ? owner.record.data.space : undefined;
+      const edited = { ...node, [field]: after };
+      const orphanedGridMesh = withoutOrphanedGridMesh(space, edited) !== edited;
+      if (after !== undefined) {
+        const candidate = withoutOrphanedGridMesh(space, edited);
+        if (billboardViolation(space, candidate)) throw new Error('Billboard requires World3D.');
+        const invalid = attachmentViolations(space, candidate);
+        if (invalid.length) throw new Error('Invalid Stage Node attachment: ' + invalid.join(', '));
+      }
+      const path = buildJsonPointer([...pathParts, field]);
+      // Optional authored fields are absent, not JSON null. In particular,
+      // removing the last Model slot override must remove its enclosing map.
+      const nextValue =
+        after === undefined ? undefined : toJsonValue(JSON.parse(JSON.stringify(after)));
+      const patches =
+        nextValue === undefined
+          ? [{ op: 'remove' as const, path }]
+          : before === undefined
+            ? [{ op: 'add' as const, path, value: nextValue }]
+            : nativeFieldJsonPatches(toJsonValue(before), nextValue, path);
+      if (orphanedGridMesh) {
+        patches.push({ op: 'remove', path: buildJsonPointer([...pathParts, 'gridMesh']) });
+        // Nothing is left to deform, for example after a plane became a box.
+        if (node.deformation !== undefined && field !== 'deformation')
+          patches.push({ op: 'remove', path: buildJsonPointer([...pathParts, 'deformation']) });
+      }
+      if (pairedTransform) {
+        if (
+          field !== 'model' ||
+          !jsonValuesEqual(toJsonValue(node.transform), toJsonValue(pairedTransform.before))
+        )
+          throw new Error('Stage transform changed before Model root ownership transfer.');
+        const transformPath = buildJsonPointer([...pathParts, 'transform']);
+        patches.push({
+          op: pairedTransform.before === undefined ? 'add' : 'replace',
+          path: transformPath,
+          value: toJsonValue(pairedTransform.after),
+        });
+      }
+      return {
+        type: 'project.applyPatch',
+        label,
+        payload: patches,
+        originSaveUnitId: owner.saveUnitId,
+        persistencePolicy: 'manual-save' as const,
+      };
+    }),
+  );
 }
 
 export function commitStageToneMapping(
@@ -656,38 +668,40 @@ export function commitSpatialNodeTransform(
   label = 'Edit Stage node transform',
 ) {
   const projectId = useProjectStore.getState().projectInstanceId;
-  return projectEdits.execute(() => {
-    const latest = useProjectStore.getState();
-    const owner = spatialEditOwner(latest.admittedProject, collection, id);
-    if (latest.projectInstanceId !== projectId || !owner || !nodePath.length)
-      throw new Error('Spatial record owner no longer exists.');
-    const { node, pathParts } = locateSpatialNodePointer(owner, nodePath);
-    if (!jsonValuesEqual(toJsonValue(node.transform), toJsonValue(before)))
-      throw new Error('Stage transform changed before this edit was applied.');
-    const space = owner.record.data.kind === 'stage' ? owner.record.data.space : undefined;
-    const candidate = after === undefined ? { ...node } : { ...node, transform: after };
-    if (after === undefined) delete candidate.transform;
-    if (billboardViolation(space, candidate)) throw new Error('Billboard requires World3D.');
-    const invalid = attachmentViolations(space, candidate);
-    if (invalid.length) throw new Error('Invalid Stage Node attachment: ' + invalid.join(', '));
+  return projectEdits.execute(
+    recordable(collection, id, (project) => {
+      const latest = useProjectStore.getState();
+      const owner = spatialEditOwner(project, collection, id);
+      if (latest.projectInstanceId !== projectId || !owner || !nodePath.length)
+        throw new Error('Spatial record owner no longer exists.');
+      const { node, pathParts } = locateSpatialNodePointer(owner, nodePath);
+      if (!jsonValuesEqual(toJsonValue(node.transform), toJsonValue(before)))
+        throw new Error('Stage transform changed before this edit was applied.');
+      const space = owner.record.data.kind === 'stage' ? owner.record.data.space : undefined;
+      const candidate = after === undefined ? { ...node } : { ...node, transform: after };
+      if (after === undefined) delete candidate.transform;
+      if (billboardViolation(space, candidate)) throw new Error('Billboard requires World3D.');
+      const invalid = attachmentViolations(space, candidate);
+      if (invalid.length) throw new Error('Invalid Stage Node attachment: ' + invalid.join(', '));
 
-    const pointer = buildJsonPointer([...pathParts, 'transform']);
-    const nextValue =
-      after === undefined ? undefined : toJsonValue(JSON.parse(JSON.stringify(after)));
-    const patches =
-      nextValue === undefined
-        ? [{ op: 'remove' as const, path: pointer }]
-        : before === undefined
-          ? [{ op: 'add' as const, path: pointer, value: nextValue }]
-          : nativeFieldJsonPatches(toJsonValue(before), nextValue, pointer);
-    return {
-      type: 'project.applyPatch' as const,
-      label,
-      payload: patches,
-      originSaveUnitId: owner.saveUnitId,
-      persistencePolicy: 'manual-save' as const,
-    };
-  });
+      const pointer = buildJsonPointer([...pathParts, 'transform']);
+      const nextValue =
+        after === undefined ? undefined : toJsonValue(JSON.parse(JSON.stringify(after)));
+      const patches =
+        nextValue === undefined
+          ? [{ op: 'remove' as const, path: pointer }]
+          : before === undefined
+            ? [{ op: 'add' as const, path: pointer, value: nextValue }]
+            : nativeFieldJsonPatches(toJsonValue(before), nextValue, pointer);
+      return {
+        type: 'project.applyPatch' as const,
+        label,
+        payload: patches,
+        originSaveUnitId: owner.saveUnitId,
+        persistencePolicy: 'manual-save' as const,
+      };
+    }),
+  );
 }
 
 /** Atomically patch one or more authored fields on a single Stage Node with
@@ -701,105 +715,107 @@ export function commitSpatialNodeFieldsPatch(
   label: string,
 ) {
   const projectId = useProjectStore.getState().projectInstanceId;
-  return projectEdits.execute(() => {
-    const latest = useProjectStore.getState();
-    const owner = spatialEditOwner(latest.admittedProject, collection, id);
-    if (latest.projectInstanceId !== projectId || !owner || !nodePath.length)
-      throw new Error('Spatial record owner no longer exists.');
-    if (
-      Object.hasOwn(patch, 'camera') &&
-      patch.camera === undefined &&
-      owner.record.data.kind === 'stage' &&
-      isOutputCameraAncestor(owner.record.data, nodePath)
-    ) {
-      throw new Error('Camera used by an output cannot be removed.');
-    }
-    const { node, pathParts } = locateSpatialNodePointer(owner, nodePath);
-    const candidate: Record<string, unknown> = { ...node };
-    const patches: NodePatchOp[] = [];
-    for (const [key, value] of Object.entries(patch)) {
-      const current = (node as Record<string, unknown>)[key];
-      const pointer = buildJsonPointer([...pathParts, key]);
-      if (value === undefined) {
-        delete candidate[key];
-        if (current !== undefined) {
-          patches.push({ op: 'remove', path: pointer });
-        }
-      } else {
-        const serialized = toJsonValue(JSON.parse(JSON.stringify(value)));
-        candidate[key] = serialized;
-        if (current === undefined) {
-          patches.push({ op: 'add', path: pointer, value: serialized });
-        } else if (!jsonValuesEqual(toJsonValue(current), serialized)) {
-          patches.push(...nativeFieldJsonPatches(toJsonValue(current), serialized, pointer));
+  return projectEdits.execute(
+    recordable(collection, id, (project) => {
+      const latest = useProjectStore.getState();
+      const owner = spatialEditOwner(project, collection, id);
+      if (latest.projectInstanceId !== projectId || !owner || !nodePath.length)
+        throw new Error('Spatial record owner no longer exists.');
+      if (
+        Object.hasOwn(patch, 'camera') &&
+        patch.camera === undefined &&
+        owner.record.data.kind === 'stage' &&
+        isOutputCameraAncestor(owner.record.data, nodePath)
+      ) {
+        throw new Error('Camera used by an output cannot be removed.');
+      }
+      const { node, pathParts } = locateSpatialNodePointer(owner, nodePath);
+      const candidate: Record<string, unknown> = { ...node };
+      const patches: NodePatchOp[] = [];
+      for (const [key, value] of Object.entries(patch)) {
+        const current = (node as Record<string, unknown>)[key];
+        const pointer = buildJsonPointer([...pathParts, key]);
+        if (value === undefined) {
+          delete candidate[key];
+          if (current !== undefined) {
+            patches.push({ op: 'remove', path: pointer });
+          }
+        } else {
+          const serialized = toJsonValue(JSON.parse(JSON.stringify(value)));
+          candidate[key] = serialized;
+          if (current === undefined) {
+            patches.push({ op: 'add', path: pointer, value: serialized });
+          } else if (!jsonValuesEqual(toJsonValue(current), serialized)) {
+            patches.push(...nativeFieldJsonPatches(toJsonValue(current), serialized, pointer));
+          }
         }
       }
-    }
-    if (
-      node.deformation !== undefined &&
-      !Object.hasOwn(patch, 'deformation') &&
-      attachmentTargetMissing('deformation', candidate)
-    ) {
-      delete candidate.deformation;
-      patches.push({ op: 'remove', path: buildJsonPointer([...pathParts, 'deformation']) });
-    }
-    // Output effects have no meaning without a drawable or flattened target, so they leave with it.
-    // A child clip needs no target and stays.
-    if (
-      node.compositing !== undefined &&
-      !Object.hasOwn(patch, 'compositing') &&
-      attachmentTargetMissing('compositing', candidate)
-    ) {
-      const path = buildJsonPointer([...pathParts, 'compositing']);
-      const { clip } = node.compositing;
-      if (clip) {
-        candidate.compositing = { clip };
-        patches.push({ op: 'replace', path, value: { clip } });
-      } else {
-        delete candidate.compositing;
-        patches.push({ op: 'remove', path });
-      }
-    } else if (!Object.hasOwn(patch, 'compositing') && blurViolation(candidate)) {
-      // Artwork keeps its other output effects when its group is no longer flattened.
-      const { blurRadius: _blur, ...rest } = node.compositing!;
-      candidate.compositing = rest;
-      patches.push({
-        op: 'remove',
-        path: buildJsonPointer([...pathParts, 'compositing', 'blurRadius']),
-      });
-    }
-    if (!patches.length) {
-      return {
-        type: 'project.applyPatch' as const,
-        label,
-        payload: [],
-        originSaveUnitId: owner.saveUnitId,
-        persistencePolicy: 'manual-save' as const,
-      };
-    }
-    const space = owner.record.data.kind === 'stage' ? owner.record.data.space : undefined;
-    if (billboardViolation(space, candidate)) throw new Error('Billboard requires World3D.');
-    const invalid = attachmentViolations(space, candidate);
-    if (invalid.length) throw new Error('Invalid Stage Node attachment: ' + invalid.join(', '));
-    if (patch.gridMesh === undefined && withoutOrphanedGridMesh(space, candidate) !== candidate) {
-      delete candidate.gridMesh;
-      patches.push({ op: 'remove', path: buildJsonPointer([...pathParts, 'gridMesh']) });
-      // Nothing is left to deform, for example after a plane became a box.
-      if (candidate.deformation !== undefined && !Object.hasOwn(patch, 'deformation')) {
+      if (
+        node.deformation !== undefined &&
+        !Object.hasOwn(patch, 'deformation') &&
+        attachmentTargetMissing('deformation', candidate)
+      ) {
         delete candidate.deformation;
         patches.push({ op: 'remove', path: buildJsonPointer([...pathParts, 'deformation']) });
       }
-    }
-    const gridMesh = gridMeshViolation(space, candidate);
-    if (gridMesh) throw new Error(gridMesh);
-    return {
-      type: 'project.applyPatch' as const,
-      label,
-      payload: patches,
-      originSaveUnitId: owner.saveUnitId,
-      persistencePolicy: 'manual-save' as const,
-    };
-  });
+      // Output effects have no meaning without a drawable or flattened target, so they leave with it.
+      // A child clip needs no target and stays.
+      if (
+        node.compositing !== undefined &&
+        !Object.hasOwn(patch, 'compositing') &&
+        attachmentTargetMissing('compositing', candidate)
+      ) {
+        const path = buildJsonPointer([...pathParts, 'compositing']);
+        const { clip } = node.compositing;
+        if (clip) {
+          candidate.compositing = { clip };
+          patches.push({ op: 'replace', path, value: { clip } });
+        } else {
+          delete candidate.compositing;
+          patches.push({ op: 'remove', path });
+        }
+      } else if (!Object.hasOwn(patch, 'compositing') && blurViolation(candidate)) {
+        // Artwork keeps its other output effects when its group is no longer flattened.
+        const { blurRadius: _blur, ...rest } = node.compositing!;
+        candidate.compositing = rest;
+        patches.push({
+          op: 'remove',
+          path: buildJsonPointer([...pathParts, 'compositing', 'blurRadius']),
+        });
+      }
+      if (!patches.length) {
+        return {
+          type: 'project.applyPatch' as const,
+          label,
+          payload: [],
+          originSaveUnitId: owner.saveUnitId,
+          persistencePolicy: 'manual-save' as const,
+        };
+      }
+      const space = owner.record.data.kind === 'stage' ? owner.record.data.space : undefined;
+      if (billboardViolation(space, candidate)) throw new Error('Billboard requires World3D.');
+      const invalid = attachmentViolations(space, candidate);
+      if (invalid.length) throw new Error('Invalid Stage Node attachment: ' + invalid.join(', '));
+      if (patch.gridMesh === undefined && withoutOrphanedGridMesh(space, candidate) !== candidate) {
+        delete candidate.gridMesh;
+        patches.push({ op: 'remove', path: buildJsonPointer([...pathParts, 'gridMesh']) });
+        // Nothing is left to deform, for example after a plane became a box.
+        if (candidate.deformation !== undefined && !Object.hasOwn(patch, 'deformation')) {
+          delete candidate.deformation;
+          patches.push({ op: 'remove', path: buildJsonPointer([...pathParts, 'deformation']) });
+        }
+      }
+      const gridMesh = gridMeshViolation(space, candidate);
+      if (gridMesh) throw new Error(gridMesh);
+      return {
+        type: 'project.applyPatch' as const,
+        label,
+        payload: patches,
+        originSaveUnitId: owner.saveUnitId,
+        persistencePolicy: 'manual-save' as const,
+      };
+    }),
+  );
 }
 
 /** Changes a Node's Ambient Motion Entries and its owner's inline tracks as one undo step.
@@ -874,33 +890,35 @@ export function commitBatchSpatialNodeVisibility(
   label = 'Set Stage nodes visibility',
 ) {
   const projectId = useProjectStore.getState().projectInstanceId;
-  return projectEdits.execute(() => {
-    const latest = useProjectStore.getState();
-    const owner = spatialEditOwner(latest.admittedProject, collection, id);
-    if (latest.projectInstanceId !== projectId || !owner)
-      throw new Error('Spatial record owner no longer exists.');
-    const patches: NodePatchOp[] = [];
-    for (const nodePath of nodePaths) {
-      const { node, pathParts } = locateSpatialNodePointer(owner, nodePath);
-      const pointer = buildJsonPointer([...pathParts, 'visible']);
-      if (visible) {
-        if (node.visible !== undefined) patches.push({ op: 'remove', path: pointer });
-      } else if (node.visible !== false) {
-        patches.push({
-          op: node.visible === undefined ? 'add' : 'replace',
-          path: pointer,
-          value: false,
-        });
+  return projectEdits.execute(
+    recordable(collection, id, (project) => {
+      const latest = useProjectStore.getState();
+      const owner = spatialEditOwner(project, collection, id);
+      if (latest.projectInstanceId !== projectId || !owner)
+        throw new Error('Spatial record owner no longer exists.');
+      const patches: NodePatchOp[] = [];
+      for (const nodePath of nodePaths) {
+        const { node, pathParts } = locateSpatialNodePointer(owner, nodePath);
+        const pointer = buildJsonPointer([...pathParts, 'visible']);
+        if (visible) {
+          if (node.visible !== undefined) patches.push({ op: 'remove', path: pointer });
+        } else if (node.visible !== false) {
+          patches.push({
+            op: node.visible === undefined ? 'add' : 'replace',
+            path: pointer,
+            value: false,
+          });
+        }
       }
-    }
-    return {
-      type: 'project.applyPatch' as const,
-      label,
-      payload: patches,
-      originSaveUnitId: owner.saveUnitId,
-      persistencePolicy: 'manual-save' as const,
-    };
-  });
+      return {
+        type: 'project.applyPatch' as const,
+        label,
+        payload: patches,
+        originSaveUnitId: owner.saveUnitId,
+        persistencePolicy: 'manual-save' as const,
+      };
+    }),
+  );
 }
 
 export function commitBatchSpatialNodeDelete(
@@ -942,13 +960,10 @@ export function commitBatchSpatialNodeDelete(
     return {
       type: 'project.applyPatch' as const,
       label,
-      payload: [
-        {
-          op: 'replace' as const,
-          path: buildJsonPointer([...owner.dataPath, 'nodes']),
-          value: toJsonValue(nextNodes),
-        },
-      ],
+      payload: nodeTreePatches(
+        owner,
+        removeNodeTracks(nextNodes, owner.record.data.motionTracks, topPaths),
+      ),
       originSaveUnitId: owner.saveUnitId,
       persistencePolicy: 'manual-save' as const,
     };

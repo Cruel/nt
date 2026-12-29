@@ -1,4 +1,24 @@
 {
+  "motionRecord": {
+    "record": "Gravar",
+    "active": "Gravando em {{track}} em {{time}} ms",
+    "noTrack": "Gravar precisa de uma trilha embutida. Escolha Animar no menu de um campo para criar uma.",
+    "additive": "Gravar precisa de uma trilha que substitua valores. Esta soma a eles.",
+    "notRecorded": "Não gravado: {{reason}}",
+    "baseChanged": "Valor base alterado. Não gravado: {{reason}}",
+    "reason": {
+      "bound": "o campo está vinculado.",
+      "conflict": "outra trilha de movimento já substitui este campo.",
+      "additive": "a trilha é aditiva.",
+      "segment": "o cursor está fora de uma faixa editável. Use a árvore de segmentos.",
+      "unsupported": "uma trilha de movimento não pode alterar este valor aqui."
+    },
+    "key": {
+      "add": "Adicionar quadro-chave de {{label}} em {{track}}",
+      "update": "Atualizar o quadro-chave de {{label}} em {{track}}",
+      "command": "Quadro-chave de {{label}}"
+    }
+  },
   "particleEmitter": {
     "edit": "Editar emissor de partículas",
     "processMaterial": "Material de processamento de partículas",

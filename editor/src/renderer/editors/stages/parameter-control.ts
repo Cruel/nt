@@ -78,7 +78,7 @@ const isNumeric = (value: unknown): value is ParameterValue =>
   (Array.isArray(value) && value.every((item) => typeof item === 'number'));
 
 /** Where a Node stores the field. Entry names and Material names may themselves contain dots. */
-function storedPath(node: StageNodeData, path: string): string[] {
+export function storedPath(node: StageNodeData, path: string): string[] {
   const [attachment, ...rest] = path.split('.');
   switch (attachment) {
     case 'deformation':
@@ -295,7 +295,7 @@ const TRACK_PROPERTIES: Partial<Record<string, string>> = {
 export const materialParameterName = (path: string) =>
   /^(?:flattenM|m)aterialApplication\.parameters\.(.+)$/u.exec(path)?.[1];
 
-function segmentWrites(
+export function segmentWrites(
   segment: MotionSegmentData,
   path: string,
   aims: (target: 'self' | readonly string[]) => boolean,

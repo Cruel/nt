@@ -26,6 +26,7 @@ import {
   type StageNodeData,
 } from '../../shared/project-schema/authoring-spatial';
 import type { z } from 'zod';
+import { captureRecording } from '@/editors/stages/motion-record';
 import { resolveModelOccurrenceEditor } from '@/editors/stages/model-occurrence-editing';
 
 type Transform = z.infer<typeof spatialTransformSchema>;
@@ -266,6 +267,8 @@ interface ReleasedGesture {
   inputField?: InputHandleField;
   phase: 'queued' | 'submitted' | 'acknowledged';
   acknowledgedRevision?: number;
+  /** The playhead and track that Record used at the release. */
+  record: ReturnType<typeof captureRecording>;
   resolve(result: CommandExecutionResult): void;
 }
 
@@ -469,6 +472,7 @@ export class StageViewportTransactionQueue {
             edits,
             inputField: handle?.field,
             phase: 'queued',
+            record: captureRecording(this.collection, this.stageId),
             resolve,
           });
         });
@@ -527,10 +531,9 @@ export class StageViewportTransactionQueue {
             )?.key ?? selected.key;
         }
         result = await useCommandStore.getState().executeCommandAsync(
-          () => {
+          entry.record((project) => {
             if (!this.released.includes(entry) || !this.continuous())
               throw new Error('Stage viewport drag was superseded.');
-            const project = useProjectStore.getState().admittedProject;
             const owner = spatialEditOwner(project, this.collection, this.stageId);
             const record = owner?.record;
             const handle =
@@ -724,7 +727,7 @@ export class StageViewportTransactionQueue {
               },
               patch.value,
             );
-          },
+          }),
           {
             onPublishing: (workingRevision, projectRevision) => {
               if (!this.baseline || !this.released.includes(entry)) return;

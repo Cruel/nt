@@ -19,6 +19,7 @@ import {
   stageNodeParameterPaths,
 } from '../../../shared/project-schema/stage-node-attachments';
 import {
+  addLane,
   asInlineTrack,
   nodeTargets,
   normalizeTrack,
@@ -311,7 +312,7 @@ export function fittingShapes(field: AnimatableField, space?: string): AnimateSh
 }
 
 /** A conflict counts with the test values, which the preview uses, and with the defaults. */
-function replacedElsewhere(owner: ParameterOwner, path: string): boolean {
+export function replacedElsewhere(owner: ParameterOwner, path: string): boolean {
   const defaults = owner.composition && {
     ...owner,
     composition: { ...owner.composition, testInputs: {} },
@@ -435,15 +436,11 @@ export function planAddToTrack(
   if (!choice || choice.problem) throw new Error('This Motion Track cannot take the field.');
   const track = owner.motionTracks.find((item) => item.id === id)!;
   const lane = laneFor(owner, field, track);
-  const children = track.root.type === 'parallel' ? track.root.children : [track.root];
-  const next = normalizeTrack({
-    ...track,
-    root: { type: 'parallel', durationMs: track.durationMs, children: [...children, lane] },
-  });
+  const next = addLane(track, lane);
   return {
     motion: owner.node.motion!,
-    motionTracks: owner.motionTracks.map((item) => (item === track ? next : item)),
-    lane: { track: id, path: [children.length] },
+    motionTracks: owner.motionTracks.map((item) => (item === track ? next.track : item)),
+    lane: { track: id, path: next.path },
   };
 }
 

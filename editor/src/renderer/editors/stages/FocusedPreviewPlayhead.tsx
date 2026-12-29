@@ -1,9 +1,9 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { PreviewHostLease } from '@/preview/preview-host-pool';
 import { useFocusedPreviewSampleTime } from '@/preview/use-focused-preview-sample-time';
 
-export type TimelineView = { start: number; end: number; sample: number | null };
+export type TimelineView = { start: number; end: number; sample: number | null; position: number };
 
 export function FocusedPreviewPlayhead({
   lease,
@@ -17,6 +17,9 @@ export function FocusedPreviewPlayhead({
   initialSampleTimeMs,
   holdReplay = false,
   liveRequest = 0,
+  holdRequest = 0,
+  onRelease,
+  children,
 }: {
   lease: PreviewHostLease | null;
   generation: number | undefined;
@@ -30,6 +33,11 @@ export function FocusedPreviewPlayhead({
   holdReplay?: boolean;
   /** Each new value returns the preview to its live clock. */
   liveRequest?: number;
+  /** Each new value stops the preview at the playhead. */
+  holdRequest?: number;
+  /** The preview starts to play or returns to its live clock. */
+  onRelease?: () => void;
+  children?: ReactNode;
 }) {
   const { t } = useTranslation('workspace');
   const [sampleTimeMs, setSampleTimeMs] = useState<number | null>(
@@ -43,20 +51,28 @@ export function FocusedPreviewPlayhead({
     onPlayingChange?.(playing);
     return () => onPlayingChange?.(false);
   }, [playing, onPlayingChange]);
+  const positionRef = useRef(position);
+  positionRef.current = position;
+  const releaseRef = useRef(onRelease);
+  releaseRef.current = onRelease;
   useEffect(() => {
     if (!liveRequest) return;
     setPlaying(false);
     setSampleTimeMs(null);
+    releaseRef.current?.();
   }, [liveRequest]);
-  const positionRef = useRef(position);
-  positionRef.current = position;
+  useEffect(() => {
+    if (!holdRequest) return;
+    setPlaying(false);
+    setSampleTimeMs(positionRef.current);
+  }, [holdRequest]);
   const total = Math.max(1, durationMs, position);
   const width = Math.max(1, Math.ceil(total / zoom));
   const start = Math.max(0, Math.min(total - width, Math.floor(position / width) * width));
   const end = start + width;
   useEffect(() => {
-    onViewChange?.({ start, end, sample: sampleTimeMs });
-  }, [start, end, sampleTimeMs, onViewChange]);
+    onViewChange?.({ start, end, sample: sampleTimeMs, position });
+  }, [start, end, sampleTimeMs, position, onViewChange]);
   useEffect(() => {
     if (!playing || !lease || !generation) return;
     let frame = 0;
@@ -94,6 +110,7 @@ export function FocusedPreviewPlayhead({
         onClick={() => {
           setPlaying(false);
           setSampleTimeMs(null);
+          onRelease?.();
         }}
       >
         {neutralLabel ? t('stageModel.neutral') : t('preview.playhead.live')}
@@ -137,6 +154,7 @@ export function FocusedPreviewPlayhead({
             setPosition(0);
             setSampleTimeMs(0);
           }
+          if (!playing) onRelease?.();
           setPlaying(!playing);
         }}
       >
@@ -145,6 +163,7 @@ export function FocusedPreviewPlayhead({
       <button type="button" aria-pressed={loop} onClick={() => setLoop(!loop)}>
         Loop
       </button>
+      {children}
       <input
         aria-label="Timeline zoom"
         type="range"

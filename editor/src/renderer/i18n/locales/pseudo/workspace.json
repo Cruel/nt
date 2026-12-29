@@ -1,4 +1,24 @@
 {
+  "motionRecord": {
+    "record": "⟦Record⟧",
+    "active": "⟦Recording to {{track}} at {{time}} ms⟧",
+    "noTrack": "⟦Record needs an inline track. Choose Animate in a field's menu to make one.⟧",
+    "additive": "⟦Record needs a track that replaces values. This one adds to them.⟧",
+    "notRecorded": "⟦Not recorded: {{reason}}⟧",
+    "baseChanged": "⟦Base value changed. Not recorded: {{reason}}⟧",
+    "reason": {
+      "bound": "⟦the field is bound.⟧",
+      "conflict": "⟦another Motion Track already replaces this field.⟧",
+      "additive": "⟦the track is additive.⟧",
+      "segment": "⟦the playhead is outside an editable lane. Use the segment tree.⟧",
+      "unsupported": "⟦a Motion Track cannot change this value here.⟧"
+    },
+    "key": {
+      "add": "⟦Add a key for {{label}} to {{track}}⟧",
+      "update": "⟦Update the key for {{label}} in {{track}}⟧",
+      "command": "⟦Key {{label}}⟧"
+    }
+  },
   "particleEmitter": {
     "edit": "⟦Edit Particle Emitter⟧",
     "processMaterial": "⟦Particle Process Material⟧",

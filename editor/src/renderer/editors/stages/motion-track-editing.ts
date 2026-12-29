@@ -1,4 +1,6 @@
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
+import { changeInlineEntries } from './motion-node-tracks';
+import { nodeTreePatches } from './stage-tree-refactoring';
 import {
   resolveStageParameterPath,
   stageParameterAccepts,
@@ -508,7 +510,25 @@ export async function commitMotionTracks(
         throw new Error('A preset owns exactly one Motion Track.');
       const { id: _id, ...fields } = next[0]!;
       value = motionTrackDataSchema.parse({ kind: 'motion-track', ...fields });
-    } else path.push('motionTracks');
+    } else {
+      // An entry names its track by ID, so it follows a rename and leaves with a deleted track.
+      const changes = new Map<string, string | null>();
+      before.forEach((track, index) => {
+        if (next.some((item) => item.id === track.id)) return;
+        changes.set(track.id, next.length === before.length ? next[index]!.id : null);
+      });
+      const nodes = changeInlineEntries(spatial!.record.data.nodes, changes);
+      const tree = nodeTreePatches(spatial!, { nodes, motionTracks: next as InlineTrack[] });
+      if (tree.length > 1)
+        return {
+          type: 'project.applyPatch' as const,
+          label,
+          payload: tree,
+          originSaveUnitId: spatial!.saveUnitId,
+          persistencePolicy: 'manual-save' as const,
+        };
+      path.push('motionTracks');
+    }
     return defaultProjectFieldCommand(
       {
         path: buildJsonPointer(path),
@@ -913,6 +933,22 @@ export function addKeyframeAtTime(
     target.type === 'keyframes' ? editFrame(target, null, { timeMs, value }) : target,
   );
   return { ...track, root };
+}
+
+/** Adds a lane that plays beside everything already in the track. */
+export function addLane(
+  track: InlineTrack,
+  lane: MotionSegmentData,
+): { track: InlineTrack; path: number[] } {
+  const { root, durationMs } = track;
+  const children = root.type === 'parallel' ? root.children : [root];
+  return {
+    track: normalizeTrack({
+      ...track,
+      root: { type: 'parallel', durationMs, children: [...children, lane] },
+    }),
+    path: [children.length],
+  };
 }
 
 export function setKeyEasing(

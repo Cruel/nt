@@ -39,6 +39,13 @@ To make a lamp flicker or a sign sway, you do not need a reusable record:
 
 This creates an inline Motion Track that belongs to the open Stage, Composition or Room Stage. It starts from the value the field already had. **Undo** removes all of it in one step. To move several fields together, choose **Add to** a track that the Node already plays.
 
+Editing an animated field changes its base value. To change the animation instead:
+
+- Move the playhead and use the key button beside the field. It adds or updates a key with the value shown.
+- Turn on **Record** in the timeline, move the playhead, then pose the Node in the viewport or the Inspector. Each edit adds a key to the selected inline track. A field that is new to the track also gets a key at 0 with its base value. Record never changes reusable tracks, and it turns off when you play the preview or leave the tab.
+
+Duplicating a Node also copies the inline tracks that move it, and deleting a Node removes them.
+
 In the Ambient Motion section, **Save as reusable track** turns an inline track into a Motion Track record that other Nodes can play. **Make local copy** does the reverse and leaves the record unchanged. A track that also moves Nodes outside the selected one cannot become reusable.
 
 ## 3D lighting, Materials, and rigged Models

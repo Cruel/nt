@@ -3,7 +3,17 @@ import {
   stageNodeParameterPaths,
   stageParameterPaths,
 } from '../../../shared/project-schema/stage-node-attachments';
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { Circle } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import {
   registerSpeculativeGesture,
   registerSpeculativeQueue,
@@ -19,6 +29,12 @@ import type { PreviewHostLease } from '@/preview/preview-host-pool';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import type { MotionSegmentData } from '../../../shared/project-schema/authoring-motion-tracks';
 import type { StageNodeData } from '../../../shared/project-schema/authoring-spatial';
+import {
+  motionOwnerKey,
+  motionTimeline,
+  useMotionRecordStore,
+  type MotionTimelineState,
+} from './motion-record-store';
 import { FocusedPreviewPlayhead, type TimelineView } from './FocusedPreviewPlayhead';
 import { uniqueSpatialId } from './spatial-record-editing';
 import {
@@ -114,7 +130,12 @@ function stageParameterDefault(path: string): Frame['value'] {
     : ([...found.default] as [number, number] | [number, number, number]);
 }
 const TimelineError = createContext<(message: string) => void>(() => undefined);
-const TimelineRange = createContext<TimelineView>({ start: 0, end: 1000, sample: null });
+const TimelineRange = createContext<TimelineView>({
+  start: 0,
+  end: 1000,
+  sample: null,
+  position: 0,
+});
 
 /** A draft may not cross an acknowledged Project revision, session switch,
  * or window focus loss, even when its specific track happens to be unchanged. */
@@ -1784,6 +1805,7 @@ export function MotionTrackTimeline({
   onError,
   reveal,
   onRevealed,
+  testInputs,
 }: {
   owner: TrackOwner;
   tracks: InlineTrack[];
@@ -1801,7 +1823,10 @@ export function MotionTrackTimeline({
   onError: (message: string | null) => void;
   reveal?: TimelineReveal | null;
   onRevealed?: () => void;
+  testInputs?: MotionTimelineState['testInputs'];
 }) {
+  const { t } = useTranslation('workspace');
+  const recordHintId = useId();
   const project = useProjectStore((state) => state.admittedProject);
   const openTab = useWorkbenchStore((state) => state.openTab);
   const [selected, setSelected] = useState<string | null>(null);
@@ -1826,8 +1851,51 @@ export function MotionTrackTimeline({
     ...presetIds.map((id) => project!['motion-tracks'][id]!.data.durationMs),
     tracks.length || presetIds.length ? 0 : 1000,
   );
-  const [view, setView] = useState<TimelineView>({ start: 0, end: duration, sample: null });
+  const [view, setView] = useState<TimelineView>({
+    start: 0,
+    end: duration,
+    sample: null,
+    position: 0,
+  });
   const disabled = !edit || busy || !!referenced;
+  const recordKey =
+    owner.collection === 'motion-tracks' ? null : motionOwnerKey(owner.collection, owner.id);
+  const recordTrack = !preset && !referenced && current ? current.id : null;
+  const recordProblem = !recordTrack
+    ? 'noTrack'
+    : current!.blend === 'additive'
+      ? 'additive'
+      : !edit || !lease
+        ? 'noPreview'
+        : null;
+  const recording = useMotionRecordStore(
+    (state) => !!recordKey && !!state.timelines[recordKey]?.recording,
+  );
+  const hold = useMotionRecordStore(
+    (state) => (recordKey && state.timelines[recordKey]?.hold) || 0,
+  );
+  const setRecording = (next: boolean) => {
+    if (!recordKey) return;
+    const { update: change } = useMotionRecordStore.getState();
+    change(recordKey, {
+      recording: next,
+      unrecorded: null,
+      ...(next ? { hold: motionTimeline(recordKey).hold + 1 } : {}),
+    });
+  };
+  useEffect(() => {
+    if (recordKey)
+      useMotionRecordStore.getState().update(recordKey, {
+        track: recordTrack,
+        timeMs: view.position,
+        testInputs,
+        ...(recordProblem ? { recording: false } : {}),
+      });
+  }, [recordKey, recordTrack, recordProblem, view.position, testInputs]);
+  useEffect(() => {
+    if (!recordKey) return;
+    return () => useMotionRecordStore.getState().remove(recordKey);
+  }, [recordKey]);
   useEffect(() => {
     const unregister = registerSpeculativeQueue({
       saveUnitId:
@@ -2134,7 +2202,9 @@ export function MotionTrackTimeline({
   return (
     <TimelineError.Provider value={onError}>
       <TimelineNodes.Provider value={nodes ?? noNodes}>
-        <TimelineRange.Provider value={preset ? { start: 0, end: duration, sample: null } : view}>
+        <TimelineRange.Provider
+          value={preset ? { start: 0, end: duration, sample: null, position: 0 } : view}
+        >
           <section
             aria-label="Motion Track timeline"
             className={`${preset ? 'min-h-0 flex-1' : 'h-full min-h-0'} overflow-auto border-t text-xs`}
@@ -2152,7 +2222,26 @@ export function MotionTrackTimeline({
                 onError={onError}
                 onViewChange={setView}
                 onPlayingChange={onPlayingChange}
-              />
+                holdRequest={hold}
+                onRelease={() => setRecording(false)}
+              >
+                <button
+                  type="button"
+                  disabled={!!recordProblem}
+                  aria-pressed={recording}
+                  aria-describedby={recordProblem ? recordHintId : undefined}
+                  className="inline-flex items-center gap-1 rounded px-2 py-1 aria-pressed:bg-destructive aria-pressed:text-white disabled:opacity-50"
+                  onClick={() => setRecording(!recording)}
+                >
+                  <Circle className="size-2.5 fill-current" aria-hidden="true" />
+                  {t('motionRecord.record')}
+                </button>
+                {recordProblem && recordProblem !== 'noPreview' && (
+                  <span id={recordHintId} className="text-muted-foreground">
+                    {t(`motionRecord.${recordProblem}`)}
+                  </span>
+                )}
+              </FocusedPreviewPlayhead>
             )}
             <div className="flex min-h-12">
               <aside className="w-40 shrink-0 space-y-1 border-r p-2">

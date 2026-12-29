@@ -142,7 +142,9 @@ each video is waited for only once.
   moved.
 - A Composition input can be moved on the Stage only if it is exposed as a handle and bound to exactly one
   position, scale or pivot. The value is saved as an override in the Stage.
-- A channel driven by motion or bound to an input has no handle, because dragging would save an animated pose.
+- A bound channel has no handle. Neither does an exposed input or a Mask or Deformation parameter that motion drives,
+  because dragging would save an animated pose. A Node's own transform keeps its handles, and a drag starts from the
+  displayed pose.
 - In a Composition tab, the temporary camera and root cannot be selected.
 
 ### Groups
@@ -263,12 +265,43 @@ command. `motion-animate.ts` owns this:
 `commitNodeMotion` saves each plan. `MotionTrackTimeline` then selects the lane in `reveal` and returns the preview
 to its live clock.
 
+### Record and keys
+
+An edit changes the base value unless **Record** is on. `motion-record-store.ts` holds the selected track, the
+playhead and Record for each open timeline. None of it is saved.
+
+- `recordable()` in `motion-record.ts` wraps every command that edits a field of an authored Node, from the Inspector,
+  the Scene Tree and released viewport gestures. A new commit function for such fields must use it, or Record misses it.
+- While Record is on, the command is built against the Nodes as the track poses them at the playhead, which is also
+  what the Inspector shows. Fields that changed become keys, and their base values are put back. One command holds both.
+- An edit that the track cannot take stays a base edit, and the reason appears above the viewport. That covers bound
+  fields, fields that another track replaces, Model Nodes and lanes the playhead cannot reach in the segment tree.
+- Record needs a selected inline track that replaces values. An additive track stores offsets, so it is refused.
+- Play, **Live**, Preview mode, leaving the tab or selecting a catalog track turns it off.
+- A gesture keeps the playhead and track of its release, because its command may wait in the queue.
+- `timeInTrack` maps the preview clock to the track with its rate, the entry's rate and the loop, as the engine does.
+- A drag of an Inspector value that the track already replaces shows only on release. The transient patch changes the
+  base value, which the track hides.
+
+The key button beside an animated field calls `commitKey`, which keys the shown value.
+
+### Tracks follow their Nodes
+
+`motion-node-tracks.ts` changes tracks in the same command as the Node:
+
+- A duplicate gets copies of only the lanes that target it or its descendants. If another Node plays the track, the
+  copy gets its own entry. An entry that animates only other Nodes is not copied.
+- Deleting a Node removes its lanes, then empty tracks and their entries. The other lanes keep their times: a gap in a
+  sequence becomes a longer hold of the lane before it, or a later first key.
+- Deleting or renaming an inline track updates its entries. Scene cues that name it are not changed.
+
 ## Tests
 
 - `noveltea_presentation_tests`: `tests/core/viewport_edit_overlay_tests.cpp` covers picking and gestures
 - `noveltea_editor_viewport_readback_verifier`: drawn pixels
 - In `editor/src/renderer/test/`: `stage-viewport-*.test.ts` and `.tsx`, `use-stage-transient-scrub.test.ts`,
-  `builtin-viewport-*.test.ts` and `.tsx`, `motion-track-timeline.test.tsx` and `motion-animate.test.ts`.
+  `builtin-viewport-*.test.ts` and `.tsx`, `motion-track-timeline.test.tsx`, `motion-animate.test.ts`,
+  `motion-record.test.tsx` and `motion-node-tracks.test.ts`.
   `motion-track-native-roundtrip.test.tsx` needs `NOVELTEA_CLI_PATH` and `NOVELTEA_AUTHORING_NODE_ADDON`.
 
 These scripts, in `editor/scripts/`, run the real Web preview in Electron. Build it first with `pnpm -C editor run engine:preview:build`:

@@ -1,3 +1,5 @@
+import { recordable } from './motion-record';
+import { copyNodeTracks, removeNodeTracks } from './motion-node-tracks';
 import { projectEdits } from '@/commands/project-editing';
 import { buildJsonPointer } from '@/project/json-pointer';
 import { jsonValuesEqual, toJsonValue, type JsonValue } from '@/project/json-value';
@@ -111,7 +113,7 @@ export function validateStageNodeRename(
   return { ok: true };
 }
 
-function rewriteMotionSegment(
+export function rewriteMotionSegment(
   segment: MotionSegmentData,
   oldPrefix: readonly string[],
   newPrefix: readonly string[],
@@ -409,7 +411,8 @@ function collectAllNodeAndSurfaceIds(
 export function duplicateNodeInTree(
   nodes: StageNodeData[],
   path: readonly string[],
-): { nodes: StageNodeData[]; newPath: string[] } {
+  motionTracks?: StageData['motionTracks'],
+): { nodes: StageNodeData[]; newPath: string[]; motionTracks: StageData['motionTracks'] } {
   const parentPath = path.slice(0, -1);
   const sourceId = path.at(-1);
   if (!sourceId) throw new Error('Select a node to duplicate.');
@@ -464,12 +467,17 @@ export function duplicateNodeInTree(
     )[0]!;
   }
 
+  const tracks = copyNodeTracks(nodes, duplicated, motionTracks, pathRewrites);
   const updated = editSpatialChildren(nodes, parentPath, (currentSiblings) => {
     const copy = [...currentSiblings];
-    copy.splice(sourceIndex + 1, 0, duplicated);
+    copy.splice(sourceIndex + 1, 0, tracks.copy);
     return copy;
   });
-  return { nodes: updated, newPath: [...parentPath, duplicated.id] };
+  return {
+    nodes: updated,
+    newPath: [...parentPath, duplicated.id],
+    motionTracks: tracks.motionTracks,
+  };
 }
 
 type PatchOp =
@@ -497,6 +505,18 @@ function buildFieldPatch(
   if (afterJson === undefined) return { op: 'remove', path };
   if (beforeJson === undefined) return { op: 'add', path, value: afterJson };
   return { op: 'replace', path, value: afterJson };
+}
+
+/** Replaces the Node tree and the inline tracks that follow it, in one command. */
+export function nodeTreePatches(
+  owner: NonNullable<ReturnType<typeof spatialEditOwner>>,
+  after: Pick<StageData, 'nodes' | 'motionTracks'>,
+): PatchOp[] {
+  const { nodes, motionTracks } = owner.record.data;
+  return [
+    buildFieldPatch(owner.dataPath, 'nodes', nodes, after.nodes),
+    buildFieldPatch(owner.dataPath, 'motionTracks', motionTracks, after.motionTracks),
+  ].filter((patch) => patch !== null);
 }
 
 function appendInlineRoomMountPatches(
@@ -714,18 +734,16 @@ export async function commitSpatialNodeDuplicate(
     if (!owner || latest.projectInstanceId !== initialProjectId) {
       throw new Error('Spatial record owner no longer exists.');
     }
-    const duplicated = duplicateNodeInTree(owner.record.data.nodes, path);
+    const duplicated = duplicateNodeInTree(
+      owner.record.data.nodes,
+      path,
+      owner.record.data.motionTracks,
+    );
     newPath = duplicated.newPath;
     return {
       type: 'project.applyPatch' as const,
       label,
-      payload: [
-        {
-          op: 'replace' as const,
-          path: buildJsonPointer([...owner.dataPath, 'nodes']),
-          value: toJsonValue(duplicated.nodes),
-        },
-      ],
+      payload: nodeTreePatches(owner, duplicated),
       originSaveUnitId: owner.saveUnitId,
       persistencePolicy: 'manual-save' as const,
     };
@@ -757,13 +775,10 @@ export async function commitSpatialNodeDelete(
     return {
       type: 'project.applyPatch' as const,
       label,
-      payload: [
-        {
-          op: 'replace' as const,
-          path: buildJsonPointer([...owner.dataPath, 'nodes']),
-          value: toJsonValue(nextNodes),
-        },
-      ],
+      payload: nodeTreePatches(
+        owner,
+        removeNodeTracks(nextNodes, owner.record.data.motionTracks, [path]),
+      ),
       originSaveUnitId: owner.saveUnitId,
       persistencePolicy: 'manual-save' as const,
     };
@@ -778,41 +793,43 @@ export async function commitSpatialNodeVisibility(
   label = 'Toggle Stage node visibility',
 ) {
   const initialProjectId = useProjectStore.getState().projectInstanceId;
-  return projectEdits.execute(() => {
-    const latest = useProjectStore.getState();
-    const owner = spatialEditOwner(latest.admittedProject, collection, recordId);
-    if (!owner || latest.projectInstanceId !== initialProjectId || !nodePath.length) {
-      throw new Error('Spatial record owner no longer exists.');
-    }
-    let nodes = owner.record.data.nodes;
-    const pathParts = [...owner.dataPath, 'nodes'];
-    let node: StageNodeData | undefined;
-    for (const [depth, nodeId] of nodePath.entries()) {
-      const index = nodes.findIndex((item) => item.id === nodeId);
-      if (index < 0) throw new Error('Spatial node no longer exists.');
-      node = nodes[index]!;
-      pathParts.push(String(index));
-      if (depth + 1 < nodePath.length) pathParts.push('children');
-      nodes = node.children ?? [];
-    }
-    if (!node) throw new Error('Spatial node no longer exists.');
-    const pointer = buildJsonPointer([...pathParts, 'visible']);
-    // Omit `visible` when restoring visibility to keep sparse YAML clean.
-    const op: PatchOp = visible
-      ? node.visible === undefined
-        ? { op: 'add', path: pointer, value: true }
-        : { op: 'remove', path: pointer }
-      : node.visible === undefined
-        ? { op: 'add', path: pointer, value: false }
-        : { op: 'replace', path: pointer, value: false };
-    return {
-      type: 'project.applyPatch' as const,
-      label,
-      payload: [op],
-      originSaveUnitId: owner.saveUnitId,
-      persistencePolicy: 'manual-save' as const,
-    };
-  });
+  return projectEdits.execute(
+    recordable(collection, recordId, (project) => {
+      const latest = useProjectStore.getState();
+      const owner = spatialEditOwner(project, collection, recordId);
+      if (!owner || latest.projectInstanceId !== initialProjectId || !nodePath.length) {
+        throw new Error('Spatial record owner no longer exists.');
+      }
+      let nodes = owner.record.data.nodes;
+      const pathParts = [...owner.dataPath, 'nodes'];
+      let node: StageNodeData | undefined;
+      for (const [depth, nodeId] of nodePath.entries()) {
+        const index = nodes.findIndex((item) => item.id === nodeId);
+        if (index < 0) throw new Error('Spatial node no longer exists.');
+        node = nodes[index]!;
+        pathParts.push(String(index));
+        if (depth + 1 < nodePath.length) pathParts.push('children');
+        nodes = node.children ?? [];
+      }
+      if (!node) throw new Error('Spatial node no longer exists.');
+      const pointer = buildJsonPointer([...pathParts, 'visible']);
+      // Omit `visible` when restoring visibility to keep sparse YAML clean.
+      const op: PatchOp = visible
+        ? node.visible === undefined
+          ? { op: 'add', path: pointer, value: true }
+          : { op: 'remove', path: pointer }
+        : node.visible === undefined
+          ? { op: 'add', path: pointer, value: false }
+          : { op: 'replace', path: pointer, value: false };
+      return {
+        type: 'project.applyPatch' as const,
+        label,
+        payload: [op],
+        originSaveUnitId: owner.saveUnitId,
+        persistencePolicy: 'manual-save' as const,
+      };
+    }),
+  );
 }
 
 export async function commitSpatialNodeInsert(
