@@ -1,0 +1,3 @@
+id: night
+label: Night
+data: {type: boolean, value: true}

@@ -1,0 +1,10 @@
+id: lantern
+label: Lantern
+data:
+  inputs:
+    brightness: {type: number, default: 1}
+    glow: {type: color, default: "#ffaa55"}
+  nodes:
+    - id: bulb
+      light: {kind: point, range: 4}
+      bindings: {light.intensity: brightness, light.color: glow}

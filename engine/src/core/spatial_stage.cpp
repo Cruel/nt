@@ -4812,22 +4812,33 @@ Result<void, Diagnostics> validate_composition_mount_inputs(const CompiledProjec
                                                             const StageNodeAddress& address,
                                                             const CompositionInputs& overrides)
 {
+    const auto* spatial = project.spatial();
+    const auto* target =
+        spatial ? find_public_composition_mount(*spatial, room, slot, address) : nullptr;
+    if (!target)
+        return fail<void>("composition.invalid_desired_target",
+                          "Desired inputs require a public Stage Composition mount");
+    return validate_composition_mount_inputs(project, *target, overrides);
+}
+
+Result<void, Diagnostics> validate_composition_mount_inputs(const CompiledProject& project,
+                                                            const StageNode& target,
+                                                            const CompositionInputs& overrides)
+{
     const auto invalid_target = [] {
         return fail<void>("composition.invalid_desired_target",
                           "Desired inputs require a public Stage Composition mount");
     };
     const auto* spatial = project.spatial();
-    const auto* target =
-        spatial ? find_public_composition_mount(*spatial, room, slot, address) : nullptr;
-    if (!target)
+    if (!spatial || !target.composition)
         return invalid_target();
-    const auto composition = spatial->compositions.find(*target->composition);
+    const auto composition = spatial->compositions.find(*target.composition);
     if (composition == spatial->compositions.end())
         return invalid_target();
     CompositionAssetKinds kinds;
     for (const auto& asset : project.assets())
         kinds.emplace(asset.id, asset.kind);
-    auto resolved = resolve_composition_inputs(composition->second.contract, target->inputs,
+    auto resolved = resolve_composition_inputs(composition->second.contract, target.inputs,
                                                overrides, "/compositionInputs", &kinds);
     if (!resolved)
         return Result<void, Diagnostics>::failure(std::move(resolved.error()));

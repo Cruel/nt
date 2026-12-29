@@ -1,0 +1,21 @@
+id: storm
+label: Storm
+data:
+  displayName: Storm
+  stage: {kind: staged-room, room: porch}
+  events:
+    - {id: calm, type: show-text, text: The lantern burns steadily., wait: input}
+    - id: gust
+      type: run-lua
+      mayYield: true
+      source: |
+        local stages = noveltea.stages
+        -- The final values are saved at once, and the picture eases to them.
+        assert(stages.set_inputs_and_wait('porch', 'lantern', {brightness = 0.2},
+            {duration_ms = 400, easing = 'ease-out'}))
+        assert(Game.set_prop('gust-over', true))
+        -- Clearing returns to the value of the resolve hook. This call does not wait.
+        assert(stages.set_inputs('porch', 'lantern', {glow = '#ff4422'},
+            {clear = {'brightness'}, duration_ms = 200}))
+    - {id: settled, type: show-text, text: The wind drops., wait: input}
+  terminal: {kind: complete-game}

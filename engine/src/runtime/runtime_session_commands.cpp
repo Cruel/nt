@@ -1,5 +1,7 @@
 #include "runtime_session_internal.hpp"
 
+#include "composition_input_change.hpp"
+
 namespace noveltea::runtime {
 
 bool RuntimeSession::Impl::source_owner_is_current(
@@ -494,6 +496,8 @@ RuntimeSession::Impl::execute_deferred_command(const DeferredRuntimeCommand& com
                           source_state.stage_audio_triggers() !=
                               m_kernel->state().stage_audio_triggers()))
                     stage_spatial_cut(std::move(source_state));
+            } else if constexpr (std::is_same_v<T, runtime::SetCompositionInputsCommand>) {
+                diagnostics = execute_composition_inputs(payload);
             } else if constexpr (std::is_same_v<T, runtime::SetStageNodeTransformCommand>) {
                 const auto* node = m_stage_occurrences.resolve(payload.occurrence);
                 if (!node || node->key != payload.key) {
@@ -519,6 +523,105 @@ RuntimeSession::Impl::execute_deferred_command(const DeferredRuntimeCommand& com
     return diagnostics;
 }
 
+bool RuntimeSession::Impl::deferred_command_held() const noexcept
+{
+    const auto& commands = m_kernel->gateway().command_queue().pending();
+    const auto& pending = m_kernel->pending_presentation_operation();
+    if (commands.empty())
+        return false;
+    // Everything queued after an easing waits until the easing is published.
+    if (pending && std::holds_alternative<PendingCompositionInputOperation>(*pending))
+        return true;
+    return commands.front().payload.holds<SetCompositionInputsCommand>() &&
+           (m_pending_operation_publication ||
+            (pending && !std::holds_alternative<PendingSpatialCutOperation>(*pending)));
+}
+
+void RuntimeSession::Impl::discard_deferred_commands(const DeferredRuntimeCommand* failed)
+{
+    auto& commands = m_kernel->gateway().command_queue();
+    std::optional<SuspendedScript> waiting;
+    const auto collect = [&](const DeferredRuntimeCommand& command) {
+        if (const auto* inputs = command.payload.get_if<SetCompositionInputsCommand>();
+            inputs && inputs->script)
+            waiting = inputs->script;
+    };
+    if (failed)
+        collect(*failed);
+    for (const auto& command : commands.pending())
+        collect(command);
+    commands.clear();
+    if (waiting)
+        (void)m_kernel->cancel_script(waiting->owner, waiting->handle);
+}
+
+core::Diagnostics
+RuntimeSession::Impl::execute_composition_inputs(const SetCompositionInputsCommand& command)
+{
+    const auto* node = m_stage_occurrences.resolve(command.occurrence);
+    if (!node || node->key != command.key || node->transient)
+        return {diagnostic("runtime.stale_stage_node", "Stage Node target is no longer available")};
+    const auto mounted = std::ranges::find(m_stage_occurrences.snapshot().stages, command.key.mount,
+                                           &core::MountedStage::key);
+    const auto* spatial = m_project.spatial();
+    if (!spatial || mounted == m_stage_occurrences.snapshot().stages.end())
+        return {diagnostic("runtime.stale_stage_node", "Stage is no longer mounted")};
+
+    core::CompositionInputs current;
+    const auto& saved = m_kernel->state().stage_composition_inputs();
+    if (const auto found = saved.find(command.key); found != saved.end())
+        current = found->second;
+    auto prepared = prepare_composition_input_change(*spatial, mounted->stage, command.key,
+                                                     std::move(current), command.change);
+    if (!prepared)
+        return std::move(prepared).error();
+    if (command.timing.duration_ms == 0 || m_kernel->room_precommit_active())
+        prepared.value().easing.inputs.clear();
+
+    std::optional<core::PresentationFlowCompletion> completion;
+    if (command.script && !prepared.value().easing.inputs.empty()) {
+        auto handle = m_kernel->flow().allocate_presentation_completion_handle();
+        if (!handle)
+            return std::move(handle).error();
+        completion = core::PresentationFlowCompletion{command.script->owner, *handle.value_if()};
+    }
+    // An earlier queued cut and this change publish together, from the state before the cut.
+    const auto* cut_source = m_kernel->pending_presentation_operation()
+                                 ? m_kernel->pending_presentation_source_state()
+                                 : nullptr;
+    auto source_state = cut_source ? *cut_source : m_kernel->state();
+    auto changed = commit_composition_input_change(m_project, m_kernel->state(), command.key,
+                                                   command.change, std::move(prepared).value());
+    if (!changed)
+        return std::move(changed).error();
+    if (changed.value().inputs.empty()) {
+        if (!cut_source && !m_kernel->room_precommit_active())
+            stage_spatial_cut(std::move(source_state));
+        // The Stage changed after the script asked to wait, so nothing eases any more.
+        if (command.script)
+            if (auto resumed =
+                    m_kernel->resume_script(command.script->owner, command.script->handle);
+                !resumed)
+                return as_diagnostics(resumed.error());
+        return {};
+    }
+    std::optional<core::RoomPresentationResolution> source_room;
+    if (cut_source) {
+        if (const auto* room = m_kernel->pending_presentation_source_room())
+            source_room = *room;
+    } else if (m_kernel->room_presentation()) {
+        source_room = *m_kernel->room_presentation();
+    }
+    m_kernel->stage_pending_presentation(
+        PendingCompositionInputOperation{
+            core::StageNodeOperationTarget{command.key.address, command.key.mount},
+            std::move(changed).value(), std::chrono::milliseconds{command.timing.duration_ms},
+            command.timing.skippable, command.timing.clock, command.timing.easing, completion,
+            completion ? std::optional{command.script->handle} : std::nullopt},
+        std::move(source_state), std::move(source_room));
+    return {};
+}
+
 void RuntimeSession::Impl::drain_deferred_commands(
     std::vector<runtime::RuntimeEvent>& events, std::vector<core::RuntimeObservation>& observations,
     core::Diagnostics& diagnostics)
@@ -532,6 +635,11 @@ void RuntimeSession::Impl::drain_deferred_commands(
     m_draining_deferred_commands = true;
     std::size_t processed = 0;
     while (!commands.empty() && processed < m_runtime_budget.command_limit) {
+        // A held command keeps its place. The queue also holds the Flow, so order is preserved.
+        if (deferred_command_held()) {
+            m_draining_deferred_commands = false;
+            return;
+        }
         auto command = commands.pop_front();
         if (!command)
             break;
@@ -570,7 +678,7 @@ void RuntimeSession::Impl::drain_deferred_commands(
                      std::holds_alternative<PendingSpatialCutOperation>(
                          *m_kernel->pending_presentation_operation()))
                 m_kernel->rollback_pending_presentation();
-            commands.clear();
+            discard_deferred_commands(&*command);
             break;
         }
         // Batch queued Stage changes into the same admission candidate. Do not
@@ -584,7 +692,7 @@ void RuntimeSession::Impl::drain_deferred_commands(
             auto continued = run_kernel_once(events, observations);
             if (!continued.empty()) {
                 core::append_diagnostics(diagnostics, std::move(continued));
-                commands.clear();
+                discard_deferred_commands();
                 break;
             }
             if (m_kernel->pending_presentation_operation() &&
@@ -599,12 +707,12 @@ void RuntimeSession::Impl::drain_deferred_commands(
         diagnostics.push_back(
             diagnostic("runtime.command_budget_exhausted",
                        "Deferred runtime commands exceeded the per-transaction command budget"));
-        commands.clear();
         m_kernel->rollback_room_precommit();
         if (m_kernel->pending_presentation_operation() &&
             std::holds_alternative<PendingSpatialCutOperation>(
                 *m_kernel->pending_presentation_operation()))
             m_kernel->rollback_pending_presentation();
+        discard_deferred_commands();
     }
     m_draining_deferred_commands = false;
 }

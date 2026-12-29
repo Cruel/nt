@@ -514,8 +514,10 @@ void RuntimeSession::Impl::project_publication(WorkResult& work,
 
     if (pending && !std::holds_alternative<PendingMotionOperation>(*pending) &&
         !std::holds_alternative<PendingStageMotionOperation>(*pending) &&
-        !std::holds_alternative<PendingPlayVideoOperation>(*pending) && source_snapshot &&
-        !pending_is_room_navigation(*pending) &&
+        !std::holds_alternative<PendingPlayVideoOperation>(*pending) &&
+        !(std::holds_alternative<PendingCompositionInputOperation>(*pending) &&
+          std::get<PendingCompositionInputOperation>(*pending).script) &&
+        source_snapshot && !pending_is_room_navigation(*pending) &&
         same_snapshot_value(presentation_value, *source_snapshot)) {
         const auto completion = pending_completion(*pending);
         if (completion) {
@@ -702,6 +704,8 @@ void RuntimeSession::Impl::project_publication(WorkResult& work,
                 m_pending_presentation->script = motion->script;
             else if (const auto* video = std::get_if<PendingPlayVideoOperation>(&*pending))
                 m_pending_presentation->script = video->script;
+            else if (const auto* inputs = std::get_if<PendingCompositionInputOperation>(&*pending))
+                m_pending_presentation->script = inputs->script;
             if (std::holds_alternative<PendingPlayVideoOperation>(*pending))
                 record_scene_event_presentation_operation(operation_id);
         } else if (!operations.empty()) {

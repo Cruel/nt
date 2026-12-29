@@ -1,0 +1,11 @@
+id: example
+label: Example
+data:
+  displayName: Example
+  steps:
+    - {id: start, label: Calm, input: tick, tick: {deltaSeconds: 0}}
+    - id: gust
+      label: The gust passes
+      input: continue
+      expectations:
+        - {id: over, type: property, operator: eq, property: {scope: global, propertyId: gust-over, value: true}}

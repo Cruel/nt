@@ -137,6 +137,7 @@ struct PendingCompositionInputOperation {
     core::LayoutClockDomain clock = core::LayoutClockDomain::Gameplay;
     core::PresentationEasing easing = core::PresentationEasing::Linear;
     std::optional<core::PresentationFlowCompletion> completion;
+    std::optional<core::ScriptInvocationHandle> script = std::nullopt;
 };
 
 struct PendingPlayVideoOperation {

@@ -1,0 +1,4 @@
+id: porch-light
+label: Porch light
+data:
+  source: {kind: project-file, path: scripts/porch-light.lua}

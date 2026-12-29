@@ -45,6 +45,18 @@ const recipes = [
       'records/scenes/start.yaml',
     ],
   },
+  {
+    id: 'composition-inputs',
+    title: 'Set and ease Composition Inputs from Lua',
+    files: [
+      'records/compositions/lantern.yaml',
+      'records/stages/porch.yaml',
+      'scripts/bootstrap.lua',
+      'records/scripts/porch-light.yaml',
+      'scripts/porch-light.lua',
+      'records/scenes/storm.yaml',
+    ],
+  },
 ] as const;
 
 export function loadDocExamples(root: string) {

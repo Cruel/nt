@@ -60,6 +60,9 @@ shapes live in [`../reference/records/characters.md`](../reference/records/chara
   `await`. Other inputs in the step switch at the start. The final values are saved at once. `clear` and `resetAll`
   ease back to the value underneath. A later change takes over only the inputs it names. Do not ease an input that an
   ambient replace track covers, because the picture returns to the track.
+- Lua does the same with `noveltea.stages.set_inputs(stage, node, inputs, options)`, or with `set_inputs_and_wait` in a
+  script that may yield. In a `resolve` hook, `draft:set_inputs(node, inputs)` chooses an unsaved starting state.
+  See [`../examples/composition-inputs.md`](../examples/composition-inputs.md).
 - An `audio-cue`, and a Dialogue `voice` or `sound-effect` cue, can take a position from `spatialBinding`. See
   [`audio-and-video.md`](audio-and-video.md).
 - `call-interaction` binds exact live subject identities (Interactable **Instances**, never

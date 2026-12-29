@@ -983,6 +983,24 @@ RuntimeCapabilitySet::set_particle_emitting(const core::StageId& stage, core::St
                           });
 }
 
+core::Result<bool, core::Diagnostics>
+RuntimeCapabilitySet::set_composition_inputs(const core::StageId& stage, core::StageNodePath path,
+                                             const CompositionInputArguments& arguments,
+                                             CompositionInputTiming timing,
+                                             bool await_completion) const
+{
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return core::Result<bool, core::Diagnostics>::failure(
+            {{"composition.controller_inputs_unavailable",
+              "A Stage Controller cannot change saved Composition Inputs."}});
+    return invoke_checked(
+        require_command(RuntimeCapabilityGroup::Presentation, "Composition Input"),
+        [&](RuntimeCommandGateway* gateway) {
+            return gateway->set_composition_inputs(stage, std::move(path), arguments, timing,
+                                                   await_completion);
+        });
+}
+
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::set_stage_light(const core::StageId& stage, core::StageNodePath path,
                                       core::LightOverride patch) const

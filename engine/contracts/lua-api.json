@@ -1194,6 +1194,68 @@
       },
       "methods": []
     },
+    "CompositionInputValues": {
+      "description": "Composition input names with their new values. Use input IDs as keys and strings for IDs, enums and hexadecimal colors. Example: {[\"rain-intensity\"]=0.8, wind={1, 0, 0}, tint=\"#88aaff\"}.",
+      "fields": {
+        "[string]": {
+          "type": "boolean|number|string|number[]",
+          "description": "A value of the type that the Composition declares for the input."
+        }
+      },
+      "methods": []
+    },
+    "CompositionInputDraftOptions": {
+      "description": "Options for inputs set in a resolve hook.",
+      "fields": {
+        "clear": {
+          "type": "string[]",
+          "description": "Input names to clear. A cleared input shows the value underneath. A name cannot be both set and cleared.",
+          "optional": true
+        },
+        "reset": {
+          "type": "boolean",
+          "description": "Clear every input that this hook set before, then apply the new values.",
+          "optional": true
+        }
+      },
+      "methods": []
+    },
+    "CompositionInputOptions": {
+      "description": "Options for saved input changes. Example: {duration_ms=3000, easing=\"ease-out\", clear={\"wind\"}}.",
+      "fields": {
+        "clear": {
+          "type": "string[]",
+          "description": "Input names to clear. A cleared input shows the value underneath. A name cannot be both set and cleared.",
+          "optional": true
+        },
+        "reset": {
+          "type": "boolean",
+          "description": "Clear every saved input, then apply the new values.",
+          "optional": true
+        },
+        "duration_ms": {
+          "type": "integer",
+          "description": "Easing duration in milliseconds, default 0 (instant).",
+          "optional": true
+        },
+        "easing": {
+          "type": "\"linear\"|\"ease-in\"|\"ease-out\"|\"ease-in-out\"",
+          "description": "Easing curve, default linear.",
+          "optional": true
+        },
+        "clock": {
+          "type": "\"gameplay\"|\"unscaled\"",
+          "description": "Clock of the easing, default gameplay.",
+          "optional": true
+        },
+        "skippable": {
+          "type": "boolean",
+          "description": "Whether Skip ends the easing, default true.",
+          "optional": true
+        }
+      },
+      "methods": []
+    },
     "AudioPlayOptions": {
       "description": "Transient playback options.",
       "fields": {
@@ -4332,6 +4394,49 @@
           "description": "Sets whether an Audio Source of the admitted Room/Stage draft plays. An explicit nil shows the value from before this hook. Leaving the value out is an error."
         },
         {
+          "name": "noveltea.stage_presentation.set_inputs",
+          "kind": "function",
+          "vm": "runtime",
+          "binding": "live",
+          "access": "draft",
+          "yields": false,
+          "returnConvention": "mutation",
+          "params": [
+            {
+              "name": "slot_or_path",
+              "type": "string"
+            },
+            {
+              "name": "path_or_inputs",
+              "type": "string|CompositionInputValues|nil"
+            },
+            {
+              "name": "inputs_or_options",
+              "type": "CompositionInputValues|CompositionInputDraftOptions|nil",
+              "optional": true
+            },
+            {
+              "name": "options",
+              "type": "CompositionInputDraftOptions",
+              "optional": true
+            }
+          ],
+          "returns": [
+            {
+              "name": "ok",
+              "type": "boolean"
+            },
+            {
+              "name": "err",
+              "type": "string|nil"
+            }
+          ],
+          "profiles": [
+            "RoomComposition"
+          ],
+          "description": "Sets Composition Inputs of a public Stage-owned node path in the admitted Room/Stage draft: ([slot,] path, inputs, options). The values apply at once over the mount values and under saved overrides, and are not saved. Clearing an input reveals its value from before this hook. An invalid name or value changes nothing."
+        },
+        {
           "name": "noveltea.stage_presentation.set_particle_emitting",
           "kind": "function",
           "vm": "runtime",
@@ -5273,6 +5378,94 @@
             "Tooling"
           ],
           "description": "Queues saved Compositing, Deformation, Audio Source, Simulation Surface and Particle Emitter overrides on a unique active Stage node path. Keys are parameter paths such as `compositing.mask.cutoff` or `particleEmitter.rateScale`; pairs are `{ x, y }` tables and `compositing.emission.tint` is an `{ r, g, b }` table of sRGB components from 0 to 1. An empty patch clears them.",
+          "capabilityGroup": "Presentation"
+        },
+        {
+          "name": "noveltea.stages.set_inputs",
+          "kind": "function",
+          "vm": "runtime",
+          "binding": "live",
+          "access": "command",
+          "yields": false,
+          "returnConvention": "mutation",
+          "params": [
+            {
+              "name": "stage_id",
+              "type": "string"
+            },
+            {
+              "name": "node_path",
+              "type": "string"
+            },
+            {
+              "name": "inputs",
+              "type": "CompositionInputValues|nil"
+            },
+            {
+              "name": "options",
+              "type": "CompositionInputOptions",
+              "optional": true
+            }
+          ],
+          "returns": [
+            {
+              "name": "ok",
+              "type": "boolean"
+            },
+            {
+              "name": "err",
+              "type": "string|nil"
+            }
+          ],
+          "profiles": [
+            "GameplayScript",
+            "GameplayLayoutEvent",
+            "Tooling"
+          ],
+          "description": "Queues a saved change of the Composition Inputs on a unique active Stage node path and returns immediately. An invalid name or value changes nothing.",
+          "capabilityGroup": "Presentation"
+        },
+        {
+          "name": "noveltea.stages.set_inputs_and_wait",
+          "kind": "function",
+          "vm": "runtime",
+          "binding": "live",
+          "access": "command",
+          "yields": true,
+          "returnConvention": "mutation",
+          "params": [
+            {
+              "name": "stage_id",
+              "type": "string"
+            },
+            {
+              "name": "node_path",
+              "type": "string"
+            },
+            {
+              "name": "inputs",
+              "type": "CompositionInputValues|nil"
+            },
+            {
+              "name": "options",
+              "type": "CompositionInputOptions",
+              "optional": true
+            }
+          ],
+          "returns": [
+            {
+              "name": "ok",
+              "type": "boolean"
+            },
+            {
+              "name": "err",
+              "type": "string|nil"
+            }
+          ],
+          "profiles": [
+            "GameplayScript"
+          ],
+          "description": "Changes Composition Inputs like noveltea.stages.set_inputs, then yields until the easing ends or every input is taken over. Returns without yielding when nothing eases. Fails without a change where yielding is not allowed.",
           "capabilityGroup": "Presentation"
         },
         {
@@ -10116,6 +10309,12 @@
       "kind": "function",
       "vm": "runtime",
       "reason": "Internal transport helper wrapped by audio.stop and audio.stop_and_wait."
+    },
+    {
+      "name": "noveltea.stages._set_inputs",
+      "kind": "function",
+      "vm": "runtime",
+      "reason": "Internal transport helper wrapped by noveltea.stages.set_inputs and set_inputs_and_wait."
     },
     {
       "name": "noveltea.presentation._play_motion",

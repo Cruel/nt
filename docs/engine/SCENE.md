@@ -75,6 +75,9 @@ from the displayed value to the new one:
 Each change gives its inputs a new serial in `SessionState`. The serials are not saved. The easing in
 `StageTransitionBackend` moves an input only while its own serial is the latest.
 
+Lua uses the same rules through `noveltea.stages.set_inputs` and `set_inputs_and_wait`. The queueing is
+described in [Lua binding behavior](../runtime/LUA_BINDING_REFERENCE.md#composition-input-changes).
+
 ### Stage playback
 
 Choose **Stage playback**, select the presentation owner, then pick a mount slot and node.

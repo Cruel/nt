@@ -152,7 +152,7 @@ Commands are in [Build and Verify](../build/BUILD_AND_VERIFY.md).
 ## Read more
 
 - [Lua binding behavior](LUA_BINDING_REFERENCE.md): translated text, hooks, wall clock, JSON data,
-  preview, controller batches
+  preview, controller batches, Composition Input changes
 - [Execution and capabilities](../architecture/RUNTIME_EXECUTION_AND_CAPABILITY_SPEC.md): what each
   profile is for
 - [Audio playback](AUDIO_PLAYBACK.md) and [Cinematic playback](CINEMATIC_PLAYBACK.md): behavior behind

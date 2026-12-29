@@ -110,3 +110,17 @@ player builds the functions exist and do nothing. New VMs inherit the same Conso
 - `Game.prop` and `noveltea.properties.get*` return `value, present, error`.
 - `play_video*` returns `ok, error, outcome`, plus a handle when `wait=false`.
 - `Game.ui` and `Game.shell` functions return booleans, or a table for `Game.shell.state()`.
+
+## Composition Input changes
+
+- **Saved:** `noveltea.stages.set_inputs` and `set_inputs_and_wait` queue `SetCompositionInputsCommand`.
+  They follow the Scene rules for [easing](../engine/SCENE.md#easing-composition-inputs), takeover, Skip
+  and saving. `composition_input_change.cpp` checks and applies a change for both.
+- **Order:** each picture change publishes one easing. The commands after it stay queued, and hold the
+  Flow, until it is published (`deferred_command_held()`).
+- **Waiting:** the command carries the suspended script. Any path that drops the command must release the
+  script, so use `discard_deferred_commands()` instead of clearing the queue.
+- **Resolve hooks:** `noveltea.stage_presentation.set_inputs` writes the draft only. The Room layer applies
+  over the Stage layer, both over the mount value and under the saved override.
+- **Ranges:** a value outside the range of a parameter that it reaches is rejected. `min` and `max` of an
+  input are Editor hints and are not checked.

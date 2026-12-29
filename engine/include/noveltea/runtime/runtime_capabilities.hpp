@@ -60,13 +60,16 @@ public:
 class RoomCompositionDraftAccess {
 public:
     RoomCompositionDraftAccess() = default;
-    explicit RoomCompositionDraftAccess(core::RoomPresentationDraft& draft) noexcept
-        : m_draft(&draft)
+    // `project` must outlive the access.
+    RoomCompositionDraftAccess(const core::CompiledProject& project,
+                               core::RoomPresentationDraft& draft) noexcept
+        : m_project(&project), m_draft(&draft)
     {
     }
-    RoomCompositionDraftAccess(core::RoomPresentationDraft& draft,
+    RoomCompositionDraftAccess(const core::CompiledProject& project,
+                               core::RoomPresentationDraft& draft,
                                core::StageMountSlotId stage_slot) noexcept
-        : m_draft(&draft), m_stage_slot(std::move(stage_slot))
+        : m_project(&project), m_draft(&draft), m_stage_slot(std::move(stage_slot))
     {
     }
     RoomCompositionDraftAccess(core::RoomPresentationDraft& draft,
@@ -105,6 +108,10 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_stage_node_particle_emitting(const std::optional<core::StageMountSlotId>& slot,
                                      std::string_view path, std::optional<bool> emitting);
+    // Without a slot, the path must match one Composition mount of the draft.
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_stage_node_inputs(const std::optional<core::StageMountSlotId>& slot, std::string_view path,
+                          const CompositionInputArguments& arguments);
     [[nodiscard]] core::Result<void, core::Diagnostics> set_stage_node_humanoid(
         const std::optional<core::StageMountSlotId>& slot, std::string_view path,
         core::compiled::ModelPlaybackAction action, std::optional<core::ModelGazeIntent> gaze,
@@ -112,6 +119,7 @@ public:
         std::optional<double> expression_weight);
 
 private:
+    const core::CompiledProject* m_project = nullptr;
     core::RoomPresentationDraft* m_draft = nullptr;
     std::unordered_set<std::string> m_character_ids;
     std::unordered_set<std::string> m_interactable_ids;
@@ -431,6 +439,10 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_particle_emitting(const core::StageId& stage, core::StageNodePath path,
                           std::optional<bool> emitting) const;
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    set_composition_inputs(const core::StageId& stage, core::StageNodePath path,
+                           const CompositionInputArguments& arguments,
+                           CompositionInputTiming timing, bool await_completion) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_stage_light(const core::StageId& stage, core::StageNodePath path,
                     core::LightOverride patch) const;

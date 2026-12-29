@@ -1,4 +1,5 @@
 #include "noveltea/runtime/runtime_executor.hpp"
+#include "composition_input_change.hpp"
 #include "model_playback_target.hpp"
 #include "noveltea/core/property_resolver.hpp"
 #include "noveltea/core/stage_motion.hpp"
@@ -78,49 +79,6 @@ const core::StageActivityContract* activity_contract(const core::CompiledProject
         return nullptr;
     const auto* primary = core::find_stage_activity_controller(found->second);
     return primary ? &*primary->activity_contract : nullptr;
-}
-
-// The named inputs of a cue whose picture can ease, without serials. The cue is already saved.
-core::Result<core::CompositionInputEasing, core::Diagnostics>
-eased_composition_inputs(const core::CompiledProject& project, const core::SessionState& state,
-                         const core::PresentationOwner& owner, const core::StageNodeKey& key,
-                         const core::compiled::SetCompositionInputsInstruction& cue,
-                         const std::set<std::string>& written)
-{
-    using Result = core::Result<core::CompositionInputEasing, core::Diagnostics>;
-    const auto unavailable = [] {
-        return Result::failure(execution_error("composition.invalid_desired_target",
-                                               "Composition Input easing target is unavailable."));
-    };
-    const auto* spatial = project.spatial();
-    const auto mount = resolve_model_playback_mount(project, state, owner, cue.target.slot);
-    if (!spatial || !mount)
-        return unavailable();
-    core::StageOccurrences empty;
-    auto mounted = empty.prepare_with_composition_inputs(*spatial, {{key.mount, mount->stage}}, {},
-                                                         state.stage_composition_inputs());
-    if (!mounted)
-        return Result::failure(std::move(mounted).error());
-    const auto* node = mounted.value().resolve(key);
-    if (!node)
-        return unavailable();
-    const auto& stage = mounted.value().snapshot().stages.front();
-    const auto index = static_cast<std::size_t>(
-        std::ranges::find(stage.nodes, node->occurrence, &core::MountedStageNode::occurrence) -
-        stage.nodes.begin());
-    core::CompositionInputEasing easing;
-    const auto routes = stage.input_routes.find(index);
-    if (routes == stage.input_routes.end())
-        return Result::success(std::move(easing));
-    for (const auto& [name, input] : routes->second) {
-        // The phase of an ambient entry must not depend on the history of an easing.
-        if (!input.rate_binding.empty() || (!cue.reset_all && !written.contains(name)))
-            continue;
-        auto& eased = easing.inputs[name];
-        if (cue.set.contains(name))
-            eased.to = node->composition_inputs.at(name);
-    }
-    return Result::success(std::move(easing));
 }
 
 core::Result<core::CompositionInputs, core::Diagnostics>
@@ -3154,42 +3112,36 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                             "execution.scene_continuous_stage_isolated",
                             "An isolated Scene cannot mutate the Current Room's continuous Stage"));
                     const core::StageNodeKey key{mount, value.target.address};
-                    core::CompositionInputs next;
-                    if (!value.reset_all) {
-                        const auto& previous = m_state.stage_composition_inputs();
-                        if (auto it = previous.find(key); it != previous.end())
-                            next = it->second;
+                    core::CompositionInputs current;
+                    const auto& previous = m_state.stage_composition_inputs();
+                    if (auto it = previous.find(key); it != previous.end())
+                        current = it->second;
+                    const CompositionInputChange change{
+                        value.set, {value.clear.begin(), value.clear.end()}, value.reset_all};
+                    PreparedCompositionInputChange prepared;
+                    if (value.duration_ms != 0 && !(fast_forward && value.skippable)) {
+                        const auto physical = resolve_model_playback_mount(
+                            m_project, m_state, *owner.value_if(), value.target.slot);
+                        if (!spatial || !physical)
+                            return fault(
+                                execution_error("composition.invalid_desired_target",
+                                                "Composition Input easing target is unavailable."));
+                        auto eased = prepare_composition_input_change(
+                            *spatial, physical->stage, key, std::move(current), change);
+                        if (!eased)
+                            return fault(eased.error());
+                        prepared = std::move(eased).value();
+                    } else {
+                        prepared.saved = merge_composition_inputs(std::move(current), change);
                     }
-                    for (const auto& name : value.clear)
-                        next.erase(name);
-                    for (const auto& [name, input] : value.set)
-                        next.insert_or_assign(name, input);
                     const core::SessionState source_state = m_state;
                     const auto source_room = m_room_presentation;
-                    auto changed =
-                        m_state.set_stage_composition_inputs(m_project, key, std::move(next));
+                    auto changed = commit_composition_input_change(m_project, m_state, key, change,
+                                                                   std::move(prepared));
                     if (!changed)
                         return fault(changed.error());
-                    std::set<std::string> written(value.clear.begin(), value.clear.end());
-                    for (const auto& [name, _] : value.set)
-                        written.insert(name);
-                    core::CompositionInputEasing easing;
-                    if (value.duration_ms != 0 && !(fast_forward && value.skippable)) {
-                        auto eased = eased_composition_inputs(m_project, m_state, *owner.value_if(),
-                                                              key, value, written);
-                        if (!eased) {
-                            m_state = source_state;
-                            return fault(eased.error());
-                        }
-                        easing = std::move(eased).value();
-                    }
-                    for (const auto& [name, _] : easing.inputs)
-                        written.insert(name);
-                    const auto serial =
-                        m_state.mark_stage_composition_input_writes(key, written, value.reset_all);
+                    auto easing = std::move(changed).value();
                     if (!easing.inputs.empty()) {
-                        for (auto& [_, input] : easing.inputs)
-                            input.serial = serial;
                         auto completion = advance_scene_for_presentation(frame->scene, step,
                                                                          sequential, value.wait);
                         if (!completion) {

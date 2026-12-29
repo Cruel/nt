@@ -2356,7 +2356,7 @@ TEST_CASE("Live ScriptRuntime VM visibility matches engine/contracts/lua-api.jso
                                            *runtime::CapabilityGeneration::from_number(1));
     runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
     core::RoomPresentationDraft draft;
-    runtime::RoomCompositionDraftAccess draft_access(draft);
+    runtime::RoomCompositionDraftAccess draft_access(project, draft);
 
     const std::vector<std::pair<std::string, runtime::RuntimeCapabilitySet>> profile_sets = {
         {"GameplayScript", issuer.issue(runtime::RuntimeCapabilityProfile::GameplayScript).value()},
@@ -2434,7 +2434,7 @@ TEST_CASE("Live ScriptRuntime execution authority enforces profile permissions, 
                                            *runtime::CapabilityGeneration::from_number(1));
     runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
     core::RoomPresentationDraft draft;
-    runtime::RoomCompositionDraftAccess draft_access(draft);
+    runtime::RoomCompositionDraftAccess draft_access(project, draft);
 
     const auto run_with = [&](const runtime::RuntimeCapabilitySet& caps, const char* script) {
         RuntimeFixture fixture;

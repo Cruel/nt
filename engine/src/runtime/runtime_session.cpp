@@ -535,6 +535,11 @@ RuntimeSession::Impl::run_kernel(std::vector<runtime::RuntimeEvent>& events,
         (m_pending_controller_recording || m_pending_operation_publication->composition_cut ||
          m_pending_operation_publication->room_navigation))
         return {};
+    struct FastForwardScope {
+        bool& value;
+        bool previous;
+        ~FastForwardScope() { value = previous; }
+    } fast_forward_scope{m_fast_forward, std::exchange(m_fast_forward, fast_forward)};
     if (fast_forward && m_kernel->state().skip_model_playback())
         record_structural_mutation();
     auto semantic_wait = m_kernel->resume_scene_semantic_wait_if_ready();
@@ -562,7 +567,7 @@ RuntimeSession::Impl::run_kernel(std::vector<runtime::RuntimeEvent>& events,
     if (!has_blocking_diagnostic(diagnostics)) {
         drain_deferred_commands(events, observations, diagnostics);
     } else {
-        m_kernel->gateway().command_queue().clear();
+        discard_deferred_commands();
     }
     if (!has_blocking_diagnostic(diagnostics) && !m_running_detached_flows &&
         !m_kernel->room_precommit_active() && !m_kernel->pending_presentation_operation())

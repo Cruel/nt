@@ -219,6 +219,7 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
                         auto path = parent;
                         path.push_back(node.id);
                         StageNodeResolveFields fields;
+                        fields.composition_mount = node.composition.has_value();
                         for (const auto& attachment : node.attachments)
                             if (const auto* light = std::get_if<Light>(&attachment))
                                 fields.light = *light;

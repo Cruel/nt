@@ -1,0 +1,7 @@
+id: porch
+label: Porch
+data:
+  displayName: Porch
+  description: A lantern hangs by the door.
+  stages:
+    - {slotId: main, stage: porch}

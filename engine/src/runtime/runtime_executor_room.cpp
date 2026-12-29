@@ -175,8 +175,9 @@ lifecycle_hook_target(const core::RoomTransitionFrame& transition) noexcept
 
 class RuntimeRoomComposition final : public core::RoomCompositionCallback {
 public:
-    RuntimeRoomComposition(ScriptInvocationPort& scripts, RuntimeCommandGateway& gateway) noexcept
-        : m_scripts(scripts), m_gateway(gateway)
+    RuntimeRoomComposition(const core::CompiledProject& project, ScriptInvocationPort& scripts,
+                           RuntimeCommandGateway& gateway) noexcept
+        : m_project(project), m_scripts(scripts), m_gateway(gateway)
     {
     }
 
@@ -184,7 +185,7 @@ public:
                                                         const core::RoomStageResolveDraft& stage,
                                                         core::RoomPresentationDraft& draft) override
     {
-        RoomCompositionDraftAccess access(draft, stage.slot);
+        RoomCompositionDraftAccess access(m_project, draft, stage.slot);
         RuntimeCapabilityIssuer issuer(m_gateway, m_gateway.generation());
         const auto capabilities = issuer.issue_room_composition(access);
         auto invoked = m_scripts.invoke_project_hook(
@@ -207,7 +208,7 @@ public:
     core::Result<void, core::Diagnostics> compose(const core::RoomVisitContext& visit,
                                                   core::RoomPresentationDraft& draft) override
     {
-        runtime::RoomCompositionDraftAccess access(draft);
+        runtime::RoomCompositionDraftAccess access(m_project, draft);
         runtime::RuntimeCapabilityIssuer issuer(m_gateway, m_gateway.generation());
         const auto capabilities = issuer.issue_room_composition(access);
         struct CloseDraft final {
@@ -232,6 +233,7 @@ public:
     }
 
 private:
+    const core::CompiledProject& m_project;
     ScriptInvocationPort& m_scripts;
     RuntimeCommandGateway& m_gateway;
 };
@@ -673,7 +675,7 @@ std::optional<core::FlowRunOutcome> RuntimeExecutor::run_room_unit(std::string_v
             return fault(execution_error("runtime.history_overflow",
                                          "Room entry history cannot be incremented"));
 
-        RuntimeRoomComposition composition(m_scripts, m_gateway);
+        RuntimeRoomComposition composition(m_project, m_scripts, m_gateway);
         auto prepared = m_presentation_model.prepare_room_navigation(
             m_project, m_world, m_state,
             core::RoomNavigationPreparationInput{transition.frame_id, transition.source_room,
@@ -895,7 +897,7 @@ core::Result<core::RoomPresentationResolution, core::Diagnostics>
 RuntimeExecutor::resolve_room_snapshot(const core::RoomVisitContext& visit,
                                        std::string_view runtime_locale)
 {
-    RuntimeRoomComposition composition(m_scripts, m_gateway);
+    RuntimeRoomComposition composition(m_project, m_scripts, m_gateway);
     return m_presentation_model.resolve_room(
         m_project, m_world, m_state, visit,
         [this](const core::Condition& condition) -> core::Result<bool, core::Diagnostics> {
@@ -935,7 +937,7 @@ RuntimeExecutor::refresh_scene_stage_presentations(std::string_view runtime_loca
             const auto* staged = std::get_if<core::compiled::StagedRoomSceneStage>(&scene->stage);
             if (staged == nullptr)
                 continue;
-            RuntimeRoomComposition composition(m_scripts, m_gateway);
+            RuntimeRoomComposition composition(m_project, m_scripts, m_gateway);
             auto resolution = m_presentation_model.resolve_staged_room(
                 m_project, m_world, m_state, staged->room,
                 [this](const core::Condition& condition) -> core::Result<bool, core::Diagnostics> {

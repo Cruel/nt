@@ -50,6 +50,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-agent-native-') as temporary:
         'custom-dialogue-layout': 'records/layouts/reader/layout.rml',
         'model-articulation': 'scripts/animation-control.lua',
         'audio-voice-speech': 'records/scenes/start.yaml',
+        'composition-inputs': 'records/scenes/storm.yaml',
     }.items():
         recipe = f'examples/{example}.md'
         assert recipe in files, recipe

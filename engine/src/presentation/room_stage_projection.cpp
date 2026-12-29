@@ -1185,6 +1185,10 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                                                 emitter->emitting =
                                                     *fields->second.room_particle_emitting;
                                         }
+                                    for (const auto* layer : {&fields->second.stage_inputs,
+                                                              &fields->second.room_inputs})
+                                        for (const auto& [name, value] : *layer)
+                                            node.inputs.insert_or_assign(name, value);
                                     if (fields->second.model)
                                         for (auto& attachment : node.attachments)
                                             if (auto* model = std::get_if<Model>(&attachment);

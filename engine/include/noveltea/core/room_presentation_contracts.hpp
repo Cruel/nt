@@ -2,6 +2,7 @@
 #ifndef NOVELTEA_CORE_ROOM_PRESENTATION_CONTRACTS_HPP
 #define NOVELTEA_CORE_ROOM_PRESENTATION_CONTRACTS_HPP
 
+#include "noveltea/core/composition_value.hpp"
 #include "noveltea/core/feature_view.hpp"
 #include "noveltea/core/presentation_keys.hpp"
 #include "noveltea/core/result.hpp"
@@ -44,6 +45,10 @@ struct StageNodeResolveFields {
     bool particle_emitter = false;
     std::optional<bool> stage_particle_emitting = std::nullopt;
     std::optional<bool> room_particle_emitting = std::nullopt;
+    // True when the public node mounts a Composition; one input layer per hook.
+    bool composition_mount = false;
+    CompositionInputs stage_inputs = {};
+    CompositionInputs room_inputs = {};
     // Immutable copy-on-write standalone Model draft; never saved.
     std::shared_ptr<const Model> model = {};
 };

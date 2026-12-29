@@ -225,6 +225,17 @@ core::Result<void, core::Diagnostics> RuntimeSession::Impl::clear_gameplay_curso
 {
     return m_presentation.clear_gameplay_cursor();
 }
+CompositionInputContext RuntimeSession::Impl::composition_input_context() const
+{
+    CompositionInputContext context{m_fast_forward, !m_kernel->room_precommit_active(),
+                                    std::nullopt};
+    // One presentation completion is tracked at a time.
+    if (const auto* script = active_blocker<core::ScriptFlowBlocker>(*m_kernel);
+        script && !m_pending_presentation)
+        context.script = SuspendedScript{script->owner, script->handle};
+    return context;
+}
+
 core::Result<void, core::Diagnostics> RuntimeSession::Impl::request_motion(MotionRequest request)
 {
     using Result = core::Result<void, core::Diagnostics>;

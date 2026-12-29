@@ -262,6 +262,15 @@ struct SetParticleEmittingCommand {
     std::optional<bool> emitting;
     bool operator==(const SetParticleEmittingCommand&) const = default;
 };
+struct SetCompositionInputsCommand {
+    core::StageOccurrenceId occurrence;
+    core::StageNodeKey key;
+    CompositionInputChange change;
+    CompositionInputTiming timing;
+    // Resumes when the easing ends.
+    std::optional<SuspendedScript> script;
+    bool operator==(const SetCompositionInputsCommand&) const = default;
+};
 struct SetStageLightCommand {
     core::StageOccurrenceId occurrence;
     core::StageNodeKey key;
@@ -285,7 +294,8 @@ using DeferredRuntimeCommandPayloadVariant = std::variant<
     RemoveDesiredAudioFilterCommand, UpsertMountedLayoutCommand, RemoveMountedLayoutCommand,
     SetReservedLayoutCommand, SetStageNodeTransformCommand, UpsertMountedStageCommand,
     RemoveMountedStageCommand, ApplyModelPlaybackCommand, SetStageLightCommand,
-    SetStageParametersCommand, SetStageAudioCommand, SetParticleEmittingCommand>;
+    SetStageParametersCommand, SetStageAudioCommand, SetParticleEmittingCommand,
+    SetCompositionInputsCommand>;
 
 struct DeferredRuntimeCommandPayload {
     DeferredRuntimeCommandPayloadVariant value;

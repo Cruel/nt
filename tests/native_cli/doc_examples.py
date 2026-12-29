@@ -22,8 +22,8 @@ def main(cli, root):
     with tempfile.TemporaryDirectory() as temp:
         projects = sorted(p for p in examples.iterdir() if p.is_dir())
         assert {p.name for p in projects} >= {
-            "audio-voice-speech", "custom-dialogue-layout", "model-articulation",
-            "stage-activity-puzzle",
+            "audio-voice-speech", "composition-inputs", "custom-dialogue-layout",
+            "model-articulation", "stage-activity-puzzle",
         }
         for source in projects:
             project = shutil.copytree(source, Path(temp) / source.name,

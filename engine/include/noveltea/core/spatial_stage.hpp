@@ -2216,6 +2216,10 @@ lower_inline_room_stage(SpatialDefinitions& spatial, const CurrentRoomPresentati
 validate_composition_mount_inputs(const CompiledProject& project, const RoomId& room,
                                   const StageMountSlotId& slot, const StageNodeAddress& address,
                                   const CompositionInputs& overrides);
+// Checks the types and resources of inputs for a Node that mounts a Composition.
+[[nodiscard]] Result<void, Diagnostics>
+validate_composition_mount_inputs(const CompiledProject& project, const StageNode& target,
+                                  const CompositionInputs& overrides);
 
 inline constexpr std::size_t max_expanded_stage_nodes = 65536;
 

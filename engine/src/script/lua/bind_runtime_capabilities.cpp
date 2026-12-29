@@ -1610,6 +1610,137 @@ parse_particle_emitting_arguments(sol::variadic_args args, std::size_t least_nam
     return Result::success(std::move(result));
 }
 
+std::optional<runtime::CompositionInputArgument> parse_input_value(const sol::object& value)
+{
+    using Argument = runtime::CompositionInputArgument;
+    lua_State* state = value.lua_state();
+    value.push();
+    const int index = lua_gettop(state);
+    std::optional<Argument> result;
+    switch (lua_type(state, index)) {
+    case LUA_TBOOLEAN:
+        result = Argument{lua_toboolean(state, index) != 0};
+        break;
+    case LUA_TNUMBER:
+        result = lua_isinteger(state, index)
+                     ? Argument{static_cast<std::int64_t>(lua_tointeger(state, index))}
+                     : Argument{static_cast<double>(lua_tonumber(state, index))};
+        break;
+    case LUA_TSTRING:
+        result = Argument{value.as<std::string>()};
+        break;
+    case LUA_TTABLE: {
+        std::vector<double> items;
+        const auto size = lua_rawlen(state, index);
+        std::size_t fields = 0;
+        for (lua_pushnil(state); lua_next(state, index) != 0; lua_pop(state, 1))
+            ++fields;
+        if (size != fields || size < 2 || size > 3)
+            break;
+        for (std::size_t i = 1; i <= size; ++i) {
+            lua_rawgeti(state, index, static_cast<lua_Integer>(i));
+            if (lua_type(state, -1) == LUA_TNUMBER)
+                items.push_back(static_cast<double>(lua_tonumber(state, -1)));
+            lua_pop(state, 1);
+        }
+        if (items.size() == size)
+            result = Argument{std::move(items)};
+        break;
+    }
+    default:
+        break;
+    }
+    lua_pop(state, 1);
+    return result;
+}
+
+struct ParsedInputChange {
+    runtime::CompositionInputArguments arguments;
+    runtime::CompositionInputTiming timing;
+};
+
+// Resolve hooks pass `timed` as false, because their changes are always instant.
+core::Result<ParsedInputChange, core::Diagnostics>
+parse_input_change(const sol::object& inputs, const sol::object& options, bool timed)
+{
+    using Result = core::Result<ParsedInputChange, core::Diagnostics>;
+    const auto reject = [](std::string message) {
+        return Result::failure(invalid("composition.invalid_input_change", std::move(message)));
+    };
+    ParsedInputChange result;
+    if (!filter_nil(inputs)) {
+        if (inputs.get_type() != sol::type::table)
+            return reject("Inputs must be a table of input names and values, or nil");
+        for (const auto& [key, value] : inputs.as<sol::table>()) {
+            if (key.get_type() != sol::type::string)
+                return reject("Input names must be strings");
+            auto name = key.as<std::string>();
+            auto parsed = parse_input_value(value);
+            if (!parsed)
+                return reject("Unsupported value for input '" + name + "'");
+            result.arguments.set.emplace(std::move(name), std::move(*parsed));
+        }
+    }
+    if (filter_nil(options))
+        return Result::success(std::move(result));
+    if (options.get_type() != sol::type::table)
+        return reject("Input options must be a table");
+    for (const auto& [key, value] : options.as<sol::table>()) {
+        if (key.get_type() != sol::type::string)
+            return reject("Input option fields must be named");
+        const auto name = key.as<std::string>();
+        if (name == "clear") {
+            if (value.get_type() != sol::type::table)
+                return reject("clear must be an array of input names");
+            for (const auto& [index, cleared] : value.as<sol::table>()) {
+                if (index.get_type() != sol::type::number ||
+                    cleared.get_type() != sol::type::string)
+                    return reject("clear must be an array of input names");
+                result.arguments.clear.insert(cleared.as<std::string>());
+            }
+        } else if (name == "reset") {
+            if (value.get_type() != sol::type::boolean)
+                return reject("reset must be a Boolean");
+            result.arguments.reset_all = value.as<bool>();
+        } else if (timed && name == "duration_ms") {
+            const auto duration = audio_time_ms(value);
+            if (!duration)
+                return reject("duration_ms must be a nonnegative integer");
+            result.timing.duration_ms = *duration;
+        } else if (timed && name == "easing") {
+            using Easing = core::compiled::TransitionEasing;
+            const auto easing =
+                value.get_type() == sol::type::string ? value.as<std::string>() : std::string{};
+            if (easing == "linear")
+                result.timing.easing = Easing::Linear;
+            else if (easing == "ease-in")
+                result.timing.easing = Easing::EaseIn;
+            else if (easing == "ease-out")
+                result.timing.easing = Easing::EaseOut;
+            else if (easing == "ease-in-out")
+                result.timing.easing = Easing::EaseInOut;
+            else
+                return reject("easing must be linear, ease-in, ease-out or ease-in-out");
+        } else if (timed && name == "clock") {
+            const auto clock =
+                value.get_type() == sol::type::string ? value.as<std::string>() : std::string{};
+            if (clock == "gameplay")
+                result.timing.clock = core::LayoutClockDomain::Gameplay;
+            else if (clock == "unscaled")
+                result.timing.clock = core::LayoutClockDomain::UnscaledPresentation;
+            else
+                return reject("clock must be gameplay or unscaled");
+        } else if (timed && name == "skippable") {
+            if (value.get_type() != sol::type::boolean)
+                return reject("skippable must be a Boolean");
+            result.timing.skippable = value.as<bool>();
+        } else {
+            return reject("Unknown input option: " + name);
+        }
+    }
+    return Result::success(std::move(result));
+}
+
 struct ParsedAudioTiming {
     std::optional<std::uint64_t> start_ms;
     core::compiled::AudioLoopOverride loop_range;
@@ -2426,6 +2557,46 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                         return Result::failure(
                             invalid("stage_resolve.draft_closed", "Stage draft is unavailable"));
                     return draft->set_stage_node_particle_emitting(slot, names.back(), emitting);
+                }));
+        });
+    stage_presentation.set_function(
+        "set_inputs", [binding](sol::this_state state, sol::variadic_args args) -> MutationResult {
+            sol::state_view view(state);
+            using Result = core::Result<void, core::Diagnostics>;
+            const auto reject = [&] {
+                return mutation(
+                    view, Result::failure(invalid("stage_resolve.invalid_inputs",
+                                                  "Expected ([slot,] path, inputs, options)")));
+            };
+            // Draft methods pass the draft itself first.
+            const int first = args.size() > 0 && args.get_type(0) == sol::type::table ? 1 : 0;
+            const int count = static_cast<int>(args.size()) - first;
+            if (count < 2 || args.get_type(first) != sol::type::string)
+                return reject();
+            const int names = args.get_type(first + 1) == sol::type::string ? 2 : 1;
+            if (count < names + 1 || count > names + 2)
+                return reject();
+            std::optional<core::StageMountSlotId> slot;
+            if (names == 2) {
+                auto id = parse_id<core::StageMountSlotId>(args.get<std::string>(first));
+                if (!id)
+                    return mutation(view, Result::failure(id.error()));
+                slot = *id.value_if();
+            }
+            const auto path = args.get<std::string>(first + names - 1);
+            const sol::object inputs = args[first + names];
+            const sol::object options =
+                count == names + 2 ? sol::object(args[first + names + 1]) : nil(view);
+            auto parsed = parse_input_change(inputs, options, false);
+            if (!parsed)
+                return mutation(view, Result::failure(parsed.error()));
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    auto* draft = caps.room_composition_draft();
+                    if (!draft)
+                        return Result::failure(
+                            invalid("stage_resolve.draft_closed", "Stage draft is unavailable"));
+                    return draft->set_stage_node_inputs(slot, path, parsed.value().arguments);
                 }));
         });
     const auto draft_model = [binding](std::optional<std::string> slot, std::string path,
@@ -3285,7 +3456,53 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                                                       emitting);
                 }));
         });
+    stages.set_function(
+        "_set_inputs",
+        [binding](std::string stage_id, std::string node_path, sol::object inputs,
+                  sol::object options, bool await_completion,
+                  sol::this_state state) -> std::tuple<bool, sol::object, bool> {
+            sol::state_view view(state);
+            using Result = core::Result<bool, core::Diagnostics>;
+            const auto result = [&]() -> Result {
+                auto stage = parse_id<core::StageId>(std::move(stage_id));
+                if (!stage)
+                    return Result::failure(stage.error());
+                auto path = parse_stage_node_path(node_path);
+                if (!path)
+                    return Result::failure(
+                        invalid("composition.invalid_desired_target", "Invalid node path"));
+                auto parsed = parse_input_change(inputs, options, true);
+                if (!parsed)
+                    return Result::failure(parsed.error());
+                return with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.set_composition_inputs(*stage.value_if(), std::move(*path),
+                                                       parsed.value().arguments,
+                                                       parsed.value().timing, await_completion);
+                });
+            }();
+            if (!result)
+                return {
+                    false,
+                    sol::make_object(view, diagnostic_message(result.error(),
+                                                              "Composition Input change failed")),
+                    false};
+            return {true, nil(view), result.value()};
+        });
     noveltea["stages"] = stages;
+    (void)lua.safe_script(
+        "local isyieldable, yield = coroutine.isyieldable, coroutine.yield\n"
+        "noveltea.stages.set_inputs = function(stage, path, inputs, options)\n"
+        "  local ok, err = noveltea.stages._set_inputs(stage, path, inputs, options, false)\n"
+        "  return ok, err\n"
+        "end\n"
+        "noveltea.stages.set_inputs_and_wait = function(stage, path, inputs, options)\n"
+        "  if not isyieldable() then return false, 'Waiting requires a yield-capable script' end\n"
+        "  local ok, err, waits = noveltea.stages._set_inputs(stage, path, inputs, options, true)\n"
+        "  if not ok then return false, err end\n"
+        "  if waits then yield() end\n"
+        "  return true, nil\n"
+        "end",
+        sol::script_pass_on_error);
 
     sol::table models = lua.create_table();
     const auto model_command = [binding](std::string slot_name, sol::table address,

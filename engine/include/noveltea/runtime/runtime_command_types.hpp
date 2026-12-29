@@ -13,9 +13,14 @@
 #include "noveltea/runtime/runtime_identity.hpp"
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
+#include <string>
 #include <utility>
+#include <variant>
+#include <vector>
 
 namespace noveltea::runtime {
 
@@ -31,6 +36,44 @@ struct RuntimeSourceContext {
 struct InteractableVisibilityObservation {
     RuntimePublicationRevision revision;
     bool visible;
+};
+
+struct CompositionInputChange {
+    core::CompositionInputs set;
+    std::set<std::string> clear;
+    bool reset_all = false;
+    bool operator==(const CompositionInputChange&) const = default;
+};
+
+// Script values before the contract of the mounted Composition gives them a type.
+using CompositionInputArgument =
+    std::variant<bool, std::int64_t, double, std::string, std::vector<double>>;
+struct CompositionInputArguments {
+    std::map<std::string, CompositionInputArgument> set;
+    std::set<std::string> clear;
+    bool reset_all = false;
+};
+
+struct CompositionInputTiming {
+    std::uint64_t duration_ms = 0;
+    core::compiled::TransitionEasing easing = core::compiled::TransitionEasing::Linear;
+    core::LayoutClockDomain clock = core::LayoutClockDomain::Gameplay;
+    bool skippable = true;
+    bool operator==(const CompositionInputTiming&) const = default;
+};
+
+struct SuspendedScript {
+    core::FlowFrameId owner;
+    core::ScriptInvocationHandle handle;
+    bool operator==(const SuspendedScript&) const = default;
+};
+
+struct CompositionInputContext {
+    // Semantic Skip is running, so skippable changes are instant.
+    bool fast_forward = false;
+    bool can_ease = true;
+    // The Lua invocation that may wait. Absent when yielding is not allowed.
+    std::optional<SuspendedScript> script;
 };
 
 struct MotionRequest {

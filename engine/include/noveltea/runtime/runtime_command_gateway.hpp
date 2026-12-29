@@ -114,6 +114,7 @@ public:
         return std::nullopt;
     }
 
+    [[nodiscard]] virtual CompositionInputContext composition_input_context() const = 0;
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
     request_motion(MotionRequest request) = 0;
     [[nodiscard]] virtual core::Result<PlayVideoStarted, core::Diagnostics>
@@ -440,6 +441,11 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_particle_emitting(const core::StageId& stage, core::StageNodePath path,
                           std::optional<bool> emitting);
+    // Returns whether the calling script must yield until the easing ends.
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    set_composition_inputs(const core::StageId& stage, core::StageNodePath path,
+                           const CompositionInputArguments& arguments,
+                           CompositionInputTiming timing, bool await_completion);
     // The only mounted gameplay Node at this path, or null when it is absent or ambiguous.
     [[nodiscard]] const core::MountedStageNode*
     unique_gameplay_stage_node(const core::StageId& stage, const core::StageNodeAddress& address,

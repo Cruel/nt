@@ -396,6 +396,13 @@ struct RuntimeSession::Impl final : RuntimeCommandGatewayServices {
                             std::chrono::milliseconds elapsed = std::chrono::milliseconds{0});
     void stage_spatial_cut(core::SessionState source_state);
     [[nodiscard]] core::Diagnostics execute_deferred_command(const DeferredRuntimeCommand& command);
+    [[nodiscard]] core::Diagnostics
+    execute_composition_inputs(const SetCompositionInputsCommand& command);
+    // True while the first queued command must wait for an earlier picture change.
+    [[nodiscard]] bool deferred_command_held() const noexcept;
+    // Drops the queue and releases the script that waits on a dropped or failed command. Call it
+    // after a state rollback, which would restore the blocker of that script.
+    void discard_deferred_commands(const DeferredRuntimeCommand* failed = nullptr);
     [[nodiscard]] bool
     source_owner_is_current(const DeferredRuntimeCommand& command) const noexcept;
     void attach_command_context(core::Diagnostics& diagnostics,
@@ -475,6 +482,7 @@ struct RuntimeSession::Impl final : RuntimeCommandGatewayServices {
     replay_audio_boundary(const core::ReplayAudioBoundaryInput& input);
     void commit_logical_stage_sample();
 
+    [[nodiscard]] CompositionInputContext composition_input_context() const override;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_motion(MotionRequest request) override;
     [[nodiscard]] core::Result<PlayVideoStarted, core::Diagnostics>
@@ -599,6 +607,7 @@ struct RuntimeSession::Impl final : RuntimeCommandGatewayServices {
     bool m_draining_script_inputs = false;
     RuntimeBudgetConfiguration m_runtime_budget;
     bool m_draining_deferred_commands = false;
+    bool m_fast_forward = false;
     bool m_running_detached_flows = false;
     std::string m_runtime_locale;
     std::optional<core::AdvanceDialogueRevealInput> m_pending_locale_cue_reconciliation;

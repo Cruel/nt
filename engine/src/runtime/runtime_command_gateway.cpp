@@ -1,4 +1,5 @@
 #include "noveltea/runtime/runtime_command_gateway.hpp"
+#include "composition_input_change.hpp"
 #include "model_playback_target.hpp"
 #include "noveltea/core/feature_contract_graph.hpp"
 
@@ -282,6 +283,64 @@ core::Result<void, core::Diagnostics> RoomCompositionDraftAccess::set_stage_node
             "Particle emitting requires an admitted public Particle Emitter and a valid value"));
     auto& layer = m_stage_slot ? node->stage_particle_emitting : node->room_particle_emitting;
     layer = emitting;
+    return Result::success();
+}
+
+core::Result<void, core::Diagnostics>
+RoomCompositionDraftAccess::set_stage_node_inputs(const std::optional<core::StageMountSlotId>& slot,
+                                                  std::string_view path,
+                                                  const CompositionInputArguments& arguments)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto* spatial = m_project ? m_project->spatial() : nullptr;
+    if (!m_active || !m_draft || m_restricted || !spatial)
+        return Result::failure(
+            gateway_error("stage_resolve.draft_closed", "Stage draft is unavailable in this hook"));
+    auto selected = slot ? slot : m_stage_slot;
+    if (!selected) {
+        for (const auto& stage : m_draft->stage_drafts)
+            if (const auto* node = resolve_draft_node(m_draft, stage.slot, path);
+                node && node->composition_mount) {
+                if (selected)
+                    return Result::failure(
+                        gateway_error("stage_resolve.ambiguous_inputs",
+                                      "Composition path matches more than one Stage"));
+                selected = stage.slot;
+            }
+    }
+    auto* node = selected && (!m_stage_slot || *m_stage_slot == *selected)
+                     ? resolve_draft_node(m_draft, *selected, path)
+                     : nullptr;
+    const auto parsed = parse_draft_node_path(path);
+    if (!node || !node->composition_mount || !parsed)
+        return Result::failure(
+            gateway_error("stage_resolve.invalid_inputs",
+                          "Inputs require a public Composition mount of this draft"));
+    const auto stage =
+        std::ranges::find(m_draft->stage_drafts, *selected, &core::RoomStageResolveDraft::slot)
+            ->stage;
+    const core::StageNodeAddress address{{}, *parsed};
+    const auto* mount =
+        core::find_mounted_stage_node(*spatial, core::RoomStageMount{*selected, stage}, address);
+    if (!mount)
+        return Result::failure(
+            gateway_error("stage_resolve.invalid_inputs", "Composition mount is unavailable"));
+    auto change = type_composition_input_change(*spatial, *mount, arguments);
+    if (!change)
+        return Result::failure(std::move(change).error());
+    auto& layer = m_stage_slot ? node->stage_inputs : node->room_inputs;
+    // Any owner serves here, because the key only names the mount inside this check.
+    const core::StageNodeKey key{
+        {core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)}, *selected},
+        address};
+    auto prepared = prepare_composition_input_change(*spatial, stage, key, layer, change.value());
+    if (!prepared)
+        return Result::failure(std::move(prepared).error());
+    auto valid =
+        core::validate_composition_mount_inputs(*m_project, *mount, prepared.value().saved);
+    if (!valid)
+        return valid;
+    layer = std::move(prepared.value().saved);
     return Result::success();
 }
 
@@ -2143,6 +2202,67 @@ RuntimeCommandGateway::set_particle_emitting(const core::StageId& stage, core::S
     if (!checked)
         return checked;
     return enqueue(SetParticleEmittingCommand{target->occurrence, target->key, emitting});
+}
+
+core::Result<bool, core::Diagnostics>
+RuntimeCommandGateway::set_composition_inputs(const core::StageId& stage, core::StageNodePath path,
+                                              const CompositionInputArguments& arguments,
+                                              CompositionInputTiming timing, bool await_completion)
+{
+    using Result = core::Result<bool, core::Diagnostics>;
+    const auto reject = [](std::string code, std::string message) {
+        return Result::failure(gateway_error(std::move(code), std::move(message)));
+    };
+    auto available = require_services("Composition Input command");
+    if (!available)
+        return Result::failure(std::move(available).error());
+    const auto context = m_services->composition_input_context();
+    if (await_completion && !context.script)
+        return reject("composition.input_wait_unavailable",
+                      "Waiting requires an active yield-capable Lua invocation");
+    const auto* spatial = m_project.spatial();
+    const auto* target = unique_gameplay_stage_node(stage, {{}, std::move(path)}, std::nullopt);
+    const auto* mount = spatial && target
+                            ? core::find_mounted_stage_node(
+                                  *spatial, core::RoomStageMount{target->key.mount.slot, stage},
+                                  target->key.address)
+                            : nullptr;
+    if (!mount || !mount->composition)
+        return reject("composition.invalid_desired_target",
+                      "Input target must be a unique mounted gameplay Composition mount");
+    auto change = type_composition_input_change(*spatial, *mount, arguments);
+    if (!change)
+        return Result::failure(std::move(change).error());
+    if (context.fast_forward && timing.skippable)
+        timing.duration_ms = 0;
+
+    core::CompositionInputs current;
+    if (const auto saved = m_state.stage_composition_inputs().find(target->key);
+        saved != m_state.stage_composition_inputs().end())
+        current = saved->second;
+    for (const auto& pending : m_commands.pending())
+        if (const auto* earlier = pending.payload.get_if<SetCompositionInputsCommand>();
+            earlier && earlier->occurrence == target->occurrence && earlier->key == target->key)
+            current = merge_composition_inputs(std::move(current), earlier->change);
+    auto prepared = prepare_composition_input_change(*spatial, stage, target->key,
+                                                     std::move(current), change.value());
+    if (!prepared)
+        return Result::failure(std::move(prepared).error());
+    auto candidate = m_state;
+    auto checked = candidate.set_stage_composition_inputs(m_project, target->key,
+                                                          std::move(prepared.value().saved));
+    if (!checked)
+        return Result::failure(std::move(checked).error());
+    if (prepared.value().easing.inputs.empty())
+        timing.duration_ms = 0;
+    if (timing.duration_ms != 0 && !context.can_ease)
+        return reject("composition.input_easing_unavailable",
+                      "Inputs cannot ease before a Room change is committed");
+    const bool waits = await_completion && timing.duration_ms != 0;
+    auto queued = enqueue(SetCompositionInputsCommand{target->occurrence, target->key,
+                                                      std::move(change).value(), timing,
+                                                      waits ? context.script : std::nullopt});
+    return queued ? Result::success(waits) : Result::failure(std::move(queued).error());
 }
 
 core::Result<void, core::Diagnostics>
