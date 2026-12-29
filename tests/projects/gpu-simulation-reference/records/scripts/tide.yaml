@@ -1,0 +1,4 @@
+id: tide
+label: Tide controller
+data:
+  source: {kind: project-file, path: scripts/tide.lua}

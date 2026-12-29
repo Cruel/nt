@@ -1,0 +1,9 @@
+id: splash-process
+label: One splash frame clock
+data:
+  base: {kind: preset, preset: particle-process-standard}
+  parameters:
+    u_emissionShape: {value: 0}
+    u_speed: {value: [0, 0]}
+    u_lifetime: {value: [2, 2]}
+    u_startScale: {value: [80, 80]}

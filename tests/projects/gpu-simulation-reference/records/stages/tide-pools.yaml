@@ -1,0 +1,123 @@
+id: tide-pools
+label: Field simulations
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1280, 720]}
+    - id: backdrop
+      bounds: {x: 0, "y": 0, width: 1280, height: 720}
+      visualColor: "#102030"
+    # Two mounts of one Composition. Each owns its water. Both have a linear consumer, so both
+    # use the same float format.
+    - id: pool-left
+      transform: {position: [20, 40, 0]}
+      composition: puddle
+    - id: pool-right
+      transform: {position: [280, 40, 0]}
+      composition: puddle
+    - id: export-nearest
+      bounds: {x: 540, "y": 40, width: 240, height: 240}
+      visualColor: "#ffffff"
+      materialApplication:
+        material: field-view
+        parameters: {}
+        textures:
+          s_field: {simulationSurface: {node: pool-left, export: water}, filter: nearest}
+    - id: export-linear
+      bounds: {x: 800, "y": 40, width: 240, height: 240}
+      visualColor: "#ffffff"
+      materialApplication:
+        material: field-view
+        parameters: {}
+        textures:
+          s_field: {simulationSurface: {node: pool-left, export: water}, filter: linear}
+    - id: export-right
+      bounds: {x: 1060, "y": 40, width: 200, height: 200}
+      visualColor: "#ffffff"
+      materialApplication:
+        material: field-view
+        parameters: {}
+        textures:
+          s_field: {simulationSurface: {node: pool-right, export: water}, filter: linear}
+    # The wake reads the finished tick of the left pool.
+    - id: wake
+      bounds: {x: 20, "y": 300, width: 240, height: 240}
+      visualColor: "#ffffff"
+      materialApplication:
+        material: field-view
+        parameters: {}
+        textures:
+          s_field: {simulationSurface: {node: wake}, filter: nearest}
+      simulationSurface:
+        material: {material: wake, parameters: {}, textures: {s_source: {simulationSurface: {node: pool-left, export: water}, filter: nearest}}}
+        resolution: {width: 48, height: 48}
+        prewarmSteps: 60
+        pausePolicy: unscaled
+    - id: steps-gameplay
+      bounds: {x: 560, "y": 300, width: 640, height: 24}
+      visualColor: "#ffffff"
+      materialApplication:
+        material: clock-view
+        parameters: {}
+        textures:
+          s_field: {simulationSurface: {node: steps-gameplay}, filter: nearest}
+      simulationSurface:
+        material: {material: step-counter, parameters: {}, textures: {}}
+        resolution: {width: 16, height: 16}
+        prewarmSteps: 60
+    - id: steps-unscaled
+      bounds: {x: 560, "y": 340, width: 640, height: 24}
+      visualColor: "#ffffff"
+      materialApplication:
+        material: clock-view
+        parameters: {}
+        textures:
+          s_field: {simulationSurface: {node: steps-unscaled}, filter: nearest}
+      simulationSurface:
+        material: {material: step-counter, parameters: {}, textures: {}}
+        resolution: {width: 16, height: 16}
+        prewarmSteps: 60
+        pausePolicy: unscaled
+    - id: steps-frozen
+      bounds: {x: 560, "y": 380, width: 640, height: 24}
+      visualColor: "#ffffff"
+      materialApplication:
+        material: clock-view
+        parameters: {}
+        textures:
+          s_field: {simulationSurface: {node: steps-frozen}, filter: nearest}
+      simulationSurface:
+        material: {material: step-counter, parameters: {}, textures: {}}
+        resolution: {width: 16, height: 16}
+        prewarmSteps: 60
+        timeScale: 0
+    # Still until something touches them.
+    - id: tub
+      controller: {script: tide}
+      bounds: {x: 560, "y": 430, width: 180, height: 100}
+      visualColor: "#ffffff"
+      materialApplication:
+        material: field-view
+        parameters: {}
+        textures:
+          s_field: {simulationSurface: {node: tub}, filter: nearest}
+      simulationSurface:
+        material: {material: still-water, parameters: {}, textures: {}}
+        resolution: {width: 48, height: 32}
+        pointerBrush: {radius: 0.3, strength: 0.4}
+    - id: trail
+      bounds: {x: 760, "y": 430, width: 180, height: 100}
+      visualColor: "#ffffff"
+      materialApplication:
+        material: field-view
+        parameters: {}
+        textures:
+          s_field: {simulationSurface: {node: trail}, filter: nearest}
+      simulationSurface:
+        material: {material: brush-trail, parameters: {}, textures: {}}
+        resolution: {width: 48, height: 32}
+        pointerBrush: {radius: 0.3, strength: 0.4}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

@@ -1,0 +1,33 @@
+id: yard-opening
+label: Burst as the first step
+data:
+  displayName: Burst as the first step
+  stage: {kind: staged-room, room: rain-yard}
+  events:
+    - id: burst
+      label: burst
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      type: trigger-particle-burst
+      owner: invocation
+      target:
+        slotId: yard
+        address: {compositionInstances: [], terminal: [tally]}
+      count: 5
+    - id: dry
+      label: dry
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      completionDependencies: [burst]
+      type: set-particle-emitting
+      owner: invocation
+      target:
+        slotId: yard
+        address: {compositionInstances: [], terminal: [rain-kill]}
+      emitting: false
+    - id: end
+      label: end
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      completionDependencies: [dry]
+      type: wait
+      waitKind: input
+      skippable: false
+  terminal: {kind: return, outcome: null}

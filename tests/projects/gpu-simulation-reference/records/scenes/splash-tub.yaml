@@ -1,0 +1,16 @@
+id: splash-tub
+label: splash-tub
+data:
+  displayName: splash-tub
+  stage: {kind: inherited}
+  events:
+    - id: splash
+      label: splash
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      type: inject-stage-impulse
+      owner: invocation
+      target:
+        slotId: pools
+        address: {compositionInstances: [], terminal: [tub]}
+      impulse: {kind: simulation, u: 0.5, v: 0.5, radius: 0.3, strength: 0.8}
+  terminal: {kind: return, outcome: null}

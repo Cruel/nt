@@ -1,0 +1,4 @@
+id: hall
+label: Hall controller
+data:
+  source: {kind: project-file, path: scripts/hall.lua}

@@ -1,0 +1,13 @@
+id: tide-pools
+label: Tide pools
+data:
+  displayName: Tide pools
+  description: Two puddles and the fields that read them.
+  stages:
+    - {slotId: pools, stage: tide-pools}
+  features:
+    - {id: splash, label: Splash the tub, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: freeze, label: Stop the water, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: thaw, label: Start the water, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+  exits:
+    - {id: next, label: Rain yard, direction: east, target: rain-yard, transition: {kind: dissolve, durationMs: 2000, color: null, skippable: true}}

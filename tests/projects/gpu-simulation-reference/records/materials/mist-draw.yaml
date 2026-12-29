@@ -1,0 +1,6 @@
+id: mist-draw
+label: Mist sprite
+data:
+  base: {kind: preset, preset: particle-draw-standard}
+  parameters:
+    u_softness: {value: 0}

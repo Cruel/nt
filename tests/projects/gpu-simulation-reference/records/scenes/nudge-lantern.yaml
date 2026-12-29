@@ -1,0 +1,16 @@
+id: nudge-lantern
+label: nudge-lantern
+data:
+  displayName: nudge-lantern
+  stage: {kind: inherited}
+  events:
+    - id: nudge
+      label: nudge
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      type: inject-stage-impulse
+      owner: invocation
+      target:
+        slotId: hall
+        address: {compositionInstances: [], terminal: [by-scene]}
+      impulse: {kind: spring, channel: {property: position}, velocity: [600, 0, 0]}
+  terminal: {kind: return, outcome: null}

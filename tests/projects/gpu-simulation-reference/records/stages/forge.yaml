@@ -1,0 +1,39 @@
+id: forge
+label: HDR sparks
+data:
+  space: world-3d
+  toneMapping: aces
+  nodes:
+    - id: camera
+      transform: {position: [0, 0, 10]}
+      camera: {projection: orthographic-3d, verticalSize: 9, near: 0.1, far: 100}
+    - id: sparks
+      transform: {position: [-4, -2, 0]}
+      particleEmitter:
+        processMaterial: {material: spark-process, parameters: {}, textures: {}}
+        drawMaterial: {material: spark-draw, parameters: {}, textures: {}}
+        maxParticles: 256
+        rate: 120
+        seed: 11
+        prewarmSteps: 120
+    # The dots of the yard, bright enough to bloom.
+    - id: tally
+      transform: {position: [1, 2, 0]}
+      particleEmitter:
+        processMaterial:
+          material: tally-process
+          parameters: {u_spacing: {type: float, source: {kind: literal, value: 0.6}}}
+          textures: {}
+        drawMaterial:
+          material: tally-draw
+          parameters: {u_dot: {type: float, source: {kind: literal, value: 0.4}}}
+          textures: {}
+        maxParticles: 8
+        oneShot: true
+        burstCount: 4
+        prewarmSteps: 120
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}
+      colorPipeline: hdr
+      bloom: {intensity: 0.8}

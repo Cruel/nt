@@ -1,0 +1,4 @@
+id: bootstrap
+label: Bootstrap
+data:
+  source: {kind: project-file, path: scripts/bootstrap.lua}

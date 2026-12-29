@@ -1,0 +1,139 @@
+id: controls
+label: Simulation controls
+data:
+  rules:
+    - id: splash
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: tide-pools, featureId: splash}}
+      offer: {slotId: target, rank: 20, primary: true}
+      priority: 20
+      program:
+        instructions:
+          - {id: apply, kind: call-scene, scene: splash-tub}
+    - id: freeze
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: tide-pools, featureId: freeze}}
+      offer: {slotId: target, rank: 20, primary: true}
+      priority: 20
+      program:
+        instructions:
+          - id: apply
+            kind: run-lua
+            source: |
+              assert(noveltea.stages.set_parameters('tide-pools', 'tub', {['simulationSurface.timeScale'] = 0}))
+    - id: thaw
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: tide-pools, featureId: thaw}}
+      offer: {slotId: target, rank: 20, primary: true}
+      priority: 20
+      program:
+        instructions:
+          - id: apply
+            kind: run-lua
+            source: |
+              assert(noveltea.stages.set_parameters('tide-pools', 'tub', {['simulationSurface.timeScale'] = 1}))
+    - id: burst
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: rain-yard, featureId: burst}}
+      offer: {slotId: target, rank: 20, primary: true}
+      priority: 20
+      program:
+        instructions:
+          - {id: apply, kind: call-scene, scene: burst-dots}
+    - id: show
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: rain-yard, featureId: show}}
+      offer: {slotId: target, rank: 20, primary: true}
+      priority: 20
+      program:
+        instructions:
+          - {id: apply, kind: call-scene, scene: yard-show}
+    - id: opening
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: rain-yard, featureId: opening}}
+      offer: {slotId: target, rank: 20, primary: true}
+      priority: 20
+      program:
+        instructions:
+          - {id: apply, kind: call-scene, scene: yard-opening}
+    - id: emit-off
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: rain-yard, featureId: emit-off}}
+      offer: {slotId: target, rank: 20, primary: true}
+      priority: 20
+      program:
+        instructions:
+          - id: apply
+            kind: run-lua
+            source: |
+              assert(noveltea.stages.set_particle_emitting('rain-yard', 'tally', false))
+    - id: emit-on
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: rain-yard, featureId: emit-on}}
+      offer: {slotId: target, rank: 20, primary: true}
+      priority: 20
+      program:
+        instructions:
+          - id: apply
+            kind: run-lua
+            source: |
+              assert(noveltea.stages.set_particle_emitting('rain-yard', 'tally', true))
+    - id: emit-clear
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: rain-yard, featureId: emit-clear}}
+      offer: {slotId: target, rank: 20, primary: true}
+      priority: 20
+      program:
+        instructions:
+          - id: apply
+            kind: run-lua
+            source: |
+              assert(noveltea.stages.set_particle_emitting('rain-yard', 'tally', nil))
+    - id: nudge
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: lantern-hall, featureId: nudge}}
+      offer: {slotId: target, rank: 20, primary: true}
+      priority: 20
+      program:
+        instructions:
+          - {id: apply, kind: call-scene, scene: nudge-lantern}

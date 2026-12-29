@@ -1,0 +1,4 @@
+id: yard
+label: Yard controller
+data:
+  source: {kind: project-file, path: scripts/yard.lua}

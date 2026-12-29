@@ -1,0 +1,9 @@
+id: tally-process
+label: Particle tally
+data:
+  base: {kind: preset, preset: particle-process-standard}
+  shader:
+    fragment: {kind: project, path: shaders/tally-process.fs.sc}
+  parameters:
+    u_spacing: {type: float, value: 36}
+    u_lifetime: {value: [15, 15]}

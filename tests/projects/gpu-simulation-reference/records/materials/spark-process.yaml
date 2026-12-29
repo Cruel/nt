@@ -1,0 +1,13 @@
+id: spark-process
+label: Sparks
+data:
+  base: {kind: preset, preset: particle-process-standard}
+  parameters:
+    u_emissionShape: {value: 0}
+    u_direction: {value: [0, 1, 0]}
+    u_spread: {value: 25}
+    u_planar: {value: false}
+    u_speed: {value: [3, 5]}
+    u_gravity: {value: [0, -4, 0]}
+    u_lifetime: {value: [1, 1.6]}
+    u_startScale: {value: [0.05, 0.08]}

@@ -1,0 +1,6 @@
+id: ember-draw
+label: Ember ramp
+data:
+  base: {kind: preset, preset: particle-draw-standard}
+  parameters:
+    u_softness: {value: 0}

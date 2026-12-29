@@ -1,0 +1,11 @@
+id: forge
+label: Forge
+data:
+  displayName: Forge
+  description: Stretched sparks with bloom.
+  stages:
+    - {slotId: forge, stage: forge}
+  features:
+    - {id: rest, label: Rest, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+  exits:
+    - {id: next, label: Tide pools, direction: east, target: tide-pools, transition: {kind: cut, durationMs: 0, color: null, skippable: true}}

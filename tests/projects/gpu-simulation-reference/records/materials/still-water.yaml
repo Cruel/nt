@@ -1,0 +1,7 @@
+id: still-water
+label: Still water
+data:
+  base: {kind: preset, preset: simulation-shallow-water}
+  parameters:
+    u_waveSpeed: {value: 20}
+    u_damping: {value: 0.4}

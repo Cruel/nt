@@ -1,0 +1,9 @@
+id: wake
+label: Wake of another field
+data:
+  base: {kind: preset, preset: simulation-trail-fade}
+  shader:
+    fragment: {kind: project, path: shaders/wake.fs.sc}
+  parameters:
+    u_decay: {value: 1}
+    u_deposit: {type: float, value: 1.5}

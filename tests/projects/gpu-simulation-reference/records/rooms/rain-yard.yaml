@@ -1,0 +1,18 @@
+id: rain-yard
+label: Rain yard
+data:
+  displayName: Rain yard
+  description: Mist, rain and counted dots.
+  stages:
+    - {slotId: yard, stage: rain-yard}
+    - {slotId: tower, stage: tower}
+  features:
+    - {id: burst, label: Emit two dots, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: emit-off, label: Stop emitting, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: emit-on, label: Start emitting, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: emit-clear, label: Clear emitting, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: show, label: Watch the burst, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: opening, label: Open with a burst, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+  exits:
+    - {id: next, label: Lantern hall, direction: east, target: lantern-hall, transition: {kind: cut, durationMs: 0, color: null, skippable: true}}
+    - {id: back, label: Tide pools, direction: west, target: tide-pools, transition: {kind: dissolve, durationMs: 2000, color: null, skippable: true}}

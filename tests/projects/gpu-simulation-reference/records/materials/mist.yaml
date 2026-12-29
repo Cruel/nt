@@ -1,0 +1,10 @@
+id: mist
+label: Mist that stays put
+data:
+  base: {kind: preset, preset: particle-process-standard}
+  parameters:
+    u_emissionShape: {value: 5}
+    u_emissionSize: {value: [240, 120, 0]}
+    u_speed: {value: [0, 0]}
+    u_lifetime: {value: [8, 8]}
+    u_startScale: {value: [6, 10]}

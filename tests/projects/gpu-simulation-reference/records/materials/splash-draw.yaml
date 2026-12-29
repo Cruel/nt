@@ -1,0 +1,9 @@
+id: splash-draw
+label: Splash sheet
+data:
+  base: {kind: preset, preset: particle-draw-standard}
+  parameters:
+    u_softness: {value: 0}
+    u_flipbookGrid: {value: [4, 1]}
+  textures:
+    s_texColor: {source: splash-sheet, address: clamp, filter: nearest}

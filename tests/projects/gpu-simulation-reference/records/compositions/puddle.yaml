@@ -1,0 +1,20 @@
+id: puddle
+label: Rain puddle with a public surface
+data:
+  surfaces:
+    water: {node: water}
+  nodes:
+    - id: water
+      bounds: {x: 0, "y": 0, width: 240, height: 240}
+      visualColor: "#ffffff"
+      materialApplication:
+        material: field-view
+        parameters: {}
+        textures:
+          s_field: {simulationSurface: {node: water}, filter: nearest}
+      simulationSurface:
+        material: {material: puddle-water, parameters: {}, textures: {}}
+        resolution: {width: 48, height: 48}
+        seed: 7
+        prewarmSteps: 90
+        pointerBrush: {radius: 0.2, strength: 0.3}

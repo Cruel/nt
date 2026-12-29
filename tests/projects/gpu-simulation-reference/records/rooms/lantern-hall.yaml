@@ -1,0 +1,13 @@
+id: lantern-hall
+label: Lantern hall
+data:
+  displayName: Lantern hall
+  description: Lanterns on springs.
+  stages:
+    - {slotId: hall, stage: lantern-hall}
+    - {slotId: tower, stage: tower}
+  features:
+    - {id: nudge, label: Nudge a lantern, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+  exits:
+    - {id: next, label: Forge, direction: east, target: forge, transition: {kind: cut, durationMs: 0, color: null, skippable: true}}
+    - {id: back, label: Rain yard, direction: west, target: rain-yard, transition: {kind: cut, durationMs: 0, color: null, skippable: true}}

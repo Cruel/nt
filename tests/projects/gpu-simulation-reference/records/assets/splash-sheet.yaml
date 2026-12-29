@@ -1,0 +1,8 @@
+id: splash-sheet
+label: Four splash frames
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/splash-sheet.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 64, height: 16, hasAlpha: false, orientation: 1}

@@ -1,0 +1,66 @@
+id: rain-yard
+label: Canvas particles
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1280, 720]}
+    - id: backdrop
+      bounds: {x: 0, "y": 0, width: 1280, height: 720}
+      visualColor: "#101820"
+    # Shared Material, three masks: half open, closed, and one open sixteenth.
+    - id: mist-half
+      transform: {position: [160, 110, 0]}
+      particleEmitter:
+        processMaterial: {material: mist, parameters: {}, textures: {s_emissionMask: {source: left-half}}}
+        drawMaterial: {material: mist-draw, parameters: {}, textures: {}}
+        maxParticles: 256
+        oneShot: true
+        prewarmSteps: 30
+    - id: mist-empty
+      transform: {position: [420, 110, 0]}
+      particleEmitter:
+        processMaterial: {material: mist, parameters: {}, textures: {s_emissionMask: {source: empty-mask}}}
+        drawMaterial: {material: mist-draw, parameters: {}, textures: {}}
+        maxParticles: 256
+        oneShot: true
+        prewarmSteps: 30
+    - id: mist-sparse
+      transform: {position: [680, 110, 0]}
+      particleEmitter:
+        processMaterial: {material: mist, parameters: {}, textures: {s_emissionMask: {source: sparse-mask}}}
+        drawMaterial: {material: mist-draw, parameters: {}, textures: {}}
+        maxParticles: 256
+        oneShot: true
+        prewarmSteps: 30
+    # The floor is 150 below each emitter.
+    - id: rain-bounce
+      transform: {position: [160, 230, 0]}
+      particleEmitter:
+        processMaterial: {material: rain-bounce, parameters: {}, textures: {}}
+        drawMaterial: {material: rain-draw, parameters: {}, textures: {}}
+        maxParticles: 512
+        rate: 80
+        prewarmSteps: 240
+    - id: rain-kill
+      transform: {position: [420, 230, 0]}
+      particleEmitter:
+        processMaterial: {material: rain-bounce, parameters: {u_collisionMode: {type: int, source: {kind: literal, value: 2}}}, textures: {}}
+        drawMaterial: {material: rain-draw, parameters: {}, textures: {}}
+        maxParticles: 512
+        rate: 80
+        prewarmSteps: 240
+    # Four dots at mount, then one more for every particle of an explicit burst.
+    - id: tally
+      controller: {script: yard}
+      transform: {position: [660, 300, 0]}
+      particleEmitter:
+        processMaterial: {material: tally-process, parameters: {}, textures: {}}
+        drawMaterial: {material: tally-draw, parameters: {}, textures: {}}
+        maxParticles: 16
+        oneShot: true
+        burstCount: 4
+        prewarmSteps: 30
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

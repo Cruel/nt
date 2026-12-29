@@ -716,6 +716,9 @@ state (`1..4` attachments, `16..1024` per axis, `15..120` Hz fixed step, `1..8` 
   transitions freeze last-stepped buffers (`0` views) while continuous mounts keep stepping.
   Clock time respects `pausePolicy`, drops excess accumulator time beyond `maxSubsteps` and does not
   accumulate backlog while paused or frozen.
+- **Capacity:** a frame holds at most 16 Simulation Surfaces and Particle Emitters together. Load and Room
+  transitions hold the old and the new ones at once, so both must fit
+  (`stage.simulation_pool_capacity`). A Room with more than eight cannot be loaded over itself.
 
 Code: `engine/src/stage_simulation.cpp`.
 
@@ -766,7 +769,9 @@ A Simulation Surface or a ReactiveSpring can opt into a `pointerBrush`. If the N
 has no supported bounds, supply `interactionBounds: {x, y, width, height}`. In World3D
 these bounds lie on local XY at `z = 0`. A Simulation brush queues an impulse at the
 hovered UV, with an optional `radius` in `(0, 1]` (default `0.08`) and `strength` in
-`[-1, 1]` (default `0.05`). A spring brush scales local UV movement into a velocity kick.
+`[-1, 1]` (default `0.05`). A spring brush scales local UV movement into a velocity kick: one
+stroke across the whole Node adds `strength` channel units per second. That suits `scale` or `rotation`
+but is invisible on a Canvas `position`, which counts pixels.
 The interaction geometry is independent of Input Regions and their picking.
 
 A Simulation Surface retains the first eight queued impulses until the next tick that

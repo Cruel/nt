@@ -122,6 +122,10 @@ HDR color, bloom and Stage Output postprocessing have their own Project,
 `tests/native_cli/spatial_hdr_postprocess_reference.py`, with a `_wasm` companion for WebGL2. The Project's README has the commands, the expected
 picture of each Room and the steps to play it by hand.
 
+Simulation Surfaces, Particle Emitters, curve parameters and Spatial Impulses do the same in
+`tests/projects/gpu-simulation-reference` and `tests/native_cli/spatial_gpu_simulation_reference.py`, also
+with a `_wasm` companion.
+
 Build the CLI from a clean checkout so that it has an exact build identity, and build a **Debug** player,
 because only Debug builds contain the input driver. Then:
 

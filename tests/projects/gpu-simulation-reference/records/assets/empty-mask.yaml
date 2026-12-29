@@ -1,0 +1,8 @@
+id: empty-mask
+label: Nowhere to spawn
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/empty-mask.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 16, height: 16, hasAlpha: false, orientation: 1}

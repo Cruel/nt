@@ -1,0 +1,8 @@
+id: clock-view
+label: Step bar
+data:
+  base: {kind: preset, preset: engine-2d}
+  shader:
+    fragment: {kind: project, path: shaders/clock-view.fs.sc}
+  parameters:
+    u_steps: {type: float, value: 640}

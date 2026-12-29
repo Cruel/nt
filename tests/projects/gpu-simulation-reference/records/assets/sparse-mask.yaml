@@ -1,0 +1,8 @@
+id: sparse-mask
+label: One open sixteenth
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/sparse-mask.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 64, height: 32, hasAlpha: false, orientation: 1}

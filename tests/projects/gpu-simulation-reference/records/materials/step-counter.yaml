@@ -1,0 +1,6 @@
+id: step-counter
+label: Step counter
+data:
+  base: {kind: preset, preset: simulation-trail-fade}
+  shader:
+    fragment: {kind: project, path: shaders/step-counter.fs.sc}

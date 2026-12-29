@@ -1,0 +1,16 @@
+id: burst-dots
+label: burst-dots
+data:
+  displayName: burst-dots
+  stage: {kind: inherited}
+  events:
+    - id: burst
+      label: burst
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      type: trigger-particle-burst
+      owner: invocation
+      target:
+        slotId: yard
+        address: {compositionInstances: [], terminal: [tally]}
+      count: 2
+  terminal: {kind: return, outcome: null}

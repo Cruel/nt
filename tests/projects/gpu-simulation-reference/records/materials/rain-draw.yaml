@@ -1,0 +1,7 @@
+id: rain-draw
+label: Rain sprite
+data:
+  base: {kind: preset, preset: particle-draw-standard}
+  parameters:
+    u_softness: {value: 0}
+    u_tint: {value: [0.5, 0.75, 1, 1]}

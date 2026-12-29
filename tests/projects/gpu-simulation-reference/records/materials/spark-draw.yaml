@@ -1,0 +1,9 @@
+id: spark-draw
+label: Stretched HDR spark
+data:
+  base: {kind: preset, preset: particle-draw-standard}
+  parameters:
+    u_orientation: {value: 1}
+    u_stretch: {value: 0.08}
+    u_emission: {value: 10}
+    u_tint: {value: [1, 0.6, 0.2, 1]}

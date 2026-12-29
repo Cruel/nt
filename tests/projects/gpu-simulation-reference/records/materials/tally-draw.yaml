@@ -1,0 +1,10 @@
+id: tally-draw
+label: Tally dots
+data:
+  base: {kind: preset, preset: particle-draw-standard}
+  shader:
+    vertex: {kind: project, path: shaders/tally-draw.vs.sc}
+    fragment: {kind: project, path: shaders/tally-draw.fs.sc}
+  shaderOutput: sdr-and-linear-hdr
+  parameters:
+    u_dot: {type: float, value: 24}

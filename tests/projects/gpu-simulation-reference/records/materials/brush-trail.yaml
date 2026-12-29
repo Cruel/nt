@@ -1,0 +1,6 @@
+id: brush-trail
+label: Brushed trail
+data:
+  base: {kind: preset, preset: simulation-trail-fade}
+  parameters:
+    u_decay: {value: 0.5}

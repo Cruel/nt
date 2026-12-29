@@ -149,11 +149,14 @@ const server = http.createServer((req, res) => {
       })</script><iframe src="/index.html?sessionToken=cert"></iframe>`);
   }
   // Hiding the extensions reaches the renderer's own capability probe, unlike a test override.
-  if (url.pathname === '/index.html' && process.argv.includes('--hide-float-targets')) {
+  const hiddenFloatTargets = process.argv.includes('--hide-float-targets')
+    ? '/^(EXT|WEBGL)_color_buffer_(half_)?float$/'
+    : process.argv.includes('--hide-full-float-targets') && '/^EXT_color_buffer_float$/';
+  if (url.pathname === '/index.html' && hiddenFloatTargets) {
     res.setHeader('Content-Type', 'text/html');
     return res.end(
       `<script>{
-        const hidden = /^(EXT|WEBGL)_color_buffer_(half_)?float$/;
+        const hidden = ${hiddenFloatTargets};
         const context = WebGL2RenderingContext.prototype;
         const { getExtension, getSupportedExtensions } = context;
         context.getExtension = function (name) {

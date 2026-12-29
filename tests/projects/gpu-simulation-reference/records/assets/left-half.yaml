@@ -1,0 +1,8 @@
+id: left-half
+label: Mist only on the left
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/left-half.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 64, height: 32, hasAlpha: false, orientation: 1}

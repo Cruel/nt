@@ -1,0 +1,22 @@
+id: tower
+label: Step counter shared by two Rooms
+data:
+  space: canvas-2d
+  continuity: continuous
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1280, 720]}
+    - id: steps
+      bounds: {x: 320, "y": 20, width: 640, height: 24}
+      visualColor: "#ffffff"
+      materialApplication:
+        material: clock-view
+        parameters: {}
+        textures:
+          s_field: {simulationSurface: {node: steps}, filter: nearest}
+      simulationSurface:
+        material: {material: step-counter, parameters: {}, textures: {}}
+        resolution: {width: 16, height: 16}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport, admitsInput: false}

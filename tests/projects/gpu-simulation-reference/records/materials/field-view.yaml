@@ -1,0 +1,8 @@
+id: field-view
+label: Signed field
+data:
+  base: {kind: preset, preset: engine-2d}
+  shader:
+    fragment: {kind: project, path: shaders/field-view.fs.sc}
+  parameters:
+    u_gain: {type: float, value: 2}

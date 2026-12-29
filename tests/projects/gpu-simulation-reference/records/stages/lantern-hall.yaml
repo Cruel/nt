@@ -1,0 +1,59 @@
+id: lantern-hall
+label: Springs and pointer brushes
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1280, 720]}
+    - id: backdrop
+      bounds: {x: 0, "y": 0, width: 1280, height: 720}
+      visualColor: "#201828"
+    - id: by-controller
+      controller: {script: hall}
+      transform: {position: [200, 200, 0]}
+      reactiveDrivers:
+        - {type: spring, property: position, stiffness: 60, dampingRatio: 0.3, maxDisplacement: 80}
+      bounds: {x: -40, "y": -40, width: 80, height: 80}
+      visualColor: "#ffc040"
+    - id: by-scene
+      transform: {position: [500, 200, 0]}
+      reactiveDrivers:
+        - {type: spring, property: position, stiffness: 60, dampingRatio: 0.3, maxDisplacement: 80}
+      bounds: {x: -40, "y": -40, width: 80, height: 80}
+      visualColor: "#ffc040"
+    # A brush adds at most one unit per second, which suits scale better than pixels.
+    - id: by-brush
+      transform: {position: [800, 200, 0]}
+      reactiveDrivers:
+        - {type: spring, property: scale, stiffness: 4, dampingRatio: 0.3, maxDisplacement: 1, pointerBrush: {interactionBounds: {x: -40, "y": -40, width: 80, height: 80}, strength: 1}}
+      bounds: {x: -40, "y": -40, width: 80, height: 80}
+      visualColor: "#ffc040"
+    # Two springs on one channel: a kick reaches both, or one by index.
+    - id: twin
+      controller: {script: twin}
+      transform: {position: [1080, 200, 0]}
+      reactiveDrivers:
+        - {type: spring, property: position, stiffness: 60, dampingRatio: 0.3, maxDisplacement: 80}
+        - {type: spring, property: position, stiffness: 60, dampingRatio: 0.3, maxDisplacement: 80}
+      bounds: {x: -40, "y": -40, width: 80, height: 80}
+      visualColor: "#ffc040"
+    # Single particles, so that every picture shows one known age.
+    - id: splash
+      transform: {position: [300, 420, 0]}
+      particleEmitter:
+        processMaterial: {material: splash-process, parameters: {}, textures: {}}
+        drawMaterial: {material: splash-draw, parameters: {}, textures: {}}
+        maxParticles: 1
+        oneShot: true
+        prewarmSteps: 80
+    - id: ember
+      transform: {position: [460, 420, 0]}
+      particleEmitter:
+        processMaterial: {material: ember-process, parameters: {u_scaleOverLife: {type: curve, source: {kind: literal, value: [{t: 0, value: 0, mode: linear}, {t: 1, value: 1.5, mode: linear}]}}}, textures: {}}
+        drawMaterial: {material: ember-draw, parameters: {u_colorOverLife: {type: gradient, source: {kind: literal, value: [{t: 0, rgba: [1, 0, 0, 1]}, {t: 0.5, rgba: [1, 0, 0, 1]}, {t: 0.5, rgba: [0, 1, 1, 1]}, {t: 1, rgba: [0, 1, 1, 1]}]}}, u_opacityOverLife: {type: curve, source: {kind: literal, value: [{t: 0, value: 1, mode: linear}, {t: 1, value: 1, mode: linear}]}}}, textures: {}}
+        maxParticles: 1
+        oneShot: true
+        prewarmSteps: 80
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

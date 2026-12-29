@@ -1,0 +1,10 @@
+id: puddle-water
+label: Shallow puddle
+data:
+  base: {kind: preset, preset: simulation-shallow-water}
+  parameters:
+    u_waveSpeed: {value: 20}
+    u_damping: {value: 0.6}
+    u_rainRate: {value: 0.15}
+  textures:
+    s_boundaryMask: {source: shoreline, address: clamp, filter: linear}

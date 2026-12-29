@@ -554,6 +554,74 @@ TEST_CASE("Particle spawn windows, bursts and buffers commit together", "[gpu][p
     CHECK(cell.spawn.pending_bursts == 3);
 }
 
+TEST_CASE("A late Stage failure retries every simulation of the Stage as one", "[gpu][particles]")
+{
+    Fixture fixture;
+    const auto moving = still() + Parameters{{"u_speed", std::array{5.0, 9.0}},
+                                             {"u_spread", 180.0},
+                                             {"u_lifetime", std::array{.2, .4}}};
+    // Each one steps at its own rate, and only one of them starts prewarmed.
+    auto slow = emitter(moving, solid), fast = slow, pushed = slow;
+    slow.fixed_fps = 24;
+    slow.rate = 40;
+    fast.rate = 100;
+    fast.seed = 7;
+    fast.prewarm_steps = 5;
+    pushed.one_shot = true;
+    pushed.burst_count = 6;
+    pushed.fixed_fps = 30;
+    pushed.pointer_brush = PointerBrush{
+        .interaction_bounds = Rect{-10, -10, 20, 20}, .radius = .5f, .strength = 1};
+    const auto stage = [&] {
+        return canvas_stage({emitter_node(slow, {16, 32, 0}, "slow"),
+                             emitter_node(fast, {32, 32, 0}, "fast"),
+                             emitter_node(pushed, {48, 32, 0}, "pushed")});
+    };
+    Room reference(fixture, stage()), retried(fixture, stage());
+    constexpr std::array names{"slow", "fast", "pushed"};
+
+    std::array<std::uint64_t, names.size()> stepped{};
+    for (int i = 0; i <= 8; ++i) {
+        CAPTURE(i);
+        const double time = i * 2.0 / 60;
+        if (i == 4)
+            for (auto* room : {&reference, &retried}) {
+                room->cell("pushed").impulses.push({.5f, .5f, .5f, 1.5f}, {0, -1, 0, 0});
+                REQUIRE(stage_detail::request_particle_burst(room->frame(), room->node("slow")));
+            }
+        reference.present(time);
+        if (i >= 3)
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                retried.present(time, true);
+                if (i == 4) {
+                    CHECK(retried.cell("pushed").impulses.count == 1);
+                    CHECK(retried.cell("slow").spawn.pending_bursts == slow.max_particles);
+                }
+            }
+        retried.present(time);
+        for (std::size_t n = 0; n < names.size(); ++n) {
+            CAPTURE(names[n]);
+            const auto &expected = reference.cell(names[n]), &actual = retried.cell(names[n]);
+            CHECK(actual.step_index == expected.step_index);
+            CHECK(actual.accumulator_steps == expected.accumulator_steps);
+            CHECK(actual.sampled_at == expected.sampled_at);
+            CHECK(actual.impulses.count == expected.impulses.count);
+            CHECK(actual.spawn == expected.spawn);
+            if (expected.step_index > 0) // Nothing is published before the first step.
+                CHECK(retried.read(names[n]) == reference.read(names[n]));
+            stepped[n] = expected.step_index;
+        }
+        reference.capture();
+        const auto picture = fixture.pixels;
+        retried.capture();
+        CHECK(fixture.pixels == picture);
+        CHECK_FALSE(fixture.blank());
+    }
+    // The occurrences really ran at different rates.
+    CHECK(stepped[0] < stepped[2]);
+    CHECK(stepped[2] < stepped[1]);
+}
+
 TEST_CASE("Particle emission follows emitting, oneShot, bursts and pause", "[gpu][particles]")
 {
     Fixture fixture;
