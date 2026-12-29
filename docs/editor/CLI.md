@@ -31,7 +31,8 @@ Does not own:
 The editor runs the same program for exports and native tools. It never shares the daemon's open Project; the
 two meet through files on disk.
 
-A second program, `noveltea-engine-worker`, contains the engine. It draws `render` frames and runs UI Tests.
+A second program, `noveltea-engine-worker`, contains the engine. It draws `render` and `capture` frames and
+runs UI Tests.
 
 ## Main files
 
@@ -47,7 +48,7 @@ In `tools/editor_tool/`:
 - `native_cli_working_view.hpp`: `validate --working`
 - `native_working_validation_worker.cpp`: checks unsaved editor changes for the editor
 - `headless_presentation_runtime.cpp`: Stage and movie playheads for both [Test runners](../engine/TEST.md#playback)
-- `native_cli_render*`, `engine_worker_render.cpp`: `render`
+- `native_cli_render*`, `native_cli_capture_contract.hpp`, `engine_worker_render.cpp`: `render`, `capture`
 - `native_cli_platform*.cpp`: Player templates and platform export
 - `native_cli_comfyui*.cpp`, `native_cli_agent.cpp`, `native_cli_media.cpp`: those commands
 - `shader_compiler.cpp`, `font_coverage_tool.cpp`, `tooling_runtime_cache.cpp`: shared tools
@@ -83,7 +84,7 @@ files are named after their report.
    is in `native_cli_daemon.cpp`.
 3. Test in `tests/tooling/daemon_broker_tests.cpp` and `tests/native_cli/daemon_owner.py`.
 
-### Add a `render` subject or option
+### Add a `render` or `capture` subject or option
 
 Follow [CLI rendering](CLI_RENDERING.md#how-it-is-built).
 `render material <id> --prewarm <steps>` captures a Simulation or Particle Material via the native
@@ -127,7 +128,7 @@ Build `noveltea-native-cli`, then run the cases you touched:
 
 - [CLI commands](CLI_COMMANDS.md): output, exit codes, behavior of each command
 - [CLI daemon](CLI_DAEMON.md): processes, requests, reuse of validation
-- [CLI rendering](CLI_RENDERING.md): subjects, limits, drivers
+- [CLI rendering](CLI_RENDERING.md): subjects, Continuous Capture, limits, drivers
 - [Narrative CLI](NARRATIVE_CLI.md): Story reports
 - [ComfyUI workflows](comfyui/WORKFLOW_IMPORT.md), [Video preparation and FFmpeg](MEDIA_TOOLS.md)
 

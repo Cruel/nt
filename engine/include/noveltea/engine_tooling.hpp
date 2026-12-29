@@ -21,6 +21,7 @@
 #include "noveltea/render/editor_gizmo.hpp"
 #endif
 
+#include <chrono>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -187,6 +188,13 @@ public:
     [[nodiscard]] static bool configure_static_stage_localization(
         Engine& engine, const core::editor::TypedEditorStagePreviewDocument& document,
         std::span<const core::editor::FocusedEditorManifestProjection> resources);
+    // Continuous Capture of an applied static focused preview. The caller owns the
+    // clock: begin at zero, then advance in small ticks. Engine ticks only draw the
+    // current time, so loading and readback never move the simulation.
+    [[nodiscard]] static bool begin_continuous_capture(Engine& engine,
+                                                       std::chrono::microseconds clip_start);
+    [[nodiscard]] static core::Diagnostics
+    advance_continuous_capture(Engine& engine, std::chrono::microseconds time);
     static void set_preview_running(Engine& engine, bool running);
     static void set_show_fps_counter(Engine& engine, bool show);
     static void set_fps_cap(Engine& engine, uint32_t frames_per_second);

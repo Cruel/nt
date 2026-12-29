@@ -498,6 +498,9 @@ public:
     resume_focused_video_samples(std::optional<core::StageOccurrenceId> play_video);
 #endif
     void set_focused_model_live(bool live);
+    // Turns a fixed focused sample into a continuous one. Clips hold their first
+    // pose until clip_start, while springs already follow the caller's clock.
+    [[nodiscard]] bool begin_continuous_capture(std::chrono::microseconds clip_start);
     [[nodiscard]] bool sample_focused_text_playback(std::uint64_t time_ms, bool seek, bool click);
     [[nodiscard]] const core::RuntimeClockUpdate* fixed_clock() const noexcept
     {

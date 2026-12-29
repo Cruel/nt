@@ -1,4 +1,5 @@
 #include "native_cli_render.hpp"
+#include "native_cli_capture_contract.hpp"
 #include "native_cli_contract.hpp"
 #include "native_cli_paths.hpp"
 #include "native_focused_preview_preparation.hpp"
@@ -36,7 +37,14 @@ using Clock = std::chrono::steady_clock;
 
 using namespace render_transport;
 
+struct CaptureOptions {
+    std::uint32_t fps = 30;
+    std::uint64_t warmup_ms = 1000;
+    std::optional<std::uint64_t> duration_ms;
+};
+
 struct Options {
+    std::optional<CaptureOptions> capture;
     bool status = false;
     std::string backend = "auto";
     std::uint64_t timeout_ms = 120000;
@@ -47,9 +55,98 @@ struct Options {
     std::string inputs_digest;
 };
 
+[[noreturn]] void usage(std::string message) { fail(2, "CLI_USAGE", std::move(message)); }
+
+void select_vrma(Options& options, const std::string& value)
+{
+    const auto separator = value.find(':');
+    const auto asset = value.substr(0, separator);
+    if (!core::AssetId::create(asset) ||
+        (separator != std::string::npos && separator + 1 == value.size()))
+        usage("Expected --vrma <asset-id>[:<clip-name>].");
+    options.stage.vrma = value;
+    options.input_owners.insert("assets/" + asset);
+}
+
+Options parse_capture_options(const std::vector<std::string>& args)
+{
+    if (args.size() < 3 || args[1] != "model" || args[2].empty() || args[2].starts_with("--"))
+        usage("Expected capture model <asset-id> --output-dir <folder>.");
+    Options result;
+    auto& capture = result.capture.emplace();
+    result.timeout_ms = 600'000;
+    result.stage.subject = "model";
+    result.stage.id = args[2];
+    result.stage.spring_bone_preview = "live";
+    std::set<std::string> seen;
+    for (std::size_t index = 3; index < args.size();) {
+        const auto flag = args[index++];
+        if (!seen.insert(flag).second)
+            usage("Repeated capture option: " + flag);
+        if (flag == "--loop") {
+            result.stage.vrma_loop = true;
+            continue;
+        }
+        if (index == args.size() || args[index].empty() || args[index].starts_with("--"))
+            usage("Unknown or missing-value capture option: " + flag);
+        const auto& value = args[index++];
+        const auto number = [&](std::uint64_t minimum, std::uint64_t maximum) {
+            std::uint64_t n = 0;
+            const auto end = value.data() + value.size();
+            const auto parsed = std::from_chars(value.data(), end, n);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || n < minimum || n > maximum)
+                usage("Expected " + flag + " from " + std::to_string(minimum) + " to " +
+                      std::to_string(maximum) + ".");
+            return n;
+        };
+        if (flag == "--output-dir")
+            result.output = native_path_from_utf8(value);
+        else if (flag == "--vrma")
+            select_vrma(result, value);
+        else if (flag == "--duration-ms")
+            capture.duration_ms = number(1, capture_max_duration_ms);
+        else if (flag == "--fps") {
+            constexpr std::string_view allowed[] = {"10", "12", "15", "20", "24",
+                                                    "30", "40", "60", "120"};
+            if (std::ranges::find(allowed, value) == std::end(allowed))
+                usage("Expected --fps 10|12|15|20|24|30|40|60|120.");
+            capture.fps = static_cast<std::uint32_t>(number(10, 120));
+        } else if (flag == "--warmup-ms")
+            capture.warmup_ms = number(0, capture_max_warmup_ms);
+        else if (flag == "--springs") {
+            if (value != "live" && value != "neutral")
+                usage("Expected --springs live|neutral.");
+            result.stage.spring_bone_preview = value;
+        } else if (flag == "--width")
+            result.stage.width = static_cast<std::uint32_t>(number(1, capture_max_extent));
+        else if (flag == "--height")
+            result.stage.height = static_cast<std::uint32_t>(number(1, capture_max_extent));
+        else if (flag == "--backend") {
+            if (value != "auto" && value != "hardware" && value != "software")
+                usage("Expected --backend auto|hardware|software.");
+            result.backend = value;
+        } else if (flag == "--timeout-ms")
+            result.timeout_ms = number(1, capture_max_timeout_ms);
+        else
+            usage("Unknown capture option: " + flag);
+    }
+    if (result.output.empty())
+        usage("capture requires --output-dir <folder>.");
+    if (result.stage.vrma_loop && !result.stage.vrma)
+        usage("--loop requires --vrma.");
+    if (!result.stage.vrma && !capture.duration_ms)
+        usage("capture requires --duration-ms when there is no --vrma clip.");
+    if (!result.stage.width && !result.stage.height) {
+        result.stage.width = 1280;
+        result.stage.height = 720;
+    }
+    return result;
+}
+
 Options parse_options(const std::vector<std::string>& args, const std::string& project)
 {
-    const auto usage = [](std::string message) { fail(2, "CLI_USAGE", std::move(message)); };
+    if (!args.empty() && args[0] == "capture")
+        return parse_capture_options(args);
     Options result;
     if (args.size() < 2 || (args[1] != "status" && args[1] != "stage" && args[1] != "animation" &&
                             args[1] != "composition" && args[1] != "layout" && args[1] != "room" &&
@@ -119,15 +216,9 @@ Options parse_options(const std::vector<std::string>& args, const std::string& p
             result.stage.gaze_target = value;
         else if (flag == "--vrma" &&
                  (result.stage.subject == "model" || result.stage.subject == "character" ||
-                  result.stage.subject == "stage")) {
-            const auto separator = value.find(':');
-            const auto asset = value.substr(0, separator);
-            if (!core::AssetId::create(asset) ||
-                (separator != std::string::npos && separator + 1 == value.size()))
-                usage("Expected --vrma <asset-id>[:<clip-name>].");
-            result.stage.vrma = value;
-            result.input_owners.insert("assets/" + asset);
-        } else if (flag == "--target-node" && result.stage.subject == "stage")
+                  result.stage.subject == "stage"))
+            select_vrma(result, value);
+        else if (flag == "--target-node" && result.stage.subject == "stage")
             result.stage.target_node = value;
         else if (flag == "--sample" && result.stage.subject == "text-style")
             result.stage.sample_text = value;
@@ -211,7 +302,8 @@ void verify_composition_inputs(const Options& options)
         fail(5, "render.source_drift", "Composition inputs changed during rendering.");
 }
 
-void reject_sources(const Destination& destination, const fs::path& root, const Json& revisions)
+template<typename Target>
+void reject_sources(const Target& destination, const fs::path& root, const Json& revisions)
 {
     // Filesystems may fold case or expose an alternate spelling of a directory.
     // Prove containment by identity as well as by lexical path.
@@ -809,6 +901,35 @@ void save_focused_admission_cache(
 }
 #endif
 
+// Turns the prepared frame request into a capture request, or reports why it is too large.
+std::optional<Json> plan_capture(const Options& options, const PreparedFocusedStage& prepared,
+                                 Json& result)
+{
+    const auto reject = [&](std::string message) {
+        result["exitCode"] = 4;
+        result["diagnostics"].push_back(diagnostic("capture.size_limit", std::move(message)));
+        return std::nullopt;
+    };
+    const auto& capture = *options.capture;
+    const auto& clip = prepared.model_sample.at("clip");
+    const auto duration =
+        capture.duration_ms ? *capture.duration_ms : clip.at("durationMs").as<std::uint64_t>() + 1000;
+    if (duration > capture_max_duration_ms)
+        return reject("The clip plus 1000 ms is longer than 60000 ms. Use --duration-ms.");
+    if (prepared.width > capture_max_extent || prepared.height > capture_max_extent)
+        return reject("A capture is at most 1920x1920. Use a smaller --width or --height.");
+    const auto frames = (duration * capture.fps + 999) / 1000;
+    if (frames > capture_max_frames)
+        return reject("The capture needs " + std::to_string(frames) +
+                      " frames, but the limit is 3600. Use a lower --fps or --duration-ms.");
+    const auto warmup_ticks = (capture.warmup_ms * capture_tick_rate + 999) / 1000;
+    auto sample = prepared.model_sample;
+    sample["durationMs"] = duration;
+    result["modelSample"] = std::move(sample);
+    return Json::object(
+        {{"fps", capture.fps}, {"frameCount", frames}, {"warmupTicks", warmup_ticks}});
+}
+
 int prepare_body(const Options& options, const fs::path& root, const fs::path& staging)
 {
     Json result = Json::object({{"exitCode", 4}, {"diagnostics", Json::array()}});
@@ -879,6 +1000,11 @@ int prepare_body(const Options& options, const fs::path& root, const fs::path& s
                      {"height", value.height},
                      {"document", value.request_wire},
                      {"resourceRoot", path_text(value.resource_root)}});
+                if (options.capture) {
+                    result["request"]["operation"] = "capture-frames";
+                    if (const auto plan = plan_capture(options, value, result))
+                        result["request"].merge(*plan);
+                }
             }
         }
     }
@@ -910,14 +1036,28 @@ ProcessResult run_preparation(const Options& options, const fs::path& root, cons
                               const Deadline& deadline, const Json& proof = nullptr)
 {
     PrivateRoot control;
-    std::vector<std::string> args{
-        "render",        options.stage.subject, options.stage.id,
-        "--output",      "unused.png",          "--backend",
-        options.backend, "--timeout-ms",        std::to_string(options.timeout_ms)};
+    std::vector<std::string> args{options.capture ? "capture" : "render",
+                                  options.stage.subject,
+                                  options.stage.id,
+                                  options.capture ? "--output-dir" : "--output",
+                                  "unused.png",
+                                  "--backend",
+                                  options.backend,
+                                  "--timeout-ms",
+                                  std::to_string(options.timeout_ms)};
     const auto add = [&](const char* flag, const std::string& value) {
         args.emplace_back(flag);
         args.push_back(value);
     };
+    if (options.capture) {
+        add("--fps", std::to_string(options.capture->fps));
+        add("--warmup-ms", std::to_string(options.capture->warmup_ms));
+        add("--springs", *options.stage.spring_bone_preview);
+        if (options.capture->duration_ms)
+            add("--duration-ms", std::to_string(*options.capture->duration_ms));
+        if (options.stage.vrma_loop)
+            args.emplace_back("--loop");
+    }
     if (!options.stage.locale.empty())
         add("--locale", options.stage.locale);
     if (options.stage.explicit_time_ms || options.stage.time_ms)
@@ -1003,6 +1143,69 @@ void reprove(const Options& options, const fs::path& root, const fs::path& stagi
         fail(5, "render.source_drift", "Focused Project source or dependency closure changed.");
 }
 
+// Copies the verified private frames beside the output, then describes them.
+Json publish_capture(const Options& options, const Json& request, const Json& response,
+                     const Json& proof, const Json& sample, const fs::path& staging,
+                     DirectoryDestination& destination, const Deadline& deadline,
+                     const std::function<void()>& recheck)
+{
+    const auto width = request.at("width").as<std::uint32_t>();
+    const auto height = request.at("height").as<std::uint32_t>();
+    const auto fps = request.at("fps").as<std::uint64_t>();
+    Json frames = Json::array();
+    for (const auto& hash : response.at("frames").array_range()) {
+        deadline.check();
+        const auto index = frames.size();
+        const auto name = capture_frame_name(index);
+        const auto png = read_bounded(staging / "frames" / name, png_limit, 70);
+        if (Json(digest(png)) != hash)
+            fail(70, "render.invalid_png", "Worker PNG digest mismatch.");
+        verify_png(png, width, height);
+        destination.add(name, png);
+        fs::remove(staging / "frames" / name);
+        frames.push_back(
+            Json::object({{"file", name},
+                          {"tick", index * (capture_tick_rate / fps)},
+                          {"timeMs", static_cast<double>(index * 1000) / static_cast<double>(fps)},
+                          {"sha256", hash}}));
+    }
+    const Json manifest = Json::object(
+        {{"schema", "noveltea.capture-manifest"},
+         {"version", 1},
+         {"model", Json::object({{"assetId", sample.at("assetId")},
+                                 {"sourceRevision", sample.at("sourceRevision")}})},
+         {"clip", sample.at("clip")},
+         {"camera", sample.at("camera")},
+         {"width", width},
+         {"height", height},
+         {"fps", fps},
+         {"durationMs", sample.at("durationMs")},
+         {"simulation",
+          Json::object({{"ticksPerSecond", capture_tick_rate},
+                        {"warmupTicks", request.at("warmupTicks")},
+                        {"springs", *options.stage.spring_bone_preview}})},
+         {"requestedBackend", options.backend},
+         {"renderer", response.at("renderer")},
+         {"sourceRevision", request.at("sourceRevision")},
+         {"sources", proof.at("sourceRevisions")},
+         {"frames", frames}});
+    std::string text;
+    manifest.dump(text, jsoncons::indenting::indent);
+    destination.add("capture.json", text + "\n");
+    recheck();
+    destination.publish(deadline);
+    return Json::object({{"subject", options.stage.subject},
+                         {"id", options.stage.id},
+                         {"output", path_text(destination.path)},
+                         {"manifest", path_text(destination.path / "capture.json")},
+                         {"width", width},
+                         {"height", height},
+                         {"fps", fps},
+                         {"frameCount", frames.size()},
+                         {"durationMs", sample.at("durationMs")},
+                         {"renderer", response.at("renderer")}});
+}
+
 #endif
 } // namespace
 
@@ -1039,7 +1242,7 @@ int run_native_render_preparation(const fs::path& input)
         if (!private_directory(staging) || staging == input.parent_path())
             return 2;
         const auto args = request["arguments"].as<std::vector<std::string>>();
-        if (args.empty() || args.front() != "render")
+        if (args.empty() || (args.front() != "render" && args.front() != "capture"))
             return 2;
         auto options = parse_options(args, "");
         if (options.status || options.inputs_path || options.output != "unused.png")
@@ -1107,8 +1310,9 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
             fail(6, "render.worker_unavailable", "Private engine worker is unavailable.");
         PrivateRoot staging;
         options->stage.request_id = path_text(staging.path.filename());
-        Json request, proof, fence;
+        Json request, proof, fence, model_sample;
         std::optional<Destination> destination;
+        std::optional<DirectoryDestination> folder;
         fs::path root;
         if (options->status) {
             request = Json::object({{"schema", "noveltea.engine-render-request"},
@@ -1123,10 +1327,15 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
             if (fs::exists(fs::symlink_status(media_work)))
                 fail(6, "render.private_root", "Focused media work directory already exists.");
             staging.media_work = media_work;
-            destination.emplace(options->output);
-            reject_sources(*destination, root, Json::object());
-            load_composition_inputs(*options);
-            reject_inputs(*destination, *options);
+            if (options->capture) {
+                folder.emplace(options->output);
+                reject_sources(*folder, root, Json::object());
+            } else {
+                destination.emplace(options->output);
+                reject_sources(*destination, root, Json::object());
+                load_composition_inputs(*options);
+                reject_inputs(*destination, *options);
+            }
             auto preparation = prepare_request(*options, root, staging.path, deadline);
             if (preparation.at("exitCode") != 0) {
                 envelope["exitCode"] = preparation.at("exitCode");
@@ -1138,7 +1347,11 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
             fence =
                 preparation.contains("fence") ? std::move(preparation.at("fence")) : Json::null();
             envelope["diagnostics"] = std::move(preparation.at("diagnostics"));
-            reject_sources(*destination, root, proof.at("sourceRevisions"));
+            if (folder) {
+                reject_sources(*folder, root, proof.at("sourceRevisions"));
+                model_sample = std::move(preparation.at("modelSample"));
+            } else
+                reject_sources(*destination, root, proof.at("sourceRevisions"));
         }
         const auto response =
             run_worker(*worker, staging.path, request, deadline, envelope["diagnostics"]);
@@ -1151,6 +1364,16 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
                 envelope["success"] = true;
                 message = "Rendering available: " + renderer.at("backend").as<std::string>() +
                           " (" + renderer.at("acceleration").as<std::string>() + ").";
+            } else if (folder) {
+                envelope["capture"] = publish_capture(
+                    *options, request, response, proof, model_sample, staging.path, *folder,
+                    deadline, [&] {
+                        reprove(*options, root, staging.path, proof, fence, deadline);
+                        reject_sources(*folder, root, proof.at("sourceRevisions"));
+                    });
+                message = "Captured " + std::to_string(response.at("frames").size()) +
+                          " frames in " + path_text(folder->path) + ".";
+                envelope["success"] = true;
             } else {
                 auto png = read_bounded(staging.path / "frame.png", png_limit, 70);
                 if (Json(digest(png)) != response.at("pngSha256"))

@@ -3087,7 +3087,7 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
             command += (command.empty() ? "" : " ") + word;
         return usage(args.json, "Unknown command path '" + command + "'.");
     }
-    if (args.command.front() == "render") {
+    if (args.command.front() == "render" || args.command.front() == "capture") {
         const auto result = run_native_render(args.command, args.project,
                                               args.command.size() > 1 && args.command[1] != "status"
                                                   ? project_root(args.project)
@@ -4724,10 +4724,12 @@ int main(int argc, char** argv)
                                           noveltea::cli::native_path_from_utf8(args[1]))
                                     : 2;
         // Render is always direct, even when a resident daemon is available.
-        if (std::find(args.begin(), args.end(), "render") != args.end()) {
+        if (std::ranges::any_of(
+                args, [](const auto& arg) { return arg == "render" || arg == "capture"; })) {
             try {
                 const auto parsed = noveltea::cli::parse(args);
-                if (!parsed.command.empty() && parsed.command.front() == "render")
+                if (!parsed.command.empty() &&
+                    (parsed.command.front() == "render" || parsed.command.front() == "capture"))
                     return noveltea::cli::run(args);
             } catch (const std::invalid_argument&) {
                 return noveltea::cli::run(args);

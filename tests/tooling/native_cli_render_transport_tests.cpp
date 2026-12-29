@@ -406,6 +406,31 @@ void publication_tests(const fs::path& root)
         fs::remove(alias);
     }
     rejected(5, [&] { Destination destination(directory); });
+    {
+        const auto folder = directory / "capture";
+        const auto count = [&] {
+            return std::distance(fs::directory_iterator(directory), fs::directory_iterator{});
+        };
+        const auto before = count();
+        {
+            DirectoryDestination abandoned(folder);
+            abandoned.add("a", "partial");
+        }
+        require(count() == before, "Abandoned folder was left behind.");
+        fs::create_directory(folder);
+        DirectoryDestination loser(folder / "");
+        loser.add("a", "loser");
+        {
+            DirectoryDestination winner(folder);
+            winner.add("a", "winner");
+            require(fs::is_empty(folder), "Staged folder was visible prematurely.");
+            winner.publish(deadline);
+        }
+        rejected(5, [&] { loser.publish(deadline); });
+        require(read_bounded(folder / "a", 64, 70) == "winner", "Published folder was replaced.");
+        rejected(5, [&] { DirectoryDestination destination(folder); });
+        rejected(5, [&] { DirectoryDestination destination(output); });
+    }
     rejected(70, [&] { (void)read_bounded(directory, 64, 70); });
     {
         const auto link = directory / "symlink.png";

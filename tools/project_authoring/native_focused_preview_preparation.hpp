@@ -64,6 +64,7 @@ struct FocusedStageOptions {
     std::optional<double> character_speech_preview;
     std::optional<std::string> gaze_target;
     std::optional<std::string> vrma;
+    bool vrma_loop = false;
     std::optional<std::string> spring_bone_preview;
     jsoncons::json expression_weights = nullptr;
     std::optional<std::string> target_node;
@@ -79,6 +80,8 @@ struct PreparedFocusedStage {
     std::string locale;
     std::uint32_t width = 0;
     std::uint32_t height = 0;
+    // What a standalone Model shows: its source, automatic camera and VRMA clip.
+    jsoncons::json model_sample = nullptr;
 };
 
 struct FocusedPreparationResult {

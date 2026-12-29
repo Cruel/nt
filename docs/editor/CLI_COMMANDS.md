@@ -4,7 +4,7 @@ Behavior of the public `noveltea` commands that the help text does not show. The
 `noveltea --help`, embedded from `tools/editor_tool/native_cli_help.txt`. A command path before `--help`
 narrows it, as in `noveltea platform template --help`.
 
-Rendering has [its own reference](CLI_RENDERING.md), and so does [narrative](NARRATIVE_CLI.md).
+Rendering (`render` and `capture`) has [its own reference](CLI_RENDERING.md), and so does [narrative](NARRATIVE_CLI.md).
 
 ## Finding the Project
 

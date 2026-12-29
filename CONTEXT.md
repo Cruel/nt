@@ -495,6 +495,13 @@ _See_: `docs/engine/ASSET.md`
 An explicit Project-relative file relationship owned by an Asset, recording a purpose such as Distribution Notice, Authoring Source, or Reference. The underlying physical Project file may be shared across Assets without becoming a registered runtime Asset.
 _See_: `docs/engine/ASSET.md`
 
+**Continuous Capture**:
+Evenly timed frames of one Model recorded by the CLI from a single uninterrupted simulation, so springs carry on between frames. It runs no gameplay.
+_Avoid_: Recording, frame sequence render
+
+**Capture Manifest**:
+The versioned `capture.json` beside the frames of a Continuous Capture: exact times, input hashes, clip, camera, device and simulation settings.
+
 ## Runtime
 
 **Flow**:

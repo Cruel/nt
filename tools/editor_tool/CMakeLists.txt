@@ -491,6 +491,13 @@ if(BUILD_TESTING)
                 --cli "$<TARGET_FILE:noveltea-native-cli>"
                 --source-root "${CMAKE_SOURCE_DIR}")
         set_tests_properties(native_cli_focused_render PROPERTIES TIMEOUT 240)
+        if(NOVELTEA_ENABLE_MODEL_3D AND NOVELTEA_ENABLE_OZZ_ANIMATION)
+            add_test(NAME native_cli_render_model_capture
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/model_capture.py"
+                    --cli "$<TARGET_FILE:noveltea-native-cli>")
+            set_tests_properties(native_cli_render_model_capture PROPERTIES TIMEOUT 300
+                LABELS "presentation;model;vrm")
+        endif()
         add_test(NAME native_cli_phase5b_static_render
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/phase5b_static_render.py"
                 "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}")

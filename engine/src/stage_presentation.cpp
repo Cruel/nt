@@ -3078,6 +3078,17 @@ void StagePresentationBackend::set_focused_model_live(bool live)
         playback.gameplay_start = playback.ambient_start = std::nullopt;
 }
 
+bool StagePresentationBackend::begin_continuous_capture(std::chrono::microseconds clip_start)
+{
+    if (!m_fixed_sample || !set_focused_preview_sample_time(std::nullopt))
+        return false;
+    set_focused_model_live(true);
+    reset_model_springs();
+    for (auto& [_, playback] : m_frames.at(*m_revision)->focused_model_playbacks)
+        playback.gameplay_start = playback.ambient_start = clip_start;
+    return true;
+}
+
 bool StagePresentationBackend::sample_focused_text_playback(std::uint64_t time_ms, bool seek,
                                                             bool click)
 {

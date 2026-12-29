@@ -520,6 +520,90 @@ struct Destination {
     }
 };
 
+// A folder that appears complete or not at all. Only a missing or empty folder is accepted.
+struct DirectoryDestination {
+    fs::path original_parent, path;
+    Fd directory, staged;
+    struct stat directory_identity {};
+    std::optional<struct stat> existing;
+    std::string name, temporary;
+    std::vector<std::string> files;
+    explicit DirectoryDestination(const fs::path& requested)
+    {
+        auto absolute = fs::absolute(requested);
+        if (!absolute.has_filename())
+            absolute = absolute.parent_path();
+        name = absolute.filename().string();
+        if (name.empty() || name == "." || name == "..")
+            fail(5, "render.destination", "Output folder needs a name.");
+        original_parent = absolute.parent_path();
+        directory = open_parent(original_parent);
+        if (!directory || fstat(directory.value, &directory_identity) != 0)
+            fail(5, "render.destination", "Cannot inspect output parent.");
+#if defined(__APPLE__)
+        char resolved[PATH_MAX];
+        if (fcntl(directory.value, F_GETPATH, resolved) != 0)
+            fail(5, "render.destination", "Cannot resolve output parent identity.");
+        path = fs::path(resolved) / name;
+#else
+        path = fs::canonical("/proc/self/fd/" + std::to_string(directory.value)) / name;
+#endif
+        struct stat stat {};
+        if (fstatat(directory.value, name.c_str(), &stat, AT_SYMLINK_NOFOLLOW) == 0) {
+            std::error_code error;
+            if (!S_ISDIR(stat.st_mode) || !fs::is_empty(path, error) || error)
+                fail(5, "render.destination", "Output folder must be missing or empty.");
+            existing = stat;
+        } else if (errno != ENOENT)
+            fail(5, "render.destination", "Cannot inspect output destination.");
+    }
+    ~DirectoryDestination()
+    {
+        if (temporary.empty())
+            return;
+        for (const auto& file : files)
+            (void)unlinkat(staged.value, file.c_str(), 0);
+        (void)unlinkat(directory.value, temporary.c_str(), AT_REMOVEDIR);
+    }
+    bool aliases(const fs::path& candidate) const
+    {
+        struct stat stat {};
+        return existing && ::stat(candidate.c_str(), &stat) == 0 && same_inode(*existing, stat);
+    }
+    void add(const std::string& file, std::string_view bytes)
+    {
+        if (temporary.empty()) {
+            auto candidate = ".noveltea-render-" + std::to_string(getpid()) + "-" +
+                             std::to_string(Clock::now().time_since_epoch().count());
+            if (mkdirat(directory.value, candidate.c_str(), 0700) != 0)
+                fail(5, "render.destination", "Cannot create exclusive sibling output.");
+            temporary = std::move(candidate);
+            staged = Fd(openat(directory.value, temporary.c_str(),
+                               O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+            if (!staged)
+                fail(5, "render.destination", "Cannot open exclusive sibling output.");
+        }
+        Fd output(openat(staged.value, file.c_str(),
+                         O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
+        if (!output)
+            fail(5, "render.destination", "Cannot create output file.");
+        files.push_back(file);
+        write_all(output.value, bytes, 5);
+    }
+    void publish(const Deadline& deadline)
+    {
+        const auto current = open_parent(original_parent);
+        struct stat parent {};
+        if (fstat(current.value, &parent) != 0 || !same_inode(parent, directory_identity))
+            fail(5, "render.destination", "Output parent changed during render.");
+        deadline.check();
+        // rename() replaces an empty folder and refuses a file, a link or a used folder.
+        if (renameat(directory.value, temporary.c_str(), directory.value, name.c_str()) != 0)
+            fail(5, "render.destination", "Output folder must be missing or empty.");
+        temporary.clear();
+    }
+};
+
 inline fs::path executable_path()
 {
 #if defined(__APPLE__)

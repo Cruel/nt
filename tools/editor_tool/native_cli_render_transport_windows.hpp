@@ -563,6 +563,85 @@ struct Destination {
     }
 };
 
+// A folder that appears complete or not at all. Only a missing or empty folder is accepted.
+struct DirectoryDestination {
+    fs::path original_parent, path, temporary;
+    std::vector<Handle> ancestors;
+    std::optional<FileIdentity> existing;
+    explicit DirectoryDestination(const fs::path& requested)
+    {
+        auto absolute = fs::absolute(requested);
+        if (!absolute.has_filename())
+            absolute = absolute.parent_path();
+        validate_component(absolute.filename());
+        original_parent = absolute.parent_path();
+        ancestors = open_parent(original_parent);
+        path = final_path(ancestors.back()) / absolute.filename();
+        existing = inspect();
+    }
+    ~DirectoryDestination()
+    {
+        std::error_code ignored;
+        if (!temporary.empty())
+            fs::remove_all(temporary, ignored);
+    }
+    std::optional<FileIdentity> inspect() const
+    {
+        const auto folder = open_path(path, FILE_READ_ATTRIBUTES,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+        if (!folder) {
+            if (GetLastError() == ERROR_FILE_NOT_FOUND)
+                return std::nullopt;
+            fail(5, "render.destination", "Cannot inspect output destination.");
+        }
+        FileIdentity identity;
+        std::error_code error;
+        if (!identify(folder, identity) || !directory(identity) || !fs::is_empty(path, error) ||
+            error)
+            fail(5, "render.destination", "Output folder must be missing or empty.");
+        return identity;
+    }
+    bool aliases(const fs::path& candidate) const
+    {
+        if (!existing)
+            return false;
+        const auto file = open_path(candidate, FILE_READ_ATTRIBUTES,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, true);
+        FileIdentity identity;
+        return identify(file, identity) && same_inode(*existing, identity);
+    }
+    void add(const std::string& file, std::string_view bytes)
+    {
+        if (temporary.empty()) {
+            OwnerSecurity security(true);
+            auto candidate = path.parent_path() / (L".noveltea-render-" + nonce());
+            if (!CreateDirectoryW(candidate.c_str(), &security.attributes))
+                fail(5, "render.destination", "Cannot create exclusive sibling output.");
+            temporary = std::move(candidate);
+        }
+        Handle output(CreateFileW((temporary / file).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                  FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+        if (!output)
+            fail(5, "render.destination", "Cannot create output file.");
+        write_all(output.value, bytes, 5);
+    }
+    void publish(const Deadline& deadline)
+    {
+        // The retained ancestor handles already pin the parent. Windows cannot rename over a
+        // folder, but RemoveDirectory only succeeds on an empty one.
+        const bool replace = inspect().has_value();
+        deadline.check();
+        if (replace && !RemoveDirectoryW(path.c_str()))
+            fail(5, "render.destination", "Output folder must be missing or empty.");
+        if (!MoveFileExW(temporary.c_str(), path.c_str(), 0)) {
+            if (replace)
+                CreateDirectoryW(path.c_str(), nullptr);
+            fail(5, "render.destination", "Atomic folder publication failed.");
+        }
+        temporary.clear();
+    }
+};
+
 inline fs::path executable_path()
 {
     std::wstring path(32768, L'\0');

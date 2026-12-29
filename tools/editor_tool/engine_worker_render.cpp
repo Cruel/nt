@@ -1,4 +1,5 @@
 #include "engine_worker_render.hpp"
+#include "native_cli_capture_contract.hpp"
 #include "native_cli_paths.hpp"
 
 #include <noveltea/core/editor_runtime_protocol.hpp>
@@ -268,14 +269,22 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
     const auto timeout = uint_field(request, "timeoutMs");
     if (schema != "noveltea.engine-render-request" || version != 1 || !operation || !id ||
         !backend || (*backend != "auto" && *backend != "hardware" && *backend != "software") ||
-        !timeout || *timeout == 0 || *timeout > 600'000)
+        !timeout || *timeout == 0)
         return 2;
+    const bool capture = *operation == "capture-frames";
     const bool frame = *operation == "render-frame";
-    if ((frame &&
+    if (*timeout > (capture ? capture_max_timeout_ms : 600'000))
+        return 2;
+    if ((capture &&
+         !exact_keys(request, {"schema", "version", "operation", "requestId", "backend",
+                               "timeoutMs", "sourceRevision", "subject", "id", "locale", "timeMs",
+                               "width", "height", "document", "resourceRoot", "fps", "frameCount",
+                               "warmupTicks"})) ||
+        (frame &&
          !exact_keys(request, {"schema", "version", "operation", "requestId", "backend",
                                "timeoutMs", "sourceRevision", "subject", "id", "locale", "timeMs",
                                "width", "height", "document", "resourceRoot"})) ||
-        (!frame && (*operation != "render-status" ||
+        (!frame && !capture && (*operation != "render-status" ||
                     !exact_keys(request, {"schema", "version", "operation", "requestId", "backend",
                                           "timeoutMs"}))))
         return 2;
@@ -322,7 +331,20 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
     std::optional<std::uint64_t> time_ms;
     auto width = std::uint32_t{64}, height = std::uint32_t{36};
     const auto project_root = private_root / "resources";
-    if (frame) {
+    std::uint64_t ticks_per_frame = 0, frame_count = 0, warmup_ticks = 0;
+    if (capture) {
+        const auto fps = uint_field(request, "fps"), count = uint_field(request, "frameCount"),
+                   warmup = uint_field(request, "warmupTicks");
+        if (!fps || *fps == 0 || *fps > capture_tick_rate || capture_tick_rate % *fps || !count ||
+            *count == 0 || *count > capture_max_frames || !warmup ||
+            *warmup > capture_max_warmup_ms * capture_tick_rate / 1000 ||
+            uint_field(request, "timeMs") != 0)
+            return 2;
+        ticks_per_frame = capture_tick_rate / *fps;
+        frame_count = *count;
+        warmup_ticks = *warmup;
+    }
+    if (frame || capture) {
         source_revision = string_field(request, "sourceRevision");
         const auto subject = string_field(request, "subject");
         const auto record = string_field(request, "id");
@@ -554,36 +576,85 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
                             "Worker did not reach focused document admission.");
         }
     }
-    const auto capture_id = EngineTooling::request_memory_capture(
-        engine,
-        {.sizing_mode = ToolingScreenshotSizingMode::Exact, .width = width, .height = height});
-    if (!capture_id)
-        return fail(6, "render.capture_failed", "Renderer rejected the memory capture request.");
-    for (;;) {
-        if (!tick()) {
-            EngineTooling::cancel_memory_capture(engine, *capture_id);
-            return fail(6, "render.timeout", "Worker did not complete PNG readback.");
+    std::string png;
+    // Draws the current time into png. A value is the exit status of a failure.
+    const auto draw = [&]() -> std::optional<int> {
+        const auto capture_id = EngineTooling::request_memory_capture(
+            engine, {.sizing_mode = ToolingScreenshotSizingMode::Exact,
+                     .width = width,
+                     .height = height});
+        if (!capture_id)
+            return fail(6, "render.capture_failed",
+                        "Renderer rejected the memory capture request.");
+        for (;;) {
+            if (!tick()) {
+                EngineTooling::cancel_memory_capture(engine, *capture_id);
+                return fail(6, "render.timeout", "Worker did not complete PNG readback.");
+            }
+            auto image = EngineTooling::poll_memory_capture(engine, *capture_id);
+            if (!EngineTooling::static_initialization_failure(engine).empty())
+                return fail(4, "render.static_layout_initialization",
+                            std::string(EngineTooling::static_initialization_failure(engine)));
+            if (image.state == ToolingCaptureState::Pending)
+                continue;
+            if (image.state != ToolingCaptureState::Completed)
+                return finish(6, std::move(image.diagnostics));
+            if (image.width != width || image.height != height || image.png_bytes.empty())
+                return fail(70, "render.capture_invariant", "Memory capture identity mismatch.");
+            png = std::move(image.png_bytes);
+            return std::nullopt;
         }
-        auto capture = EngineTooling::poll_memory_capture(engine, *capture_id);
-        if (!EngineTooling::static_initialization_failure(engine).empty())
-            return fail(4, "render.static_layout_initialization",
-                        std::string(EngineTooling::static_initialization_failure(engine)));
-        if (capture.state == ToolingCaptureState::Pending)
-            continue;
-        if (capture.state != ToolingCaptureState::Completed)
-            return finish(6, std::move(capture.diagnostics));
-        if (capture.width != width || capture.height != height || capture.png_bytes.empty())
-            return fail(70, "render.capture_invariant", "Memory capture identity mismatch.");
-        if (frame) {
-            if (!write_private_file(private_root / "frame.png", capture.png_bytes))
+    };
+    if (capture) {
+        // Rounding up keeps each tick at or past its exact time, so the 1/120 s spring
+        // solver takes exactly one step per tick.
+        const auto tick_time = [](std::uint64_t index) {
+            return std::chrono::microseconds((index * 1'000'000 + capture_tick_rate - 1) /
+                                             capture_tick_rate);
+        };
+        if (!fs::create_directory(private_root / "frames", error) || error)
+            return fail(6, "render.private_write", "Cannot create private frame directory.");
+        if (!EngineTooling::begin_continuous_capture(engine, tick_time(warmup_ticks)))
+            return fail(70, "render.capture_invariant", "Could not start continuous time.");
+        Json hashes = Json::array();
+        std::uint64_t total_bytes = 0, simulated = 0;
+        for (std::uint64_t index = 0; index < frame_count; ++index) {
+            for (const auto target = warmup_ticks + index * ticks_per_frame; simulated <= target;
+                 ++simulated) {
+                if (expired())
+                    return fail(6, "render.timeout", "Worker did not complete the simulation.");
+                auto advanced =
+                    EngineTooling::advance_continuous_capture(engine, tick_time(simulated));
+                if (std::ranges::any_of(advanced, [](const auto& item) {
+                        return item.severity == core::ErrorSeverity::Error;
+                    }))
+                    return finish(4, std::move(advanced));
+                core::append_diagnostics(diagnostics, std::move(advanced));
+            }
+            if (const auto failed = draw())
+                return *failed;
+            total_bytes += png.size();
+            if (total_bytes > capture_max_bytes)
+                return fail(4, "capture.size_limit", "The capture exceeds 4 GiB.");
+            if (!write_private_file(private_root / "frames" / capture_frame_name(index), png))
                 return fail(6, "render.private_write", "Cannot write private frame PNG.");
-            response["sourceRevision"] = *source_revision;
-            response["width"] = width;
-            response["height"] = height;
-            response["timeMs"] = *time_ms;
-            response["pngSha256"] = digest(capture.png_bytes);
+            hashes.push_back(digest(png));
         }
-        break;
+        response["frames"] = std::move(hashes);
+    } else {
+        if (const auto failed = draw())
+            return *failed;
+        if (frame && !write_private_file(private_root / "frame.png", png))
+            return fail(6, "render.private_write", "Cannot write private frame PNG.");
+    }
+    if (frame || capture) {
+        response["sourceRevision"] = *source_revision;
+        response["width"] = width;
+        response["height"] = height;
+    }
+    if (frame) {
+        response["timeMs"] = *time_ms;
+        response["pngSha256"] = digest(png);
     }
     engine.shutdown();
     return finish(0, std::move(diagnostics));

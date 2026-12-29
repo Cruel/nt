@@ -45,6 +45,7 @@ of each boundary, which all change together. The current boundaries are:
 | Working Validation Protocol | 1 | Editor to its native validation worker. |
 | Engine Render Request | 1 | CLI to engine worker: what to render. |
 | Engine Render Response | 1 | Engine worker to CLI: the result. |
+| Capture Manifest | 1 | `capture.json`: times, inputs and settings of a Continuous Capture. |
 | Authored Test Record | 1 | Project Test records. |
 | Editor Playback Spec | 1 | Test steps and expectations sent to the engine. |
 | Editor Playback Report | 1 | Results of a played Test. |

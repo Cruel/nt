@@ -786,6 +786,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                     4, "Expected --gaze-target none|camera|world:x,y,z|node:path|anchor:id.");
         }
         Json vrma_override = Json::null();
+        Json model_sample = Json::null();
+        Json vrma_sample = Json::null();
         if ((options.material_shape != "cube" && options.material_shape != "plane") ||
             (!material_preview && options.material_shape != "cube"))
             throw Failure(4, "Invalid focused Material preview shape.");
@@ -1059,7 +1061,13 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 {{"clip", name},
                  {"clipAsset",
                   Json::object({{"$ref", Json::object({{"collection", "assets"}, {"id", id}})}})},
-                 {"loopMode", "once"}});
+                 {"loopMode", options.vrma_loop ? "loop" : "once"}});
+            const auto clip = std::ranges::find(clips, name, &core::PreparedVrmaClip::name);
+            vrma_sample = Json::object({{"assetId", id},
+                                        {"sourceRevision", prepared.binding_source.source_revision},
+                                        {"name", name},
+                                        {"durationMs", std::llround(clip->duration * 1000.0)},
+                                        {"loop", options.vrma_loop}});
         }
         const auto override_character = [&](const std::string& id, const std::string& profile_id,
                                             const std::string& pose_id,
@@ -1362,6 +1370,15 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                                        {"fovDeg", 50},
                                                        {"near", distance / 100},
                                                        {"far", distance * 3}})}});
+            model_sample = Json::object(
+                {{"assetId", options.id},
+                 {"sourceRevision", prepared.binding_source.source_revision},
+                 {"clip", vrma_sample},
+                 {"camera",
+                  Json::object({{"position", position},
+                                {"target", Json::array({(a[0] + b[0]) / 2, (a[1] + b[1]) / 2,
+                                                        (a[2] + b[2]) / 2})},
+                                {"verticalFovDeg", 50}})}});
             Json object_node = Json::object(
                 {{"id", "object"},
                  {"model",
@@ -3218,7 +3235,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                                source_revision,
                                                locale,
                                                width,
-                                               height};
+                                               height,
+                                               std::move(model_sample)};
         result.exit_code = 0;
         return result;
     } catch (const NativeCompileDiagnostic& failure) {

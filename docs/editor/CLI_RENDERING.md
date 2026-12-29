@@ -41,6 +41,44 @@ errors.
   time never changes the picture.
 - `--locale` selects localized Assets, Messages and fonts. The default is the Project locale.
 
+## Continuous Capture
+
+`noveltea capture model <asset-id> --output-dir <folder>` records a Model as numbered PNGs from one
+uninterrupted simulation, with a Capture Manifest. Backends, exit codes and publishing follow `render`.
+
+- **Time.** The worker prepares once and always simulates in ticks of 1/120 s. Loading, readback and disk
+  speed never advance it, so a moment looks the same at every `--fps`. Frame *k* is at *k*/fps. Frames
+  start at zero and stop before the duration.
+- **Clip.** `--vrma` plays once and then holds its last pose. `--loop` repeats it without resetting
+  springs. The default duration is the clip plus 1000 ms. Without `--vrma` the Model stays in its rest pose,
+  embedded clips do not play, and `--duration-ms` is required.
+- **Warmup.** `--warmup-ms` (default 1000) holds the first pose while springs run. Material clocks run
+  during warmup too. It is rounded up to a whole tick.
+- **Springs.** `--springs live` (default) uses the game's solver. `neutral` leaves them out.
+- **Camera.** The automatic front camera of `render model`, framed on the rest pose and fixed.
+- **Size.** `--width` and `--height` are bounds, as in `render`. The default bounds are 1280×720.
+- **Not run:** gameplay, Controllers and saves.
+
+Limits: 60 s, 3,600 frames, 4 GiB of PNGs, 1920×1920. `--timeout-ms` defaults to 600000 and may be at most
+3600000. A single option outside its range exits with 2. A combination that is too large exits with 4.
+
+The output folder must be missing or empty, and its parent must exist. It appears only when the capture is
+complete.
+
+### Capture Manifest
+
+`capture.json` has `schema: "noveltea.capture-manifest"` and `version: 1`.
+
+| Field | Content |
+| --- | --- |
+| `model`, `clip` | Asset ID and the hash of its source. `clip` adds its name, own duration and `loop`, or is `null` |
+| `camera` | World `position` and `target` in metres, and `verticalFovDeg` |
+| `width`, `height`, `fps`, `durationMs` | What was recorded |
+| `simulation` | `ticksPerSecond`, `warmupTicks` and `springs` |
+| `requestedBackend`, `renderer` | The option, and the actual backend and device |
+| `sourceRevision`, `sources` | The prepared revision, and the hash of every Project file it used |
+| `frames` | `file`, `tick`, `timeMs` and `sha256` of each PNG. `tick` / `ticksPerSecond` is the exact time in seconds, counted from the end of warmup |
+
 ## What may run
 
 Only static initialization runs: Layout Lua, embedded RML scripts, load events, pure Conditions and Room
@@ -100,6 +138,12 @@ With `--json`, `render` appears only after the PNG was published, and `render st
    [focused preview](../architecture/OVERVIEW.md) host and writes `frame.png` in the private folder.
 4. The parent checks the sources again, checks the PNG and its digest, and publishes it.
 
+`capture` uses the same steps with the worker operation `capture-frames`. After preparation,
+`EngineTooling::begin_continuous_capture()` turns the static preview into a live one, and
+`advance_continuous_capture()` moves its clock one tick at a time. Engine ticks only draw the current time.
+Never advance once per output frame: springs discard time beyond 50 ms per advance. Limits and frame names
+are in `native_cli_capture_contract.hpp`.
+
 `native_cli_render_protocol.hpp` holds the worker messages and the retry. `native_cli_render_transport.hpp`
 and `native_cli_render_transport_windows.hpp` hold processes and publishing. All are in
 `tools/editor_tool/`.
@@ -122,6 +166,7 @@ Keep these rules when changing it:
 ## Testing
 
 `ctest --test-dir build/linux-debug -R '^native_cli_(render|focused)' --output-on-failure` runs the main cases.
+`native_cli_render_model_capture` (`tests/native_cli/model_capture.py`) covers `capture`.
 `native_cli_render_transport` (`tests/tooling/native_cli_render_transport_tests.cpp`) covers publishing, and
 starting, cancelling and cleaning up processes.
 The installed gates without a display or GPU are in [the native CLI test guide](../../tests/native_cli/README.md).

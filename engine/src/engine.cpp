@@ -2332,7 +2332,7 @@ bool Engine::Impl::initialize(const PlatformConfig& config, const EngineConfig& 
          tooling_config.static_sample_time_ms > 86'400'000))
         return false;
     m_static_focused_preview = tooling_config.static_focused_preview;
-    m_static_sample_time_ms = tooling_config.static_sample_time_ms;
+    m_static_sample_time = std::chrono::milliseconds(tooling_config.static_sample_time_ms);
     SDL_Log("[engine] initializing...");
     m_layout_realizer.set_layout_surface_slot_reservation(
         [this](std::uint16_t slot) { return m_renderer.layout_surface_slot_queued(slot); });
@@ -4297,8 +4297,7 @@ Engine::Impl::update_host_clocks(double host_delta_seconds)
     auto effective_pause = current_effective_gameplay_pause();
     if (m_static_focused_preview) {
         frame_clock = {};
-        frame_clock.gameplay_time = frame_clock.unscaled_presentation_time =
-            std::chrono::milliseconds(m_static_sample_time_ms);
+        frame_clock.gameplay_time = frame_clock.unscaled_presentation_time = m_static_sample_time;
         return effective_pause;
     }
     const auto advanced = m_runtime_clock.advance(host_delta_seconds, effective_pause.paused,
@@ -7032,6 +7031,28 @@ ToolingRendererIdentity EngineTooling::renderer_identity(const Engine& engine)
 std::string_view EngineTooling::static_initialization_failure(const Engine& engine)
 {
     return engine.m_impl->m_scripts.static_initialization_failure();
+}
+
+bool EngineTooling::begin_continuous_capture(Engine& engine, std::chrono::microseconds clip_start)
+{
+    auto& impl = *engine.m_impl;
+    if (!impl.m_initialized || !impl.m_static_focused_preview || clip_start.count() < 0 ||
+        !impl.m_focused_stage.begin_continuous_capture(clip_start))
+        return false;
+    impl.m_static_sample_time = std::chrono::microseconds{0};
+    return true;
+}
+
+core::Diagnostics EngineTooling::advance_continuous_capture(Engine& engine,
+                                                            std::chrono::microseconds time)
+{
+    auto& impl = *engine.m_impl;
+    core::RuntimeClockUpdate clock;
+    clock.gameplay_delta = clock.unscaled_presentation_delta = time - impl.m_static_sample_time;
+    clock.gameplay_time = clock.unscaled_presentation_time = time;
+    impl.m_static_sample_time = time;
+    impl.m_focused_stage.realize(clock);
+    return impl.m_focused_stage.take_diagnostics();
 }
 
 bool EngineTooling::configure_static_stage_localization(
