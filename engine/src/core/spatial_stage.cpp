@@ -2974,13 +2974,14 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                           "Flatten bounds require a flattened group and a positive rectangle "
                           "within the local coordinate range");
     const bool canvas = space == StageSpace::Canvas2D;
+    // Compositions have no space of their own, so there either kind of geometry counts.
     const bool derived_pointer_bounds =
-        (canvas && node.flatten && node.flatten_bounds) ||
+        (space != StageSpace::World3D && node.flatten && node.flatten_bounds) ||
         std::ranges::any_of(node.attachments, [&](const StageAttachment& attachment) {
-            if (canvas)
-                return std::holds_alternative<Visual>(attachment);
+            if (std::holds_alternative<Visual>(attachment))
+                return space != StageSpace::World3D;
             const auto* mesh = std::get_if<Mesh>(&attachment);
-            return mesh && mesh->primitive == MeshPrimitive::Plane;
+            return space != StageSpace::Canvas2D && mesh && mesh->primitive == MeshPrimitive::Plane;
         });
     const auto needs_bounds = [&](const std::optional<PointerBrush>& brush) {
         return brush && !brush->interaction_bounds && !derived_pointer_bounds;

@@ -6139,10 +6139,14 @@ TEST_CASE("Simulation Surface attachment registry, bounds, local bindings and "
     container.attachments.emplace_back(brushed);
     CHECK_FALSE(validate_stage_node(container, StageSpace::Canvas2D));
     CHECK_FALSE(validate_stage_node(container, StageSpace::World3D));
+    CHECK_FALSE(validate_stage_node(container));
 
     auto visual = container;
     visual.attachments.emplace_back(Visual{.color = Color{1, 1, 1, 1}, .bounds = {0, 0, 16, 16}});
     CHECK(validate_stage_node(visual, StageSpace::Canvas2D));
+    CHECK_FALSE(validate_stage_node(visual, StageSpace::World3D));
+    // Compositions validate without a space.
+    CHECK(validate_stage_node(visual));
 
     auto group = container;
     group.flatten = true;
@@ -6152,6 +6156,7 @@ TEST_CASE("Simulation Surface attachment registry, bounds, local bindings and "
     auto plane = container;
     plane.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Plane});
     CHECK(validate_stage_node(plane, StageSpace::World3D));
+    CHECK(validate_stage_node(plane));
 
     std::get<SimulationAttachment>(container.attachments.front())
         .pointer_brush->interaction_bounds = Rect{-1, -1, 2, 2};
