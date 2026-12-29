@@ -60,13 +60,37 @@ def capture(cli, project, output, *args, code=0, asset="avatar", env=None):
         return response
     manifest = json.loads((output / "capture.json").read_text())
     assert manifest["schema"] == "noveltea.capture-manifest" and manifest["version"] == 1
-    assert {p.name for p in output.iterdir()} == {
-        "capture.json", *(f["file"] for f in manifest["frames"])}
+    expected_files = {"capture.json", *(f["file"] for f in manifest["frames"])}
+    if manifest["pose"] is not None:
+        assert manifest["pose"] == "poses.jsonl", manifest
+        assert response["capture"]["pose"] == str((output / "poses.jsonl").resolve()), response
+        expected_files.add("poses.jsonl")
+    else:
+        assert "pose" not in response["capture"], response
+    assert {p.name for p in output.iterdir()} == expected_files
     for frame in manifest["frames"]:
         content = (output / frame["file"]).read_bytes()
         assert frame["sha256"] == "sha256:" + hashlib.sha256(content).hexdigest(), frame
     assert response["capture"]["frameCount"] == len(manifest["frames"])
     return manifest
+
+
+def load_poses(output):
+    lines = (output / "poses.jsonl").read_text().splitlines()
+    records = [json.loads(line) for line in lines]
+    for index, record in enumerate(records):
+        assert record["schema"] == "noveltea.capture-pose" and record["version"] == 1
+        assert record["frame"] == index
+        assert record["units"] == "meters" and record["axes"] == "gltf"
+        assert record["nodes"] and [n["index"] for n in record["nodes"]] == sorted(
+            n["index"] for n in record["nodes"])
+        for node in record["nodes"]:
+            for space in ("local", "model"):
+                transform = node[space]
+                assert len(transform["position"]) == 3
+                assert len(transform["rotation"]) == 4
+                assert len(transform["scale"]) == 3
+    return records
 
 
 def hashes(manifest):
@@ -174,11 +198,13 @@ def main():
         with ThreadPoolExecutor(3) as pool:
             jobs = {name: pool.submit(capture, cli, project, root / name, *args)
                     for name, args in {
-                        "long": (*motion, "--duration-ms", 5000, *SIZE),
-                        "slow": tenth,
-                        "neutral": (*tenth, "--springs", "neutral"),
+                        "long": (*motion, "--duration-ms", 5000, "--dump-pose", *SIZE),
+                        "slow": (*tenth, "--dump-pose"),
+                        "fast": (*motion, "--fps", 60, "--duration-ms", 1000, "--dump-pose", *SIZE),
+                        "neutral": (*tenth, "--springs", "neutral", "--dump-pose"),
                         "cold": (*tenth, "--springs", "neutral", "--warmup-ms", 0),
                         "looped": (*tenth, "--springs", "neutral", "--loop"),
+                        "looped_live": (*tenth, "--loop", "--dump-pose"),
                         "empty": ("--duration-ms", 100, *SIZE),
                     }.items()}
             done = {name: job.result() for name, job in jobs.items()}
@@ -206,6 +232,37 @@ def main():
         assert hashes(done["looped"])[11:20] == still[1:10]
         # Without a clip the model rests. An empty folder is accepted.
         assert done["empty"]["clip"] is None and len(done["empty"]["frames"]) == 3
+
+        # Pose dump invariants: schema, matching times across 10/60 fps, springs and looping.
+        long_poses = load_poses(root / "long")
+        slow_poses = load_poses(root / "slow")
+        fast_poses = load_poses(root / "fast")
+        neutral_poses = load_poses(root / "neutral")
+        looped_live_poses = load_poses(root / "looped_live")
+        assert len(long_poses) == 150
+        assert len(slow_poses) == 20 and len(fast_poses) == 60
+        for i in range(10):
+            assert slow_poses[i]["tick"] == fast_poses[i * 6]["tick"]
+            assert slow_poses[i]["nodes"] == fast_poses[i * 6]["nodes"], (
+                f"Pose mismatch between 10 fps and 60 fps at frame {i}")
+        # Node identifiers are stable across captures of the same avatar.
+        node_ids = [(n["index"], n["name"], n["parent"]) for n in long_poses[0]["nodes"]]
+        assert node_ids == [(n["index"], n["name"], n["parent"]) for n in slow_poses[0]["nodes"]]
+        hair_index = next(n["index"] for n in long_poses[0]["nodes"] if n["name"] == "hair")
+        hair_rot = lambda poses, i: next(
+            n for n in poses[i]["nodes"] if n["index"] == hair_index)["local"]["rotation"]
+        # After the 1 s clip stops, live springs keep moving and then settle.
+        max_delta = lambda a, b: max(abs(x - y) for x, y in zip(a, b))
+        post_stop_delta = max_delta(hair_rot(long_poses, 30), hair_rot(long_poses, 33))
+        settled_delta = max_delta(hair_rot(long_poses, -1), hair_rot(long_poses, -15))
+        assert post_stop_delta > 1e-6, f"Live springs stopped immediately ({post_stop_delta})"
+        assert settled_delta < 1e-6 and settled_delta < post_stop_delta, (
+            f"Live springs did not settle ({settled_delta} vs {post_stop_delta})")
+        # Neutral springs hold steady after the clip stops and differ from live springs.
+        assert hair_rot(neutral_poses, 11) != hair_rot(slow_poses, 11)
+        assert len({tuple(hair_rot(neutral_poses, i)) for i in range(10, 20)}) == 1
+        # Looping with live springs does not reset spring state at the loop boundary.
+        assert looped_live_poses[10]["nodes"] != looped_live_poses[0]["nodes"]
 
         refused = root / "refused"
         for code, asset, args in (

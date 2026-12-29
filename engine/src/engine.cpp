@@ -7055,6 +7055,29 @@ core::Diagnostics EngineTooling::advance_continuous_capture(Engine& engine,
     return impl.m_focused_stage.take_diagnostics();
 }
 
+core::DiagnosticResult<std::vector<EngineTooling::CapturedModelNodePose>>
+EngineTooling::capture_focused_model_pose(const Engine& engine)
+{
+    using R = core::DiagnosticResult<std::vector<CapturedModelNodePose>>;
+    const auto& impl = *engine.m_impl;
+    if (!impl.m_initialized || !impl.m_static_focused_preview)
+        return R::failure({"model.pose_unavailable", "Continuous Capture is not active."});
+    auto pose = impl.m_focused_stage.focused_model_pose();
+    if (!pose)
+        return R::failure(pose.error());
+    std::vector<CapturedModelNodePose> result;
+    result.reserve(pose.value().size());
+    for (auto& node : pose.value())
+        result.push_back(CapturedModelNodePose{
+            .index = node.index,
+            .name = std::move(node.name),
+            .parent = node.parent,
+            .local = node.local,
+            .model = node.model,
+        });
+    return R::success(std::move(result));
+}
+
 bool EngineTooling::configure_static_stage_localization(
     Engine& engine, const core::editor::TypedEditorStagePreviewDocument& document,
     std::span<const core::editor::FocusedEditorManifestProjection> resources)

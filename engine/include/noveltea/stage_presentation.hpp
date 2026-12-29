@@ -501,6 +501,17 @@ public:
     // Turns a fixed focused sample into a continuous one. Clips hold their first
     // pose until clip_start, while springs already follow the caller's clock.
     [[nodiscard]] bool begin_continuous_capture(std::chrono::microseconds clip_start);
+    struct CapturedModelNodePose {
+        std::uint32_t index = 0;
+        std::string name;
+        std::optional<std::uint32_t> parent;
+        core::Transform local;
+        core::Transform model;
+    };
+    // Evaluates the drawn pose (including springs) of the focused Model in local
+    // and model space, ordered by glTF node index.
+    [[nodiscard]] core::DiagnosticResult<std::vector<CapturedModelNodePose>>
+    focused_model_pose() const;
     [[nodiscard]] bool sample_focused_text_playback(std::uint64_t time_ms, bool seek, bool click);
     [[nodiscard]] const core::RuntimeClockUpdate* fixed_clock() const noexcept
     {

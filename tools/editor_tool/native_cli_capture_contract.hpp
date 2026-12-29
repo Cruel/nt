@@ -13,6 +13,7 @@ inline constexpr std::uint64_t capture_max_warmup_ms = 60'000;
 inline constexpr std::uint64_t capture_max_timeout_ms = 3'600'000;
 inline constexpr std::uint64_t capture_max_frames = 3600;
 inline constexpr std::uint64_t capture_max_bytes = 4ULL * 1024 * 1024 * 1024;
+inline constexpr const char* capture_pose_file = "poses.jsonl";
 
 inline std::string capture_frame_name(std::uint64_t index)
 {

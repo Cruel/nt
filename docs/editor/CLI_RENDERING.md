@@ -98,9 +98,26 @@ Windows, one of them may be the earlier capture.
 | `camera` | World `position` and `target` in metres, and `verticalFovDeg` |
 | `width`, `height`, `fps`, `durationMs` | What was recorded |
 | `simulation` | `ticksPerSecond`, `warmupTicks` and `springs` |
+| `pose` | `"poses.jsonl"` when `--dump-pose` was passed, otherwise `null` |
 | `requestedBackend`, `renderer` | The option, and the actual backend and device |
 | `sourceRevision`, `sources` | The prepared revision, and the hash of every Project file it used |
 | `frames` | `file`, `tick`, `timeMs` and `sha256` of each PNG. `tick` / `ticksPerSecond` is the exact time in seconds, counted from the end of warmup |
+
+### Pose dump (`--dump-pose`)
+
+With `--dump-pose`, `poses.jsonl` is written beside `capture.json`. It is JSON Lines with one record per
+captured frame in order:
+
+```json
+{"schema":"noveltea.capture-pose","version":1,"frame":0,"tick":0,"timeMs":0,"units":"meters","axes":"gltf","nodes":[{"index":0,"name":"hips","parent":null,"local":{"position":[0,1,0],"rotation":[0,0,0,1],"scale":[1,1,1]},"model":{"position":[0,1,0],"rotation":[0,0,0,1],"scale":[1,1,1]}}]}
+```
+
+- **Units and axes:** metres, glTF right-handed Y-up (`+Y` up, `+Z` forward). Quaternions are `[x, y, z, w]`.
+- **Transforms:** each node carries its drawn pose (including springs, constraints and clip evaluation) in
+  both `local` space (relative to its parent) and `model` space (relative to the Model root).
+- **Node identifiers:** `index` is the glTF node index in the Model, stable for a given avatar file, ordered
+  ascending. `name` is the node name and `parent` is its parent's `index` or `null` for a root.
+- **Size limit:** `poses.jsonl` is capped at 256 MiB and counts toward the 4 GiB capture limit.
 
 ## What may run
 

@@ -41,6 +41,7 @@ struct CaptureOptions {
     std::uint32_t fps = 30;
     std::uint64_t warmup_ms = 1000;
     std::optional<std::uint64_t> duration_ms;
+    bool dump_pose = false;
 };
 
 struct Options {
@@ -85,6 +86,10 @@ Options parse_capture_options(const std::vector<std::string>& args)
             usage("Repeated capture option: " + flag);
         if (flag == "--loop") {
             result.stage.vrma_loop = true;
+            continue;
+        }
+        if (flag == "--dump-pose") {
+            capture.dump_pose = true;
             continue;
         }
         if (index == args.size() || args[index].empty() || args[index].starts_with("--"))
@@ -250,6 +255,7 @@ Options parse_options(const std::vector<std::string>& args, const std::string& p
 
 #if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
 constexpr std::size_t png_limit = 80 * 1024 * 1024;
+constexpr std::size_t pose_limit = 256 * 1024 * 1024;
 
 std::string digest(std::string_view bytes)
 {
@@ -934,8 +940,11 @@ std::optional<Json> plan_capture(const Options& options, const PreparedFocusedSt
     auto sample = prepared.model_sample;
     sample["durationMs"] = duration;
     result["modelSample"] = std::move(sample);
-    return Json::object(
-        {{"fps", capture.fps}, {"frameCount", frames}, {"warmupTicks", warmup_ticks}, {"maxBytes", capture_max_bytes}});
+    return Json::object({{"fps", capture.fps},
+                         {"frameCount", frames},
+                         {"warmupTicks", warmup_ticks},
+                         {"maxBytes", capture_max_bytes},
+                         {"dumpPose", capture.dump_pose}});
 }
 
 int prepare_body(const Options& options, const fs::path& root, const fs::path& staging)
@@ -1065,6 +1074,8 @@ ProcessResult run_preparation(const Options& options, const fs::path& root, cons
             add("--duration-ms", std::to_string(*options.capture->duration_ms));
         if (options.stage.vrma_loop)
             args.emplace_back("--loop");
+        if (options.capture->dump_pose)
+            args.emplace_back("--dump-pose");
     }
     if (!options.stage.locale.empty())
         add("--locale", options.stage.locale);
@@ -1177,6 +1188,17 @@ Json publish_capture(const Options& options, const Json& request, const Json& re
                           {"timeMs", static_cast<double>(index * 1000) / static_cast<double>(fps)},
                           {"sha256", hash}}));
     }
+    const bool dump_pose = request.at("dumpPose").as<bool>();
+    Json pose_file = Json::null();
+    if (dump_pose) {
+        deadline.check();
+        const auto pose_bytes = read_bounded(staging / capture_pose_file, pose_limit, 70);
+        if (Json(digest(pose_bytes)) != response.at("poseSha256"))
+            fail(70, "render.invalid_pose", "Worker pose JSONL digest mismatch.");
+        destination.add(capture_pose_file, pose_bytes);
+        fs::remove(staging / capture_pose_file);
+        pose_file = capture_pose_file;
+    }
     const Json manifest = Json::object(
         {{"schema", "noveltea.capture-manifest"},
          {"version", 1},
@@ -1192,6 +1214,7 @@ Json publish_capture(const Options& options, const Json& request, const Json& re
           Json::object({{"ticksPerSecond", capture_tick_rate},
                         {"warmupTicks", request.at("warmupTicks")},
                         {"springs", *options.stage.spring_bone_preview}})},
+         {"pose", pose_file},
          {"requestedBackend", options.backend},
          {"renderer", response.at("renderer")},
          {"sourceRevision", request.at("sourceRevision")},
@@ -1202,16 +1225,19 @@ Json publish_capture(const Options& options, const Json& request, const Json& re
     destination.add("capture.json", text + "\n");
     recheck();
     destination.publish(deadline);
-    return Json::object({{"subject", options.stage.subject},
-                         {"id", options.stage.id},
-                         {"output", path_text(destination.path)},
-                         {"manifest", path_text(destination.path / "capture.json")},
-                         {"width", width},
-                         {"height", height},
-                         {"fps", fps},
-                         {"frameCount", frames.size()},
-                         {"durationMs", sample.at("durationMs")},
-                         {"renderer", response.at("renderer")}});
+    Json result = Json::object({{"subject", options.stage.subject},
+                                {"id", options.stage.id},
+                                {"output", path_text(destination.path)},
+                                {"manifest", path_text(destination.path / "capture.json")},
+                                {"width", width},
+                                {"height", height},
+                                {"fps", fps},
+                                {"frameCount", frames.size()},
+                                {"durationMs", sample.at("durationMs")},
+                                {"renderer", response.at("renderer")}});
+    if (dump_pose)
+        result["pose"] = path_text(destination.path / capture_pose_file);
+    return result;
 }
 
 #endif

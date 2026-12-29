@@ -3091,6 +3091,70 @@ bool StagePresentationBackend::begin_continuous_capture(std::chrono::microsecond
     return true;
 }
 
+core::DiagnosticResult<std::vector<StagePresentationBackend::CapturedModelNodePose>>
+StagePresentationBackend::focused_model_pose() const
+{
+    using R = core::DiagnosticResult<std::vector<CapturedModelNodePose>>;
+    if (!m_revision)
+        return R::failure({"model.pose_unavailable", "No realized focused Stage frame."});
+    const auto found = m_frames.find(*m_revision);
+    if (found == m_frames.end() || !found->second || !found->second->snapshot)
+        return R::failure({"model.pose_unavailable", "No realized focused Stage frame."});
+    const auto& frame = *found->second;
+    const core::Model* model = nullptr;
+    std::optional<core::StageOccurrenceId> occurrence;
+    for (const auto& stage : frame.snapshot->stages) {
+        for (const auto& node : stage.nodes) {
+            for (const auto& attachment : node.attachments) {
+                if (const auto* candidate = std::get_if<core::Model>(&attachment)) {
+                    if (model)
+                        return R::failure(
+                            {"model.pose_ambiguous", "Focused Stage has more than one Model."});
+                    model = candidate;
+                    occurrence = node.occurrence;
+                }
+            }
+        }
+    }
+    if (!model || !occurrence)
+        return R::failure({"model.pose_unavailable", "Focused Stage has no Model attachment."});
+    const auto input = frame.ambient_samples.eval.model_pose_inputs.find(*occurrence);
+    if (input == frame.ambient_samples.eval.model_pose_inputs.end() || !input->second ||
+        !input->second->model)
+        return R::failure({"model.pose_invalid", "Missing Model pose inputs."});
+    const auto& prepared = *input->second->model;
+    auto pose = core::evaluate_sampled_model_pose(*model, *occurrence, frame.ambient_samples.eval,
+                                                  core::identity_matrix, {}, true);
+    if (!pose)
+        return R::failure(pose.error());
+    std::vector<std::optional<std::uint32_t>> parents(prepared.nodes.size());
+    for (std::uint32_t i = 0; i < prepared.nodes.size(); ++i)
+        for (const auto child : prepared.nodes[i].children)
+            if (child < parents.size())
+                parents[child] = i;
+    std::vector<CapturedModelNodePose> result;
+    result.reserve(pose.value().nodes.size());
+    for (const auto& node_pose : pose.value().nodes) {
+        if (node_pose.node >= prepared.nodes.size())
+            return R::failure({"model.pose_invalid", "Model pose node index out of range."});
+        const auto local = node_pose.local_trs ? node_pose.local_trs
+                                               : core::decompose_model_rest_matrix(node_pose.local);
+        const auto model_trs = core::decompose_model_rest_matrix(node_pose.world);
+        if (!local || !model_trs)
+            return R::failure(
+                {"model.pose_invalid", "Unable to decompose Model node transform to TRS."});
+        result.push_back(CapturedModelNodePose{
+            .index = node_pose.node,
+            .name = prepared.nodes[node_pose.node].name,
+            .parent = parents[node_pose.node],
+            .local = *local,
+            .model = *model_trs,
+        });
+    }
+    std::ranges::sort(result, {}, &CapturedModelNodePose::index);
+    return R::success(std::move(result));
+}
+
 bool StagePresentationBackend::sample_focused_text_playback(std::uint64_t time_ms, bool seek,
                                                             bool click)
 {

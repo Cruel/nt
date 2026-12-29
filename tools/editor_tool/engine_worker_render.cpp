@@ -279,7 +279,7 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
          !exact_keys(request, {"schema", "version", "operation", "requestId", "backend",
                                "timeoutMs", "sourceRevision", "subject", "id", "locale", "timeMs",
                                "width", "height", "document", "resourceRoot", "fps", "frameCount",
-                               "warmupTicks", "maxBytes"})) ||
+                               "warmupTicks", "maxBytes", "dumpPose"})) ||
         (frame &&
          !exact_keys(request, {"schema", "version", "operation", "requestId", "backend",
                                "timeoutMs", "sourceRevision", "subject", "id", "locale", "timeMs",
@@ -332,19 +332,23 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
     auto width = std::uint32_t{64}, height = std::uint32_t{36};
     const auto project_root = private_root / "resources";
     std::uint64_t ticks_per_frame = 0, frame_count = 0, warmup_ticks = 0, max_bytes = 0;
+    bool dump_pose = false;
     if (capture) {
         const auto fps = uint_field(request, "fps"), count = uint_field(request, "frameCount"),
                    warmup = uint_field(request, "warmupTicks"),
                    bytes = uint_field(request, "maxBytes");
+        const auto* dump_pose_field = field(request, "dumpPose");
         if (!fps || *fps == 0 || *fps > capture_tick_rate || capture_tick_rate % *fps || !count ||
             *count == 0 || *count > capture_max_frames || !warmup ||
-            *warmup > capture_max_warmup_ms * capture_tick_rate / 1000 ||
-            !bytes || *bytes > capture_max_bytes || uint_field(request, "timeMs") != 0)
+            *warmup > capture_max_warmup_ms * capture_tick_rate / 1000 || !bytes ||
+            *bytes > capture_max_bytes || uint_field(request, "timeMs") != 0 || !dump_pose_field ||
+            !dump_pose_field->is_bool())
             return 2;
         max_bytes = *bytes;
         ticks_per_frame = capture_tick_rate / *fps;
         frame_count = *count;
         warmup_ticks = *warmup;
+        dump_pose = dump_pose_field->as<bool>();
     }
     if (frame || capture) {
         source_revision = string_field(request, "sourceRevision");
@@ -619,6 +623,17 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
         if (!EngineTooling::begin_continuous_capture(engine, tick_time(warmup_ticks)))
             return fail(70, "render.capture_invariant", "Could not start continuous time.");
         Json hashes = Json::array();
+        std::string pose_jsonl;
+        const auto fps = uint_field(request, "fps").value();
+        const auto encode_transform = [](const core::Transform& transform) {
+            return Json::object(
+                {{"position",
+                  Json::array({transform.position.x, transform.position.y, transform.position.z})},
+                 {"rotation", Json::array({transform.rotation.x, transform.rotation.y,
+                                           transform.rotation.z, transform.rotation.w})},
+                 {"scale",
+                  Json::array({transform.scale.x, transform.scale.y, transform.scale.z})}});
+        };
         std::uint64_t total_bytes = 0, simulated = 0;
         for (std::uint64_t index = 0; index < frame_count; ++index) {
             for (const auto target = warmup_ticks + index * ticks_per_frame; simulated <= target;
@@ -643,8 +658,45 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
             if (!write_private_file(private_root / "frames" / capture_frame_name(index), png))
                 return fail(6, "render.private_write", "Cannot write private frame PNG.");
             hashes.push_back(digest(png));
+            if (dump_pose) {
+                auto pose = EngineTooling::capture_focused_model_pose(engine);
+                if (!pose)
+                    return finish(4, {std::move(pose).error()});
+                Json nodes = Json::array();
+                for (const auto& node : pose.value()) {
+                    nodes.push_back(
+                        Json::object({{"index", node.index},
+                                      {"name", node.name},
+                                      {"parent", node.parent ? Json(*node.parent) : Json::null()},
+                                      {"local", encode_transform(node.local)},
+                                      {"model", encode_transform(node.model)}}));
+                }
+                const Json record = Json::object(
+                    {{"schema", "noveltea.capture-pose"},
+                     {"version", 1},
+                     {"frame", index},
+                     {"tick", index * ticks_per_frame},
+                     {"timeMs", static_cast<double>(index * 1000) / static_cast<double>(fps)},
+                     {"units", "meters"},
+                     {"axes", "gltf"},
+                     {"nodes", std::move(nodes)}});
+                std::string line;
+                record.dump(line);
+                line.push_back('\n');
+                total_bytes += line.size();
+                if (total_bytes > max_bytes ||
+                    pose_jsonl.size() + line.size() > 256ULL * 1024 * 1024)
+                    return fail(4, "capture.size_limit",
+                                "The capture pose dump exceeds its byte limit.");
+                pose_jsonl.append(line);
+            }
         }
         response["frames"] = std::move(hashes);
+        if (dump_pose) {
+            if (!write_private_file(private_root / capture_pose_file, pose_jsonl))
+                return fail(6, "render.private_write", "Cannot write private pose JSONL.");
+            response["poseSha256"] = digest(pose_jsonl);
+        }
     } else {
         if (const auto failed = draw())
             return *failed;

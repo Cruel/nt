@@ -195,6 +195,15 @@ public:
                                                        std::chrono::microseconds clip_start);
     [[nodiscard]] static core::Diagnostics
     advance_continuous_capture(Engine& engine, std::chrono::microseconds time);
+    struct CapturedModelNodePose {
+        std::uint32_t index = 0;
+        std::string name;
+        std::optional<std::uint32_t> parent;
+        core::Transform local;
+        core::Transform model;
+    };
+    [[nodiscard]] static core::DiagnosticResult<std::vector<CapturedModelNodePose>>
+    capture_focused_model_pose(const Engine& engine);
     static void set_preview_running(Engine& engine, bool running);
     static void set_show_fps_counter(Engine& engine, bool show);
     static void set_fps_cap(Engine& engine, uint32_t frames_per_second);
