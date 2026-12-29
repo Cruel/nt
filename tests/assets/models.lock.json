@@ -40,6 +40,22 @@
       "attribution": "Universal Animation Library by Quaternius; converted by open-vrma",
       "license": "CC0-1.0",
       "licenseUrl": "https://huggingface.co/datasets/Sanami/open-vrma/blob/9c72828e908cc314200a9abff7e2dffcc7a47208/quaternius/ual1/Idle_Talking_Loop.motion.json"
+    },
+    "walk-loop": {
+      "filename": "Walk_Loop.vrma",
+      "url": "https://huggingface.co/datasets/Sanami/open-vrma/resolve/9c72828e908cc314200a9abff7e2dffcc7a47208/quaternius/ual1/Walk_Loop.vrma",
+      "sha256": "71195f439c93de22854ce24cd9a94b04032db1e82c9b21c4301c7dc63d8d0b7e",
+      "attribution": "Universal Animation Library by Quaternius; converted by open-vrma",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://huggingface.co/datasets/Sanami/open-vrma/blob/9c72828e908cc314200a9abff7e2dffcc7a47208/quaternius/ual1/Walk_Loop.motion.json"
+    },
+    "sprint-loop": {
+      "filename": "Sprint_Loop.vrma",
+      "url": "https://huggingface.co/datasets/Sanami/open-vrma/resolve/9c72828e908cc314200a9abff7e2dffcc7a47208/quaternius/ual1/Sprint_Loop.vrma",
+      "sha256": "182752a17725209640cf9d9d45de5f6b894dbef074712b6ec93d2d8242c1aa36",
+      "attribution": "Universal Animation Library by Quaternius; converted by open-vrma",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://huggingface.co/datasets/Sanami/open-vrma/blob/9c72828e908cc314200a9abff7e2dffcc7a47208/quaternius/ual1/Sprint_Loop.motion.json"
     }
   }
 }

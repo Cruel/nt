@@ -408,10 +408,13 @@ add_custom_command(TARGET noveltea-native-cli POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E copy_directory
         "${CMAKE_SOURCE_DIR}/engine/assets/system"
         "$<TARGET_FILE_DIR:noveltea-native-cli>/assets/system"
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory
+        "${CMAKE_SOURCE_DIR}/tools/editor_tool/review-motions"
+        "$<TARGET_FILE_DIR:noveltea-native-cli>/assets/review-motions"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different
         "$<TARGET_FILE:noveltea-engine-worker>"
         "$<TARGET_FILE_DIR:noveltea-native-cli>/$<TARGET_FILE_NAME:noveltea-engine-worker>"
-    COMMENT "Staging native CLI system assets and private engine worker")
+    COMMENT "Staging native CLI system assets, review motions, and private engine worker")
 
 # Compile the worker's shader closure using the freshly linked CLI, never an
 # executable from PATH or a previously installed distribution.

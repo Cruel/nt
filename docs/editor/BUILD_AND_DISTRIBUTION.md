@@ -182,7 +182,14 @@ creation. Verification rejects a missing or non-executable helper.
 The standalone `noveltea` CLI must be built for the release-admitted host or supplied by
 `NOVELTEA_CLI_PATH`. Normal staging refreshes the repository CLI automatically and copies it to
 `resources/bin/noveltea`; that directory contains no `noveltea-editor-tool` compatibility frontend
-and no sibling bgfx `shaderc` executable. Linux builds use the native host toolchain. Windows CLI
+and no sibling bgfx `shaderc` executable. The CLI stages its five review movement VRMA clips
+(`head-turn-stop.vrma`, `body-turn-stop.vrma`, `Idle_Talking_Loop.vrma`, `Walk_Loop.vrma`,
+`Sprint_Loop.vrma`) and their CC0 notice (`NOTICE.txt`) under
+`resources/bin/assets/review-motions/`, sourced from `tools/editor_tool/review-motions/`. Those
+files are CLI-only authoring assets; players and exported game packages do not receive them.
+`scripts/generate-review-motions.py` regenerates the two turn-and-stop clips deterministically,
+and `--check` verifies both generated clips and the pinned third-party SHA-256 digests in
+`tests/assets/models.lock.json`. Linux builds use the native host toolchain. Windows CLI
 builds use the dedicated MinGW GNU native-tooling/vcpkg closure; the ordinary Windows desktop
 player/editor remains an independent
 MSVC build. CLI certification rejects MinGW runtime DLL dependencies so the published executable

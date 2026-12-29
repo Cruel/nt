@@ -469,11 +469,15 @@ async function copyResources(resourcesRoot) {
   const nativeSourceRoot = path.dirname(cliSource);
   const uiTestRunnerSource = path.join(nativeSourceRoot, expectedUiTestRunnerName());
   const nativeSystemAssetsSource = path.join(nativeSourceRoot, 'assets', 'system');
+  const nativeReviewMotionsSource = path.join(nativeSourceRoot, 'assets', 'review-motions');
   if (!(await pathExists(uiTestRunnerSource))) {
     throw new Error(`The NovelTea UI Test runner is missing: ${uiTestRunnerSource}`);
   }
   if (!(await pathExists(nativeSystemAssetsSource))) {
     throw new Error(`The NovelTea UI Test system assets are missing: ${nativeSystemAssetsSource}`);
+  }
+  if (!(await pathExists(nativeReviewMotionsSource))) {
+    throw new Error(`The NovelTea CLI review motions are missing: ${nativeReviewMotionsSource}`);
   }
 
   const privateToolsSource = path.join(nativeSourceRoot, 'tools', 'ffmpeg');
@@ -496,6 +500,10 @@ async function copyResources(resourcesRoot) {
   await cp(cliSource, destinationCli);
   await cp(uiTestRunnerSource, destinationUiTestRunner);
   await cp(nativeSystemAssetsSource, path.join(destinationBin, 'assets', 'system'), {
+    recursive: true,
+    dereference: true,
+  });
+  await cp(nativeReviewMotionsSource, path.join(destinationBin, 'assets', 'review-motions'), {
     recursive: true,
     dereference: true,
   });
@@ -832,6 +840,20 @@ export async function verifyStage(stageRoot, options = {}) {
       ))
     ) {
       throw new Error(`Staged NovelTea UI Test system asset is missing: ${required}`);
+    }
+  }
+  for (const required of [
+    'head-turn-stop.vrma',
+    'body-turn-stop.vrma',
+    'Idle_Talking_Loop.vrma',
+    'Walk_Loop.vrma',
+    'Sprint_Loop.vrma',
+    'NOTICE.txt',
+  ]) {
+    if (
+      !(await pathExists(path.join(resourcesRoot, 'bin', 'assets', 'review-motions', required)))
+    ) {
+      throw new Error(`Staged NovelTea CLI review motion asset is missing: ${required}`);
     }
   }
   await verifyStandaloneNovelTeaCli(cliPath);

@@ -86,8 +86,18 @@ print(cache.ensure_model(json.loads(sys.argv[2]), pathlib.Path(sys.argv[3]),
                     process.communicate()
 
     def test_checked_in_manifest(self):
-        self.assertEqual(set(cache.read_manifest()),
-                         {"cesium-man", "fox", "constraint-twist", "seed-san", "idle-talking"})
+        self.assertEqual(
+            set(cache.read_manifest()),
+            {
+                "cesium-man",
+                "fox",
+                "constraint-twist",
+                "seed-san",
+                "idle-talking",
+                "walk-loop",
+                "sprint-loop",
+            },
+        )
 
     def test_feature_lab_staged_project_is_verified_and_preserves_local_edits(self):
         project = Path(self.temp.name) / "staged-lab"

@@ -185,6 +185,17 @@ try {
     });
   }
   const cli = path.join(relocatedRoot, executableName);
+  for (const required of [
+    'head-turn-stop.vrma',
+    'body-turn-stop.vrma',
+    'Idle_Talking_Loop.vrma',
+    'Walk_Loop.vrma',
+    'Sprint_Loop.vrma',
+    'NOTICE.txt',
+  ]) {
+    if (!existsSync(path.join(relocatedRoot, 'assets', 'review-motions', required)))
+      throw new Error(`Relocated native CLI is missing review motion asset: ${required}`);
+  }
   run(cmake, [
     '-DNOVELTEA_VERIFY_ONLY=ON',
     `-DNOVELTEA_SHADER_VARIANTS=${macos ? 'metal' : 'glsl-330'}`,

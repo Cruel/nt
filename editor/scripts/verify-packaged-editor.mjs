@@ -226,6 +226,22 @@ export async function verifyPackagedEditor(outputOrApplication) {
       throw new Error(`Packaged NovelTea UI Test system asset is missing: ${required}`);
     }
   }
+  for (const required of [
+    'head-turn-stop.vrma',
+    'body-turn-stop.vrma',
+    'Idle_Talking_Loop.vrma',
+    'Walk_Loop.vrma',
+    'Sprint_Loop.vrma',
+    'NOTICE.txt',
+  ]) {
+    if (
+      !(await pathExists(
+        path.join(application.resources, 'bin', 'assets', 'review-motions', required),
+      ))
+    ) {
+      throw new Error(`Packaged NovelTea CLI review motion asset is missing: ${required}`);
+    }
+  }
   await verifyStandaloneNovelTeaCli(cliPath);
   await verifyPrivateMediaTools(path.join(application.resources, 'tools', 'ffmpeg'));
 
