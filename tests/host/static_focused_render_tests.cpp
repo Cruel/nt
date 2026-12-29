@@ -149,8 +149,8 @@ TEST_CASE("Detached Room resolution uses initial world and compose without enter
                                  resolved.value().presentation.stage_drafts};
     const SpatialDefinitions authored =
         project.value().spatial() ? *project.value().spatial() : SpatialDefinitions{};
-    auto stages =
-        RoomStageProjection::prepare(empty, project.value(), runtime.world(), {source}, authored);
+    auto stages = RoomStageProjection::prepare(empty, project.value(), runtime.world(),
+                                               runtime.state(), {source}, authored);
     REQUIRE(stages);
     CHECK(stages.value().snapshot().stages.size() == 1);
     CHECK(stages.value().snapshot().outputs.size() == 1);

@@ -42,19 +42,6 @@ find_instruction(const core::compiled::SceneDefinition& scene, const core::Scene
     return found == scene.program.instructions.end() ? nullptr : &*found;
 }
 
-std::optional<core::CompositionValue> activity_value(const core::RuntimeValue& value)
-{
-    return std::visit(
-        [](const auto& item) -> std::optional<core::CompositionValue> {
-            using T = std::decay_t<decltype(item)>;
-            if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, std::int64_t> ||
-                          std::is_same_v<T, double> || std::is_same_v<T, std::string>)
-                return core::CompositionValue{item};
-            return std::nullopt;
-        },
-        value);
-}
-
 std::optional<core::RuntimeValue> activity_payload(const core::CompositionValue& value)
 {
     return std::visit(
@@ -103,13 +90,13 @@ resolve_activity_inputs(const core::CompiledProject& project, core::SessionState
             if (!read)
                 return Result::failure(read.error());
             if (const auto* found = std::get_if<core::RuntimeValue>(read.value_if()))
-                value = activity_value(*found);
+                value = core::scalar_composition_value(*found);
         } else {
             const auto& input = std::get<core::compiled::StageActivitySceneInput>(source);
             const auto found = std::ranges::find(frame.inputs, input.input,
                                                  &core::compiled::SceneInputBinding::input_id);
             if (found != frame.inputs.end())
-                value = activity_value(found->value);
+                value = core::scalar_composition_value(found->value);
         }
         const auto declaration = contract->inputs.find(name);
         if (!value || declaration == contract->inputs.end() ||
@@ -3127,7 +3114,10 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                 execution_error("composition.invalid_desired_target",
                                                 "Composition Input easing target is unavailable."));
                         auto eased = prepare_composition_input_change(
-                            *spatial, physical->stage, key, std::move(current), change);
+                            *spatial,
+                            core::property_bound_stage(m_project, m_state, key.mount,
+                                                       physical->stage),
+                            physical->stage, key, std::move(current), change);
                         if (!eased)
                             return fault(eased.error());
                         prepared = std::move(eased).value();
@@ -3750,7 +3740,9 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                                 "Room's continuous Stage"));
                         core::StageOccurrences empty;
                         auto recomposed = empty.prepare_with_composition_inputs(
-                            *spatial, {{physical->key, physical->stage}}, {},
+                            *spatial, {{physical->key, physical->stage}},
+                            core::property_bound_stage(m_project, m_state, physical->key,
+                                                       physical->stage),
                             m_state.stage_composition_inputs());
                         if (!recomposed)
                             return fault(recomposed.error());

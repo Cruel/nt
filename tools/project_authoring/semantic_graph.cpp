@@ -879,9 +879,14 @@ void walk(const Json& value, const std::string& path, const Json& owner, Builder
             graph.edge(owner, record_key("variables", id), path + "/$var",
                        "/variables/" + escape_pointer(id), "variable-ref");
     }
-    // Output filters bind Global Properties by scalar ID; owner-scoped Material bindings do not.
-    if (path.find("/postprocess/") != path.npos && path.ends_with("/source") &&
-        member_string(value, "kind") == "property") {
+    // Output filters and Composition mount inputs bind Global Properties by scalar ID; owner-scoped
+    // Material bindings do not.
+    const auto mount_input = [&] {
+        const auto parent = path.substr(0, path.rfind('/'));
+        return parent.ends_with("/inputs") && parent.find("/nodes/") != parent.npos;
+    };
+    if (member_string(value, "kind") == "property" &&
+        ((path.find("/postprocess/") != path.npos && path.ends_with("/source")) || mount_input())) {
         const auto id = member_string(value, "property");
         if (!id.empty())
             graph.edge(owner, record_key("variables", id), path + "/property",

@@ -2803,7 +2803,7 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
                 active_mounts.push_back(std::move(effective));
             }
         auto candidate = RoomStageProjection::prepare(
-            stages->previous, project, world, sources, authored ? *authored : empty_spatial,
+            stages->previous, project, world, state, sources, authored ? *authored : empty_spatial,
             state.stage_composition_inputs(), active_mounts);
         if (!candidate)
             return Result<PresentationLoweringDraft, Diagnostics>::failure(candidate.error());

@@ -13,6 +13,8 @@ import {
   compositionInputTypeSchema,
   compositionResponseEndpointKind,
   compositionSchemas,
+  isCompositionPropertySource,
+  type CompositionPropertySource,
   type CompositionBinding,
   type CompositionResponseEndpointKind,
 } from '../../../shared/project-schema/authoring-composition-contract';
@@ -65,6 +67,43 @@ export function typeAssignable(source: InputType, destination: InputType) {
     (source.allowedKinds ?? []).every((kind) => destination.allowedKinds?.includes(kind)) &&
     (source.allowedStyles ?? []).every((style) => destination.allowedStyles?.includes(style))
   );
+}
+
+function propertyType(record: AuthoringProject['variables'][string]): InputType | null {
+  const data = record.data;
+  if (data.type === 'message') return null;
+  return data.type === 'enum' ? { type: 'enum', values: data.enumValues } : { type: data.type };
+}
+
+/** Global Properties that an input can read, or that can receive an output. */
+export function propertyChoices(
+  project: AuthoringProject,
+  type: InputType,
+  direction: 'input' | 'output',
+) {
+  return Object.values(project.variables).filter((record) => {
+    const candidate = propertyType(record);
+    return (
+      candidate &&
+      (direction === 'input' ? typeAssignable(candidate, type) : typeAssignable(type, candidate))
+    );
+  });
+}
+
+/** What a mount shows while editing. A Property source shows its authored value. */
+export function mountInputValue(
+  source: CompositionValue | CompositionPropertySource | undefined,
+  declaration: CompositionInput,
+  project: AuthoringProject | null,
+): CompositionValue {
+  if (!isCompositionPropertySource(source)) return source ?? declaration.default;
+  if (!project) return declaration.default;
+  const value = propertyChoices(project, declaration, 'input').find(
+    (record) => record.id === source.property,
+  )?.data.value;
+  return value === undefined || value === null || typeof value === 'object'
+    ? declaration.default
+    : value;
 }
 export function initialValue(
   type: InputType,

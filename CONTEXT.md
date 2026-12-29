@@ -371,7 +371,7 @@ An immutable reusable Stage Node subtree (stored under `records/compositions/`) 
 The declared typed boundary of a Composition's mount inputs, optional Composition Signals, and optional exported Simulation Surfaces. Mounting Stages parameterize a Composition through its declared inputs and sample only declared exported surfaces rather than reaching into arbitrary private descendant nodes.
 
 **Composition Input**:
-A named, typed value that a Composition exposes to whoever mounts it. A mount, a Scene, Lua or an outside Motion Track may change it; Nodes inside the Composition only read it.
+A named, typed value that a Composition exposes to whoever mounts it. A mount, a Global Property, a Scene, Lua or an outside Motion Track may change it; Nodes inside the Composition only read it.
 
 **Response Mapping**:
 An optional translation on one binding from a numeric Composition Input's range to the bound parameter's own range, so one input can drive several parameters by different amounts.

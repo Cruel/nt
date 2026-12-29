@@ -81,6 +81,7 @@ core::CompositionInputs merge_composition_inputs(core::CompositionInputs current
 
 core::Result<PreparedCompositionInputChange, core::Diagnostics>
 prepare_composition_input_change(const core::SpatialDefinitions& spatial,
+                                 const std::map<core::StageMountKey, core::Stage>& bound,
                                  const core::StageId& stage, const core::StageNodeKey& key,
                                  core::CompositionInputs current,
                                  const CompositionInputChange& change)
@@ -89,7 +90,7 @@ prepare_composition_input_change(const core::SpatialDefinitions& spatial,
     PreparedCompositionInputChange prepared{merge_composition_inputs(std::move(current), change),
                                             {}};
     core::StageOccurrences empty;
-    auto mounted = empty.prepare_with_composition_inputs(spatial, {{key.mount, stage}}, {},
+    auto mounted = empty.prepare_with_composition_inputs(spatial, {{key.mount, stage}}, bound,
                                                          {{key, prepared.saved}});
     if (!mounted)
         return Result::failure(std::move(mounted).error());

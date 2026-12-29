@@ -115,8 +115,10 @@ public:
             if (const auto* records = field(&project_, family); records && records->is_object())
                 for (const auto& entry : records->object_range())
                     if (const auto* body = field(&entry.value(), "data"))
-                        stage_visuals(*body, "/" + std::string(family) + "/" +
-                                                 path_token(entry.key()) + "/data");
+                        stage_visuals(*body,
+                                      "/" + std::string(family) + "/" + path_token(entry.key()) +
+                                          "/data",
+                                      std::string_view(family) == "compositions");
         ValidationResult result;
         result.diagnostics = std::move(diagnostics_);
         result.accepted = true;
@@ -143,7 +145,7 @@ public:
                 else if (family == "interactables")
                     interactable_hotspots(*body, base + "/data/presentation", id);
                 else if (family == "stages" || family == "compositions")
-                    stage_visuals(*body, base + "/data");
+                    stage_visuals(*body, base + "/data", family == "compositions");
             }
         }
         ValidationResult result;
@@ -742,8 +744,63 @@ private:
         }
     }
 
-    void stage_visuals(const Json& stage, const std::string& base)
+    void mount_property_inputs(const Json* nodes, const std::string& base, bool in_composition)
     {
+        if (!nodes || !nodes->is_array())
+            return;
+        for (std::size_t i = 0; i < nodes->size(); ++i) {
+            const auto* node = item(nodes, i);
+            const auto path = base + "/" + std::to_string(i);
+            mount_property_inputs(field(node, "children"), path + "/children", in_composition);
+            const auto* inputs = field(node, "inputs");
+            if (!inputs || !inputs->is_object())
+                continue;
+            const auto* composition = data("compositions", reference(field(node, "composition")));
+            const auto* declarations = field(composition, "inputs");
+            for (const auto& entry : inputs->object_range()) {
+                if (attribute(&entry.value(), "kind") != "property")
+                    continue;
+                const auto target = path + "/inputs/" + path_token(entry.key());
+                if (in_composition) {
+                    report(target, "composition.property_input_owner",
+                           "Only a mount on a Stage may read a Property. Declare a Composition "
+                           "input and bind it instead.");
+                    continue;
+                }
+                const auto id = attribute(&entry.value(), "property");
+                const auto* variable = data("variables", id);
+                if (!variable) {
+                    report(target + "/property", "composition.property_input_missing",
+                           "Missing Global Property '" + id + "'.");
+                    continue;
+                }
+                const auto* input = field(declarations, entry.key());
+                if (!input)
+                    continue; // The compiler reports an unknown input.
+                const auto type = attribute(input, "type");
+                const auto value = attribute(variable, "type");
+                bool matches = type == value || (type == "number" && value == "integer") ||
+                               (type == "string" && value == "enum");
+                if (type == "enum" && value == "enum") {
+                    const auto* allowed = field(input, "values");
+                    const auto* options = field(variable, "enumValues");
+                    matches = allowed && options && allowed->is_array() && options->is_array();
+                    if (matches)
+                        for (const auto& option : options->array_range())
+                            matches = matches && std::ranges::any_of(
+                                                     allowed->array_range(),
+                                                     [&](const auto& v) { return v == option; });
+                }
+                if (!matches)
+                    report(target + "/property", "composition.property_input_type",
+                           "Global Property type is incompatible with the input.");
+            }
+        }
+    }
+
+    void stage_visuals(const Json& stage, const std::string& base, bool in_composition = false)
+    {
+        mount_property_inputs(field(&stage, "nodes"), base + "/nodes", in_composition);
         if (const auto* outputs = field(&stage, "outputs"); outputs && outputs->is_array())
             for (std::size_t i = 0; i < outputs->size(); ++i) {
                 const auto* chain = field(item(outputs, i), "postprocess");

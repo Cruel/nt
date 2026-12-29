@@ -1593,7 +1593,9 @@ Result<std::optional<BoundNode>, Diagnostics> resolve_bound_node(const CompiledP
             *project.spatial(), RoomStageMount{key.mount.slot, *stage_id}, key.address));
     StageOccurrences empty;
     auto expanded = empty.prepare_with_composition_inputs(
-        *project.spatial(), {{key.mount, *stage_id}}, {}, state.stage_composition_inputs());
+        *project.spatial(), {{key.mount, *stage_id}},
+        property_bound_stage(project, state, key.mount, *stage_id),
+        state.stage_composition_inputs());
     if (!expanded)
         return Result::failure(expanded.error());
     return found(expanded.value().resolve(key));
@@ -1636,8 +1638,9 @@ Result<void, Diagnostics> SessionState::set_stage_node_light(const CompiledProje
         // Private Light attachments may have occurrence-local Composition
         // bindings. Validate the effective bound Light, not the template.
         StageOccurrences empty;
-        auto expanded = empty.prepare_with_composition_inputs(*spatial, {{key.mount, *stage_id}},
-                                                              {}, m_stage_composition_inputs);
+        auto expanded = empty.prepare_with_composition_inputs(
+            *spatial, {{key.mount, *stage_id}},
+            property_bound_stage(project, *this, key.mount, *stage_id), m_stage_composition_inputs);
         if (!expanded)
             return Result<void, Diagnostics>::failure(expanded.error());
         if (const auto* node = expanded.value().resolve(key))
@@ -4432,6 +4435,32 @@ SessionState::SessionState(
                                                  : ExecutionState::Suspended});
         }
     }
+}
+
+void bind_property_inputs(const CompiledProject& project, const SessionState& state, Stage& stage)
+{
+    const PropertyResolver resolver(project, const_cast<SessionState&>(state));
+    bind_property_inputs(stage.nodes, [&](const PropertyId& id) -> std::optional<RuntimeValue> {
+        const auto lookup = resolver.get_global(id);
+        const auto* value = lookup ? std::get_if<RuntimeValue>(lookup.value_if()) : nullptr;
+        return value ? std::optional{*value} : std::nullopt;
+    });
+}
+
+std::map<StageMountKey, Stage> property_bound_stage(const CompiledProject& project,
+                                                    const SessionState& state,
+                                                    const StageMountKey& mount,
+                                                    const StageId& stage)
+{
+    const auto* spatial = project.spatial();
+    if (!spatial)
+        return {};
+    const auto found = spatial->stages.find(stage);
+    if (found == spatial->stages.end() || !reads_property_input(found->second.nodes))
+        return {};
+    std::map<StageMountKey, Stage> result{{mount, found->second}};
+    bind_property_inputs(project, state, result.begin()->second);
+    return result;
 }
 
 } // namespace noveltea::core

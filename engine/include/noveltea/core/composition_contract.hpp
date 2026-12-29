@@ -5,6 +5,7 @@
 #include "noveltea/core/compiled_types.hpp"
 #include "noveltea/core/composition_value.hpp"
 #include "noveltea/core/material_parameter_lut.hpp"
+#include "noveltea/core/property.hpp"
 
 #include <array>
 #include <map>
@@ -124,6 +125,10 @@ validate_composition_contract(const CompositionContract& contract, std::string_v
 resolve_composition_inputs(const CompositionContract& contract, const CompositionInputs& mount = {},
                            const CompositionInputs& desired = {}, std::string_view path = "/inputs",
                            const CompositionAssetKinds* assets = nullptr);
+[[nodiscard]] std::optional<CompositionInputType>
+property_composition_type(const PropertyValueType& type);
+// Null and Message values have no Composition equivalent.
+[[nodiscard]] std::optional<CompositionValue> scalar_composition_value(const RuntimeValue& value);
 [[nodiscard]] bool composition_type_assignable(const CompositionInputType& source,
                                                const CompositionInputType& destination);
 [[nodiscard]] CompositionInputKind

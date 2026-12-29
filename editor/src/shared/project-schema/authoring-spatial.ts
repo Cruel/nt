@@ -1273,7 +1273,7 @@ const nodeFields = z
     dropSurface: dropSurfaceSchemaFor(assetRefSchema).optional(),
     text: stageTextSchema.optional(),
     composition: compositionRefSchema.optional(),
-    inputs: compositionSchemas.values.optional(),
+    inputs: compositionSchemas.mountValues.optional(),
     bindings: compositionBindingsSchema.optional(),
     motion: z.array(ambientMotionEntrySchema).min(1).max(MAX_AMBIENT_MOTION_ENTRIES).optional(),
     reactiveDrivers: z.array(reactiveDriverSchema).max(64).optional(),

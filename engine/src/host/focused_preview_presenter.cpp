@@ -2563,8 +2563,9 @@ FocusedPreviewPresenter::prepare_room_state(
                                            resolved.value().presentation.subject_reachability,
                                            resolved.value().presentation.stage_region_targets,
                                            stage_cast.value()};
-        auto projected = core::RoomStageProjection::prepare(m_committed.occurrences, project,
-                                                            executor.world(), {source}, authored);
+        auto projected =
+            core::RoomStageProjection::prepare(m_committed.occurrences, project, executor.world(),
+                                               executor.state(), {source}, authored);
         if (!projected)
             return Result::failure(std::move(projected).error());
         projected.value().bind_output_passes([&](core::StageOutputPassSnapshot& pass) {
@@ -4734,7 +4735,7 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                                                    .stage_drafts = std::span{&resolved, 1},
                                                    .stage_cast = cast.value()};
                 auto projected = core::RoomStageProjection::prepare(
-                    m_committed.occurrences, project, world, {source}, *spatial);
+                    m_committed.occurrences, project, world, session.value(), {source}, *spatial);
                 if (!projected)
                     return Result::failure(std::move(projected).error());
                 auto prepared = prepare_stage_state(request, data, mounted_layouts, std::nullopt,

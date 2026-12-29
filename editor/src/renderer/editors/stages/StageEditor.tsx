@@ -142,7 +142,8 @@ import { stageActivityContracts } from './stage-activity-contract';
 import { HotspotFocusWorkspace } from '@/components/hotspots/HotspotFocusWorkspace';
 import { useHotspotFocusStore } from '@/components/hotspots/hotspot-focus-store';
 import { captureStageVisualFocus } from '@/components/hotspots/stage-visual-focus-session';
-import { CompositionInputControl, type CompositionValue } from './CompositionInputControl';
+import type { CompositionValue } from './CompositionInputControl';
+import { MountedInputField, type MountInputSource } from './MountedInputField';
 import { MotionTrackTimeline } from './MotionTrackTimeline';
 import { FocusedControllerControls } from './FocusedControllerControls';
 import {
@@ -577,7 +578,7 @@ export function StageEditor({
         : undefined,
     [collection, project, selection, stageId, tool],
   );
-  const setMountedInput = (name: string, value: CompositionValue | undefined) => {
+  const setMountedInput = (name: string, value: MountInputSource | undefined) => {
     if (composition || !selection || selection.compositionId || !edit) return;
     void commitMountedCompositionInput(stageId, JSON.parse(selection.key) as string[], name, value)
       .then((result) => {
@@ -1559,7 +1560,7 @@ export function StageEditor({
             {(() => {
               const selectedHasAudio = Boolean(
                 selectedAudioNode?.audioSource ||
-                  (selectedAudioNode?.visual?.kind === 'video' && selectedAudioNode.visual.audio),
+                (selectedAudioNode?.visual?.kind === 'video' && selectedAudioNode.visual.audio),
               );
               const matchingAudioReadouts =
                 inspectionSnapshot?.selectionPath.length &&
@@ -2905,14 +2906,14 @@ export function StageEditor({
                                   key={name}
                                   className="space-y-1.5 border-t border-border/60 pt-1.5 first:border-0 first:pt-0"
                                 >
-                                  <CompositionInputControl
+                                  <MountedInputField
                                     key={selection.key + name}
                                     name={name}
                                     declaration={declaration}
-                                    value={node.inputs?.[name] ?? declaration.default}
+                                    source={node.inputs?.[name]}
                                     project={project}
                                     disabled={nodeReadOnly}
-                                    onValue={(value) => setMountedInput(name, value)}
+                                    onSource={(source) => setMountedInput(name, source)}
                                   />
                                   <div className="flex flex-wrap items-center gap-1.5">
                                     {mountedHandles

@@ -1775,9 +1775,36 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         };
         auto spatial = lower_spatial_authoring_project(project, messages, false, model_lowerer,
                                                        &result.diagnostics);
-        // Focused documents carry no gameplay state, so output bindings show authored defaults.
+        // Focused documents carry no gameplay state, so Property bindings show authored defaults.
+        const auto default_property = [&](const Json& source) {
+            const auto id = source.at("property").as<std::string>();
+            return project.contains("variables") && project.at("variables").contains(id)
+                       ? json_access::value_or(project.at("variables").at(id).at("data"), "value",
+                                               Json(nullptr))
+                       : Json(nullptr);
+        };
+        const auto resolve_inputs = [&](const auto& self, Json& nodes) -> void {
+            for (auto& node : nodes.array_range()) {
+                if (node.contains("inputs")) {
+                    Json inputs = Json::object();
+                    for (const auto& entry : node.at("inputs").object_range()) {
+                        const auto& source = entry.value();
+                        const bool bound = source.is_object() && source.contains("kind") &&
+                                           source.at("kind") == "property";
+                        auto value = bound ? default_property(source) : source;
+                        if (!value.is_null())
+                            inputs[entry.key()] = std::move(value);
+                    }
+                    node["inputs"] = std::move(inputs);
+                }
+                if (node.contains("children"))
+                    self(self, node["children"]);
+            }
+        };
         if (spatial.contains("stages"))
             for (auto& stage : spatial["stages"].array_range()) {
+                if (stage.contains("nodes"))
+                    resolve_inputs(resolve_inputs, stage["nodes"]);
                 if (!stage.contains("outputs"))
                     continue;
                 for (auto& output : stage["outputs"].array_range()) {
@@ -1788,14 +1815,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                         for (auto parameter : pass.at("parameters").array_range()) {
                             const auto& source = parameter.at("source");
                             if (source.at("kind") == "property") {
-                                const auto id = source.at("property").as<std::string>();
-                                const auto value =
-                                    project.contains("variables") &&
-                                            project.at("variables").contains(id)
-                                        ? json_access::value_or(
-                                              project.at("variables").at(id).at("data"), "value",
-                                              Json(nullptr))
-                                        : Json(nullptr);
+                                const auto value = default_property(source);
                                 if (value.is_null())
                                     continue;
                                 parameter["source"] = Json::object(

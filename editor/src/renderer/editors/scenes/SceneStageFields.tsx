@@ -10,6 +10,7 @@ import {
 import { CompositionInputControl } from '../stages/CompositionInputControl';
 import {
   initialValue,
+  propertyChoices,
   typeAssignable,
   valueMatches,
   type InputType,
@@ -27,26 +28,6 @@ import type { StageFieldScope } from '../stages/DurableStageInput';
 type ActivityStep = Extract<SceneStepData, { type: 'run-stage-activity' }>;
 type MountStep = Extract<SceneStepData, { type: 'mount-stage' | 'unmount-stage' }>;
 type Source = ActivityStep['inputs'][string];
-
-function propertyType(record: AuthoringProject['variables'][string]): InputType | null {
-  const data = record.data;
-  if (data.type === 'message') return null;
-  return data.type === 'enum' ? { type: 'enum', values: data.enumValues } : { type: data.type };
-}
-
-function propertyChoices(
-  project: AuthoringProject,
-  type: InputType,
-  direction: 'input' | 'output',
-) {
-  return Object.values(project.variables).filter((record) => {
-    const candidate = propertyType(record);
-    return (
-      candidate &&
-      (direction === 'input' ? typeAssignable(candidate, type) : typeAssignable(type, candidate))
-    );
-  });
-}
 
 function inputChoices(scene: SceneData, type: InputType) {
   return scene.inputs.filter((input) => typeAssignable({ type: input.type }, type));

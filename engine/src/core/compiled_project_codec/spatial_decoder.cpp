@@ -2544,7 +2544,16 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
             for (const auto& entry : values->object_range()) {
                 const auto name = std::string(entry.key());
                 const auto& raw = entry.value();
-                if (auto decoded = composition_value(decoder, raw, pointer_child(p, name)))
+                const auto ip = pointer_child(p, name);
+                if (const auto* kind = raw.is_object() ? field(raw, "kind") : nullptr;
+                    kind && kind->is_string() && kind->as_string_view() == "property") {
+                    if (!decoder.object(raw, ip, {"kind", "property"}))
+                        continue;
+                    if (const auto* property = decoder.member(raw, "property", ip))
+                        if (auto id =
+                                decoder.id<PropertyId>(*property, pointer_child(ip, "property")))
+                            result.input_properties.emplace(name, std::move(*id));
+                } else if (auto decoded = composition_value(decoder, raw, ip))
                     result.inputs.emplace(name, std::move(*decoded));
             }
     }

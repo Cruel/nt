@@ -5,6 +5,7 @@
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/runtime/runtime_command_types.hpp"
 
+#include <map>
 #include <optional>
 #include <string>
 
@@ -23,6 +24,7 @@ merge_composition_inputs(core::CompositionInputs current, const CompositionInput
 // reaches. Changes nothing.
 [[nodiscard]] core::Result<PreparedCompositionInputChange, core::Diagnostics>
 prepare_composition_input_change(const core::SpatialDefinitions& spatial,
+                                 const std::map<core::StageMountKey, core::Stage>& bound,
                                  const core::StageId& stage, const core::StageNodeKey& key,
                                  core::CompositionInputs current,
                                  const CompositionInputChange& change);

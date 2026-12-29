@@ -571,8 +571,10 @@ RuntimeSession::Impl::execute_composition_inputs(const SetCompositionInputsComma
     const auto& saved = m_kernel->state().stage_composition_inputs();
     if (const auto found = saved.find(command.key); found != saved.end())
         current = found->second;
-    auto prepared = prepare_composition_input_change(*spatial, mounted->stage, command.key,
-                                                     std::move(current), command.change);
+    auto prepared = prepare_composition_input_change(
+        *spatial,
+        core::property_bound_stage(m_project, m_kernel->state(), command.key.mount, mounted->stage),
+        mounted->stage, command.key, std::move(current), command.change);
     if (!prepared)
         return std::move(prepared).error();
     if (command.timing.duration_ms == 0 || m_kernel->room_precommit_active())

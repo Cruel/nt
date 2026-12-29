@@ -3936,7 +3936,7 @@ const stageNodeWireFields = strict({
     pixelsPerMeter: positiveFiniteNumber.optional(),
   }).optional(),
   composition: typedReference('composition').optional(),
-  inputs: compiledCompositionSchemas.values.optional(),
+  inputs: compiledCompositionSchemas.mountValues.optional(),
   bindings: compositionBindingsSchema.optional(),
   motion: z
     .array(

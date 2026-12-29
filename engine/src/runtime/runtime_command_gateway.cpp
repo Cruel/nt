@@ -333,7 +333,8 @@ RoomCompositionDraftAccess::set_stage_node_inputs(const std::optional<core::Stag
     const core::StageNodeKey key{
         {core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)}, *selected},
         address};
-    auto prepared = prepare_composition_input_change(*spatial, stage, key, layer, change.value());
+    auto prepared =
+        prepare_composition_input_change(*spatial, {}, stage, key, layer, change.value());
     if (!prepared)
         return Result::failure(std::move(prepared).error());
     auto valid =
@@ -2244,8 +2245,9 @@ RuntimeCommandGateway::set_composition_inputs(const core::StageId& stage, core::
         if (const auto* earlier = pending.payload.get_if<SetCompositionInputsCommand>();
             earlier && earlier->occurrence == target->occurrence && earlier->key == target->key)
             current = merge_composition_inputs(std::move(current), earlier->change);
-    auto prepared = prepare_composition_input_change(*spatial, stage, target->key,
-                                                     std::move(current), change.value());
+    auto prepared = prepare_composition_input_change(
+        *spatial, core::property_bound_stage(m_project, m_state, target->key.mount, stage), stage,
+        target->key, std::move(current), change.value());
     if (!prepared)
         return Result::failure(std::move(prepared).error());
     auto candidate = m_state;

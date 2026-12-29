@@ -119,6 +119,39 @@ int main(int argc, char** argv)
                                         return diagnostic.code == "spatial.invalid_mount_camera";
                                     }),
                         "Unknown named Camera must still be rejected");
+                const auto mount_input_codes = [](std::string_view property, bool in_composition) {
+                    auto project = Json::parse(R"({
+                        "variables":{"rain":{"data":{"type":"integer","value":1}},
+                                     "wet":{"data":{"type":"boolean","value":true}}},
+                        "compositions":{"sky":{"data":{"inputs":{
+                            "level":{"type":"number","default":0}},"nodes":[]}}},
+                        "stages":{"porch":{"data":{"space":"world-3d","nodes":[]}}}
+                    })");
+                    auto node = Json::parse(R"({"id":"sky",
+                        "composition":{"$ref":{"collection":"compositions","id":"sky"}},
+                        "inputs":{"level":{"kind":"property"}}})");
+                    node["inputs"]["level"]["property"] = std::string(property);
+                    if (in_composition)
+                        project["compositions"]["outer"] =
+                            Json::object({{"data", Json::object({{"nodes", Json::array()}})}});
+                    auto& owner = in_composition ? project["compositions"]["outer"]
+                                                 : project["stages"]["porch"];
+                    owner["data"]["nodes"].push_back(node);
+                    std::string codes;
+                    for (const auto& diagnostic :
+                         noveltea::authoring::validate_normalized_room_map_project(project)
+                             .diagnostics)
+                        codes += diagnostic.code + ' ';
+                    return codes;
+                };
+                require(mount_input_codes("rain", false).empty(),
+                        "A Stage mount input must accept a compatible Global Property");
+                require(mount_input_codes("wet", false) == "composition.property_input_type ",
+                        "A mount input must reject a Property of another type");
+                require(mount_input_codes("gone", false) == "composition.property_input_missing ",
+                        "A mount input must report a removed Property");
+                require(mount_input_codes("rain", true) == "composition.property_input_owner ",
+                        "A mount inside a Composition must not read a Property");
                 Json project = Json::parse(
                     R"({"rooms":{"entry":{"data":{"presentationSpace":{"size":{"width":800,"height":600}},"exits":[{"id":"east","direction":"east","target":{"$ref":{"id":"destination"}}}]}},"destination":{"data":{"presentationSpace":{"size":{"width":800,"height":600}},"exits":[{"id":"west","direction":"west","target":{"$ref":{"id":"entry"}}}]} }},"maps":{"world":{"data":{"locations":[{"id":"entry","room":{"$ref":{"id":"entry"}}},{"id":"destination","room":{"$ref":{"id":"destination"}}}],"connections":[{"id":"link","exits":[{"room":"entry","exit":"east"},{"room":"destination","exit":"west"}]}]}}}})");
                 std::map<std::string, std::string> records;

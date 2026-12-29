@@ -929,7 +929,10 @@
       "inputsHeading": "Composition inputs",
       "editInViewport": "Edit {{label}} in viewport",
       "resetInput": "Reset {{label}}",
-      "noInputs": "This Composition declares no inputs."
+      "noInputs": "This Composition declares no inputs.",
+      "propertySource": "{{label}} from a Global Property",
+      "noPropertySource": "No Property (use a value)",
+      "invalidPropertySource": "{{id}} (missing or wrong type)"
     },
     "outputs": {
       "title": "Stage Outputs",

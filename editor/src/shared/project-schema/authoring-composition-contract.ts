@@ -93,13 +93,25 @@ export const compositionResponseMappingSchema = z
   })
   .strict();
 
-export const compositionBindingSchema = z.union([compositionName, compositionResponseMappingSchema]);
+export const compositionBindingSchema = z.union([
+  compositionName,
+  compositionResponseMappingSchema,
+]);
 export const compositionBindingsSchema = z.record(z.string().min(1), compositionBindingSchema);
 export const motionTrackRefSchema = z
   .object({
     $ref: z.object({ collection: z.literal('motion-tracks'), id: entityIdSchema }).strict(),
   })
   .strict();
+
+export const compositionPropertySourceSchema = z
+  .object({ kind: z.literal('property'), property: entityIdSchema })
+  .strict();
+export type CompositionPropertySource = z.infer<typeof compositionPropertySourceSchema>;
+
+export function isCompositionPropertySource(value: unknown): value is CompositionPropertySource {
+  return compositionPropertySourceSchema.safeParse(value).success;
+}
 
 function compositionContractSchemas<R extends z.ZodType>(reference: R) {
   const value = z.union([z.boolean(), finite, z.string(), vec2, vec3, reference]);
@@ -117,6 +129,8 @@ function compositionContractSchemas<R extends z.ZodType>(reference: R) {
     .strict();
   return {
     values: z.record(compositionName, value),
+    // Only a mount on a Stage may read a Property, which is always a Global one.
+    mountValues: z.record(compositionName, z.union([value, compositionPropertySourceSchema])),
     inputs: z.record(compositionName, declaration),
     emission: z
       .object({

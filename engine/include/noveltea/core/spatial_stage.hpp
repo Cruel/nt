@@ -1030,6 +1030,9 @@ struct StageNode {
     // Generated idle. It plays only while the Node has no entries.
     std::optional<MotionTrack> ambient_motion = std::nullopt;
     CompositionInputs inputs = {};
+    // Inputs read from a Global Property. `inputs` holds the current value: the declared default
+    // until a session binds its own, or nothing while the Property is null.
+    std::map<std::string, PropertyId> input_properties = {};
     CompositionBindings bindings = {};
     std::vector<AmbientMotionEntry> motion = {};
     std::vector<ReactiveDriver> reactive_drivers = {};
@@ -2220,6 +2223,12 @@ validate_composition_mount_inputs(const CompiledProject& project, const RoomId& 
 [[nodiscard]] Result<void, Diagnostics>
 validate_composition_mount_inputs(const CompiledProject& project, const StageNode& target,
                                   const CompositionInputs& overrides);
+
+[[nodiscard]] bool reads_property_input(const std::vector<StageNode>& nodes);
+// Sets every Property-driven input from `value`. Nothing reveals the Composition default.
+void bind_property_inputs(
+    std::vector<StageNode>& nodes,
+    const std::function<std::optional<RuntimeValue>(const PropertyId&)>& value);
 
 inline constexpr std::size_t max_expanded_stage_nodes = 65536;
 

@@ -16,7 +16,7 @@ import {
   type MotionSegmentData,
 } from '../../../shared/project-schema/authoring-motion-tracks';
 import type { StageNodeData } from '../../../shared/project-schema/authoring-spatial';
-import { typeAssignable, valueMatches } from './composition-contract-editing';
+import { mountInputValue, typeAssignable, valueMatches } from './composition-contract-editing';
 
 export type InlineTrack = Omit<MotionTrackData, 'kind'> & { id: string };
 export type KeyframeSegment = Extract<MotionSegmentData, { type: 'keyframes' }>;
@@ -95,7 +95,13 @@ export function mountInputs(
   return Object.entries(composition.inputs ?? {}).flatMap(([name, input]) => {
     const kind = input.type;
     if (kind !== 'number' && kind !== 'vec2' && kind !== 'vec3' && kind !== 'color') return [];
-    return [{ name, kind, value: inputFrameValue(kind, found.inputs?.[name] ?? input.default) }];
+    return [
+      {
+        name,
+        kind,
+        value: inputFrameValue(kind, mountInputValue(found.inputs?.[name], input, project)),
+      },
+    ];
   });
 }
 

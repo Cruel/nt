@@ -38,6 +38,8 @@ struct RoomStageCatalog {
     std::function<std::optional<AssetId>(std::string_view)> texture_asset;
     std::function<const compiled::InteractablePresentation*(const InteractableInstanceId&)>
         interactable_presentation;
+    // Binds live Property values to an authored Stage before its resolve hooks apply.
+    std::function<void(Stage&)> bind_inputs = {};
 };
 
 struct SharedStageRoomVisuals {
@@ -85,8 +87,8 @@ class RoomStageProjection {
 public:
     [[nodiscard]] static Result<StageOccurrences, Diagnostics>
     prepare(const StageOccurrences& previous, const CompiledProject& project,
-            const runtime::RuntimeWorld& world, const std::vector<RoomStageSource>& rooms,
-            const SpatialDefinitions& authored = {},
+            const runtime::RuntimeWorld& world, const SessionState& state,
+            const std::vector<RoomStageSource>& rooms, const SpatialDefinitions& authored = {},
             const CompositionDesiredInputs& composition_inputs = {},
             std::span<const DesiredMountedStage> desired_mounts = {});
     [[nodiscard]] static Result<StageOccurrences, Diagnostics>
@@ -106,6 +108,7 @@ public:
                      const SpatialHitResult& hit);
     [[nodiscard]] Result<void, Diagnostics> recompose(const CompiledProject& project,
                                                       const runtime::RuntimeWorld& world,
+                                                      const SessionState& state,
                                                       const std::vector<RoomStageSource>& rooms,
                                                       const SpatialDefinitions& authored = {});
 

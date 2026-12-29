@@ -39,13 +39,22 @@ fields.
   `to` endpoints are validated against the target's legal and capacity ranges, `transform.scale`
   mappings cannot cross or reach zero, and colors with alpha below 1 are rejected wherever they
   reach emission tint or a Light color (directly or through nesting).
-- Values win in this order: desired override, mount value, default.
+- A mount on a Stage may read an input from a Global Property with
+  `{ kind: property, property: rain-level }`. The types must match: `number` also accepts an integer
+  Property, `string` also accepts an enum, and an `enum` Property may only have values that the input
+  lists. Room, Character and Interactable Properties are rejected, and so is a Property on a mount
+  inside a Composition, which binds an input instead.
+- A Property change applies at once. It is not checked against the parameters that the input reaches,
+  so use a Response Mapping when a value could be out of range. A null Property shows the default.
+- Values win in this order: desired override, resolve hook, mount value or Property, default. Clearing
+  an override returns to the live Property, and an eased clear follows it.
+- Focused previews have no session, so they show the Property's authored value.
 - Motion Tracks may [animate an input](../engine/MOTION_TRACK.md#animated-composition-inputs) of a mount
   from outside. Every binding that reads the input follows it. Stage Controllers and Reactive Drivers
   cannot write inputs.
 - Nodes inside a Composition are private. Nothing outside may write to them.
 - The `set-composition-inputs` Scene step applies `resetAll`, then `clear`, then `set`. Clearing
-  returns to the mount value or default. A rejected step restores the old values and the Flow
+  returns to the mount value, its Property or the default. A rejected step restores the old values and the Flow
   position. The step may [ease the picture](../engine/SCENE.md#easing-composition-inputs).
 - Resource inputs use a typed reference, `{ $ref: { collection: assets, id: portrait } }`, so a string
   is never mistaken for one. A `text-style` input lists its `allowedStyles`.

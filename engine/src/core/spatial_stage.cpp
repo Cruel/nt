@@ -1810,6 +1810,7 @@ private:
                                         node.flatten_material,
                                         node.ambient_motion,
                                         node.inputs,
+                                        node.input_properties,
                                         node.bindings,
                                         node.motion,
                                         node.reactive_drivers});
@@ -1844,7 +1845,8 @@ private:
                 }
             }
             const auto& effective = bound ? *bound : node;
-            if (!effective.composition && !effective.inputs.empty()) {
+            if (!effective.composition &&
+                (!effective.inputs.empty() || !effective.input_properties.empty())) {
                 m_errors.push_back(Diagnostic{.code = "composition.inputs_without_mount",
                                               .message = "Inputs require a Composition mount",
                                               .json_pointer = node_path + "/inputs"});
@@ -4804,6 +4806,28 @@ const StageNode* find_public_composition_mount(const SpatialDefinitions& spatial
     return address.composition_instances.empty()
                ? find_composition_mount(spatial, room, slot, address)
                : nullptr;
+}
+
+bool reads_property_input(const std::vector<StageNode>& nodes)
+{
+    return std::ranges::any_of(nodes, [](const auto& node) {
+        return !node.input_properties.empty() || reads_property_input(node.children);
+    });
+}
+
+void bind_property_inputs(
+    std::vector<StageNode>& nodes,
+    const std::function<std::optional<RuntimeValue>(const PropertyId&)>& value)
+{
+    for (auto& node : nodes) {
+        for (const auto& [name, property] : node.input_properties) {
+            node.inputs.erase(name);
+            if (const auto current = value(property))
+                if (auto input = scalar_composition_value(*current))
+                    node.inputs.emplace(name, std::move(*input));
+        }
+        bind_property_inputs(node.children, value);
+    }
 }
 
 Result<void, Diagnostics> validate_composition_mount_inputs(const CompiledProject& project,

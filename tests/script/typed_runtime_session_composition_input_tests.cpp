@@ -1,10 +1,12 @@
 #include "typed_runtime_session_fixture.hpp"
 
+#include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/flow_executor.hpp"
 #include "noveltea/core/json_access.hpp"
 #include "noveltea/core/save_state.hpp"
 #include "noveltea/core/session_state.hpp"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
 namespace noveltea::script::test {
@@ -324,6 +326,162 @@ TEST_CASE("Resolve hooks set inputs between the mount value and the saved overri
         "clear-override"));
     send(fixture, tick);
     CHECK(shown_inputs(fixture, "b").at("rain") == core::CompositionValue{.5});
+}
+
+// Global `weather` feeds input `rain` of mount `b`.
+static void bind_weather(jsoncons::json& document)
+{
+    document["properties"].push_back(core::json_access::parse(R"json({"id":"weather",
+        "label":"Weather","description":"","type":"number","nullable":true,"enumValues":[],
+        "scope":"global","defaultValue":0.2})json")
+                                         .value());
+    document["stages"][0]["nodes"][1]["inputs"]["rain"] =
+        jsoncons::json::object({{"kind", "property"}, {"property", "weather"}});
+}
+
+static void run_and_publish(Fixture& fixture, const char* source)
+{
+    const auto run = execute_session_lua(fixture, source, "property-input");
+    if (!run)
+        FAIL(run.error().message);
+    send(fixture, tick);
+}
+
+TEST_CASE("A Global Property drives a mount input under every other layer",
+          "[composition][runtime][lua]")
+{
+    jsoncons::json steps = jsoncons::json::array();
+    wait_step(steps, "ready");
+    const bool hooked = GENERATE(false, true);
+    CAPTURE(hooked);
+    Fixture fixture("minimal.json", {}, [&](auto& document) {
+        mount_badges(document, steps);
+        bind_weather(document);
+        // `rain` reaches a Node inside the mount through a Response Mapping and a nested mount.
+        auto& badge = document["compositions"][0];
+        badge["nodes"].push_back(core::json_access::parse(R"json({"id":"inner",
+            "composition":{"kind":"composition","id":"glow"},
+            "bindings":{"inputs.level":{"input":"rain","from":[0,1],"to":[10,20]}}})json")
+                                     .value());
+        document["compositions"].push_back(core::json_access::parse(R"json({"id":"glow",
+            "inputs":{"level":{"type":"number","default":0}},
+            "nodes":[{"id":"lamp","light":{"kind":"point","color":"#ffffff","intensity":1,
+                      "range":10},"bindings":{"light.intensity":"level"}}]})json")
+                                               .value());
+        if (!hooked)
+            return;
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
+            {{"id", "input-hooks"},
+             {"source", jsoncons::json::object({{"kind", "inline-lua"}, {"source", R"lua(
+                hooks.register('stage', 'resolve', 'world', 'input-hooks', 'resolve')
+                return { resolve = function(ctx, draft)
+                    assert(draft:set_inputs('b', {rain=0.9}))
+                end }
+             )lua"}})}}));
+        document["bootstrapModule"] =
+            jsoncons::json::object({{"kind", "script"}, {"id", "input-hooks"}});
+    });
+    const auto rain = [&] { return shown_inputs(fixture, "b").at("rain"); };
+    const auto lamp = [&] {
+        const auto& stages = *fixture.presentation.reconciled_snapshots.back().stages;
+        for (const auto& stage : stages.stages)
+            for (const auto& node : stage.nodes)
+                if (node.key.address.composition_instances.size() == 2 &&
+                    node.key.address.composition_instances.front().front().text() == "b")
+                    for (const auto& attachment : node.attachments)
+                        if (const auto* light = std::get_if<core::Light>(&attachment))
+                            return light->intensity;
+        return -1.f;
+    };
+    send(fixture, core::StartRuntimeInput{});
+    if (hooked) {
+        CHECK(rain() == core::CompositionValue{.9});
+        run_and_publish(fixture, "assert(Game.set_prop('weather', 0.5))");
+        CHECK(rain() == core::CompositionValue{.9});
+        return;
+    }
+    CHECK(rain() == core::CompositionValue{.2});
+    CHECK(lamp() == Catch::Approx(12));
+    run_and_publish(fixture, "assert(Game.set_prop('weather', 0.5))");
+    CHECK(rain() == core::CompositionValue{.5});
+    CHECK(lamp() == Catch::Approx(15));
+    CHECK(shown_inputs(fixture, "a").at("rain") == core::CompositionValue{.25});
+    CHECK(saved_inputs(fixture, "b").empty());
+
+    run_and_publish(fixture, "assert(noveltea.stages.set_inputs('world', 'b', {rain=0.7}))");
+    run_and_publish(fixture, "assert(Game.set_prop('weather', 0.6))");
+    CHECK(rain() == core::CompositionValue{.7});
+
+    auto encoded = core::make_save_state(fixture.project, fixture.session->presentation_state());
+    REQUIRE(encoded);
+    auto restored = core::FlowExecutor::restore_session(fixture.project, encoded.value());
+    REQUIRE(restored);
+    CHECK(restored.value().stage_composition_inputs().begin()->second ==
+          core::CompositionInputs{{"rain", .7}});
+    const auto& key = restored.value().stage_composition_inputs().begin()->first;
+    const auto bound = core::property_bound_stage(fixture.project, restored.value(), key.mount,
+                                                  make_id<core::StageIdTag>("world"));
+    REQUIRE(bound.size() == 1);
+    CHECK(bound.begin()->second.nodes[1].inputs.at("rain") == core::CompositionValue{.6});
+
+    // An eased clear has no fixed end value, so it follows the Property.
+    run_and_publish(fixture, "assert(noveltea.stages.set_inputs('world', 'b', nil, "
+                             "{clear={'rain'}, duration_ms=1000}))");
+    REQUIRE(easings(fixture).size() == 1);
+    CHECK_FALSE(easings(fixture)[0].easing.inputs.at("rain").to);
+    CHECK(rain() == core::CompositionValue{.6});
+    run_and_publish(fixture, "assert(Game.set_prop('weather', 0.1))");
+    CHECK(rain() == core::CompositionValue{.1});
+    CHECK(saved_inputs(fixture, "b").empty());
+
+    // Null reveals the Composition default.
+    run_and_publish(fixture, "assert(Game.set_prop('weather', nil))");
+    CHECK(rain() == core::CompositionValue{.25});
+}
+
+TEST_CASE("A mount input rejects Properties it cannot read", "[composition][compiled-project]")
+{
+    const auto rejects = [](const char* code, const std::function<void(jsoncons::json&)>& amend) {
+        CAPTURE(code);
+        auto document = load_document("minimal.json");
+        mount_badges(document, jsoncons::json::array());
+        bind_weather(document);
+        amend(document);
+        const auto decoded = core::decode_compiled_project(document, "minimal.json");
+        REQUIRE_FALSE(decoded);
+        for (const auto& item : decoded.error())
+            UNSCOPED_INFO(item.code << " " << item.json_pointer << ": " << item.message);
+        CHECK(std::ranges::any_of(decoded.error(),
+                                  [&](const auto& item) { return item.code == code; }));
+    };
+    const auto weather = [](jsoncons::json& document) -> jsoncons::json& {
+        return document["properties"][document["properties"].size() - 1];
+    };
+    rejects("composition.property_input_type", [&](auto& document) {
+        weather(document)["type"] = "string";
+        weather(document)["defaultValue"] = "wet";
+    });
+    // A Property that a Room owns has no global declaration.
+    rejects("compiled_project.unresolved_reference", [&](auto& document) {
+        weather(document)["scope"] = "identity";
+        weather(document).erase("defaultValue");
+        weather(document)["owner"] = jsoncons::json::object(
+            {{"kind", "room"},
+             {"room", jsoncons::json::object({{"kind", "room"}, {"id", "start"}})}});
+    });
+    rejects("compiled_project.unresolved_reference",
+            [&](auto& document) { weather(document)["id"] = "climate"; });
+    rejects("composition.unknown_override_input", [&](auto& document) {
+        auto& inputs = document["stages"][0]["nodes"][1]["inputs"];
+        const auto source = inputs["rain"];
+        inputs["nope"] = source;
+    });
+    rejects("composition.property_input_owner", [&](auto& document) {
+        document["compositions"].push_back(core::json_access::parse(R"json({"id":"outer",
+            "nodes":[{"id":"inner","composition":{"kind":"composition","id":"badge"},
+            "inputs":{"rain":{"kind":"property","property":"weather"}}}]})json")
+                                               .value());
+    });
 }
 
 } // namespace noveltea::script::test

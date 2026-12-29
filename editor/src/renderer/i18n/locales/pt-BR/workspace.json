@@ -929,7 +929,10 @@
       "inputsHeading": "Entradas da Composição",
       "editInViewport": "Editar {{label}} na viewport",
       "resetInput": "Redefinir {{label}}",
-      "noInputs": "Esta Composição não declara entradas."
+      "noInputs": "Esta Composição não declara entradas.",
+      "propertySource": "{{label}} de uma propriedade global",
+      "noPropertySource": "Sem propriedade (usar um valor)",
+      "invalidPropertySource": "{{id}} (ausente ou de tipo incorreto)"
     },
     "outputs": {
       "title": "Saídas do Palco",

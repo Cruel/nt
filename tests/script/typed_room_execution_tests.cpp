@@ -1074,8 +1074,9 @@ TEST_CASE("Continuous Stage save restores durable overrides without running Room
                                        std::nullopt,
                                        {},
                                        &restored.value().stage_desired_state()};
-    auto restored_stages = core::RoomStageProjection::prepare(
-        core::StageOccurrences{}, project, kernel->world(), {source}, *project.spatial());
+    auto restored_stages =
+        core::RoomStageProjection::prepare(core::StageOccurrences{}, project, kernel->world(),
+                                           kernel->state(), {source}, *project.spatial());
     REQUIRE(restored_stages);
     REQUIRE(restored_stages.value().snapshot().outputs.size() == 1);
     CHECK(restored_stages.value().snapshot().outputs.front().camera ==

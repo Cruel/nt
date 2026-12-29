@@ -36,6 +36,8 @@ class RuntimeWorld;
 
 namespace noveltea::core {
 
+struct Stage;
+
 struct SaveState;
 class LogicalTimerId {
 public:
@@ -759,6 +761,16 @@ private:
     void erase_property_override(const PropertyTargetRef& target,
                                  const PropertyId& property) noexcept;
 };
+
+// Puts the current Global Property values under every other input layer. Call it on the Stage
+// before resolve hooks and saved overrides apply. A null value reveals the Composition default.
+void bind_property_inputs(const CompiledProject& project, const SessionState& state, Stage& stage);
+// The bound definition of one authored mount, for `prepare_with_composition_inputs`. Empty when the
+// Stage reads no Property.
+[[nodiscard]] std::map<StageMountKey, Stage> property_bound_stage(const CompiledProject& project,
+                                                                  const SessionState& state,
+                                                                  const StageMountKey& mount,
+                                                                  const StageId& stage);
 
 } // namespace noveltea::core
 

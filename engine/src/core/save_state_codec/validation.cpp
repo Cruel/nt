@@ -2600,9 +2600,26 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
         for (const auto& [input_key, inputs] : save.stage_composition_inputs)
             if (input_key.owner == key.owner && input_key.slot == key.slot)
                 desired.emplace(StageNodeKey{mount, input_key.address}, inputs);
+        std::map<StageMountKey, Stage> bound;
+        if (const auto authored = spatial->stages.find(*stage);
+            authored != spatial->stages.end() && reads_property_input(authored->second.nodes)) {
+            bind_property_inputs(
+                bound.emplace(mount, authored->second).first->second.nodes,
+                [&](const PropertyId& id) -> std::optional<RuntimeValue> {
+                    const auto saved =
+                        std::ranges::find_if(save.property_overrides, [&](const auto& entry) {
+                            return entry.property == id &&
+                                   std::holds_alternative<GlobalPropertyTarget>(entry.target);
+                        });
+                    if (saved != save.property_overrides.end())
+                        return saved->value;
+                    const auto* declaration = project.find_property(id);
+                    return declaration ? declaration->default_value() : std::nullopt;
+                });
+        }
         StageOccurrences empty;
         auto expanded =
-            empty.prepare_with_composition_inputs(*spatial, {{mount, *stage}}, {}, desired);
+            empty.prepare_with_composition_inputs(*spatial, {{mount, *stage}}, bound, desired);
         if (expanded)
             use(expanded.value().resolve({mount, key.address}));
     };

@@ -4,6 +4,44 @@
 namespace noveltea::core::compiled::wire {
 using namespace detail;
 
+namespace {
+// Lets checks without a session expand each Stage with the values a new game starts with.
+std::shared_ptr<const SpatialDefinitions>
+with_default_property_inputs(std::shared_ptr<const SpatialDefinitions> spatial,
+                             const std::vector<PropertyDeclaration>& properties)
+{
+    if (!spatial)
+        return spatial;
+    const auto seed = [&](const auto& self, std::vector<StageNode>& nodes) -> bool {
+        bool changed = false;
+        for (auto& node : nodes) {
+            for (const auto& [name, id] : node.input_properties) {
+                const auto found = std::ranges::find_if(properties, [&](const auto& property) {
+                    return property.scope == PropertyScope::Global && property.id == id;
+                });
+                if (found == properties.end() || !found->default_value)
+                    continue;
+                if (auto value = scalar_composition_value(*found->default_value)) {
+                    node.inputs.insert_or_assign(name, std::move(*value));
+                    changed = true;
+                }
+            }
+            changed = self(self, node.children) || changed;
+        }
+        return changed;
+    };
+    auto stages = spatial->stages;
+    bool changed = false;
+    for (auto& [_, stage] : stages)
+        changed = seed(seed, stage.nodes) || changed;
+    if (!changed)
+        return spatial;
+    auto result = std::make_shared<SpatialDefinitions>(*spatial);
+    result->stages = std::move(stages);
+    return result;
+}
+} // namespace
+
 Result<Condition, Diagnostics> decode_condition(const jsoncons::json& value,
                                                 std::string source_path, std::string json_pointer)
 {
@@ -1888,6 +1926,7 @@ Result<SharedProject, Diagnostics> decode_shared_project(const jsoncons::json& d
                           dialogues && maps;
     if (!complete || decoder.failed())
         return Result<SharedProject, Diagnostics>::failure(decoder.take_diagnostics());
+    spatial = with_default_property_inputs(std::move(spatial), *properties);
 
     return Result<SharedProject, Diagnostics>::success(
         SharedProject{std::move(*identity),

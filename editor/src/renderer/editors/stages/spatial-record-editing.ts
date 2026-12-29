@@ -26,7 +26,7 @@ import {
   type StageData,
   type StageNodeData,
 } from '../../../shared/project-schema/authoring-spatial';
-import type { CompositionValue } from './CompositionInputControl';
+import type { MountInputSource } from './MountedInputField';
 import {
   pathStartsWith,
   pathsEqual,
@@ -523,7 +523,7 @@ export function commitMountedCompositionInput(
   stageId: string,
   path: string[],
   name: string,
-  value: CompositionValue | undefined,
+  value: MountInputSource | undefined,
 ) {
   const project = useProjectStore.getState().admittedProject;
   const stage = spatialEditOwner(project, 'stages', stageId)?.record;

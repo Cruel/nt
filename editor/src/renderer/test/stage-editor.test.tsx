@@ -20,6 +20,10 @@ import { applyJsonPatch } from '@/project/json-patch';
 import { getJsonAtPointer } from '@/project/json-pointer';
 import { toJsonValue } from '@/project/json-value';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import {
+  defaultVariableData,
+  type VariableData,
+} from '../../shared/project-schema/authoring-variables';
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
 import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
 import { WorkbenchEditorLocationProvider } from '@/workbench/workbench-editor-location';
@@ -2109,6 +2113,62 @@ describe('Stage editor viewport command boundary', () => {
       emit(config(), 'stale', { phase: 'release', position: [99, 99, 0] });
     });
     expect(mount().inputs?.offset).toEqual([40, 50]);
+  });
+
+  it('chooses, shows and removes a Global Property source of a mount input', async () => {
+    const project = createAuthoringProject();
+    project.compositions.weather = {
+      id: 'weather',
+      label: 'Weather',
+      data: {
+        kind: 'composition',
+        inputs: { rain: { type: 'number', default: 0.25 } },
+        nodes: [],
+      },
+    };
+    const variable = (id: string, data: Partial<VariableData>) => {
+      project.variables[id] = {
+        id,
+        label: id,
+        data: { ...defaultVariableData('number'), ...data },
+      };
+    };
+    variable('rain-level', { value: 0.5 });
+    variable('storm-count', { type: 'integer', value: 2 });
+    variable('is-night', { type: 'boolean', value: true });
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        nodes: [
+          { id: 'sky', composition: { $ref: { collection: 'compositions', id: 'weather' } } },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    const user = userEvent.setup({ delay: null });
+    const inputs = () =>
+      useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[0]?.inputs;
+    const source = () => screen.getByRole('combobox', { name: 'rain from a Global Property' });
+    fireEvent.click(screen.getByRole('button', { name: 'sky' }));
+    await waitFor(() => expect(source()).toBeEnabled());
+    fireEvent.click(source());
+    expect(await screen.findByRole('option', { name: /storm-count/ })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /is-night/ })).toBeNull();
+    await user.click(screen.getByRole('option', { name: /rain-level/ }));
+    await waitFor(() =>
+      expect(inputs()).toEqual({ rain: { kind: 'property', property: 'rain-level' } }),
+    );
+    expect(source()).toHaveTextContent('rain-level');
+    expect(screen.queryByRole('textbox', { name: 'rain' })).toBeNull();
+    await waitFor(() => expect(source()).toBeEnabled());
+    fireEvent.click(source());
+    await user.click(await screen.findByRole('option', { name: 'No Property (use a value)' }));
+    await waitFor(() => expect(inputs()).toBeUndefined());
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
   });
 
   it('commits a native projected Composition drop in one undoable Stage command', async () => {

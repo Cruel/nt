@@ -266,6 +266,41 @@ resolve_composition_inputs(const CompositionContract& contract, const Compositio
     return Result<CompositionInputs, Diagnostics>::success(std::move(result));
 }
 
+std::optional<CompositionInputType> property_composition_type(const PropertyValueType& type)
+{
+    using K = CompositionInputKind;
+    return std::visit(
+        [](const auto& item) -> std::optional<CompositionInputType> {
+            using P = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<P, BooleanPropertyType>)
+                return CompositionInputType{K::Boolean};
+            else if constexpr (std::is_same_v<P, IntegerPropertyType>)
+                return CompositionInputType{K::Integer};
+            else if constexpr (std::is_same_v<P, NumberPropertyType>)
+                return CompositionInputType{K::Number};
+            else if constexpr (std::is_same_v<P, StringPropertyType>)
+                return CompositionInputType{K::String};
+            else if constexpr (std::is_same_v<P, EnumPropertyType>)
+                return CompositionInputType{K::Enum, item.values};
+            else
+                return std::nullopt;
+        },
+        type);
+}
+
+std::optional<CompositionValue> scalar_composition_value(const RuntimeValue& value)
+{
+    return std::visit(
+        [](const auto& item) -> std::optional<CompositionValue> {
+            using T = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, std::int64_t> ||
+                          std::is_same_v<T, double> || std::is_same_v<T, std::string>)
+                return CompositionValue{item};
+            return std::nullopt;
+        },
+        value);
+}
+
 bool composition_type_assignable(const CompositionInputType& source,
                                  const CompositionInputType& destination)
 {

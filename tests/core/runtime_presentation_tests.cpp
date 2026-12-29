@@ -473,7 +473,7 @@ Result<StageOccurrences, Diagnostics> mount_resolved_room(const CompiledProject&
     source.stage_cast = cast.value();
     source.desired_transforms = &state.stage_desired_state();
     REQUIRE(project.spatial());
-    auto result = RoomStageProjection::prepare(StageOccurrences{}, project, world, {source},
+    auto result = RoomStageProjection::prepare(StageOccurrences{}, project, world, state, {source},
                                                *project.spatial());
     if (!result)
         for (const auto& diagnostic : result.error())
@@ -891,7 +891,7 @@ TEST_CASE("Room Stage lowering retains a Current Room mount across a Scene invoc
     staged.stage_cast = staged_cast.value();
     RoomStageProjection projection;
     REQUIRE(project.spatial());
-    REQUIRE(projection.recompose(project, world, {current}, *project.spatial()));
+    REQUIRE(projection.recompose(project, world, state, {current}, *project.spatial()));
     const auto& initial = projection.snapshot();
     REQUIRE(initial.stages.size() == 1);
     REQUIRE(initial.outputs.size() == 1);
@@ -903,7 +903,7 @@ TEST_CASE("Room Stage lowering retains a Current Room mount across a Scene invoc
                    return std::holds_alternative<Visual>(attachment);
                });
     }));
-    REQUIRE(projection.recompose(project, world, {current, staged}, *project.spatial()));
+    REQUIRE(projection.recompose(project, world, state, {current, staged}, *project.spatial()));
     const auto& nested = projection.snapshot();
     REQUIRE(nested.stages.size() == 2);
     REQUIRE(nested.outputs.size() == 2);
@@ -912,7 +912,7 @@ TEST_CASE("Room Stage lowering retains a Current Room mount across a Scene invoc
     CHECK(nested.outputs.back().camera != camera);
     CHECK(nested.stages.front().stage == nested.stages.back().stage);
     const auto child_camera = nested.outputs.back().camera;
-    REQUIRE(projection.recompose(project, world, {current}, *project.spatial()));
+    REQUIRE(projection.recompose(project, world, state, {current}, *project.spatial()));
     REQUIRE(projection.snapshot().outputs.size() == 1);
     CHECK(projection.snapshot().outputs.front().camera == camera);
     CHECK_FALSE(projection.resolve(child_camera));
@@ -944,13 +944,13 @@ TEST_CASE("Room Stage lowering retains a Current Room mount across a Scene invoc
     explicit_mounts.stage_drafts = {};
     explicit_mounts.stage_cast = {};
     explicit_mounts.region_targets = {};
-    REQUIRE(projection.recompose(project, world, {explicit_mounts}, authored));
+    REQUIRE(projection.recompose(project, world, state, {explicit_mounts}, authored));
     REQUIRE(projection.snapshot().stages.size() == 2);
     CHECK(projection.snapshot().stages.front().key.slot == upper);
     CHECK(projection.snapshot().stages.back().key.slot == lower);
     const auto upper_camera = projection.snapshot().outputs.front().camera;
     explicit_mounts.mounts = {{upper, canvas_id}, {upper, canvas_id}};
-    CHECK_FALSE(projection.recompose(project, world, {explicit_mounts}, authored));
+    CHECK_FALSE(projection.recompose(project, world, state, {explicit_mounts}, authored));
     CHECK(projection.snapshot().outputs.front().camera == upper_camera);
     CHECK(projection.resolve(upper_camera) != nullptr);
 }
@@ -1595,7 +1595,7 @@ TEST_CASE("Interactable runtime Material parameters resolve scoped precedence an
     source.region_targets = resolution.value().presentation.stage_region_targets;
     source.reachability = resolution.value().presentation.subject_reachability;
     source.background_override = true;
-    REQUIRE(projection.recompose(project, world, {source}, *project.spatial()));
+    REQUIRE(projection.recompose(project, world, state, {source}, *project.spatial()));
     const auto entry =
         std::ranges::find_if(projected.value().interactables,
                              [&](const auto& value) { return value.interactable == interactable; });

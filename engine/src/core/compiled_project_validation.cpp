@@ -1628,10 +1628,59 @@ private:
                 self(self, node.children, location + "/children", depth + 1);
             }
         };
+        const auto property_inputs = [&](const auto& self, const std::vector<StageNode>& values,
+                                         const std::string& path, bool in_composition) -> void {
+            for (std::size_t i = 0; i < values.size(); ++i) {
+                const auto& node = values[i];
+                const auto location = item(path, i);
+                self(self, node.children, location + "/children", in_composition);
+                if (node.input_properties.empty())
+                    continue;
+                const auto composition = node.composition
+                                             ? m_input.spatial->compositions.find(*node.composition)
+                                             : m_input.spatial->compositions.end();
+                for (const auto& [name, id] : node.input_properties) {
+                    const auto input_path = composition_pointer_child(location + "/inputs", name);
+                    if (in_composition) {
+                        error("composition.property_input_owner",
+                              "Only a mount on a Stage may read a Property. Declare a Composition "
+                              "input and bind it instead.",
+                              input_path);
+                        continue;
+                    }
+                    if (composition == m_input.spatial->compositions.end())
+                        continue; // Expansion reports a missing mount or Composition.
+                    const auto& inputs = composition->second.contract.inputs;
+                    const auto input = inputs.find(name);
+                    if (input == inputs.end()) {
+                        error("composition.unknown_override_input",
+                              "Unknown Composition input '" + name + "'.", input_path);
+                        continue;
+                    }
+                    const auto* declaration = property(id);
+                    if (!declaration) {
+                        require(m_properties, id, "property", input_path + "/property");
+                        continue;
+                    }
+                    if (!declaration->is_global()) {
+                        error("compiled_project.property_scope_mismatch",
+                              "Composition input requires a Global Property.",
+                              input_path + "/property");
+                        continue;
+                    }
+                    const auto type = property_composition_type(declaration->value_type());
+                    if (!type || !composition_type_assignable(*type, input->second.type))
+                        error("composition.property_input_type",
+                              "Global Property type is incompatible with the input.",
+                              input_path + "/property");
+                }
+            }
+        };
         std::size_t index = 0;
         for (const auto& entry : m_input.spatial->stages) {
             const auto path = item("/stages", index++);
             nodes(nodes, entry.second.nodes, path + "/nodes", 0);
+            property_inputs(property_inputs, entry.second.nodes, path + "/nodes", false);
             for (std::size_t i = 0; i < entry.second.outputs.size(); ++i) {
                 const auto& chain = entry.second.outputs[i].postprocess;
                 const auto chain_path = item(path + "/outputs", i) + "/postprocess";
@@ -1836,8 +1885,11 @@ private:
             }
         }
         index = 0;
-        for (const auto& entry : m_input.spatial->compositions)
-            nodes(nodes, entry.second.nodes, item("/compositions", index++) + "/nodes", 0);
+        for (const auto& entry : m_input.spatial->compositions) {
+            const auto path = item("/compositions", index++) + "/nodes";
+            nodes(nodes, entry.second.nodes, path, 0);
+            property_inputs(property_inputs, entry.second.nodes, path, true);
+        }
         const auto validate_bindings = [&](const compiled::RoomDefinition& room,
                                            const std::vector<RoomStageMount>& mounts,
                                            const std::string& base) {
@@ -6221,27 +6273,6 @@ private:
                                 return;
                             }
                             const auto& contract = *primary->activity_contract;
-                            const auto property_type = [](const PropertyDefinition& definition)
-                                -> std::optional<CompositionInputType> {
-                                using K = CompositionInputKind;
-                                return std::visit(
-                                    [](const auto& type) -> std::optional<CompositionInputType> {
-                                        using P = std::decay_t<decltype(type)>;
-                                        if constexpr (std::is_same_v<P, BooleanPropertyType>)
-                                            return CompositionInputType{K::Boolean};
-                                        else if constexpr (std::is_same_v<P, IntegerPropertyType>)
-                                            return CompositionInputType{K::Integer};
-                                        else if constexpr (std::is_same_v<P, NumberPropertyType>)
-                                            return CompositionInputType{K::Number};
-                                        else if constexpr (std::is_same_v<P, StringPropertyType>)
-                                            return CompositionInputType{K::String};
-                                        else if constexpr (std::is_same_v<P, EnumPropertyType>)
-                                            return CompositionInputType{K::Enum, type.values};
-                                        else
-                                            return std::nullopt;
-                                    },
-                                    definition.value_type());
-                            };
                             CompositionAssetKinds asset_kinds;
                             for (const auto& asset : m_input.assets)
                                 asset_kinds.emplace(asset.id, asset.kind);
@@ -6273,7 +6304,9 @@ private:
                                                std::get_if<StageActivityGlobalInput>(&source)) {
                                     const auto* definition = property(global->property);
                                     const auto source_type =
-                                        definition ? property_type(*definition) : std::nullopt;
+                                        definition
+                                            ? property_composition_type(definition->value_type())
+                                            : std::nullopt;
                                     if (!definition || !definition->is_global() || !source_type ||
                                         !composition_type_assignable(*source_type,
                                                                      declaration->second))
@@ -6324,7 +6357,9 @@ private:
                                 if (branch.payload_property) {
                                     const auto* definition = property(*branch.payload_property);
                                     const auto target_type =
-                                        definition ? property_type(*definition) : std::nullopt;
+                                        definition
+                                            ? property_composition_type(definition->value_type())
+                                            : std::nullopt;
                                     if (!outcome->second || !definition ||
                                         !definition->is_global() || !target_type ||
                                         !composition_type_assignable(*outcome->second,

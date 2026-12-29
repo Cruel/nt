@@ -1,6 +1,7 @@
 #include "noveltea/presentation/room_stage_projection.hpp"
 #include "noveltea/presentation/presentation_operation_requests.hpp"
 #include "noveltea/core/room_presentation_contracts.hpp"
+#include "noveltea/core/session_state.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -660,11 +661,13 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
 
 } // namespace
 
-Result<StageOccurrences, Diagnostics> RoomStageProjection::prepare(
-    const StageOccurrences& previous, const CompiledProject& project,
-    const runtime::RuntimeWorld& world, const std::vector<RoomStageSource>& rooms,
-    const SpatialDefinitions& authored, const CompositionDesiredInputs& composition_inputs,
-    std::span<const DesiredMountedStage> desired_mounts)
+Result<StageOccurrences, Diagnostics>
+RoomStageProjection::prepare(const StageOccurrences& previous, const CompiledProject& project,
+                             const runtime::RuntimeWorld& world, const SessionState& state,
+                             const std::vector<RoomStageSource>& rooms,
+                             const SpatialDefinitions& authored,
+                             const CompositionDesiredInputs& composition_inputs,
+                             std::span<const DesiredMountedStage> desired_mounts)
 {
     const auto& reference = project.settings().display.reference_resolution;
     const RoomStageCatalog catalog{
@@ -692,7 +695,8 @@ Result<StageOccurrences, Diagnostics> RoomStageProjection::prepare(
             if (const auto* definition = world.resolved_configuration(id))
                 return &definition->presentation;
             return nullptr;
-        }};
+        },
+        [&](Stage& stage) { bind_property_inputs(project, state, stage); }};
     return prepare(previous, catalog, rooms, authored, composition_inputs, desired_mounts);
 }
 
@@ -901,6 +905,8 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                     if (found == authored.stages.end())
                         continue;
                     auto stage = found->second;
+                    if (catalog.bind_inputs)
+                        catalog.bind_inputs(stage);
                     // Room-facing focus addresses survive the atomic Stage cutover.
                     // Qualify aliases with the declaring Room mount, even when the
                     // occurrence itself belongs to a continuous Stage.
@@ -1571,6 +1577,8 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                 {Diagnostic{.code = "spatial.duplicate_mount",
                             .message = "Desired Stage conflicts with an existing mount slot"}});
         auto stage = found->second;
+        if (catalog.bind_inputs)
+            catalog.bind_inputs(stage);
         const bool session = std::holds_alternative<SessionPresentationOwner>(desired->key.owner);
         for (auto& output : stage.outputs) {
             auto* viewport = std::get_if<ViewportOutput>(&output.target);
@@ -1718,10 +1726,11 @@ RoomStageProjection::semantic_hotspot_target(const StageSnapshot& stages,
 
 Result<void, Diagnostics> RoomStageProjection::recompose(const CompiledProject& project,
                                                          const runtime::RuntimeWorld& world,
+                                                         const SessionState& state,
                                                          const std::vector<RoomStageSource>& rooms,
                                                          const SpatialDefinitions& authored)
 {
-    auto candidate = prepare(m_occurrences, project, world, rooms, authored);
+    auto candidate = prepare(m_occurrences, project, world, state, rooms, authored);
     if (!candidate)
         return Result<void, Diagnostics>::failure(std::move(candidate.error()));
     m_occurrences = std::move(candidate).value();
