@@ -115,7 +115,7 @@
       "evidence": "src/renderer/test/scene-editor.test.tsx, src/renderer/test/dialogue-editor.test.tsx, src/renderer/test/model-playback-fields.test.tsx, src/renderer/test/stage-audio-fields.test.tsx"
     },
     "scenes": {
-      "disposition": "native fields and semantic timeline/event operations including automatic validated atomic Model playback instruction commits; Particle Emitter emitting and burst fields; owner-scoped Stage impulse commands and durable numeric drafts",
+      "disposition": "native fields and semantic timeline/event operations including automatic validated atomic Model playback instruction commits; Particle Emitter emitting and burst fields; owner-scoped Stage impulse commands and durable numeric drafts; Composition Input easing fields and Ambient Motion Entry actions",
       "evidence": "src/renderer/test/scene-editor.test.tsx, src/renderer/test/stage-audio-fields.test.tsx"
     },
     "scripts": {
@@ -212,6 +212,7 @@
     "assets/AssetPreview.tsx": {
       "onClick": 1,
       "onCommit": 1,
+      "onError": 1,
       "onLayoutReady": 1
     },
     "assets/AudioLoopEditor.tsx": {
@@ -553,6 +554,11 @@
       "onCommit": 7,
       "onValueChange": 76
     },
+    "scenes/SceneInputEasingFields.tsx": {
+      "onChange": 1,
+      "onCheckedChange": 2,
+      "onValueChange": 2
+    },
     "scenes/SceneStageFields.tsx": {
       "onClick": 1,
       "onValue": 10,
@@ -564,6 +570,12 @@
     },
     "scenes/StageImpulseFields.tsx": {
       "onChange": 1,
+      "onCommit": 1,
+      "onValueChange": 3
+    },
+    "scenes/StageMotionFields.tsx": {
+      "onChange": 2,
+      "onCheckedChange": 1,
       "onCommit": 1,
       "onValueChange": 3
     },

@@ -28,7 +28,7 @@
   },
   "documents": {
     "GUIDE.md": {
-      "reviewed": "2026-12-28",
+      "reviewed": "2026-12-29",
       "strategy": "Concise task and diagnostic router connecting agent-only guides, generated contracts, LuaLS stubs, runnable examples, workflows, technical references, system layouts, and raw JSON Schemas.",
       "sources": [
         {
@@ -46,7 +46,7 @@
         },
         {
           "input": "tools/editor_tool/native_cli_help.txt",
-          "sha256": "7413a24104b9e2396f7a2eef2f83f39e819147d1d9c195930c26ef69344b8818"
+          "sha256": "315a1289157153232f18ebd08dc52cdbb3a4a911cbb0782a8a025f5c617a9c11"
         }
       ]
     },
@@ -124,7 +124,7 @@
       ]
     },
     "guides/authored-tests.md": {
-      "reviewed": "2026-12-28",
+      "reviewed": "2026-12-29",
       "strategy": "Invariant-first authored-Test guide delegating exact input/expectation vocabularies to generated reference while covering zero-duration settle, isolated player state, ui-click addressing, --verify-spatial, and simulated-outcome limits.",
       "sources": [
         {
@@ -142,7 +142,7 @@
         },
         {
           "input": "tools/editor_tool/native_cli_help.txt",
-          "sha256": "7413a24104b9e2396f7a2eef2f83f39e819147d1d9c195930c26ef69344b8818"
+          "sha256": "315a1289157153232f18ebd08dc52cdbb3a4a911cbb0782a8a025f5c617a9c11"
         }
       ]
     },
@@ -241,7 +241,7 @@
       ]
     },
     "guides/spatial-and-3d.md": {
-      "reviewed": "2026-12-28",
+      "reviewed": "2026-12-29",
       "strategy": "Invariant-first guide for Rooms, Stages, Stage Node attachment exclusivity, World3D lighting/shadows, Materials, prepared Models, skinning/morphs/layers, and VRM 1.0/VRMA 1.0/MToon/SpringBones/IK.",
       "sources": [
         {
@@ -290,7 +290,7 @@
         },
         {
           "input": "editor/src/shared/project-schema/authoring-spatial.ts",
-          "sha256": "684d4b55525692d810af6dea6cfc81593f1002cbac63185707519716bdebdf7a"
+          "sha256": "07718802da2534f2ba828ff538d51396cc5d730f6ddd9989495f264e6964e814"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.models",
@@ -358,7 +358,7 @@
       ]
     },
     "guides/story-and-vn.md": {
-      "reviewed": "2026-12-28",
+      "reviewed": "2026-12-29",
       "strategy": "Invariant-first guide for Characters, Dialogues, retained Dialogue Windows, Scenes, Player Profiles, Rollback/Rollforward, VN playback loop, voiceLocale, and Input Actions.",
       "sources": [
         {
@@ -388,7 +388,7 @@
         },
         {
           "input": "editor/src/shared/project-schema/authoring-scenes.ts",
-          "sha256": "961a5218f73f4775689a58f4d8c6cb4f652474942c5a0ceee55615498c8de885"
+          "sha256": "88f2204fbb521a83de4b9323ad68383231d67a17e036a843d6e9cfa7b4e296ea"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.profile",
@@ -459,7 +459,7 @@
       ]
     },
     "technical/LUA.md": {
-      "reviewed": "2026-12-24",
+      "reviewed": "2026-12-29",
       "strategy": "Document Lua 5.5.0 sandbox, Script Module lifecycle, and capability-profile semantics; exact signatures live in generated reference/lua-api.md and types/noveltea.lua.",
       "sources": [
         {
@@ -478,7 +478,7 @@
         },
         {
           "input": "engine/contracts/lua-api.json#internalHelpers",
-          "sha256": "7f9407e2ed2d349676ad7b40a0734c633cc81b84f91d71e8cd4c74c55e5f5cba"
+          "sha256": "d7f85b518fb631ab807fb445f21e8f6606de1c54a60af256ca934d12e982278f"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.models",
@@ -842,7 +842,7 @@
       ]
     },
     "workflows/AUTHORING.md": {
-      "reviewed": "2026-12-28",
+      "reviewed": "2026-12-29",
       "strategy": "Concise coding-agent operating procedure for file-first editing, typography.yaml, CLI/transaction routing, validation, spatial verification, and localization workflows.",
       "sources": [
         {
@@ -860,7 +860,7 @@
         },
         {
           "input": "tools/editor_tool/native_cli_help.txt",
-          "sha256": "7413a24104b9e2396f7a2eef2f83f39e819147d1d9c195930c26ef69344b8818"
+          "sha256": "315a1289157153232f18ebd08dc52cdbb3a4a911cbb0782a8a025f5c617a9c11"
         }
       ]
     }

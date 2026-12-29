@@ -56,7 +56,7 @@ in the root `AGENTS.md`.
 - **Stage Node conflicts (`semantic.spatial.attachment_conflict`):** check [`reference/stage-attachments.md`](reference/stage-attachments.md)
 - **Model/glTF inspection & import:** `noveltea asset inspect <id>`, `noveltea stage import-gltf <asset-id> <stage-id>`
 - **Static visual inspection (Linux windowless):** `noveltea render status --json`, then `render stage|room|composition|animation|layout|text-style|model|character|material` (material: `--prewarm`; humanoid flags: `--vrma`, `--gaze-target`, `--target-node`)
-- **Model motion and springs over time:** `noveltea capture model <asset-id> --output-dir <folder> --vrma <asset-id>[:<clip>]` writes evenly timed PNGs and `capture.json`
+- **Model motion and springs over time:** `noveltea capture model <asset-id> --output-dir <folder> --vrma <asset-id>[:<clip>]` writes evenly timed PNGs and `capture.json`, plus `poses.jsonl` with `--dump-pose`. It replaces an earlier capture in that folder
 - **Spatial clickability / Tests:** `noveltea test run [<id>] --verify-spatial --json`
 - **Media/FFmpeg availability:** `noveltea media-tool check`
 - **Full command syntax:** [`reference/cli.md`](reference/cli.md) or `noveltea --help`

@@ -77,6 +77,12 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
   whose `target` is the mount Node: `property: compositionInput` and `parameter: <input name>`. Color
   keys are `{ r, g, b, a }`. A Composition cannot animate its own inputs, and an input that reaches a
   `motion.<id>.playbackRate` binding cannot be animated.
+- Inside a Composition, a Node reads an input through `bindings`, whose keys are field paths such as `visual.tint`. To
+  give each field its own range, use a Response Mapping instead of the plain input name:
+  `deformation.sway.amplitude: { input: wind, from: [0, 1], to: [2, 14] }`. The input must be `number` or `integer`,
+  `from` must rise, and `to` may fall. `to` takes numbers, vectors or colors, to match the
+  field. An optional `curve` of `{ t, value, mode }` stops shapes the response. `inputs.<name>` maps a value into a
+  nested Composition. Discrete and resource fields accept only the plain input name.
 - `compositing: { blendMode: normal | add | screen | multiply }` combines a Visual, Mesh or flattened
   Canvas group with the backdrop without changing its Material. Artistic modes on a Mesh need
   `transparent: true` or a Material with `alphaMode: blend`. On a `flatten` Node it targets the
