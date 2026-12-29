@@ -110,6 +110,10 @@ A Composition preview has its own document kind. The engine makes a temporary St
 values and the 2D or 3D choice belong to the preview and are not saved. Overrides set on a mounted Composition
 belong to the Stage that mounts it.
 
+A static 2D render, and any 3D preview, fits the camera to what the Composition draws. Particle Emitters have
+no size to fit. When a Composition draws nothing else, the 2D camera fits the nearest flattened group with
+bounds, or a reference-sized area around each emitter. The 3D camera keeps its default distance.
+
 ## Time
 
 - `sampleTimeMs` fixes the preview at one moment; without it the preview runs live.

@@ -1615,6 +1615,38 @@ focused_visual_catalog(const core::editor::TypedEditorRoomPreviewDocument& docum
     return Result::success(std::move(result));
 }
 
+// A particle pool has no extent of its own. Its nearest bounded group limits what it can draw;
+// without one, use a reference-sized area around the emitter.
+std::array<Vec2, 4> emitter_framing_corners(const core::MountedStage& stage,
+                                            const core::CanvasStageOutputFrame& geometry,
+                                            const core::CanvasSpriteDraw& emitter,
+                                            const core::compiled::ReferenceResolution& reference)
+{
+    const auto corners = [](const core::Mat4& matrix, const Rect& bounds) {
+        const auto point = [&](float x, float y) {
+            const auto p = core::transform_point(matrix, {x, y, 0});
+            return Vec2{p.x, p.y};
+        };
+        return std::array{point(bounds.x, bounds.y), point(bounds.x + bounds.width, bounds.y),
+                          point(bounds.x + bounds.width, bounds.y + bounds.height),
+                          point(bounds.x, bounds.y + bounds.height)};
+    };
+    std::optional<core::StageOccurrenceId> occurrence = emitter.node;
+    while (occurrence) {
+        if (const auto group = geometry.groups.find(*occurrence);
+            group != geometry.groups.end() && group->second.bounds)
+            return corners(group->second.frame, *group->second.bounds);
+        const auto node =
+            std::ranges::find(stage.nodes, *occurrence, &core::MountedStageNode::occurrence);
+        occurrence = node == stage.nodes.end() ? std::nullopt : node->parent;
+    }
+    const auto origin = core::transform_point(emitter.projected, {0, 0, 0});
+    const float width = static_cast<float>(reference.width);
+    const float height = static_cast<float>(reference.height);
+    return corners(core::identity_matrix,
+                   {origin.x - width / 2, origin.y - height / 2, width, height});
+}
+
 } // namespace
 
 // The live Controller owner retains its own exact-generation audio leases.
@@ -3162,8 +3194,16 @@ FocusedPreviewPresenter::prepare_stage_state(
                 if (!geometry.value().sprites.empty()) {
                     const float inf = std::numeric_limits<float>::infinity();
                     Vec2 minimum{inf, inf}, maximum{-inf, -inf};
+                    const bool only_emitters =
+                        std::ranges::all_of(geometry.value().sprites, [](const auto& sprite) {
+                            return sprite.particles.has_value();
+                        });
                     for (const auto& sprite : geometry.value().sprites)
-                        for (const auto& point : sprite.corners) {
+                        for (const auto& point :
+                             only_emitters
+                                 ? emitter_framing_corners(snapshot.stages.front(),
+                                                           geometry.value(), sprite, reference)
+                                 : sprite.corners) {
                             if (!std::isfinite(point.x) || !std::isfinite(point.y))
                                 return Result::failure(
                                     {error("editor_preview.composition_framing",
@@ -3225,8 +3265,14 @@ FocusedPreviewPresenter::prepare_stage_state(
                     const float half_y = (maximum.y - minimum.y) / 2;
                     const float tangent =
                         std::tan(lens.vertical_fov_degrees * std::numbers::pi_v<float> / 360);
+                    // A particle pool has no extent, so keep the default camera distance.
+                    const bool only_emitters =
+                        std::ranges::all_of(geometry.value().draws, [](const auto& draw) {
+                            return std::holds_alternative<core::WorldParticles>(draw.attachment);
+                        });
                     const float distance =
-                        std::max(1.0f, 1.2f * std::max(half_y, half_x / aspect) / tangent);
+                        std::max(only_emitters ? framed.transform.position.z : 1.0f,
+                                 1.2f * std::max(half_y, half_x / aspect) / tangent);
                     framed.transform.position = {minimum.x + half_x, minimum.y + half_y,
                                                  maximum.z + distance};
                     lens.far_clip = std::max(lens.far_clip, maximum.z - minimum.z + distance + 1);

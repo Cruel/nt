@@ -65,6 +65,17 @@ def independent_mounts(cli, project, output):
     assert not same(start, wetter, PUDDLE_B), "the rain input does nothing"
 
 
+def emitter_only_compositions(cli, project, output):
+    """A particle pool has no extent, so the preview must not frame its one-unit artwork."""
+    for name in ("rain", "steam"):
+        picture = output / f"{name}.png"
+        call_cli(cli, project, "render", "composition", name, "--output", picture)
+        _, _, rgba = decode_png(picture)
+        background = rgba[:4]
+        drawn = sum(rgba[i:i + 4] != background for i in range(0, len(rgba), 4))
+        assert drawn > 1000, f"the {name} Composition draws only {drawn} pixels"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", required=True, type=Path)
@@ -79,6 +90,7 @@ def main():
         (root / "model-reference").mkdir()
         shutil.copy(PROJECTS / "model-reference/generate-assets.py", root / "model-reference")
         if args.render:
+            emitter_only_compositions(args.cli.resolve(), project, root)
             independent_mounts(args.cli.resolve(), project, root)
         # Rooms, the menu, muffled ambience and the Lua gust, without pictures.
         call_cli(args.cli.resolve(), project, "test", "run", "playthrough", "--verify-spatial")
