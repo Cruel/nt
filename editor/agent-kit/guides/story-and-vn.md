@@ -52,7 +52,9 @@ shapes live in [`../reference/records/characters.md`](../reference/records/chara
   interactions), or start blank. Authoritative Stage mutation steps include `set-stage-light`,
   `set-stage-parameters` (typed Compositing and Deformation number, vector and color patches), `set-stage-audio-playing`,
   `set-stage-audio-loop-range`, `trigger-stage-audio`, `set-composition-inputs`,
-  `stage-playback`, `video-playback`, and `wait` (`waitKind: playback`).
+  `stage-playback`, `video-playback`, and `wait` (`waitKind: playback`). `set-particle-emitting` is saved.
+  `trigger-particle-burst` and `inject-stage-impulse` are momentary, and Semantic Skip drops them.
+  `curve` and `gradient` Material parameters cannot change during a Scene.
 - An `audio-cue`, and a Dialogue `voice` or `sound-effect` cue, can take a position from `spatialBinding`. See
   [`audio-and-video.md`](audio-and-video.md).
 - `call-interaction` binds exact live subject identities (Interactable **Instances**, never

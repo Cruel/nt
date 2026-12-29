@@ -54,6 +54,13 @@ u_outputPipeline;` so it reflects in every compiled variant, and convert outputs
   are reserved for `s_videoAlpha`, `s_visualMask`, and `s_deformWeights`. Use `highp` float for
   world positions, light vectors, shadow depth, and PBR specular math; avoid dynamic sampler-array
   indexing. Custom vertex-stage shaders cannot act as shadow casters or deformed drawables.
+- **Data roles (`simulation`, `particle-process`):** These write raw numbers to `gl_FragData`, not color:
+  no premultiplication, no `shaderOutput`. A `simulation` shader reads its previous state from
+  `s_prevState0..3` (stages `0..3`), author textures start at stage `4`, and impulses arrive in
+  `u_impulsePos[8]`, `u_impulseDir[8]` and `u_impulseCount`.
+- **Particles:** Include `nt_particle_process.sh` and define `nt_particle_spawn` and `nt_particle_step`.
+  Particle shaders see `position`, `velocity`, `age` and `lifetime` in seconds through `NtParticle`. Never
+  read `s_particleState*` directly, because half-float devices store age in other units.
 - **ActiveText (`active-text`) per-glyph rules:** Text draws run per-glyph against the hybrid
   coverage/SDF atlas (`s_textAtlas`, stage `0`) with renderer-owned `u_textStyleOutline`,
   `u_textStyleShadow`, `u_textStyleGlow`, and `u_textStyleParams`. `[fx=material-id ...]` spans

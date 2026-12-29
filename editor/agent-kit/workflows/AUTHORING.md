@@ -68,7 +68,7 @@ transactions, external tooling, or execution. Key commands:
 - **Localization & shaders:** `localization sync/reconcile/view/accept/review`, `shaders compile`.
 - **Static rendering & verification:** `noveltea render status --json`, then `render model <asset-id>`,
   `render character <id>` (`--profile`, `--pose`, `--expression`, `--appearance`),
-  `render material <id>` (`--shape cube|plane`), `render stage|room|composition|animation|layout|text-style`.
+  `render material <id>` (`--shape cube|plane`, `--prewarm <0..240>` steps), `render stage|room|composition|animation|layout|text-style`.
   Humanoid overrides on `render model|character|stage`: `--vrma <asset-id>[:<clip>]`,
   `--gaze-target <none|camera|world:x,y,z|node:path|anchor:id>`, and `--target-node <path>` (stage only).
 - **Tests & spatial verification:** `noveltea test run [<id>] --verify-spatial --json`.

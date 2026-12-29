@@ -55,7 +55,7 @@ in the root `AGENTS.md`.
 - **ActiveText markup errors (`rich_text.invalid_tag` / `rich_text.invalid_material_tag`):** check [`technical/ACTIVE_TEXT.md`](technical/ACTIVE_TEXT.md)
 - **Stage Node conflicts (`semantic.spatial.attachment_conflict`):** check [`reference/stage-attachments.md`](reference/stage-attachments.md)
 - **Model/glTF inspection & import:** `noveltea asset inspect <id>`, `noveltea stage import-gltf <asset-id> <stage-id>`
-- **Static visual inspection (Linux windowless):** `noveltea render status --json`, then `render stage|room|composition|animation|layout|text-style|model|character|material` (humanoid flags: `--vrma`, `--gaze-target`, `--target-node`)
+- **Static visual inspection (Linux windowless):** `noveltea render status --json`, then `render stage|room|composition|animation|layout|text-style|model|character|material` (material: `--prewarm`; humanoid flags: `--vrma`, `--gaze-target`, `--target-node`)
 - **Spatial clickability / Tests:** `noveltea test run [<id>] --verify-spatial --json`
 - **Media/FFmpeg availability:** `noveltea media-tool check`
 - **Full command syntax:** [`reference/cli.md`](reference/cli.md) or `noveltea --help`

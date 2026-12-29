@@ -28,7 +28,7 @@
   },
   "documents": {
     "GUIDE.md": {
-      "reviewed": "2026-12-21",
+      "reviewed": "2026-12-28",
       "strategy": "Concise task and diagnostic router connecting agent-only guides, generated contracts, LuaLS stubs, runnable examples, workflows, technical references, system layouts, and raw JSON Schemas.",
       "sources": [
         {
@@ -46,7 +46,7 @@
         },
         {
           "input": "tools/editor_tool/native_cli_help.txt",
-          "sha256": "4c5a12bc38ec9a7745470f25653de09313054e9eb6b82fda3fe6f41077263e41"
+          "sha256": "7413a24104b9e2396f7a2eef2f83f39e819147d1d9c195930c26ef69344b8818"
         }
       ]
     },
@@ -124,7 +124,7 @@
       ]
     },
     "guides/authored-tests.md": {
-      "reviewed": "2026-12-24",
+      "reviewed": "2026-12-28",
       "strategy": "Invariant-first authored-Test guide delegating exact input/expectation vocabularies to generated reference while covering zero-duration settle, isolated player state, ui-click addressing, --verify-spatial, and simulated-outcome limits.",
       "sources": [
         {
@@ -142,7 +142,7 @@
         },
         {
           "input": "tools/editor_tool/native_cli_help.txt",
-          "sha256": "4c5a12bc38ec9a7745470f25653de09313054e9eb6b82fda3fe6f41077263e41"
+          "sha256": "7413a24104b9e2396f7a2eef2f83f39e819147d1d9c195930c26ef69344b8818"
         }
       ]
     },
@@ -241,7 +241,7 @@
       ]
     },
     "guides/spatial-and-3d.md": {
-      "reviewed": "2026-12-27",
+      "reviewed": "2026-12-28",
       "strategy": "Invariant-first guide for Rooms, Stages, Stage Node attachment exclusivity, World3D lighting/shadows, Materials, prepared Models, skinning/morphs/layers, and VRM 1.0/VRMA 1.0/MToon/SpringBones/IK.",
       "sources": [
         {
@@ -290,7 +290,7 @@
         },
         {
           "input": "editor/src/shared/project-schema/authoring-spatial.ts",
-          "sha256": "254e2833073cac1f8e04c1091c9b356c5d7922c94be67b4f320f480e636cde19"
+          "sha256": "4a35ddbbe441e4d6a9d93b8472c39d9b7fe3897eaf5d5f71eb16e31bad23d9c9"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.models",
@@ -322,11 +322,11 @@
         },
         {
           "input": "engine/contracts/materials.json#roles[id=engine-3d]",
-          "sha256": "08d49d12c9cb17d55a10b51955c72881c91a74e2b848c93b8e8080fbdcdf2d34"
+          "sha256": "6a6543fc66b51bcb88bdb78fc23ab60959403c16d35cecd9a96108a1f5e5f477"
         },
         {
           "input": "engine/contracts/stage-node-attachments.json",
-          "sha256": "3933079c1e630e3694bb31bdfcd8a0a0308b548ae98f315d1fd9a3b4a0e8de18"
+          "sha256": "079eeb51d64ca5c95281a3d5de796b304cc80771be9269bdb2fd91964fc29eac"
         }
       ]
     },
@@ -358,7 +358,7 @@
       ]
     },
     "guides/story-and-vn.md": {
-      "reviewed": "2026-12-27",
+      "reviewed": "2026-12-28",
       "strategy": "Invariant-first guide for Characters, Dialogues, retained Dialogue Windows, Scenes, Player Profiles, Rollback/Rollforward, VN playback loop, voiceLocale, and Input Actions.",
       "sources": [
         {
@@ -388,7 +388,7 @@
         },
         {
           "input": "editor/src/shared/project-schema/authoring-scenes.ts",
-          "sha256": "8f05889626f798825bc0e52e157b2fd32bae7f976a728549bf42c7ed569125eb"
+          "sha256": "86f1f67c7ca233ba21b02f29a423fffb529e69572fc0854ec9b4e01f21cb4717"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.profile",
@@ -788,7 +788,7 @@
       ]
     },
     "technical/SHADERS.md": {
-      "reviewed": "2026-12-26",
+      "reviewed": "2026-12-28",
       "strategy": "Thin shader-authoring invariants (premultiplied alpha, #include, World3D sampler/attribute ceilings, ActiveText per-glyph rules) linking to generated reference/materials.md.",
       "sources": [
         {
@@ -802,24 +802,24 @@
       "watches": [
         {
           "input": "editor/src/shared/project-schema/authoring-shaders.ts",
-          "sha256": "d257ed3add793d1af21478aa025c3a24dd79f2060193086a9ddd44c8c32b154b"
+          "sha256": "288cf2a78d8efe730322e5adb96a0401159769359719e99036a4eb91c68f3b24"
         },
         {
           "input": "engine/contracts/materials.json#roles[id=active-text]",
-          "sha256": "e1acd7fc06979cdb47ce00bcd4ffc1f5b90171a4f4eac62acf8c9e82fc71ea7e"
+          "sha256": "1511f648b1b787fe40eb912a0655d7be5280ae5e6e3124ea8865228e2536b7de"
         },
         {
           "input": "engine/contracts/materials.json#roles[id=engine-3d]",
-          "sha256": "08d49d12c9cb17d55a10b51955c72881c91a74e2b848c93b8e8080fbdcdf2d34"
+          "sha256": "6a6543fc66b51bcb88bdb78fc23ab60959403c16d35cecd9a96108a1f5e5f477"
         },
         {
           "input": "engine/contracts/materials.json#roles[id=postprocess]",
-          "sha256": "22b28cfd634b2d30f08a434ee454fe425b9c2eeb7d12ffe870bd7379f4c2efa1"
+          "sha256": "d428da7c06558ac5d8a16741fb432733c56cf40bf02947d532598c1190fb39e1"
         }
       ]
     },
     "technical/STAGE_CONTROLLERS.md": {
-      "reviewed": "2026-12-27",
+      "reviewed": "2026-12-28",
       "strategy": "Document Stage Controller and modal Stage Activity behavioral rules (isolation, Ambient vs. Activity authority, atomic batch rollback, save/rollback teardown, resource allowlists, input routing) while delegating exact API shapes and budgets to engine/contracts/stage-controller-api.json.",
       "sources": [
         {
@@ -837,12 +837,12 @@
         },
         {
           "input": "engine/contracts/stage-controller-api.json",
-          "sha256": "8b772ef7003b66ef57db7973e65bde5b25bf596d5ba56386dd6eabad26e7011a"
+          "sha256": "c56efe7f75a356dd355769b87f43ba07f0c2338577792cd227403edb5f9f69e3"
         }
       ]
     },
     "workflows/AUTHORING.md": {
-      "reviewed": "2026-12-27",
+      "reviewed": "2026-12-28",
       "strategy": "Concise coding-agent operating procedure for file-first editing, typography.yaml, CLI/transaction routing, validation, spatial verification, and localization workflows.",
       "sources": [
         {
@@ -860,7 +860,7 @@
         },
         {
           "input": "tools/editor_tool/native_cli_help.txt",
-          "sha256": "4c5a12bc38ec9a7745470f25653de09313054e9eb6b82fda3fe6f41077263e41"
+          "sha256": "7413a24104b9e2396f7a2eef2f83f39e819147d1d9c195930c26ef69344b8818"
         }
       ]
     }

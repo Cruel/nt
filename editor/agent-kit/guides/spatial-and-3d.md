@@ -166,6 +166,50 @@ outputs:
 - Too many large HDR outputs fail at render time with `stage.effect_memory_capacity`; `validate`
   alone does not catch it. Run `noveltea render room <id>`.
 
+## Simulations, particles, and impulses
+
+```yaml
+- id: pond
+  bounds: { x: 0, 'y': 0, width: 240, height: 240 }
+  visualColor: '#ffffff'
+  materialApplication:
+    material: pond-view
+    parameters: {}
+    textures: { s_field: { simulationSurface: { node: pond }, filter: nearest } }
+  simulationSurface:
+    material: { material: pond-water, parameters: {}, textures: {} }
+    resolution: { width: 128, height: 128 }
+    prewarmSteps: 60
+    pointerBrush: { radius: 0.1, strength: 0.5 }
+- id: rain
+  transform: { position: [400, 0, 0] }
+  particleEmitter:
+    processMaterial: { material: rain-process, parameters: {}, textures: {} }
+    drawMaterial: { material: rain-draw, parameters: {}, textures: {} }
+    maxParticles: 512
+    rate: 80
+```
+
+- A `simulationSurface` steps a `simulation` Material into float state and draws nothing by itself.
+  Show it by binding it to a texture slot, as above. Another field can read it too, but never in a cycle.
+  One `filter: linear` reader makes the field half-float. Use `nearest` for exact state.
+- Each mounted Composition owns its own field. Publish one with the Composition Contract's `surfaces` and
+  bind it with `{node: <mount>, export: <name>}`. Private node paths into a mount are rejected.
+- A `particleEmitter` steps a `particle-process` Material and draws each particle with a `particle-draw`
+  Material. `oneShot: true` emits `burstCount` once at mount instead of following `rate`.
+- `simulationSurface.timeScale`, `particleEmitter.emitting`, `particleEmitter.rateScale` and
+  `particleEmitter.speedScale` can change at run time. They are saved; fields, particles, impulses and
+  spring motion are not. Save leaves them running. Load, Rollback, Semantic Skip and a remount start
+  again from `prewarmSteps`, which is also the only state that `noveltea render` shows.
+- `pointerBrush` lets the pointer push a field, an emitter or a `ReactiveSpring`. The topmost Stage that
+  admits input gets the pointer, so give an overlay Stage `target: {kind: viewport, admitsInput: false}`.
+  An emitter always needs `interactionBounds`. A spring brush moves too little for a Canvas `position` in
+  pixels; use it on `scale` or `rotation`.
+- One frame holds 16 fields and emitters together and 64 steps. Load and Room transitions hold both Rooms,
+  so keep a Room at eight or fewer. More fails at render time with `stage.simulation_pool_capacity` or
+  `stage.simulation_view_capacity`; `validate` alone does not catch it.
+- A device without float targets draws empty fields and no particles. Keep the story readable without them.
+
 ## Visuals, Input Regions, and picking
 
 - Canvas draws sort by plane (`background`, `content`, `overlay`) then `painterOrder`. Bounds are
