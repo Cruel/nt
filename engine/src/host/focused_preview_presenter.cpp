@@ -4701,7 +4701,7 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                 // Admit only the private camera/anchor topology, never arbitrary
                 // gameplay attachments, script Controllers or nested Compositions.
                 for (const auto& node : stage->second.nodes)
-                    if (!node.children.empty() || node.composition || node.motion ||
+                    if (!node.children.empty() || node.composition || !node.motion.empty() ||
                         node.attachments.size() > 1 ||
                         (!node.attachments.empty() &&
                          !std::holds_alternative<core::Camera>(node.attachments.front())))
@@ -4881,7 +4881,7 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                     if (stage.space != core::StageSpace::Canvas2D || stage.nodes.size() != 2)
                         return invalid();
                     for (const auto& node : stage.nodes)
-                        if (!node.children.empty() || node.composition || node.motion ||
+                        if (!node.children.empty() || node.composition || !node.motion.empty() ||
                             node.attachments.size() != 1)
                             return invalid();
                     const auto* camera =
@@ -4895,7 +4895,7 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                     if (stage.space != core::StageSpace::Canvas2D || stage.nodes.size() != 2)
                         return invalid();
                     for (const auto& node : stage.nodes)
-                        if (!node.children.empty() || node.composition || node.motion ||
+                        if (!node.children.empty() || node.composition || !node.motion.empty() ||
                             node.attachments.size() != 1)
                             return invalid();
                     const auto* camera =
@@ -4914,7 +4914,7 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                         stage.tone_mapping != core::ToneMapping::Aces || stage.nodes.size() != 5)
                         return invalid();
                     for (const auto& node : stage.nodes)
-                        if (!node.children.empty() || node.composition || node.motion ||
+                        if (!node.children.empty() || node.composition || !node.motion.empty() ||
                             node.attachments.size() != 1)
                             return invalid();
                     const auto* camera =

@@ -2935,26 +2935,36 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
         auto phase_inputs = state.model_motion_phases();
         const auto& predecessor = stages->previous.snapshot();
         const auto& next = candidate.value_if()->snapshot();
-        std::erase_if(phase_inputs, [&](const auto& entry) {
-            const auto& [key, phase] = entry;
-            if (!predecessor.model_motion_phases.contains(key))
-                return false;
+        for (auto it = phase_inputs.begin(); it != phase_inputs.end();) {
+            const auto& key = it->first;
+            const auto retained = predecessor.model_motion_phases.find(key);
+            if (retained == predecessor.model_motion_phases.end()) {
+                ++it;
+                continue;
+            }
             const auto* old_node = stages->previous.resolve(key);
             const auto* new_node = candidate.value_if()->resolve(key);
-            if (!old_node || !new_node || old_node->occurrence != new_node->occurrence)
-                return true;
             const auto stage = std::ranges::find(next.stages, key.mount, &MountedStage::key);
-            if (stage == next.stages.end())
-                return true;
-            const auto resolved = resolve_node_ambient_motion(next, *stage, *new_node);
-            if (!resolved)
-                return false; // Binding validation reports the actual error below.
-            if (!resolved.value())
-                return true;
-            const auto& [track, kind] = *resolved.value();
-            return phase.track != MotionTrackRef{kind, track.id} ||
-                   phase.playback_rate != track.playback_rate;
-        });
+            if (!old_node || !new_node || old_node->occurrence != new_node->occurrence ||
+                stage == next.stages.end()) {
+                it = phase_inputs.erase(it);
+                continue;
+            }
+            const auto resolved = resolve_node_ambient_motions(next, *stage, *new_node);
+            // Binding validation reports a resolution error below.
+            if (resolved)
+                std::erase_if(it->second, [&](const auto& item) {
+                    const auto& [id, phase] = item;
+                    if (!retained->second.contains(id))
+                        return false;
+                    const auto bound =
+                        std::ranges::find(resolved.value(), id, &ResolvedAmbientMotion::entry);
+                    return bound == resolved.value().end() ||
+                           phase.track != MotionTrackRef{bound->kind, bound->track.id} ||
+                           phase.playback_rate != bound->track.playback_rate;
+                });
+            it = it->second.empty() ? phase_inputs.erase(it) : std::next(it);
+        }
         auto model_phases = candidate.value_if()->bind_model_motion_phases(phase_inputs);
         if (!model_phases)
             return Result<PresentationLoweringDraft, Diagnostics>::failure(

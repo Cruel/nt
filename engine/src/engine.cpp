@@ -6504,7 +6504,7 @@ bool EngineTooling::observe_smoke_stage_resources(
                         static_cast<const void*>(&lease.asset()));
                 }
                 const auto motion = frame->ambient_motions.find(node.occurrence);
-                if (motion == frame->ambient_motions.end() || !motion->second.started_at)
+                if (motion == frame->ambient_motions.end() || !motion->second.front().started_at)
                     continue;
                 const auto sample =
                     frame->ambient_samples.eval.motion_replace.find(node.occurrence);
@@ -6516,7 +6516,7 @@ bool EngineTooling::observe_smoke_stage_resources(
                                  "occurrence=%llu epoch=%lld position=%.9g,%.9g,%.9g\n",
                                  tick, number, stage.stage.text().c_str(), id.c_str(),
                                  static_cast<unsigned long long>(node.occurrence.number()),
-                                 static_cast<long long>(motion->second.started_at->count()),
+                                 static_cast<long long>(motion->second.front().started_at->count()),
                                  position.x, position.y, position.z);
                 }
             }
@@ -6696,7 +6696,7 @@ bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tic
             }
             if (const auto motion = snapshot.model_motion_phases.find(node.key);
                 motion != snapshot.model_motion_phases.end())
-                model["motionUs"] = motion->second.elapsed_us;
+                model["motionUs"] = motion->second.begin()->second.elapsed_us;
             result["models"].push_back(std::move(model));
         }
         if (result["models"].empty())

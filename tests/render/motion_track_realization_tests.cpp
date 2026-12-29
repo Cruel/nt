@@ -330,7 +330,7 @@ TEST_CASE("Ambient Motion Tracks animate transforms, visibility, opacity, and ma
     const auto unscaled_track = *unscaled_node.ambient_motion;
     defs.motion_tracks.emplace(unscaled_track.id, unscaled_track);
     unscaled_node.ambient_motion.reset();
-    unscaled_node.motion = StageNodeMotionBinding{unscaled_track.id};
+    unscaled_node.motion = {AmbientMotionEntry{.track = unscaled_track.id}};
     defs.stages.emplace(stage_id, Stage{stage_id,
                                         StageSpace::Canvas2D,
                                         {camera, gameplay_node, unscaled_node},
@@ -411,6 +411,74 @@ TEST_CASE("Ambient Motion Tracks animate transforms, visibility, opacity, and ma
     CHECK(stages.frame() == resident);
     CHECK(stages.generation() == generation);
     CHECK(transitions.take_motion_markers().empty());
+}
+
+TEST_CASE("Live ambient entries on one Node keep separate epochs and blend layers",
+          "[motion-track][stage-presentation]")
+{
+    MotionTestResources resources;
+    StagePresentationBackend stages(resources);
+    const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                              id<StageMountSlotId>("main")};
+    const auto stage_id = id<StageId>("stage-entries");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{400.0f, 300.0f}, 1.0f, 100.0f}});
+    StageNode actor{.id = id<StageNodeId>("actor")};
+    actor.attachments.emplace_back(Visual{
+        .source = compiled::ImageVisual{id<AssetId>("sprite-a")},
+        .color = Color{1.0f, 1.0f, 1.0f, 1.0f},
+        .bounds = Rect{0.0f, 0.0f, 40.0f, 40.0f},
+    });
+    const auto track = [](const char* name, std::int64_t period, MotionProperty property,
+                          MotionValue from, MotionValue to, MotionBlend blend) {
+        return MotionTrack{
+            .id = id<MotionTrackId>(name),
+            .duration_ms = period,
+            .root = MotionSegment{period,
+                                  MotionKeyframes{{{}, property, {}}, {{0, from}, {period, to}}}},
+            .loop = MotionTrackLoop::Loop,
+            .blend = blend};
+    };
+    const auto flicker =
+        track("flicker", 400, MotionProperty::Opacity, 0., .4, MotionBlend::Additive);
+    const auto dim = track("dim", 1000, MotionProperty::Opacity, .5, .5, MotionBlend::Replace);
+    const auto drift = track("drift", 1000, MotionProperty::Position, Vec3{}, Vec3{200, 0, 0},
+                             MotionBlend::Replace);
+    actor.motion = {{.id = id<AmbientMotionEntryId>("flicker"), .track = flicker.id},
+                    {.id = id<AmbientMotionEntryId>("dim"), .track = dim.id},
+                    {.id = id<AmbientMotionEntryId>("drift"), .track = drift.id}};
+    SpatialDefinitions defs;
+    defs.motion_tracks = {{flicker.id, flicker}, {dim.id, dim}, {drift.id, drift}};
+    defs.stages.emplace(stage_id, Stage{stage_id,
+                                        StageSpace::Canvas2D,
+                                        {camera, actor},
+                                        {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    std::uint64_t revision = 0;
+    const auto publish = [&] {
+        REQUIRE(occurrences.recompose(defs, {{mount, stage_id}}));
+        REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                                 PresentationSnapshotRevision::from_number(++revision),
+                                 Size{400.0f, 300.0f}));
+    };
+    const auto check = [&](float x, float opacity) {
+        const auto* command = find_node_command(
+            *stages.frame(), occurrences.snapshot().stages[0].nodes[1].occurrence);
+        REQUIRE(command);
+        CHECK(command_origin(*command).x == Catch::Approx(x).margin(0.05f));
+        CHECK(command->color.a == Catch::Approx(opacity).margin(0.01f));
+    };
+    publish();
+    stages.realize(make_clock(0, 0, 0, 0));
+    stages.realize(make_clock(500, 500, 500, 500));
+    check(100, .6f);
+
+    defs.stages.at(stage_id).nodes[1].motion[2].playback_rate = 2;
+    publish();
+    stages.realize(make_clock(500, 500, 0, 0));
+    check(0, .6f);
+    stages.realize(make_clock(700, 700, 200, 200));
+    check(80, .8f);
 }
 
 TEST_CASE("Ambient Motion Track epochs retain phase across compatible republishes and reset on "

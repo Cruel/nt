@@ -1,6 +1,7 @@
 #include "noveltea/core/stage_motion.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace noveltea::core {
 namespace {
@@ -42,62 +43,77 @@ void accumulate_transform_channel(TransformOverride& target, MotionProperty prop
 
 } // namespace
 
-Result<std::optional<std::pair<MotionTrack, MotionTrackRefKind>>, Diagnostics>
-resolve_node_ambient_motion(const StageSnapshot& snapshot, const MountedStage& stage,
-                            const MountedStageNode& node)
+double StageMotionNodeSamples::OpacitySample::apply(double base) const noexcept
 {
-    using Result =
-        core::Result<std::optional<std::pair<MotionTrack, MotionTrackRefKind>>, Diagnostics>;
-    std::optional<BoundStageNodeMotion> binding;
+    const double value = replace.value_or(base) + additive;
+    return std::isfinite(value) ? std::clamp(value, 0., 1.) : base;
+}
+
+Result<std::vector<ResolvedAmbientMotion>, Diagnostics>
+resolve_node_ambient_motions(const StageSnapshot& snapshot, const MountedStage& stage,
+                             const MountedStageNode& node)
+{
+    using Result = core::Result<std::vector<ResolvedAmbientMotion>, Diagnostics>;
+    std::vector<ResolvedAmbientMotion> resolved;
+    const auto find_track = [&](const MotionTrackRef& ref) -> const MotionTrack* {
+        if (ref.kind == MotionTrackRefKind::Record) {
+            const auto found = snapshot.motion_tracks.find(ref.id);
+            return found == snapshot.motion_tracks.end() ? nullptr : &found->second;
+        }
+        const auto* tracks = &stage.motion_tracks;
+        if (const auto* composition = std::get_if<CompositionId>(&node.authored.record)) {
+            const auto owner = stage.composition_motion_tracks.find(*composition);
+            if (owner == stage.composition_motion_tracks.end())
+                return nullptr;
+            tracks = &owner->second;
+        }
+        const auto found = std::ranges::find(*tracks, ref.id, &MotionTrack::id);
+        return found == tracks->end() ? nullptr : &*found;
+    };
+    const auto add = [&](const AmbientMotionEntryId& entry,
+                         const BoundStageNodeMotion& bound) -> core::Result<void, Diagnostics> {
+        if (!bound.enabled)
+            return core::Result<void, Diagnostics>::success();
+        const auto* source = find_track(bound.track);
+        if (!source)
+            return core::Result<void, Diagnostics>::failure(
+                {{.code = "motion.missing_track",
+                  .message =
+                      "Ambient Motion Track could not be resolved: " + bound.track.id.text()}});
+        auto track = *source;
+        track.playback_rate = bound.playback_rate;
+        auto checked = validate_motion_track(track);
+        if (checked)
+            resolved.push_back({entry, std::move(track), bound.track.kind});
+        return checked;
+    };
     if (const auto desired = snapshot.desired_motion.find(node.key);
         desired != snapshot.desired_motion.end()) {
-        if (std::holds_alternative<DisabledStageNodeMotion>(desired->second))
-            return Result::success(std::nullopt);
-        binding = std::get<BoundStageNodeMotion>(desired->second);
-    } else if (node.motion && node.motion->track) {
-        binding = BoundStageNodeMotion{{MotionTrackRefKind::Record, *node.motion->track},
-                                       node.motion->enabled,
-                                       node.motion->playback_rate};
+        if (const auto* bound = std::get_if<BoundStageNodeMotion>(&desired->second))
+            if (auto added = add(default_ambient_motion_entry(), *bound); !added)
+                return Result::failure(std::move(added).error());
+        return Result::success(std::move(resolved));
     }
-    if (binding) {
-        const auto& bound = *binding;
-        if (!bound.enabled)
-            return Result::success(std::nullopt);
-        std::optional<MotionTrack> track;
-        if (bound.track.kind == MotionTrackRefKind::Record) {
-            if (const auto it = snapshot.motion_tracks.find(bound.track.id);
-                it != snapshot.motion_tracks.end())
-                track = it->second;
-        } else if (const auto* comp_id = std::get_if<CompositionId>(&node.authored.record)) {
-            if (const auto it = stage.composition_motion_tracks.find(*comp_id);
-                it != stage.composition_motion_tracks.end()) {
-                const auto found = std::ranges::find(it->second, bound.track.id, &MotionTrack::id);
-                if (found != it->second.end())
-                    track = *found;
-            }
-        } else {
-            const auto found =
-                std::ranges::find(stage.motion_tracks, bound.track.id, &MotionTrack::id);
-            if (found != stage.motion_tracks.end())
-                track = *found;
+    if (!node.motion.empty()) {
+        for (const auto& entry : node.motion) {
+            if (!entry.track)
+                continue;
+            if (auto added = add(entry.id, {{MotionTrackRefKind::Record, *entry.track},
+                                            entry.enabled,
+                                            entry.playback_rate});
+                !added)
+                return Result::failure(std::move(added).error());
         }
-        if (!track)
-            return Result::failure({{.code = "motion.missing_track",
-                                     .message = "Ambient Motion Track could not be resolved: " +
-                                                bound.track.id.text()}});
-        track->playback_rate = bound.playback_rate;
-        auto checked = validate_motion_track(*track);
-        if (!checked)
-            return Result::failure(std::move(checked).error());
-        return Result::success(std::pair{std::move(*track), bound.track.kind});
+        return Result::success(std::move(resolved));
     }
     if (node.ambient_motion) {
         auto checked = validate_motion_track(*node.ambient_motion);
         if (!checked)
             return Result::failure(std::move(checked).error());
-        return Result::success(std::pair{*node.ambient_motion, MotionTrackRefKind::Record});
+        resolved.push_back(
+            {default_ambient_motion_entry(), *node.ambient_motion, MotionTrackRefKind::Record});
     }
-    return Result::success(std::nullopt);
+    return Result::success(std::move(resolved));
 }
 
 Result<StageMotionNodeSamples, Diagnostics>
@@ -110,22 +126,22 @@ sample_static_stage_motion(const StageSnapshot& snapshot, const MountedStage& st
     for (const auto& node : stage.nodes)
         ordered.emplace(node.occurrence, &node);
     for (const auto& [occurrence, node] : ordered) {
-        auto resolved = resolve_node_ambient_motion(snapshot, stage, *node);
+        auto resolved = resolve_node_ambient_motions(snapshot, stage, *node);
         if (!resolved)
             return Result::failure(std::move(resolved).error());
-        if (!resolved.value())
-            continue;
-        const auto& [track, kind] = *resolved.value();
-        auto targets = validate_text_reveal_targets(stage, occurrence, kind, track);
-        if (!targets)
-            return Result::failure(std::move(targets).error());
-        auto prepared = prepare_mounted_motion_track(stage, occurrence, kind, track);
-        if (!prepared)
-            return Result::failure(std::move(prepared).error());
-        auto sampled = prepared.value().sample_at(elapsed_ms);
-        if (!sampled)
-            return Result::failure(std::move(sampled).error());
-        accumulate_motion_track_sample(stage, occurrence, kind, sampled.value(), false, samples);
+        for (const auto& [entry, track, kind] : resolved.value()) {
+            auto targets = validate_text_reveal_targets(stage, occurrence, kind, track);
+            if (!targets)
+                return Result::failure(std::move(targets).error());
+            auto prepared = prepare_mounted_motion_track(stage, occurrence, kind, track);
+            if (!prepared)
+                return Result::failure(std::move(prepared).error());
+            auto sampled = prepared.value().sample_at(elapsed_ms);
+            if (!sampled)
+                return Result::failure(std::move(sampled).error());
+            accumulate_motion_track_sample(stage, occurrence, kind, sampled.value(), false,
+                                           samples);
+        }
     }
     return Result::success(std::move(samples));
 }
@@ -253,6 +269,15 @@ prepare_mounted_motion_track(const MountedStage& stage, StageOccurrenceId bindin
     });
 }
 
+namespace {
+const ModelMotionPhase* find_phase(const std::map<AmbientMotionEntryId, ModelMotionPhase>& entries,
+                                   const AmbientMotionEntryId& id)
+{
+    const auto found = entries.find(id);
+    return found == entries.end() ? nullptr : &found->second;
+}
+} // namespace
+
 Result<void, Diagnostics>
 StageOccurrences::bind_model_motion_phases(const ModelMotionPhaseState& phases)
 {
@@ -260,51 +285,53 @@ StageOccurrences::bind_model_motion_phases(const ModelMotionPhaseState& phases)
     ModelMotionPhaseState mounted;
     for (const auto& stage : m_snapshot.stages)
         for (const auto& node : stage.nodes) {
-            auto resolved = resolve_node_ambient_motion(m_snapshot, stage, node);
+            auto resolved = resolve_node_ambient_motions(m_snapshot, stage, node);
             if (!resolved)
                 return R::failure(resolved.error());
-            if (!resolved.value())
-                continue;
-            const auto& [track, kind] = *resolved.value();
-            const auto channels = motion_track_channels(track);
-            if (!channels)
-                return R::failure(channels.error());
-            bool model_targeted = false;
-            for (const auto& channel : channels.value()) {
-                if (!channel.model_node)
+            const auto saved = phases.find(node.key);
+            for (const auto& [entry, track, kind] : resolved.value()) {
+                const auto channels = motion_track_channels(track);
+                if (!channels)
+                    return R::failure(channels.error());
+                bool model_targeted = false;
+                for (const auto& channel : channels.value()) {
+                    if (!channel.model_node)
+                        continue;
+                    model_targeted = true;
+                    const auto target =
+                        resolve_model_channel(stage, node.occurrence, kind, channel);
+                    if (!target)
+                        return R::failure({{"motion.model_target_invalid",
+                                            "Model Motion Track target is unavailable."}});
+                    if (track.clock != LayoutClockDomain::Gameplay &&
+                        channel.property != MotionProperty::ModelMorphWeight)
+                        for (const auto& attachment : stage.nodes[target->first].attachments)
+                            if (const auto* model = std::get_if<Model>(&attachment);
+                                model && model->playback_catalog &&
+                                model->playback_catalog->gameplay_tracked_ancestors.contains(
+                                    target->second))
+                                return R::failure({{"motion.model_ambient_tracked_region",
+                                                    "Unscaled Model Motion Track targets "
+                                                    "gameplay-tracked ancestry."}});
+                }
+                if (!model_targeted || track.clock != LayoutClockDomain::Gameplay)
                     continue;
-                model_targeted = true;
-                const auto target = resolve_model_channel(stage, node.occurrence, kind, channel);
-                if (!target)
-                    return R::failure({{"motion.model_target_invalid",
-                                        "Model Motion Track target is unavailable."}});
-                if (track.clock != LayoutClockDomain::Gameplay &&
-                    channel.property != MotionProperty::ModelMorphWeight)
-                    for (const auto& attachment : stage.nodes[target->first].attachments)
-                        if (const auto* model = std::get_if<Model>(&attachment);
-                            model && model->playback_catalog &&
-                            model->playback_catalog->gameplay_tracked_ancestors.contains(
-                                target->second))
-                            return R::failure({{"motion.model_ambient_tracked_region",
-                                                "Unscaled Model Motion Track targets "
-                                                "gameplay-tracked ancestry."}});
+                // Modal activity and Shell mounts have no durable owner in Save V1.
+                if ((m_snapshot.activity && m_snapshot.activity->mount == node.key.mount) ||
+                    std::holds_alternative<ShellPresentationOwner>(node.key.mount.owner))
+                    continue;
+                ModelMotionPhase phase{{kind, track.id}, track.playback_rate, 0};
+                if (const auto found =
+                        saved == phases.end() ? nullptr : find_phase(saved->second, entry)) {
+                    if (found->track != phase.track ||
+                        found->playback_rate != phase.playback_rate || found->elapsed_us < 0)
+                        return R::failure(
+                            {{"motion.model_phase_invalid",
+                              "Saved Model Motion phase does not match the binding."}});
+                    phase = *found;
+                }
+                mounted[node.key].emplace(entry, std::move(phase));
             }
-            if (!model_targeted || track.clock != LayoutClockDomain::Gameplay)
-                continue;
-            // Modal activity and Shell mounts have no durable owner in Save V1.
-            if ((m_snapshot.activity && m_snapshot.activity->mount == node.key.mount) ||
-                std::holds_alternative<ShellPresentationOwner>(node.key.mount.owner))
-                continue;
-            ModelMotionPhase phase{{kind, track.id}, track.playback_rate, 0};
-            if (const auto found = phases.find(node.key); found != phases.end()) {
-                if (found->second.track != phase.track ||
-                    found->second.playback_rate != phase.playback_rate ||
-                    found->second.elapsed_us < 0)
-                    return R::failure({{"motion.model_phase_invalid",
-                                        "Saved Model Motion phase does not match the binding."}});
-                phase = found->second;
-            }
-            mounted.emplace(node.key, std::move(phase));
         }
     m_snapshot.model_motion_phases = std::move(mounted);
     return R::success();
@@ -352,19 +379,22 @@ void accumulate_motion_track_sample(const MountedStage& stage, StageOccurrenceId
             continue;
         }
         if (channel.property == MotionProperty::Opacity) {
-            const double val = std::get<double>(ch_sample.value);
-            if (sample.blend == MotionBlend::Replace) {
-                out.opacity[occ] = {MotionBlend::Replace, val};
-            } else if (const auto existing = out.opacity.find(occ); existing != out.opacity.end()) {
-                existing->second.second += val;
-            } else {
-                out.opacity[occ] = {MotionBlend::Additive, val};
-            }
+            const double value = std::get<double>(ch_sample.value);
+            auto& opacity = out.opacity[occ];
+            if (sample.blend == MotionBlend::Replace)
+                opacity.replace = value;
+            else
+                opacity.additive += value;
             continue;
         }
         if (channel.property == MotionProperty::MaterialParameter) {
-            out.material_parameters[occ].push_back(
-                {sample.blend, channel.parameter, ch_sample.value});
+            auto& parameters = out.material_parameters[occ];
+            const auto position =
+                sample.blend == MotionBlend::Additive
+                    ? parameters.end()
+                    : std::ranges::find(parameters, MotionBlend::Additive,
+                                        &StageMotionNodeSamples::MaterialSample::blend);
+            parameters.insert(position, {sample.blend, channel.parameter, ch_sample.value});
             continue;
         }
         if (channel.property == MotionProperty::StageParameter) {
@@ -401,12 +431,20 @@ void accumulate_motion_track_sample(const MountedStage& stage, StageOccurrenceId
             auto& osc = out.viewport_oscillation[occ];
             if (channel.property == MotionProperty::Position) {
                 const auto v = std::get<Vec3>(ch_sample.value);
-                osc.translation.x += v.x;
-                osc.translation.y += v.y;
+                if (sample.blend == MotionBlend::Replace)
+                    osc.replace_translation = {v.x, v.y};
+                else {
+                    osc.additive_translation.x += v.x;
+                    osc.additive_translation.y += v.y;
+                }
             } else if (channel.property == MotionProperty::Scale) {
                 const auto v = std::get<Vec3>(ch_sample.value);
-                osc.scale.x *= v.x;
-                osc.scale.y *= v.y;
+                if (sample.blend == MotionBlend::Replace)
+                    osc.replace_scale = {v.x, v.y};
+                else {
+                    osc.additive_scale.x *= v.x;
+                    osc.additive_scale.y *= v.y;
+                }
             }
             continue;
         }
@@ -436,44 +474,50 @@ void LogicalStageMotionTimeline::reconcile(const StageSnapshot* snapshot,
         return;
     for (const auto& stage : snapshot->stages) {
         for (const auto& node : stage.nodes) {
-            auto resolved = resolve_node_ambient_motion(*snapshot, stage, node);
+            auto resolved = resolve_node_ambient_motions(*snapshot, stage, node);
             if (!resolved) {
                 append_diagnostics(m_diagnostics, std::move(resolved).error());
                 continue;
             }
-            if (!resolved.value())
-                continue;
-            auto& [track, kind] = *resolved.value();
-            const auto now = logical_motion_time(clock, track.clock);
-            const auto old = previous.find(node.occurrence);
-            const bool retained = old != previous.end() && old->second.mount == stage.key &&
-                                  old->second.track == track && old->second.kind == kind &&
-                                  now >= old->second.started_at;
-            const auto channels = motion_track_channels(track);
-            if (!channels) {
-                append_diagnostics(m_diagnostics, channels.error());
-                continue;
-            }
-            const bool model_targeted = std::ranges::any_of(
-                channels.value(), [](const auto& c) { return c.model_node.has_value(); });
-            if (retained && !model_targeted) {
-                auto light_targets =
-                    validate_attachment_motion_targets(stage, node.occurrence, kind, track);
-                if (!light_targets) {
-                    append_diagnostics(m_diagnostics, light_targets.error());
+            const auto previous_entries = previous.find(node.occurrence);
+            std::vector<Entry> entries;
+            entries.reserve(resolved.value().size());
+            for (auto& [id, track, kind] : resolved.value()) {
+                const auto now = logical_motion_time(clock, track.clock);
+                Entry* old = nullptr;
+                if (previous_entries != previous.end())
+                    if (const auto found =
+                            std::ranges::find(previous_entries->second, id, &Entry::id);
+                        found != previous_entries->second.end() && found->mount == stage.key &&
+                        found->track == track && found->kind == kind && now >= found->started_at)
+                        old = &*found;
+                const auto channels = motion_track_channels(track);
+                if (!channels) {
+                    append_diagnostics(m_diagnostics, channels.error());
                     continue;
                 }
-                m_tracks.emplace(node.occurrence, std::move(old->second));
-                continue;
+                const bool model_targeted = std::ranges::any_of(
+                    channels.value(), [](const auto& c) { return c.model_node.has_value(); });
+                if (old && !model_targeted) {
+                    auto light_targets =
+                        validate_attachment_motion_targets(stage, node.occurrence, kind, track);
+                    if (!light_targets) {
+                        append_diagnostics(m_diagnostics, light_targets.error());
+                        continue;
+                    }
+                    entries.push_back(std::move(*old));
+                    continue;
+                }
+                auto prepared = prepare_mounted_motion_track(stage, node.occurrence, kind, track);
+                if (!prepared) {
+                    append_diagnostics(m_diagnostics, std::move(prepared).error());
+                    continue;
+                }
+                entries.push_back({id, stage.key, std::move(track), kind,
+                                   old ? old->started_at : now, std::move(prepared).value()});
             }
-            auto prepared = prepare_mounted_motion_track(stage, node.occurrence, kind, track);
-            if (!prepared) {
-                append_diagnostics(m_diagnostics, std::move(prepared).error());
-                continue;
-            }
-            m_tracks.emplace(node.occurrence, Entry{stage.key, std::move(track), kind,
-                                                    retained ? old->second.started_at : now,
-                                                    std::move(prepared).value()});
+            if (!entries.empty())
+                m_tracks.emplace(node.occurrence, std::move(entries));
         }
     }
 }
@@ -486,23 +530,28 @@ LogicalStageMotionTimeline::sample(const StageSnapshot& snapshot,
     if (!m_diagnostics.empty())
         return Result::failure(m_diagnostics);
     StageMotionNodeSamples samples;
-    for (const auto& [occurrence, entry] : m_tracks) {
-        const auto stage = std::ranges::find(snapshot.stages, entry.mount, &MountedStage::key);
+    for (const auto& [occurrence, entries] : m_tracks) {
+        const auto stage =
+            std::ranges::find(snapshot.stages, entries.front().mount, &MountedStage::key);
         if (stage == snapshot.stages.end())
             continue;
-        auto elapsed = logical_motion_time(clock, entry.track.clock) - entry.started_at;
         const auto node =
             std::ranges::find(stage->nodes, occurrence, &MountedStageNode::occurrence);
-        if (node != stage->nodes.end())
-            if (const auto phase = snapshot.model_motion_phases.find(node->key);
-                phase != snapshot.model_motion_phases.end())
-                elapsed = std::chrono::microseconds{phase->second.elapsed_us};
-        auto sampled = entry.prepared.sample_at(
-            std::max(0.0, std::chrono::duration<double, std::milli>(elapsed).count()));
-        if (!sampled)
-            return Result::failure(std::move(sampled).error());
-        accumulate_motion_track_sample(*stage, occurrence, entry.kind, sampled.value(), false,
-                                       samples);
+        const auto phases = node == stage->nodes.end()
+                                ? snapshot.model_motion_phases.end()
+                                : snapshot.model_motion_phases.find(node->key);
+        for (const auto& entry : entries) {
+            auto elapsed = logical_motion_time(clock, entry.track.clock) - entry.started_at;
+            if (phases != snapshot.model_motion_phases.end())
+                if (const auto* phase = find_phase(phases->second, entry.id))
+                    elapsed = std::chrono::microseconds{phase->elapsed_us};
+            auto sampled = entry.prepared.sample_at(
+                std::max(0.0, std::chrono::duration<double, std::milli>(elapsed).count()));
+            if (!sampled)
+                return Result::failure(std::move(sampled).error());
+            accumulate_motion_track_sample(*stage, occurrence, entry.kind, sampled.value(), false,
+                                           samples);
+        }
     }
     return Result::success(std::move(samples.eval));
 }

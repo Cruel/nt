@@ -993,11 +993,14 @@ struct GridMesh {
     bool operator==(const GridMesh&) const = default;
 };
 
-struct StageNodeMotionBinding {
-    std::optional<MotionTrackId> track;
+inline constexpr std::size_t max_ambient_motion_entries = 8;
+
+struct AmbientMotionEntry {
+    AmbientMotionEntryId id = default_ambient_motion_entry();
+    std::optional<MotionTrackId> track = std::nullopt;
     bool enabled = true;
     double playback_rate = 1;
-    bool operator==(const StageNodeMotionBinding&) const = default;
+    bool operator==(const AmbientMotionEntry&) const = default;
 };
 
 // Focused Room authoring provenance. These IDs identify fields in the Room
@@ -1020,10 +1023,11 @@ struct StageNode {
     std::optional<Rect> flatten_bounds = std::nullopt;
     std::optional<GridMesh> grid_mesh = std::nullopt;
     std::optional<compiled::MaterialApplication> flatten_material = std::nullopt;
+    // Generated idle. It plays only while the Node has no entries.
     std::optional<MotionTrack> ambient_motion = std::nullopt;
     CompositionInputs inputs = {};
     CompositionBindings bindings = {};
-    std::optional<StageNodeMotionBinding> motion = std::nullopt;
+    std::vector<AmbientMotionEntry> motion = {};
     std::vector<ReactiveDriver> reactive_drivers = {};
     // Projection-only authoring hint for Room placements carrying a Layout.
     // It is never an attachment or a gameplay draw.
@@ -1255,10 +1259,11 @@ struct MountedStageNode {
     std::optional<Rect> flatten_bounds = std::nullopt;
     std::optional<GridMesh> grid_mesh = std::nullopt;
     std::optional<compiled::MaterialApplication> flatten_material = std::nullopt;
+    // Generated idle. It plays only while the Node has no entries.
     std::optional<MotionTrack> ambient_motion = std::nullopt;
     std::optional<CompositionId> composition = std::nullopt;
     CompositionInputs composition_inputs = {};
-    std::optional<StageNodeMotionBinding> motion = std::nullopt;
+    std::vector<AmbientMotionEntry> motion = {};
     std::vector<ReactiveDriver> reactive_drivers = {};
     bool authoring_layout_placeholder = false;
     std::map<std::string, CompositionTransformBinding> transform_bindings = {};

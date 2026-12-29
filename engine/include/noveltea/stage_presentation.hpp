@@ -215,14 +215,14 @@ struct RealizedStageFrame {
     std::map<StageSpriteKey, PreparedStageText> texts;
     std::map<core::StageOccurrenceId, PreparedStageModel> models;
     struct AmbientMotion {
+        core::AmbientMotionEntryId entry;
         core::StageMountKey mount;
-        core::StageOccurrenceId binding_node;
         core::MotionTrack track;
         core::MotionTrackRefKind track_kind = core::MotionTrackRefKind::Record;
         std::optional<std::chrono::microseconds> started_at = std::nullopt;
         core::PreparedMotionTrack prepared;
     };
-    std::map<core::StageOccurrenceId, AmbientMotion> ambient_motions = {};
+    std::map<core::StageOccurrenceId, std::vector<AmbientMotion>> ambient_motions = {};
     // Disposable clocks of mounted deformations, hidden ones included.
     struct DeformationClock {
         core::LayoutClockDomain clock = core::LayoutClockDomain::Gameplay;

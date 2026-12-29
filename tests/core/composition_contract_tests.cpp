@@ -847,10 +847,10 @@ TEST_CASE("Composition binds typed local Visual, Material, transform and Motion 
                                visual.material->parameters.front().source)
                                .value) == 0.25);
     CHECK(visual.material->textures.front().source == alternate);
-    REQUIRE(mounted.motion);
-    CHECK(mounted.motion->track == track_id);
-    CHECK_FALSE(mounted.motion->enabled);
-    CHECK(mounted.motion->playback_rate == 2);
+    REQUIRE(mounted.motion.size() == 1);
+    CHECK(mounted.motion.front().track == track_id);
+    CHECK_FALSE(mounted.motion.front().enabled);
+    CHECK(mounted.motion.front().playback_rate == 2);
     const auto& region = std::get<InputRegion>(mounted.attachments[1]);
     REQUIRE(region.signal);
     CHECK(std::get<AssetId>(std::get<CompositionValue>(region.signal->payload.at("texture"))) ==
@@ -903,7 +903,7 @@ TEST_CASE("Selected standalone Motion Track signals require their Composition co
     CHECK(rejected.error().front().json_pointer == "/motionTracks/0/markers/0/signal/name");
     const auto stage_id = id<StageId>("stage");
     StageNode outside{.id = id<StageNodeId>("outside")};
-    outside.motion = StageNodeMotionBinding{regular};
+    outside.motion = {AmbientMotionEntry{.track = regular}};
     definitions.stages.emplace(stage_id, Stage{stage_id, StageSpace::Canvas2D, {outside}, {}});
     rejected = FeatureContractGraph::compile(definitions, {});
     REQUIRE_FALSE(rejected);

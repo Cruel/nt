@@ -13,20 +13,29 @@ using StageMaterialReadback =
 
 struct StageMotionNodeSamples {
     StageEvaluationSamples eval = {};
-    std::map<StageOccurrenceId, std::pair<MotionBlend, double>> opacity = {};
+    // The additive part applies to the replaced or authored value, in any arrival order.
+    struct OpacitySample {
+        std::optional<double> replace = std::nullopt;
+        double additive = 0;
+        [[nodiscard]] double apply(double base) const noexcept;
+    };
+    std::map<StageOccurrenceId, OpacitySample> opacity = {};
     std::map<StageOccurrenceId, double> text_reveal = {};
     struct MaterialSample {
         MotionBlend blend;
         std::string parameter;
         MotionValue value;
     };
+    // Replace samples precede additive ones.
     std::map<StageOccurrenceId, std::vector<MaterialSample>> material_parameters = {};
     // CPU-side paint uniforms, after standard facets and motion but before
     // disposable Controller overrides. No GPU readback or synchronization.
     StageMaterialReadback evaluated_material_parameters = {};
     struct ViewportOscillation {
-        Vec2 translation{0, 0};
-        Vec2 scale{1, 1};
+        Vec2 replace_translation{0, 0};
+        Vec2 replace_scale{1, 1};
+        Vec2 additive_translation{0, 0};
+        Vec2 additive_scale{1, 1};
     };
     std::map<StageOccurrenceId, ViewportOscillation> viewport_oscillation = {};
     // Seconds since each deformation started, shared by every output that draws the occurrence.
@@ -36,9 +45,15 @@ struct StageMotionNodeSamples {
     std::map<StageOccurrenceId, LocalPointerSample> local_pointer = {};
 };
 
-[[nodiscard]] Result<std::optional<std::pair<MotionTrack, MotionTrackRefKind>>, Diagnostics>
-resolve_node_ambient_motion(const StageSnapshot& snapshot, const MountedStage& stage,
-                            const MountedStageNode& node);
+struct ResolvedAmbientMotion {
+    AmbientMotionEntryId entry;
+    MotionTrack track;
+    MotionTrackRefKind kind;
+};
+// Enabled tracks in list order. A desired override replaces the whole list.
+[[nodiscard]] Result<std::vector<ResolvedAmbientMotion>, Diagnostics>
+resolve_node_ambient_motions(const StageSnapshot& snapshot, const MountedStage& stage,
+                             const MountedStageNode& node);
 
 std::optional<StageOccurrenceId> resolve_motion_target_occurrence(const MountedStage& stage,
                                                                   StageOccurrenceId binding_node,
@@ -85,13 +100,14 @@ public:
 
 private:
     struct Entry {
+        AmbientMotionEntryId id;
         StageMountKey mount;
         MotionTrack track;
         MotionTrackRefKind kind;
         std::chrono::microseconds started_at;
         PreparedMotionTrack prepared;
     };
-    std::map<StageOccurrenceId, Entry> m_tracks;
+    std::map<StageOccurrenceId, std::vector<Entry>> m_tracks;
     Diagnostics m_diagnostics;
 };
 

@@ -1006,13 +1006,8 @@ void apply_motion_node_visual_samples(QuadCommand& command, core::StageOccurrenc
         command.local_pointer_state = local->second.state;
     }
     if (const auto op = motion->opacity.find(node);
-        op != motion->opacity.end() && visual.base_visible) {
-        auto blended = core::blend_motion_value(
-            core::MotionProperty::Opacity, core::MotionValue{static_cast<double>(command.color.a)},
-            core::MotionValue{op->second.second}, op->second.first);
-        if (blended)
-            command.color.a = static_cast<float>(std::get<double>(blended.value()));
-    }
+        op != motion->opacity.end() && visual.base_visible)
+        command.color.a = static_cast<float>(op->second.apply(command.color.a));
     if (const auto params = motion->material_parameters.find(node);
         params != motion->material_parameters.end())
         apply_material_motion_samples(command, params->second);
@@ -1030,15 +1025,18 @@ void apply_motion_node_visual_samples(QuadCommand& command, core::StageOccurrenc
         auto corners = command.affine_corners.value_or(base);
         const Vec2 center{(corners[0].x + corners[2].x) * 0.5f,
                           (corners[0].y + corners[2].y) * 0.5f};
-        const float sx = std::max(0.0f, osc->second.scale.x);
-        const float sy = std::max(0.0f, osc->second.scale.y);
+        const auto& value = osc->second;
+        const float sx = std::max(0.0f, value.replace_scale.x * value.additive_scale.x);
+        const float sy = std::max(0.0f, value.replace_scale.y * value.additive_scale.y);
         for (auto& corner : corners) {
             if (sx != 1.0f || sy != 1.0f) {
                 corner = {center.x + (corner.x - center.x) * sx,
                           center.y + (corner.y - center.y) * sy};
             }
-            corner.x += osc->second.translation.x * viewport.width;
-            corner.y += osc->second.translation.y * viewport.height;
+            corner.x +=
+                (value.replace_translation.x + value.additive_translation.x) * viewport.width;
+            corner.y +=
+                (value.replace_translation.y + value.additive_translation.y) * viewport.height;
         }
         set_quad_corners(command, corners);
     }

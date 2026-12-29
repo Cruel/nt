@@ -124,8 +124,9 @@ rates below Twink's fixed-point transport resolution. Very large loop coordinate
 are reduced by the authored period before conversion; an overflowing scaled
 coordinate fails with `motion.invalid_time` rather than producing a NaN phase.
 
-Warmed prepared sampling performs no heap allocation. Keep it that way:
-`noveltea_reactive_driver_allocation_tests` shows how allocation counts are tested.
+Warmed prepared sampling performs no heap allocation, and neither does accumulating it into
+retained samples for a track that targets its own Node.
+`noveltea_reactive_driver_allocation_tests` checks both.
 
 ## Live realization, Scene cues, and persistence
 
@@ -140,6 +141,14 @@ Warmed prepared sampling performs no heap allocation. Keep it that way:
   Input Region reconstructs exactly. Unscaled bound Model Node tracks cannot
   write to gameplay-tracked Model ancestry. Ambient looping track markers never
   dispatch gameplay signals.
+- **Several entries per Node:** the runtime plays an ordered list of up to 8 entries
+  (`AmbientMotionEntry`), each with its own ID, clock epoch and Model phase. On recompose, an entry
+  with the same ID, track and rate keeps its phase, and only a changed entry restarts. All replace
+  layers apply before all additive layers for every property, whatever order the tracks are
+  evaluated in; between two replace tracks the last evaluated one wins. Authored, compiled and saved
+  forms still name one track per Node, which becomes the default entry. A desired motion override
+  replaces the whole list. [ADR 0027](../adr/0027-animated-composition-inputs-and-ambient-motion-entries.md)
+  describes the authored form.
 - **Canonical `stage-motion` Scene cue:**
   - `mode: 'ambient'` (`action: 'set' | 'disable' | 'clear'`, `track`, `enabled`,
     `playbackRate`) updates desired node motion bindings in `SessionState`.
@@ -159,6 +168,7 @@ Warmed prepared sampling performs no heap allocation. Keep it that way:
     preserves them.
 - **Character idle lowering:** Character `bob`, `sway`, and `pulse` idles lower onto
   analytic `oscillate` `Motion Track`s (`MotionSpace::Viewport`, `MotionBlend::Additive`,
-  `MotionTrackLoop::Loop`) on Character sprite layers.
+  `MotionTrackLoop::Loop`) on Character sprite layers. The idle plays only when its Node has no
+  ambient entry or desired motion override.
 - **Saving:** a `stageNodes` row (see [Saved state](../architecture/SPATIAL_STAGE_CONTRACTS.md#saved-state))
   stores only desired motion bindings: `disabled` or `{mode: "track", track, enabled, playbackRate}`.

@@ -3473,8 +3473,10 @@ TEST_CASE("Model playback keeps a LayoutSurface document and image across revisi
     const auto image = pass().target;
     for (std::uint64_t revision = 2; revision < 5; ++revision) {
         stages.model_motion_phases.insert_or_assign(
-            model, ModelMotionPhase{.track = {.id = id<MotionTrackId>("walk")},
-                                    .elapsed_us = static_cast<std::int64_t>(revision)});
+            model, std::map<AmbientMotionEntryId, ModelMotionPhase>{
+                       {default_ambient_motion_entry(),
+                        {.track = {.id = id<MotionTrackId>("walk")},
+                         .elapsed_us = static_cast<std::int64_t>(revision)}}});
         REQUIRE(publish(revision));
         CHECK(batch().revision.number() == revision);
         CHECK(batch().document_revision == first);

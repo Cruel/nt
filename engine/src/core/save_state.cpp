@@ -519,13 +519,18 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
             cinematic.background_audio_mix, cinematic.presentation, cinematic.volume,
             cinematic.muted, cinematic.playback, std::move(source_event)});
     }
-    for (const auto& [key, phase] : session.m_model_motion_phases) {
+    for (const auto& [key, entries] : session.m_model_motion_phases) {
         auto owner = save_presentation_owner(session, frame_ids, key.mount.owner);
         if (!owner)
             return Result<SaveState, Diagnostics>::failure(owner.error());
         if (*owner.value_if()) {
             SavedStageNodeKey saved_key{**owner.value_if(), key.mount.slot, key.address};
-            if (!save.model_motion_phases.emplace(std::move(saved_key), phase).second)
+            const auto phase = entries.find(default_ambient_motion_entry());
+            if (entries.size() != 1 || phase == entries.end())
+                return Result<SaveState, Diagnostics>::failure(
+                    {{.code = "spatial.unsupported_saved_motion",
+                      .message = "Saved Model Motion phases hold only the default entry"}});
+            if (!save.model_motion_phases.emplace(std::move(saved_key), phase->second).second)
                 return Result<SaveState, Diagnostics>::failure(
                     {{.code = "spatial.duplicate_saved_key",
                       .message = "Duplicate saved Model Motion phase key"}});

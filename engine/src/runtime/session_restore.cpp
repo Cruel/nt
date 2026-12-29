@@ -651,7 +651,9 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
         if (!owner)
             return Result<SessionState, Diagnostics>::failure(owner.error());
         state->m_model_motion_phases.emplace(
-            StageNodeKey{{std::move(owner).value(), key.slot}, key.address}, phase);
+            StageNodeKey{{std::move(owner).value(), key.slot}, key.address},
+            std::map<AmbientMotionEntryId, ModelMotionPhase>{
+                {default_ambient_motion_entry(), phase}});
     }
     state->m_model_playback.clear();
     for (const auto& [key, value] : save.model_playback) {

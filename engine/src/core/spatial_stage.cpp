@@ -630,18 +630,18 @@ Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
         if (target == "visible" && type.kind == K::Boolean) {
             node.visible = std::get<bool>(value);
         } else if (target.starts_with("motion.")) {
-            if (!node.motion)
-                node.motion.emplace();
+            if (node.motion.empty())
+                node.motion.emplace_back();
+            auto& entry = node.motion.front();
             if (target == "motion.track" && type.kind == K::MotionTrack)
-                node.motion->track = std::get<MotionTrackId>(value);
+                entry.track = std::get<MotionTrackId>(value);
             else if (target == "motion.enabled" && type.kind == K::Boolean)
-                node.motion->enabled = std::get<bool>(value);
+                entry.enabled = std::get<bool>(value);
             else if (target == "motion.playbackRate" &&
                      (type.kind == K::Integer || type.kind == K::Number))
-                node.motion->playback_rate =
-                    std::holds_alternative<double>(value)
-                        ? std::get<double>(value)
-                        : static_cast<double>(std::get<std::int64_t>(value));
+                entry.playback_rate = std::holds_alternative<double>(value)
+                                          ? std::get<double>(value)
+                                          : static_cast<double>(std::get<std::int64_t>(value));
             else
                 return reject("Invalid Motion Track input binding");
         } else if (target.starts_with("inputs.") && nested) {
@@ -1266,99 +1266,100 @@ private:
         std::map<const MotionTrack*, std::set<MotionChannel>> channels_by_track;
         for (std::size_t i = 0; i < m_nodes.size(); ++i) {
             const auto& effective = m_nodes[i].effective();
-            const MotionTrack* track = nullptr;
-            if (effective.motion && effective.motion->track) {
-                if (const auto found = m_definitions.motion_tracks.find(*effective.motion->track);
-                    found != m_definitions.motion_tracks.end())
-                    track = &found->second;
-            } else if (effective.ambient_motion) {
-                track = &*effective.ambient_motion;
-            }
-            if (!track)
-                continue;
-            auto found = channels_by_track.find(track);
-            if (found == channels_by_track.end()) {
-                auto channels = motion_track_channels(*track);
-                if (!channels) {
-                    m_errors = std::move(channels).error();
-                    return false;
+            std::vector<const MotionTrack*> tracks;
+            for (const auto& entry : effective.motion)
+                if (entry.track)
+                    if (const auto found = m_definitions.motion_tracks.find(*entry.track);
+                        found != m_definitions.motion_tracks.end())
+                        tracks.push_back(&found->second);
+            if (effective.motion.empty() && effective.ambient_motion)
+                tracks.push_back(&*effective.ambient_motion);
+            for (const MotionTrack* track : tracks) {
+                auto found = channels_by_track.find(track);
+                if (found == channels_by_track.end()) {
+                    auto channels = motion_track_channels(*track);
+                    if (!channels) {
+                        m_errors = std::move(channels).error();
+                        return false;
+                    }
+                    found = channels_by_track.emplace(track, std::move(channels).value()).first;
                 }
-                found = channels_by_track.emplace(track, std::move(channels).value()).first;
-            }
-            const auto target_index =
-                [&](const MotionChannel& channel) -> std::optional<std::size_t> {
-                std::size_t target = i;
-                if (!channel.target.empty() && !children) {
-                    children.emplace();
-                    for (std::size_t j = 0; j < m_nodes.size(); ++j)
-                        if (m_nodes[j].parent_index)
-                            children->emplace(
-                                std::pair{*m_nodes[j].parent_index, m_nodes[j].definition->id}, j);
-                }
-                for (const auto& segment : channel.target) {
-                    const auto child = children->find({target, segment});
-                    if (child == children->end())
-                        return std::nullopt;
-                    target = child->second;
-                }
-                return target;
-            };
-            if (std::ranges::any_of(found->second,
-                                    [](const auto& c) { return c.model_node.has_value(); })) {
-                auto checked = validate_model_motion_targets(
-                    *track,
-                    [&](const MotionChannel& channel)
-                        -> std::optional<std::pair<std::size_t, std::uint32_t>> {
-                        const auto target = target_index(channel);
-                        if (!target)
+                const auto target_index =
+                    [&](const MotionChannel& channel) -> std::optional<std::size_t> {
+                    std::size_t target = i;
+                    if (!channel.target.empty() && !children) {
+                        children.emplace();
+                        for (std::size_t j = 0; j < m_nodes.size(); ++j)
+                            if (m_nodes[j].parent_index)
+                                children->emplace(
+                                    std::pair{*m_nodes[j].parent_index, m_nodes[j].definition->id},
+                                    j);
+                    }
+                    for (const auto& segment : channel.target) {
+                        const auto child = children->find({target, segment});
+                        if (child == children->end())
                             return std::nullopt;
-                        for (const auto& attachment : m_nodes[*target].effective().attachments)
-                            if (const auto* model = std::get_if<Model>(&attachment))
-                                if (const auto node = model->resolve_motion_channel(channel))
-                                    return std::pair{*target, *node};
-                        return std::nullopt;
-                    });
-                if (!checked) {
-                    m_errors = std::move(checked).error();
-                    return false;
+                        target = child->second;
+                    }
+                    return target;
+                };
+                if (std::ranges::any_of(found->second,
+                                        [](const auto& c) { return c.model_node.has_value(); })) {
+                    auto checked = validate_model_motion_targets(
+                        *track,
+                        [&](const MotionChannel& channel)
+                            -> std::optional<std::pair<std::size_t, std::uint32_t>> {
+                            const auto target = target_index(channel);
+                            if (!target)
+                                return std::nullopt;
+                            for (const auto& attachment : m_nodes[*target].effective().attachments)
+                                if (const auto* model = std::get_if<Model>(&attachment))
+                                    if (const auto node = model->resolve_motion_channel(channel))
+                                        return std::pair{*target, *node};
+                            return std::nullopt;
+                        });
+                    if (!checked) {
+                        m_errors = std::move(checked).error();
+                        return false;
+                    }
                 }
-            }
-            for (const auto& channel : found->second) {
-                if (channel.model_node && channel.property != MotionProperty::ModelMorphWeight &&
-                    track->clock != LayoutClockDomain::Gameplay) {
-                    const auto target = target_index(channel);
-                    if (target)
-                        for (const auto& attachment : m_nodes[*target].effective().attachments)
-                            if (const auto* model = std::get_if<Model>(&attachment);
-                                model && model->playback_catalog) {
-                                const auto index = model->resolve_node(*channel.model_node);
-                                if (index &&
-                                    model->playback_catalog->gameplay_tracked_ancestors.contains(
-                                        *index))
-                                    return error("motion.model_ambient_tracked_region",
-                                                 "Unscaled Model Motion Track targets "
-                                                 "gameplay-tracked ancestry.");
-                            }
-                }
-                if (channel.property != MotionProperty::TextReveal) {
-                    if (!is_attachment_motion_property(channel.property))
+                for (const auto& channel : found->second) {
+                    if (channel.model_node &&
+                        channel.property != MotionProperty::ModelMorphWeight &&
+                        track->clock != LayoutClockDomain::Gameplay) {
+                        const auto target = target_index(channel);
+                        if (target)
+                            for (const auto& attachment : m_nodes[*target].effective().attachments)
+                                if (const auto* model = std::get_if<Model>(&attachment);
+                                    model && model->playback_catalog) {
+                                    const auto index = model->resolve_node(*channel.model_node);
+                                    if (index && model->playback_catalog->gameplay_tracked_ancestors
+                                                     .contains(*index))
+                                        return error("motion.model_ambient_tracked_region",
+                                                     "Unscaled Model Motion Track targets "
+                                                     "gameplay-tracked ancestry.");
+                                }
+                    }
+                    if (channel.property != MotionProperty::TextReveal) {
+                        if (!is_attachment_motion_property(channel.property))
+                            continue;
+                        const auto target = target_index(channel);
+                        if (!target ||
+                            !supports_motion_channel(m_nodes[*target].effective().attachments,
+                                                     m_nodes[*target].effective().flatten, channel))
+                            return error(attachment_motion_error(channel.property).first,
+                                         attachment_motion_error(channel.property).second);
                         continue;
+                    }
                     const auto target = target_index(channel);
-                    if (!target ||
-                        !supports_motion_channel(m_nodes[*target].effective().attachments,
-                                                 m_nodes[*target].effective().flatten, channel))
-                        return error(attachment_motion_error(channel.property).first,
-                                     attachment_motion_error(channel.property).second);
-                    continue;
+                    if (!target)
+                        return error("motion.text_reveal_target", "textReveal target is missing");
+                    if (std::ranges::none_of(
+                            m_nodes[*target].effective().attachments,
+                            [](const auto& a) { return std::holds_alternative<StageText>(a); }))
+                        return error("motion.text_reveal_target",
+                                     "textReveal requires a Stage Text attachment");
                 }
-                const auto target = target_index(channel);
-                if (!target)
-                    return error("motion.text_reveal_target", "textReveal target is missing");
-                if (std::ranges::none_of(
-                        m_nodes[*target].effective().attachments,
-                        [](const auto& a) { return std::holds_alternative<StageText>(a); }))
-                    return error("motion.text_reveal_target",
-                                 "textReveal requires a Stage Text attachment");
             }
         }
         return true;
@@ -1475,8 +1476,8 @@ private:
                 }
                 m_activity_controller_seen = true;
             }
-            if (effective.motion && effective.motion->track) {
-                const auto track = m_definitions.motion_tracks.find(*effective.motion->track);
+            for (const auto& entry : effective.motion) {
+                const auto track = m_definitions.motion_tracks.find(*entry.track);
                 if (track == m_definitions.motion_tracks.end()) {
                     m_errors.push_back(Diagnostic{.code = "motion.missing_track",
                                                   .message = "Unknown selected Motion Track",
@@ -2958,8 +2959,12 @@ static bool valid_deformation(const Deformation& deformation) noexcept
 Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                                               std::optional<StageSpace> space)
 {
-    if (node.motion && (!node.motion->track || !std::isfinite(node.motion->playback_rate) ||
-                        node.motion->playback_rate <= 0 || node.motion->playback_rate > 64))
+    std::set<AmbientMotionEntryId> motion_entries;
+    if (node.motion.size() > max_ambient_motion_entries ||
+        !std::ranges::all_of(node.motion, [&](const AmbientMotionEntry& entry) {
+            return entry.track && std::isfinite(entry.playback_rate) && entry.playback_rate > 0 &&
+                   entry.playback_rate <= 64 && motion_entries.insert(entry.id).second;
+        }))
         return fail<void>("composition.invalid_motion", "Invalid Stage Node Motion Track binding");
     if (!local_matrix(node.transform))
         return fail<void>("spatial.invalid_transform",
@@ -3458,7 +3463,7 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
         add_count(A::composition);
     if (node.canvas_layout)
         add_count(A::canvasLayout);
-    if (node.motion)
+    if (!node.motion.empty())
         add_count(A::motion);
     if (node.flatten)
         add_count(A::flatten);
@@ -4852,21 +4857,20 @@ Result<std::set<StageOccurrenceId>, Diagnostics> stage_blur_writers(const StageS
                                  }) ||
              (!node.transient && has_same_scope_controller(node))))
             writers.insert(node.occurrence);
-        auto resolved = resolve_node_ambient_motion(snapshot, stage, node);
+        auto resolved = resolve_node_ambient_motions(snapshot, stage, node);
         if (!resolved)
             return Result::failure(std::move(resolved).error());
-        if (!resolved.value())
-            continue;
-        const auto& [track, kind] = *resolved.value();
-        const auto channels = motion_track_channels(track);
-        if (!channels)
-            return Result::failure(channels.error());
-        for (const auto& channel : channels.value())
-            if (channel.property == MotionProperty::StageParameter &&
-                channel.parameter == stage_blur_parameter)
-                if (const auto target = resolve_motion_target_occurrence(stage, node.occurrence,
-                                                                         kind, channel.target))
-                    writers.insert(*target);
+        for (const auto& [entry, track, kind] : resolved.value()) {
+            const auto channels = motion_track_channels(track);
+            if (!channels)
+                return Result::failure(channels.error());
+            for (const auto& channel : channels.value())
+                if (channel.property == MotionProperty::StageParameter &&
+                    channel.parameter == stage_blur_parameter)
+                    if (const auto target = resolve_motion_target_occurrence(stage, node.occurrence,
+                                                                             kind, channel.target))
+                        writers.insert(*target);
+        }
     }
     return Result::success(std::move(writers));
 }

@@ -2761,7 +2761,8 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
                     if (alias != key && aliases_phase_mount(alias, key, *stage_id))
                         desired.insert_or_assign(binding, motion);
                 auto bound = occurrences.bind_desired_motion(desired);
-                auto phases = bound ? occurrences.bind_model_motion_phases({{binding, phase}})
+                auto phases = bound ? occurrences.bind_model_motion_phases(
+                                          {{binding, {{default_ambient_motion_entry(), phase}}}})
                                     : Result<void, Diagnostics>::failure(bound.error());
                 valid = phases.has_value() &&
                         occurrences.snapshot().model_motion_phases.contains(binding);

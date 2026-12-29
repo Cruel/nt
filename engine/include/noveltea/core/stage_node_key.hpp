@@ -40,6 +40,13 @@ using DesiredStageNodeMotion = std::variant<DisabledStageNodeMotion, BoundStageN
             StageMountSlotId::create("continuous").value()};
 }
 
+// Entry behind the one ambient track that authored, saved and generated motion can name.
+[[nodiscard]] inline const AmbientMotionEntryId& default_ambient_motion_entry()
+{
+    static const auto id = AmbientMotionEntryId::create("motion").value();
+    return id;
+}
+
 struct StageNodeKey {
     StageMountKey mount;
     StageNodeAddress address;
@@ -78,7 +85,8 @@ struct ModelMotionPhase {
     std::int64_t elapsed_us = 0;
     bool operator==(const ModelMotionPhase&) const = default;
 };
-using ModelMotionPhaseState = std::map<StageNodeKey, ModelMotionPhase>;
+using ModelMotionPhaseState =
+    std::map<StageNodeKey, std::map<AmbientMotionEntryId, ModelMotionPhase>>;
 using CompositionDesiredInputs = std::map<StageNodeKey, CompositionInputs>;
 
 [[nodiscard]] inline bool valid_stage_node_address(const StageNodeAddress& address) noexcept

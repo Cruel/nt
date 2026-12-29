@@ -1820,15 +1820,17 @@ bool SessionState::advance_model_motion_phases(std::chrono::microseconds elapsed
     if (elapsed.count() <= 0 || gameplay_paused())
         return false;
     bool changed = false;
-    for (auto& [key, phase] : m_model_motion_phases) {
+    for (auto& [key, entries] : m_model_motion_phases) {
         if (!presentation_owner_is_active(key.mount.owner))
             continue;
-        const auto next =
-            phase.elapsed_us +
-            std::min<std::int64_t>(elapsed.count(),
-                                   std::numeric_limits<std::int64_t>::max() - phase.elapsed_us);
-        changed |= next != phase.elapsed_us;
-        phase.elapsed_us = next;
+        for (auto& [id, phase] : entries) {
+            const auto next =
+                phase.elapsed_us +
+                std::min<std::int64_t>(elapsed.count(),
+                                       std::numeric_limits<std::int64_t>::max() - phase.elapsed_us);
+            changed |= next != phase.elapsed_us;
+            phase.elapsed_us = next;
+        }
     }
     return changed;
 }

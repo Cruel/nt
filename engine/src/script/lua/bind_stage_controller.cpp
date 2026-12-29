@@ -3454,13 +3454,8 @@ std::optional<double> StageControllerContext::opacity(core::StageOccurrenceId id
         base = 1.0;
     if (base && m_motion_samples)
         if (const auto found = m_motion_samples->opacity.find(id);
-            found != m_motion_samples->opacity.end()) {
-            auto blended = core::blend_motion_value(
-                core::MotionProperty::Opacity, core::MotionValue{*base},
-                core::MotionValue{found->second.second}, found->second.first);
-            if (blended)
-                base = std::get<double>(blended.value());
-        }
+            found != m_motion_samples->opacity.end())
+            base = found->second.apply(*base);
     return base;
 }
 

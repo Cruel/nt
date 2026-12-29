@@ -2562,12 +2562,12 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
     if (const auto* motion = field(value, "motion")) {
         const auto p = pointer_child(path, "motion");
         if (decoder.object(*motion, p, {"track", "enabled", "playbackRate"})) {
-            result.motion.emplace();
-            result.motion->track =
+            auto& entry = result.motion.emplace_back();
+            entry.track =
                 reference_field<MotionTrackId>(decoder, *motion, p, "track", "motion-track", true);
-            result.motion->enabled = boolean_field(decoder, *motion, p, "enabled", true);
+            entry.enabled = boolean_field(decoder, *motion, p, "enabled", true);
             if (const auto* rate = field(*motion, "playbackRate"))
-                result.motion->playback_rate =
+                entry.playback_rate =
                     decoder.finite_number(*rate, pointer_child(p, "playbackRate")).value_or(0);
         }
     }

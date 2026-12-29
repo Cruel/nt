@@ -560,13 +560,8 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
             color = sampled_sprite.color;
         }
         if (motion) {
-            if (const auto op = motion->opacity.find(draw.node); op != motion->opacity.end()) {
-                auto blended = core::blend_motion_value(
-                    core::MotionProperty::Opacity, core::MotionValue{static_cast<double>(color.a)},
-                    core::MotionValue{op->second.second}, op->second.first);
-                if (blended)
-                    color.a = static_cast<float>(std::get<double>(blended.value()));
-            }
+            if (const auto op = motion->opacity.find(draw.node); op != motion->opacity.end())
+                color.a = static_cast<float>(op->second.apply(color.a));
             if (const auto controller = motion->eval.controllers.find(draw.node);
                 controller != motion->eval.controllers.end() && controller->second.opacity)
                 color.a = static_cast<float>(*controller->second.opacity);

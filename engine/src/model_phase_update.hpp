@@ -3,6 +3,8 @@
 #include "noveltea/core/runtime_presentation_contracts.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 
+#include <algorithm>
+
 namespace noveltea::detail {
 
 // A narrowly defined sampling-only update. In particular a new clip, override,
@@ -42,10 +44,13 @@ inline bool model_phase_only_update(const core::StageSnapshot& a, const core::St
         if (found == b.model_playback.end() || !same_model_clip_intents(playback, found->second))
             return false;
     }
-    for (const auto& [key, phase] : a.model_motion_phases) {
+    for (const auto& [key, entries] : a.model_motion_phases) {
         const auto found = b.model_motion_phases.find(key);
-        if (found == b.model_motion_phases.end() || phase.track != found->second.track ||
-            phase.playback_rate != found->second.playback_rate)
+        if (found == b.model_motion_phases.end() ||
+            !std::ranges::equal(entries, found->second, [](const auto& left, const auto& right) {
+                return left.first == right.first && left.second.track == right.second.track &&
+                       left.second.playback_rate == right.second.playback_rate;
+            }))
             return false;
     }
     return true;

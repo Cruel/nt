@@ -1407,7 +1407,8 @@ TEST_CASE("Stage Controller Material samples validate declared types and remain 
     auto& gateway = fixture.session->gateway();
     runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
     core::StageMotionNodeSamples motion;
-    motion.opacity.emplace(node.occurrence, std::pair{core::MotionBlend::Replace, 0.5});
+    motion.opacity.emplace(node.occurrence,
+                           core::StageMotionNodeSamples::OpacitySample{.replace = 0.5});
     motion.material_parameters[node.occurrence].push_back(
         {core::MotionBlend::Additive, "u_runtime", core::MotionValue{0.125}});
     motion.evaluated_material_parameters[node.occurrence].emplace("u_runtime", 0.625);

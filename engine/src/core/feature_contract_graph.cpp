@@ -123,8 +123,9 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                   const std::map<AnimationId, std::set<AssetId>>& animation_mask_images,
                   const std::map<MessageId, std::set<AssetId>>& text_icon_assets)
 {
-    if (node.motion && node.motion->track)
-        entry.edges.insert(*node.motion->track);
+    for (const auto& motion : node.motion)
+        if (motion.track)
+            entry.edges.insert(*motion.track);
     if (transform.billboard != Billboard::None)
         entry.requires_spatial_3d = true;
     const auto material_edges = [&](const auto& material) {

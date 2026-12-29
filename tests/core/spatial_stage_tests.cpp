@@ -378,7 +378,7 @@ TEST_CASE("Light Motion binding rejects non-Light and incompatible Light kinds",
     const auto stage_id = id<StageId>("world");
     auto lamp = node("lamp");
     lamp.attachments.emplace_back(Light{.kind = LightKind::Point});
-    lamp.motion = StageNodeMotionBinding{track_id};
+    lamp.motion = {AmbientMotionEntry{.track = track_id}};
     auto sun = node("sun");
     sun.attachments.emplace_back(Light{.kind = LightKind::Directional});
     auto empty = node("empty");
@@ -403,12 +403,12 @@ TEST_CASE("Light Motion binding rejects non-Light and incompatible Light kinds",
         prepare_mounted_motion_track(stage, bad.occurrence, MotionTrackRefKind::Record, track));
     CHECK_FALSE(occurrences.bind_desired_motion(
         {{bad.key, BoundStageNodeMotion{{MotionTrackRefKind::Record, track_id}, true, 1.}}}));
-    source.stages.at(stage_id).nodes[1].motion = StageNodeMotionBinding{track_id};
+    source.stages.at(stage_id).nodes[1].motion = {AmbientMotionEntry{.track = track_id}};
     auto invalid = FeatureContractGraph::compile(source, {});
     REQUIRE_FALSE(invalid);
     CHECK(invalid.error().front().code == "motion.light_target");
-    source.stages.at(stage_id).nodes[1].motion.reset();
-    source.stages.at(stage_id).nodes[2].motion = StageNodeMotionBinding{track_id};
+    source.stages.at(stage_id).nodes[1].motion.clear();
+    source.stages.at(stage_id).nodes[2].motion = {AmbientMotionEntry{.track = track_id}};
     invalid = FeatureContractGraph::compile(source, {});
     REQUIRE_FALSE(invalid);
     CHECK(invalid.error().front().code == "motion.light_target");
@@ -530,6 +530,125 @@ TEST_CASE("Light scrubbing and logical gameplay clocks share a pure sampled outp
     // Pause advances unscaled presentation but freezes gameplay time.
     CHECK(logical(500ms, 1500ms).light == midpoint.light);
     CHECK(logical(1000ms, 2000ms).light == scrub(1000).light);
+}
+
+TEST_CASE("Ambient entries on one Node keep their own periods, clocks and epochs",
+          "[spatial][motion-track]")
+{
+    using namespace std::chrono_literals;
+    const auto stage_id = id<StageId>("world");
+    const auto track = [](const char* name, std::int64_t period, MotionProperty property, Vec3 from,
+                          Vec3 to, LayoutClockDomain clock) {
+        return MotionTrack{
+            .id = id<MotionTrackId>(name),
+            .duration_ms = period,
+            .root = {period, MotionKeyframes{{{}, property, {}}, {{0, from}, {period, to}}}},
+            .loop = MotionTrackLoop::Loop,
+            .clock = clock};
+    };
+    const auto slide =
+        track("slide", 1000, MotionProperty::Position, {}, {10, 0, 0}, LayoutClockDomain::Gameplay);
+    const auto swell = track("swell", 400, MotionProperty::Scale, {1, 1, 1}, {3, 1, 1},
+                             LayoutClockDomain::UnscaledPresentation);
+    auto actor = node("actor");
+    actor.motion = {{.id = id<AmbientMotionEntryId>("first"), .track = slide.id},
+                    {.id = id<AmbientMotionEntryId>("second"), .track = swell.id}};
+    // The generated idle stays silent beside authored entries.
+    actor.ambient_motion = track("idle", 1000, MotionProperty::Pivot, {5, 5, 5}, {5, 5, 5},
+                                 LayoutClockDomain::Gameplay);
+    SpatialDefinitions source;
+    source.motion_tracks = {{slide.id, slide}, {swell.id, swell}};
+    source.stages.emplace(stage_id, Stage{stage_id, StageSpace::World3D, {actor}, {}});
+    const auto mounted = mount(shell(), "main", "world");
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mounted}));
+    const auto occurrence = occurrences.resolve({mounted.key, address({"actor"})})->occurrence;
+
+    const auto still =
+        sample_static_stage_motion(occurrences.snapshot(), occurrences.snapshot().stages[0], 500);
+    REQUIRE(still);
+    const auto& scrubbed = still.value().eval.motion_replace.at(occurrence);
+    CHECK(scrubbed.position->x == Approx(5));
+    CHECK(scrubbed.scale->x == Approx(1.5));
+    CHECK_FALSE(scrubbed.pivot);
+
+    LogicalStageMotionTimeline timeline;
+    timeline.reconcile(&occurrences.snapshot(), {});
+    const auto check = [&](LogicalStageMotionClock clock, double position, double scale) {
+        const auto sample = timeline.sample(occurrences.snapshot(), clock);
+        REQUIRE(sample);
+        const auto& pose = sample.value().motion_replace.at(occurrence);
+        CHECK(pose.position->x == Approx(position));
+        CHECK(pose.scale->x == Approx(scale));
+    };
+    check({250ms, 500ms}, 2.5, 1.5);
+
+    // Editing and moving the second entry restarts only that entry.
+    auto& entries = source.stages.at(stage_id).nodes[0].motion;
+    entries[1].playback_rate = 2;
+    std::ranges::reverse(entries);
+    REQUIRE(occurrences.recompose(source, {mounted}));
+    REQUIRE(occurrences.resolve({mounted.key, address({"actor"})})->occurrence == occurrence);
+    timeline.reconcile(&occurrences.snapshot(), {250ms, 500ms});
+    check({350ms, 550ms}, 3.5, 1.5);
+
+    entries[1].id = entries[0].id;
+    CHECK_FALSE(occurrences.recompose(source, {mounted}));
+
+    // Without entries the idle returns.
+    entries.clear();
+    REQUIRE(occurrences.recompose(source, {mounted}));
+    const auto idle =
+        sample_static_stage_motion(occurrences.snapshot(), occurrences.snapshot().stages[0], 0);
+    REQUIRE(idle);
+    CHECK(idle.value().eval.motion_replace.at(occurrence).pivot == Vec3{5, 5, 5});
+}
+
+TEST_CASE("Ambient replace layers apply before additive layers in any order",
+          "[spatial][motion-track]")
+{
+    const auto stage_id = id<StageId>("canvas");
+    const auto make = [](const char* name, MotionBlend blend, double opacity, double parameter,
+                         Vec3 position) {
+        const auto leaf = [](MotionChannel channel, MotionValue value) {
+            return MotionSegment{1000, MotionKeyframes{std::move(channel), {{0, value}}}};
+        };
+        return MotionTrack{
+            .id = id<MotionTrackId>(name),
+            .duration_ms = 1000,
+            .root = {1000, MotionParallel{{leaf({{}, MotionProperty::Opacity, {}}, opacity),
+                                           leaf({{}, MotionProperty::MaterialParameter, "u_glow"},
+                                                parameter),
+                                           leaf({{}, MotionProperty::Position, {}}, position)}}},
+            .blend = blend};
+    };
+    const auto add = make("add", MotionBlend::Additive, .25, .5, {1, 0, 0});
+    const auto set = make("set", MotionBlend::Replace, .5, 2., {10, 0, 0});
+    SpatialDefinitions source;
+    source.motion_tracks = {{add.id, add}, {set.id, set}};
+    auto actor = node("actor");
+    actor.motion = {{.id = id<AmbientMotionEntryId>("add"), .track = add.id},
+                    {.id = id<AmbientMotionEntryId>("set"), .track = set.id}};
+    source.stages.emplace(stage_id, Stage{stage_id, StageSpace::Canvas2D, {actor}, {}});
+    const auto mounted = mount(shell(), "main", "canvas");
+    StageOccurrences occurrences;
+    for (int order = 0; order < 2; ++order) {
+        CAPTURE(order);
+        REQUIRE(occurrences.recompose(source, {mounted}));
+        const auto sampled =
+            sample_static_stage_motion(occurrences.snapshot(), occurrences.snapshot().stages[0], 0);
+        REQUIRE(sampled);
+        const auto& samples = sampled.value();
+        const auto key = occurrences.resolve({mounted.key, address({"actor"})})->occurrence;
+        CHECK(samples.opacity.at(key).apply(1) == Approx(.75));
+        const auto& parameters = samples.material_parameters.at(key);
+        REQUIRE(parameters.size() == 2);
+        CHECK(parameters[0].blend == MotionBlend::Replace);
+        CHECK(parameters[1].blend == MotionBlend::Additive);
+        CHECK(samples.eval.motion_replace.at(key).position == Vec3{10, 0, 0});
+        CHECK(samples.eval.motion_additive.at(key).position == Vec3{1, 0, 0});
+        std::ranges::reverse(source.stages.at(stage_id).nodes[0].motion);
+    }
 }
 
 TEST_CASE("Stage tone mapping defaults follow the coordinate space", "[spatial][lighting]")
@@ -1183,11 +1302,12 @@ TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the 
     REQUIRE(restored.recompose(source, {durable}));
     const StageNodeKey binding{durable.key, address({"prop"})};
     REQUIRE(restored.bind_model_motion_phases({}));
-    const auto zero = restored.snapshot().model_motion_phases.at(binding);
+    const auto entry = default_ambient_motion_entry();
+    const auto zero = restored.snapshot().model_motion_phases.at(binding).at(entry);
     CHECK(zero.elapsed_us == 0);
     auto phase = zero;
     phase.elapsed_us = 500000;
-    REQUIRE(restored.bind_model_motion_phases({{binding, phase}}));
+    REQUIRE(restored.bind_model_motion_phases({{binding, {{entry, phase}}}}));
     LogicalStageMotionTimeline timeline;
     const LogicalStageMotionClock clock{std::chrono::seconds{120}, std::chrono::seconds{300}};
     timeline.reconcile(&restored.snapshot(), clock);
@@ -1206,8 +1326,39 @@ TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the 
     CHECK(restored_frame.value().model_poses.at(occurrence).world_bounds ==
           frame.model_poses.at(key).world_bounds);
     phase.track.id = id<MotionTrackId>("stale");
-    CHECK_FALSE(restored.bind_model_motion_phases({{binding, phase}}));
-    CHECK(restored.snapshot().model_motion_phases.at(binding).elapsed_us == 500000);
+    CHECK_FALSE(restored.bind_model_motion_phases({{binding, {{entry, phase}}}}));
+    CHECK(restored.snapshot().model_motion_phases.at(binding).at(entry).elapsed_us == 500000);
+
+    // Two gameplay-clock entries on one Model keep separate saved phases.
+    {
+        auto several = source;
+        auto lift = *several.stages.at(stage_id).nodes[1].ambient_motion;
+        lift.id = id<MotionTrackId>("lift");
+        lift.blend = MotionBlend::Additive;
+        lift.root = {1000, MotionKeyframes{channel, {{0, Vec3{}}, {1000, Vec3{0, 8, 0}}}}};
+        const auto open = *several.stages.at(stage_id).nodes[1].ambient_motion;
+        several.motion_tracks = {{open.id, open}, {lift.id, lift}};
+        const auto open_entry = id<AmbientMotionEntryId>("open");
+        const auto lift_entry = id<AmbientMotionEntryId>("lift");
+        several.stages.at(stage_id).nodes[1].motion = {{.id = lift_entry, .track = lift.id},
+                                                       {.id = open_entry, .track = open.id}};
+        StageOccurrences mounted_several;
+        REQUIRE(mounted_several.recompose(several, {durable}));
+        std::map<AmbientMotionEntryId, ModelMotionPhase> phases{
+            {open_entry, {{MotionTrackRefKind::Record, open.id}, 1, 500000}},
+            {lift_entry, {{MotionTrackRefKind::Record, lift.id}, 1, 250000}}};
+        REQUIRE(mounted_several.bind_model_motion_phases({{binding, phases}}));
+        CHECK(mounted_several.snapshot().model_motion_phases.at(binding) == phases);
+        LogicalStageMotionTimeline both;
+        both.reconcile(&mounted_several.snapshot(), clock);
+        const auto sample = both.sample(mounted_several.snapshot(), clock);
+        REQUIRE(sample);
+        const auto node_id = mounted_several.resolve(binding)->occurrence;
+        CHECK(sample.value().model_motion_replace.at(node_id).at(1).position == Vec3{2, 0, 0});
+        CHECK(sample.value().model_motion_additive.at(node_id).at(1).position == Vec3{0, 2, 0});
+        phases.at(lift_entry).track.id = open.id;
+        CHECK_FALSE(mounted_several.bind_model_motion_phases({{binding, phases}}));
+    }
     auto& authored = source.stages.at(stage_id).nodes[1];
     auto& authored_model = std::get<Model>(authored.attachments[1]);
     authored_model.playback_catalog->blocked_tracking_nodes.insert(0);
@@ -2087,13 +2238,13 @@ TEST_CASE("Stage Text uses Canvas projection and World billboard depth order",
     };
     source.motion_tracks.emplace(reveal_id, reveal_track({}));
     auto& world_stage = source.stages.at(world_id);
-    world_stage.nodes[1].motion = StageNodeMotionBinding{reveal_id};
+    world_stage.nodes[1].motion = {AmbientMotionEntry{.track = reveal_id}};
     REQUIRE(FeatureContractGraph::compile(source, {}));
-    world_stage.nodes[0].motion = StageNodeMotionBinding{reveal_id};
+    world_stage.nodes[0].motion = {AmbientMotionEntry{.track = reveal_id}};
     auto invalid = FeatureContractGraph::compile(source, {});
     REQUIRE_FALSE(invalid);
     CHECK(invalid.error().front().code == "motion.text_reveal_target");
-    world_stage.nodes[0].motion.reset();
+    world_stage.nodes[0].motion.clear();
     world_stage.motion_tracks.push_back(reveal_track({id<StageNodeId>("label")}));
     REQUIRE(FeatureContractGraph::compile(source, {}));
     world_stage.motion_tracks.front() = reveal_track({id<StageNodeId>("camera")});

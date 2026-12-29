@@ -1,11 +1,64 @@
 #include "noveltea/core/reactive_driver.hpp"
+#include "noveltea/core/stage_motion.hpp"
 #include "../support/count_cpp_allocations.hpp"
 
 #include <cmath>
 #include <cstdio>
 
+namespace {
+// Two ambient entries with different periods, sampled into one retained Node.
+bool ambient_entries_allocate_nothing()
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    const auto prepare = [](const char* name, std::int64_t period, MotionBlend blend) {
+        const auto leaf = [&](MotionProperty property, MotionValue from, MotionValue to) {
+            return MotionSegment{period,
+                                 MotionKeyframes{{{}, property, {}}, {{0, from}, {period, to}}}};
+        };
+        return prepare_motion_track(
+            {.id = MotionTrackId::create(name).value(),
+             .duration_ms = period,
+             .root = {period,
+                      MotionParallel{{leaf(MotionProperty::Opacity, 0., .5),
+                                      leaf(MotionProperty::Position, Vec3{}, Vec3{1, 2, 3})}}},
+             .loop = MotionTrackLoop::Loop,
+             .blend = blend});
+    };
+    auto additive = prepare("additive", 400, MotionBlend::Additive);
+    auto replace = prepare("replace", 1000, MotionBlend::Replace);
+    if (!additive || !replace)
+        return false;
+    const MountedStage stage{continuous_stage_mount_key(StageId::create("stage").value()),
+                             StageId::create("stage").value(), StageSpace::Canvas2D};
+    const auto node = StageOccurrenceId::from_number(1);
+    StageMotionNodeSamples samples;
+    const auto evaluate = [&](double time) {
+        for (const auto* track : {&additive.value(), &replace.value()}) {
+            const auto sample = track->sample_at(time);
+            if (!sample)
+                return false;
+            accumulate_motion_track_sample(stage, node, MotionTrackRefKind::Record, sample.value(),
+                                           false, samples);
+        }
+        return true;
+    };
+    bool valid = evaluate(0);
+    allocations = 0;
+    count_allocations = true;
+    for (int i = 0; i < 1024; ++i)
+        valid = evaluate(i * 17.) && valid;
+    count_allocations = false;
+    if (allocations != 0)
+        std::fprintf(stderr, "Ambient entry evaluation allocations: %zu\n", allocations);
+    return valid && allocations == 0;
+}
+} // namespace
+
 int main()
 {
+    if (!ambient_entries_allocate_nothing())
+        return 1;
     using namespace noveltea;
     using namespace noveltea::core;
     const ReactiveDriver drivers[]{

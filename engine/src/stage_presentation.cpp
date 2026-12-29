@@ -525,34 +525,38 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
             occurrence,
             std::chrono::duration<double>(elapsed_since(now, state.started_at)).count());
     }
-    for (auto& [occ, motion] : frame.ambient_motions) {
-        (void)occ;
-        const auto stage = std::ranges::find_if(
-            frame.snapshot->stages, [&](const auto& s) { return s.key == motion.mount; });
+    for (auto& [occurrence, entries] : frame.ambient_motions) {
+        const auto stage = std::ranges::find(frame.snapshot->stages, entries.front().mount,
+                                             &core::MountedStage::key);
         if (stage == frame.snapshot->stages.end())
             continue;
-        double elapsed_ms = 0.0;
-        if (clock) {
-            const auto now = clock_time(*clock, motion.track.clock);
-            if (initialize_epochs && !motion.started_at)
-                motion.started_at = now;
-            if (motion.started_at)
-                elapsed_ms =
-                    std::chrono::duration<double, std::milli>(elapsed_since(now, motion.started_at))
-                        .count();
+        const auto& phases = frame.snapshot->model_motion_phases;
+        const auto binding =
+            std::ranges::find(stage->nodes, occurrence, &core::MountedStageNode::occurrence);
+        const auto node_phases =
+            binding == stage->nodes.end() ? phases.end() : phases.find(binding->key);
+        for (auto& motion : entries) {
+            double elapsed_ms = 0.0;
+            if (clock) {
+                const auto now = clock_time(*clock, motion.track.clock);
+                if (initialize_epochs && !motion.started_at)
+                    motion.started_at = now;
+                if (motion.started_at)
+                    elapsed_ms = std::chrono::duration<double, std::milli>(
+                                     elapsed_since(now, motion.started_at))
+                                     .count();
+            }
+            if (node_phases != phases.end())
+                if (const auto phase = node_phases->second.find(motion.entry);
+                    phase != node_phases->second.end())
+                    elapsed_ms = static_cast<double>(phase->second.elapsed_us) / 1000.0;
+            auto evaluated = motion.prepared.sample_at(elapsed_ms);
+            if (!evaluated)
+                return Result::failure(std::move(evaluated).error());
+            // Ambient tracks are visual-only and never dispatch gameplay marker signals.
+            accumulate_motion_track_sample(*stage, occurrence, motion.track_kind, evaluated.value(),
+                                           false, samples);
         }
-        const auto binding = std::ranges::find(stage->nodes, motion.binding_node,
-                                               &core::MountedStageNode::occurrence);
-        if (binding != stage->nodes.end())
-            if (const auto phase = frame.snapshot->model_motion_phases.find(binding->key);
-                phase != frame.snapshot->model_motion_phases.end())
-                elapsed_ms = static_cast<double>(phase->second.elapsed_us) / 1000.0;
-        auto evaluated = motion.prepared.sample_at(elapsed_ms);
-        if (!evaluated)
-            return Result::failure(std::move(evaluated).error());
-        // Ambient tracks are visual-only and never dispatch gameplay marker signals.
-        accumulate_motion_track_sample(*stage, motion.binding_node, motion.track_kind,
-                                       evaluated.value(), false, samples);
     }
     // Neutral is the authored Model pose, not a live ambient Model lane
     // at an arbitrary host clock. Other media retain their existing preview
@@ -1385,61 +1389,67 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         state.started_at = old->second.started_at;
                 candidate->deformation_clocks.emplace(node.occurrence, state);
             }
-            auto resolved = resolve_node_ambient_motion(*candidate->snapshot, stage, node);
+            auto resolved = resolve_node_ambient_motions(*candidate->snapshot, stage, node);
             if (!resolved)
                 return Result::failure(std::move(resolved).error());
-            if (!resolved.value())
+            if (resolved.value().empty())
                 continue;
-            auto& [track, kind] = *resolved.value();
-            auto targets = validate_text_reveal_targets(stage, node.occurrence, kind, track);
-            if (!targets)
-                return Result::failure(std::move(targets).error());
-            auto lights =
-                core::validate_attachment_motion_targets(stage, node.occurrence, kind, track);
-            if (!lights)
-                return Result::failure(std::move(lights).error());
-            RealizedStageFrame::AmbientMotion entry{stage.key, node.occurrence, std::move(track),
-                                                    kind,      std::nullopt,    {}};
-            if (previous) {
-                if (const auto prev = previous->ambient_motions.find(node.occurrence);
-                    prev != previous->ambient_motions.end() && prev->second.track == entry.track &&
-                    prev->second.track_kind == entry.track_kind) {
-                    entry.started_at = prev->second.started_at;
-                    entry.prepared = prev->second.prepared;
+            auto& mounted_motions = candidate->ambient_motions[node.occurrence];
+            // prepared_tracks points into this list.
+            mounted_motions.reserve(resolved.value().size());
+            for (auto& [entry_id, track, kind] : resolved.value()) {
+                auto targets = validate_text_reveal_targets(stage, node.occurrence, kind, track);
+                if (!targets)
+                    return Result::failure(std::move(targets).error());
+                auto lights =
+                    core::validate_attachment_motion_targets(stage, node.occurrence, kind, track);
+                if (!lights)
+                    return Result::failure(std::move(lights).error());
+                RealizedStageFrame::AmbientMotion entry{entry_id, stage.key,    std::move(track),
+                                                        kind,     std::nullopt, {}};
+                if (previous) {
+                    if (const auto prev = previous->ambient_motions.find(node.occurrence);
+                        prev != previous->ambient_motions.end())
+                        if (const auto old = std::ranges::find(
+                                prev->second, entry_id, &RealizedStageFrame::AmbientMotion::entry);
+                            old != prev->second.end() && old->track == entry.track &&
+                            old->track_kind == entry.track_kind) {
+                            entry.started_at = old->started_at;
+                            entry.prepared = old->prepared;
+                        }
                 }
-            }
-            const auto channels = core::motion_track_channels(entry.track);
-            if (!channels)
-                return Result::failure(channels.error());
-            const bool model_targeted = std::ranges::any_of(
-                channels.value(), [](const auto& c) { return c.model_node.has_value(); });
-            if (model_targeted && previous) {
-                // A retained physical mount may reuse its prepared selectors
-                // on phase-only revisions, but not after topology changes.
-                const auto old_stage = std::ranges::find(previous->snapshot->stages, stage.key,
-                                                         &core::MountedStage::key);
-                if (old_stage == previous->snapshot->stages.end() || *old_stage != stage)
-                    entry.prepared = {};
-            }
-            if (!entry.prepared && !model_targeted) {
-                const auto [begin, end] = prepared_tracks.equal_range(entry.track.id);
-                for (auto it = begin; it != end; ++it) {
-                    if (it->second->track == entry.track) {
-                        entry.prepared = it->second->prepared;
-                        break;
+                const auto channels = core::motion_track_channels(entry.track);
+                if (!channels)
+                    return Result::failure(channels.error());
+                const bool model_targeted = std::ranges::any_of(
+                    channels.value(), [](const auto& c) { return c.model_node.has_value(); });
+                if (model_targeted && previous) {
+                    // A retained physical mount may reuse its prepared selectors
+                    // on phase-only revisions, but not after topology changes.
+                    const auto old_stage = std::ranges::find(previous->snapshot->stages, stage.key,
+                                                             &core::MountedStage::key);
+                    if (old_stage == previous->snapshot->stages.end() || *old_stage != stage)
+                        entry.prepared = {};
+                }
+                if (!entry.prepared && !model_targeted) {
+                    const auto [begin, end] = prepared_tracks.equal_range(entry.track.id);
+                    for (auto it = begin; it != end; ++it) {
+                        if (it->second->track == entry.track) {
+                            entry.prepared = it->second->prepared;
+                            break;
+                        }
                     }
                 }
+                if (!entry.prepared) {
+                    auto prepared = core::prepare_mounted_motion_track(stage, node.occurrence, kind,
+                                                                       entry.track);
+                    if (!prepared)
+                        return Result::failure(std::move(prepared).error());
+                    entry.prepared = std::move(prepared).value();
+                }
+                const auto& inserted = mounted_motions.emplace_back(std::move(entry));
+                prepared_tracks.emplace(inserted.track.id, &inserted);
             }
-            if (!entry.prepared) {
-                auto prepared =
-                    core::prepare_mounted_motion_track(stage, node.occurrence, kind, entry.track);
-                if (!prepared)
-                    return Result::failure(std::move(prepared).error());
-                entry.prepared = std::move(prepared).value();
-            }
-            const auto [inserted, _] =
-                candidate->ambient_motions.emplace(node.occurrence, std::move(entry));
-            prepared_tracks.emplace(inserted->second.track.id, &inserted->second);
         }
     }
     if (auto sims = prepare_stage_simulations(*candidate, previous, m_resources); !sims)
@@ -2707,8 +2717,9 @@ void seed_fixed_sample_frame(RealizedStageFrame& frame, std::uint64_t sample_tim
             text.layout = text.preview_pages->layouts[text.preview_playback.page];
         }
     seed_fixed_sprite_epochs(frame.sprites);
-    for (auto& [_, motion] : frame.ambient_motions)
-        motion.started_at = std::chrono::microseconds{0};
+    for (auto& [_, entries] : frame.ambient_motions)
+        for (auto& motion : entries)
+            motion.started_at = std::chrono::microseconds{0};
     for (auto& [_, state] : frame.deformation_clocks)
         state.started_at = std::chrono::microseconds{0};
     mark_simulations_reset(frame);
@@ -2936,8 +2947,9 @@ bool StagePresentationBackend::set_focused_preview_sample_time(
         sprite.motion_anchor_ms.reset();
         sprite.motion_paused = false;
     }
-    for (auto& [_, motion] : frame.ambient_motions)
-        motion.started_at = epoch;
+    for (auto& [_, entries] : frame.ambient_motions)
+        for (auto& motion : entries)
+            motion.started_at = epoch;
     for (auto& [_, state] : frame.deformation_clocks)
         state.started_at = epoch;
     mark_simulations_reset(frame);

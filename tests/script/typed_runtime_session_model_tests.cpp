@@ -197,8 +197,8 @@ TEST_CASE("Runtime tracked Model clickability reconstructs after Load and semant
     if (bound_track) {
         const auto& phases = fixture.session->presentation_state().model_motion_phases();
         REQUIRE(phases.size() == 1);
-        CHECK(phases.begin()->second.elapsed_us == 1000000);
-        CHECK(phases.begin()->second.track.id.text() == "open-door");
+        CHECK(phases.begin()->second.begin()->second.elapsed_us == 1000000);
+        CHECK(phases.begin()->second.begin()->second.track.id.text() == "open-door");
     }
     const auto slot = core::TypedSaveSlotId::manual(1);
     check(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}));
@@ -208,6 +208,7 @@ TEST_CASE("Runtime tracked Model clickability reconstructs after Load and semant
         CHECK(fixture.session->presentation_state()
                   .model_motion_phases()
                   .begin()
+                  ->second.begin()
                   ->second.elapsed_us == 1000000);
     check(dispatch_settled(
         *fixture.session,
@@ -224,9 +225,11 @@ TEST_CASE("Runtime tracked Model clickability reconstructs after Load and semant
                                core::AdvanceTimeInput{std::chrono::milliseconds{250}}));
     CHECK(witness(*replay.session) == live);
     if (bound_track)
-        CHECK(
-            replay.session->presentation_state().model_motion_phases().begin()->second.elapsed_us ==
-            1000000);
+        CHECK(replay.session->presentation_state()
+                  .model_motion_phases()
+                  .begin()
+                  ->second.begin()
+                  ->second.elapsed_us == 1000000);
     check(dispatch_settled(
         *replay.session,
         core::NavigateRoomInput{std::get<core::compiled::RoomExitRef>(target).exit_id}));

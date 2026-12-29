@@ -549,12 +549,8 @@ StageTextPaint stage_text_paint(const core::StageText& text, const PreparedStage
     if (motion) {
         if (const auto found = motion->text_reveal.find(node); found != motion->text_reveal.end())
             paint.reveal = found->second;
-        if (const auto found = motion->opacity.find(node); found != motion->opacity.end()) {
-            auto blended = core::blend_motion_value(core::MotionProperty::Opacity, 1.0,
-                                                    found->second.second, found->second.first);
-            if (blended)
-                paint.opacity = static_cast<float>(std::get<double>(blended.value()));
-        }
+        if (const auto found = motion->opacity.find(node); found != motion->opacity.end())
+            paint.opacity = static_cast<float>(found->second.apply(1));
     }
     if (prepared.preview_pages) {
         paint.reveal = prepared.preview_playback.state.reveal_progress;
@@ -595,9 +591,7 @@ static float particle_opacity(core::StageOccurrenceId node, const StageMotionNod
         controller != motion->eval.controllers.end() && controller->second.opacity)
         return static_cast<float>(*controller->second.opacity);
     if (const auto found = motion->opacity.find(node); found != motion->opacity.end())
-        if (const auto blended = core::blend_motion_value(
-                core::MotionProperty::Opacity, 1.0, found->second.second, found->second.first))
-            return static_cast<float>(std::get<double>(blended.value()));
+        return static_cast<float>(found->second.apply(1));
     return 1;
 }
 

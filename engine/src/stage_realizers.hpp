@@ -228,7 +228,7 @@ void apply_motion_node_visual_samples(QuadCommand& command, core::StageOccurrenc
                                       core::StageMaterialReadback* readback = nullptr);
 using core::accumulate_motion_track_sample;
 using core::resolve_motion_target_occurrence;
-using core::resolve_node_ambient_motion;
+using core::resolve_node_ambient_motions;
 using core::sample_static_stage_motion;
 using core::validate_text_reveal_targets;
 core::Result<void, core::Diagnostics>
