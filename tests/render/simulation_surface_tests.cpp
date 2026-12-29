@@ -589,6 +589,18 @@ TEST_CASE("Simulation prewarm runs in bounded silent frames", "[gpu][simulation]
         renderer.end_frame();
         check_state0(fixture.read(leases[0], 0), 242, .125f);
     }
+    SECTION("the Canvas geometry admitted for the next frame survives it")
+    {
+        QuadBatch canvas;
+        for (int i = 0; i < 3; ++i)
+            canvas.draw_colored_quad({0, 0, 4, 4}, {1, 1, 1, 1});
+        const QuadBatch* batches[]{&canvas};
+        REQUIRE(renderer.admit_direct_canvas(batches, 3));
+        REQUIRE(renderer.prewarm_simulations(std::array{fixture.step(leases[0], 1, 1.f)}));
+        renderer.begin_frame();
+        CHECK(renderer.prepare_direct_canvas(batches));
+        renderer.end_frame();
+    }
     SECTION("an open frame refuses it")
     {
         renderer.begin_frame();

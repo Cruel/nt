@@ -1928,7 +1928,8 @@ GeometrySubmission::admit_direct_canvas(std::span<const QuadBatch* const> batche
     std::size_t count = 0;
     for (const auto* batch : batches)
         count += batch->commands().size();
-    if (!m_render_host->direct_canvas.reserve(std::max(quad_budget, count), quad_vertex_layout()))
+    const auto canvas_quads = std::max(quad_budget, count);
+    if (!m_render_host->direct_canvas.reserve(canvas_quads, quad_vertex_layout()))
         return Result::failure({{.code = "stage.transient_capacity",
                                  .message = "Direct Canvas geometry reservation unavailable"}});
     std::vector<GridSize> grids;
@@ -1950,11 +1951,16 @@ GeometrySubmission::admit_direct_canvas(std::span<const QuadBatch* const> batche
                                              .message = "Direct Canvas Text budget overflow"}});
                 text_quads += quads;
             }
-    if (!m_render_host->direct_stage_text.reserve(std::max(text_quad_budget, text_quads),
-                                                  active_text_vertex_layout()))
+    text_quads = std::max(text_quad_budget, text_quads);
+    if (!m_render_host->direct_stage_text.reserve(text_quads, active_text_vertex_layout()))
         return Result::failure(
             {{.code = "stage.transient_capacity",
               .message = "Direct Canvas full-reveal Text reservation unavailable"}});
+    // Simulation prewarm may submit silent frames before this picture is drawn. The renewed
+    // reservation must cover it, not only the picture before it.
+    m_direct_canvas_next_budget = std::max(m_direct_canvas_next_budget, canvas_quads);
+    m_direct_text_next_budget = std::max(m_direct_text_next_budget, text_quads);
+    cover_grids(m_direct_grid_next_budget, grids);
     return Result::success();
 }
 
