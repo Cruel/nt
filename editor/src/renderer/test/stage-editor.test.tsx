@@ -1500,7 +1500,8 @@ describe('Stage editor viewport command boundary', () => {
         'aria-expanded',
         'true',
       );
-      expect(screen.getByRole('button', { name: /^Clips & Audition/ })).toHaveAttribute(
+      // Morphs show from the asset alone, but clips wait for the inspected model.
+      expect(await screen.findByRole('button', { name: /^Clips & Audition/ })).toHaveAttribute(
         'aria-expanded',
         'true',
       );
