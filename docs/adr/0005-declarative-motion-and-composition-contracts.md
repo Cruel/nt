@@ -4,7 +4,7 @@ Status: accepted (2026-12-06, Phase 2 spatial presentation; #687).
 
 Qualification: [Phase 2 certification ledger](../archive/reports/spatial-phase2-certification.md).
 
-Amended by [ADR 0027](0027-animated-composition-inputs-and-ambient-motion-entries.md), an accepted design that is not implemented yet: Composition Inputs can be animated, and a Node holds several named ambient entries instead of one track.
+Amended by [ADR 0027](0027-animated-composition-inputs-and-ambient-motion-entries.md): Composition Inputs can be animated, and a Node holds several named ambient entries instead of one track.
 
 ## Decision
 

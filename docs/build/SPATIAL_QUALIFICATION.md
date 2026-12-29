@@ -129,7 +129,9 @@ with a `_wasm` companion.
 `tests/projects/illustrated-alley-reference` combines these systems in a rainy alley and a tea room with weather
 presets and spatial audio. `tests/native_cli/illustrated_alley_reference.py` runs as the CTest
 `illustrated_alley_reference_native`. Its `_player` companion plays Save, Load, Rollback and Skip during weather
-changes in a Debug player and reads the inputs from the save files.
+changes in a Debug player and reads the inputs from the save files. `_wasm` compares the pictures with WebGL2 and
+checks dry areas, culling and independent mounts in both. `_audio` captures what the native and the Web player send to
+the speakers in clear weather, in a storm, inside the tea room and back outside.
 
 Build the CLI from a clean checkout so that it has an exact build identity, and build a **Debug** player,
 because only Debug builds contain the input driver. Then:

@@ -113,6 +113,8 @@ def web(args, project, kind, record, directory, times, *flags, modes=(), output=
                 process.wait()
     if not result.exists():
         raise RuntimeError(f"No result from {directory.name}; see its electron.log")
+    if "CONTEXT_LOST_WEBGL" in (directory / "electron.log").read_text():
+        raise RuntimeError(f"{directory.name} lost its WebGL context, so its pictures are blank")
     captures = {at: bgra_capture((directory / f"wasm-{at}.bgra").read_bytes()) for at in times}
     return captures, json.loads(result.read_text())
 

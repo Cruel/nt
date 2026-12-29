@@ -95,5 +95,23 @@ player, saves, loads, rolls back and skips during weather changes, and reads the
 checks that the alley keeps one occurrence through the doorway. CTest runs it as `illustrated_alley_reference_player`.
 Rollback is refused while an awaited change runs, as everywhere in the engine.
 
+```sh
+python3 tests/native_cli/illustrated_alley_reference_wasm.py --cli build/cli/linux/noveltea \
+  --preparation <noveltea-focused-preparation-certify> --web build/web-editor-preview/apps/editor_preview \
+  --output <new-report-directory>
+python3 tests/native_cli/illustrated_alley_reference_audio.py --cli build/cli/linux/noveltea \
+  --player build/linux-debug/apps/player/noveltea-player --web build/web-debug/apps/player \
+  --output <new-report-directory>
+```
+
+The first compares native and WebGL2 pictures within 3/255 for 99.5% of the pixels of each region. The rasterizers
+cover the edges of thin rain streaks differently, so the storm is compared without rain, and the rain by the area
+that it wets. Parity copies read the puddle with `nearest`, because devices round half floats differently. The script
+also checks that the shelter and the shore stay dry, that deformed artwork outside its undeformed bounds is still
+drawn, and that mounts stay independent.
+
+The second goes from a clear night to a storm, into the tea room and back in both Debug players. It captures the real
+output, through a silent ALSA device and through Web Audio, and measures the rain and the neon buzz.
+
 Render `room composition-board` at 0 and 60 ms. The right sign is lit at 0 ms and dark at 60 ms, and the
 left sign does not change.
