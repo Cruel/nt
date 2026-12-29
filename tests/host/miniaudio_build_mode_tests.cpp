@@ -1267,6 +1267,7 @@ public:
         auto source = std::make_shared<assets::MemoryAssetSource>();
         source->add("project:/movie.wav", position_wav(3000));
         source->add("project:/short.wav", position_wav(1200));
+        source->add("project:/ambient.wav", position_wav(1200));
         assets.mount("project", source);
         auto owned = make_miniaudio_backend({.enable_device = false});
         mixer = owned.get();
@@ -1283,6 +1284,14 @@ public:
         for (const char* path : {"project:/movie.wav", "project:/short.wav"}) {
             const assets::AudioAssetRequest request{
                 .path = path, .mode = AudioLoadMode::Stream, .kind = AudioClipKind::Ambience};
+            requests.push_back({.request = request,
+                                .cache_key = assets::make_audio_cache_key(
+                                    request, assets.source_generation_on_owner())});
+        }
+        {
+            const assets::AudioAssetRequest request{.path = "project:/ambient.wav",
+                                                    .mode = AudioLoadMode::Auto,
+                                                    .kind = AudioClipKind::Ambience};
             requests.push_back({.request = request,
                                 .cache_key = assets::make_audio_cache_key(
                                     request, assets.source_generation_on_owner())});
@@ -1364,9 +1373,11 @@ public:
         REQUIRE(adapter->commit_prepared_desired());
     }
 
-    std::optional<std::string> resolve(const core::AssetId&,
+    std::optional<std::string> resolve(const core::AssetId& asset,
                                        core::compiled::AudioPurpose) const override
     {
+        if (asset.text() == "ambient")
+            return "project:/ambient.wav";
         return std::nullopt;
     }
     std::optional<RuntimeVideoSoundtrack>
@@ -1798,6 +1809,100 @@ TEST_CASE("Stage video soundtracks mix each placement once", "[audio][engine][st
         CHECK(sim.voices() == 0);
         CHECK(sim.adapter->attached_voice_count() == 0);
     }
+}
+
+TEST_CASE("Stage video soundtracks share the 32 and 64 voice limits with Audio Sources",
+          "[audio][engine][stage-video-audio][spatial-audio]")
+{
+    StageVideoMixer sim({{.audio = {.volume = 0.01F}},
+                         {.audio = {.volume = 0.01F, .mode = core::AcousticMode::Spatial}}},
+                        core::StageSpace::World3D);
+
+    const auto attach_sources = [&](std::uint64_t base_occurrence, std::size_t count) {
+        auto& nodes = sim.stages.stages.front().nodes;
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto node_id = StageVideoMixer::id<core::StageNodeId>(
+                ("src" + std::to_string(base_occurrence + i)).c_str());
+            core::AudioSource source{.asset = StageVideoMixer::id<core::AssetId>("ambient"),
+                                     .playback = core::AudioSourcePlayback::Loop,
+                                     .purpose = core::compiled::AudioPurpose::Ambience,
+                                     .gain = 0.01F,
+                                     .mode = core::AcousticMode::Spatial};
+            core::MountedStageNode node{
+                .key = {sim.key, {{}, {node_id}}},
+                .authored = {StageVideoMixer::id<core::StageId>("room"), {node_id}},
+                .occurrence = core::StageOccurrenceId::from_number(base_occurrence + i),
+                .parent = std::nullopt,
+                .authored_transform = {.position = {static_cast<float>(i % 5) - 2.0F, 0.0F, -2.0F}},
+                .canvas = {},
+                .attachments = {std::move(source)}};
+            nodes.push_back(std::move(node));
+        }
+    };
+
+    // 2 audible videos (stereo + spatial) + 30 spatial Audio Sources = 32 active attached voices.
+    attach_sources(10'000, core::max_attached_audio_voices - 2);
+    sim.publish();
+    for (int i = 0; i < 10; ++i)
+        sim.frame();
+    CHECK(sim.adapter->attached_voice_count() == core::max_attached_audio_voices);
+    CHECK(sim.voices() == core::max_attached_audio_voices);
+    CHECK(sim.peak() > 0.001F);
+    CHECK(sim.peak() < 1.0F);
+
+    // Dissolve to 2 new videos + 30 new Audio Sources = 64 overlapping attached voices.
+    const auto operation = core::PresentationOperationId::from_number(7);
+    const auto outgoing_v0 = sim.node(0).occurrence;
+    const auto outgoing_v1 = sim.node(1).occurrence;
+    auto& nodes = sim.stages.stages.front().nodes;
+    std::erase_if(nodes, [](const auto& value) { return value.occurrence.number() >= 10'000; });
+    sim.node(0).occurrence = core::StageOccurrenceId::from_number(20'001);
+    sim.node(1).occurrence = core::StageOccurrenceId::from_number(20'002);
+    attach_sources(20'100, core::max_attached_audio_voices - 2);
+    const core::StageAcousticTransition dissolve{operation, false, 0.5F};
+    REQUIRE(sim.adapter->prepare_desired({}, {}, false, {}, false, &sim.stages, dissolve));
+    REQUIRE(sim.adapter->commit_prepared_desired());
+    sim.transition = dissolve;
+    for (int i = 0; i < 10; ++i) {
+        auto acoustics =
+            core::refresh_stage_acoustics({}, std::make_shared<core::StageSnapshot>(sim.stages));
+        for (std::size_t v = 0; v < sim.transports.size(); ++v) {
+            auto cursor = sim.transports[v];
+            cursor.elapsed = sim.now - cursor.anchored_at;
+            acoustics.videos.emplace(sim.node(v).occurrence, cursor);
+            acoustics.videos.emplace(v == 0 ? outgoing_v0 : outgoing_v1, cursor);
+        }
+        acoustics.transition = sim.transition;
+        sim.adapter->present_acoustics(std::move(acoustics), std::nullopt);
+        sim.pcm.assign(StageVideoMixer::frame_samples * 2, 0);
+        REQUIRE(sim.mixer->read_headless_pcm(sim.pcm));
+        sim.audio->update(static_cast<float>(StageVideoMixer::frame_ms / 1000));
+        sim.now = std::chrono::microseconds{++sim.frames * 1'000'000 / 60};
+    }
+    CHECK(sim.adapter->attached_voice_count() == core::max_attached_audio_voices);
+    CHECK(sim.adapter->overlapping_voice_count() == core::max_overlapping_audio_voices);
+    CHECK(sim.voices() == core::max_overlapping_audio_voices);
+    CHECK(sim.peak() > 0.001F);
+    CHECK(sim.peak() < 1.0F);
+    CHECK(sim.mixer->stats().backend_errors == 0);
+    CHECK(sim.mixer->stats().stream_underruns == 0);
+
+    // End the transition and tear down cleanly.
+    sim.transition.reset();
+    for (int i = 0; i < 5; ++i)
+        sim.frame();
+    CHECK(sim.adapter->overlapping_voice_count() == core::max_attached_audio_voices);
+    CHECK(sim.voices() == core::max_attached_audio_voices);
+
+    sim.stages = {};
+    sim.transports.clear();
+    sim.publish();
+    sim.frame();
+    sim.frame();
+    CHECK(sim.voices() == 0);
+    CHECK(sim.adapter->overlapping_voice_count() == 0);
+    CHECK(sim.mixer->stats().backend_errors == 0);
+    CHECK(sim.mixer->stats().stream_underruns == 0);
 }
 
 TEST_CASE("Phase 5B checkpoint reconstruction restores real mixer output and localized loops",

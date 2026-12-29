@@ -1,6 +1,6 @@
 # Resolve spatial audio once per mounted Stage
 
-Status: accepted design, pending implementation.
+Status: accepted design for [3D Positional Audio](../rendering/plans/PRESENTATION_ROADMAP.md#5-3d-positional-audio-audiosource--audio-spatial-binding) ([#988](https://github.com/Cruel/nt/issues/988), implemented by #991–#1001, #1003 and certified on #1002).
 
 Stacked Stages have independent coordinate spaces. A Camera looking down a street
 cannot locate a sound in a separately mounted shop interior. At the same time,

@@ -5099,8 +5099,8 @@ decode_editor_room_preview_document_text(std::string_view data_text,
         } else {
             exact_fields(*spatial,
                          {"stages", "mounts", "compositions", "motionTracks", "animations",
-                          "layouts", "localization", "typography", "roomStageMounts",
-                          "controllerResources"},
+                          "preparedVideos", "layouts", "localization", "typography",
+                          "roomStageMounts", "controllerResources"},
                          diagnostics, "/spatial");
             const auto* env = json_access::member(document, "environment");
             const auto* profile = env ? json_access::member(*env, "profile") : nullptr;

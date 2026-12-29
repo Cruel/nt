@@ -220,10 +220,16 @@ describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection
           expect.objectContaining({
             id: 'opaque-color-loop',
             motions: expect.arrayContaining([
-              expect.objectContaining({ frames: expect.arrayContaining([expect.any(Object)]) }),
+              expect.objectContaining({
+                kind: 'video',
+                video: { kind: 'asset', id: 'opaque-colors' },
+              }),
             ]),
           }),
         ]),
+      );
+      expect(document.spatial.preparedVideos).toEqual(
+        expect.arrayContaining([expect.objectContaining({ assetId: 'opaque-colors' })]),
       );
       expect(reply.resources).toContainEqual(
         expect.objectContaining({ sourceKind: 'prepared-media', kind: 'video' }),

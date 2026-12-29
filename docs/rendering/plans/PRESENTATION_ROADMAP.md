@@ -83,7 +83,7 @@ flowchart LR
 | **2. Internal HDR Color Pipeline & Stage-Output Postprocess** | Coordinate shared contracts with Spec 1 | **Certified (#958–#975)** | Per-output Canvas and World HDR, Compositing emission, visible-brightness bloom, one SDR resolve, ordered Stage Output Postprocess Chains and strict SDR parity. |
 | **3. Stateful GPU Runtime (Field Simulations, Particles, Curves & Impulses)** | Soft dependency on **Spec 1** (`BlendMode`, linear masks) & **Spec 2** (`RenderHost` float target capabilities) | **[Spec #1004 published](https://github.com/Cruel/nt/issues/1004) ([ADR 0026](../../adr/0026-stateful-gpu-simulations-and-particles.md))** | **Wave 1:** Dedicated ping-pong MRT float pool, 64-view Simulation band, data-output `simulation` role (`shallow-water` + `trail-fade`), occurrence-scoped `Simulation Surface`s & `CompositionContract` exports, disposable local pointer-UV, 8-slot `Spatial Impulse` queue & `ReactiveSpring` kicks. **Wave 2:** 3-`vec4` `particle-process` + `particle-draw` roles, `Particle Emitter`, standard configurable preset, inline 1D `Curve`/`Gradient` `s_paramLut` params, native stateful preview & `gpu-simulation-reference` V2 witness. |
 | **4. Parameter Coordination, Unified Binding & Integrated Reference Witness** | After **Specs 1–3** land their attachments | Queue as final integration spec *(numeric `Composition` input tracks can split earlier if desired)* | Motion Track channels for numeric `Composition` inputs & new attachment params, unified Editor binding control with full Authoritative/Finite/Controller/Disposable precedence, and the capstone **integrated illustrated-environment reference project** (V2 witness + reusable diorama `Composition`s). |
-| **5. 3D Positional Audio (`AudioSource`)** | None | **Delivered (#991–#1002)** | Audio Source attachments, one logical Audio Listener per mounted Stage and Audio Spatial Bindings for cues. |
+| **5. 3D Positional Audio (`AudioSource`)** | None | **Certified (#991–#1003)** | Audio Source attachments, one logical Audio Listener per mounted Stage and Audio Spatial Bindings for cues. |
 
 > **Schema cutover coordination:** Even when specs are architecturally independent (such as **3D Positional Audio** or **Internal HDR** alongside **Visual Compositing**), serialize atomic cutovers touching `engine/contracts/stage-node-attachments.json`, `contracts.tsv`, compiled-project wire, Save File V1, or `feature-lab` under `SCHEMA_VERSION_POLICY.md`.
 
@@ -272,7 +272,7 @@ At resolve, the direct core of an Add draw over empty space is capped at scene c
 
 ### 5. 3D Positional Audio (`AudioSource` & Audio Spatial Binding)
 
-[Parent specification #988](https://github.com/Cruel/nt/issues/988) owns delivery and acceptance. [ADR 0025](../../adr/0025-stage-local-spatial-audio.md) records why each mounted Stage has its own logical Audio Listener, why live sound follows Reactive Drivers and how attached playback avoids duplicate saved ownership. Implementation (#991–#1002) is delivered on `master`.
+[Parent specification #988](https://github.com/Cruel/nt/issues/988) owns delivery and acceptance. [ADR 0025](../../adr/0025-stage-local-spatial-audio.md) records why each mounted Stage has its own logical Audio Listener, why live sound follows Reactive Drivers and how attached playback avoids duplicate saved ownership. Implementation (#991–#1001, #1003) and integrated V2 certification ([#1002](https://github.com/Cruel/nt/issues/1002)) are complete on `master`.
 
 #### Authoring contract
 
