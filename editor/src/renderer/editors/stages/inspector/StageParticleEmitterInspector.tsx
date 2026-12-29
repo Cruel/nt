@@ -12,6 +12,7 @@ import {
   StageNumberField,
   StageRoleMaterialField,
 } from './StageGpuStateFields';
+import { StageParameterField } from './StageParameterField';
 import { StagePointerBrushFields } from './StagePointerBrushFields';
 
 type Emitter = NonNullable<StageNodeData['particleEmitter']>;
@@ -118,6 +119,18 @@ export function StageParticleEmitterInspector({
           onCommit={(patch) => onCommit({ ...emitter, ...patch })}
         />
       </div>
+      {(['rateScale', 'speedScale'] as const).map((parameter) => (
+        <StageParameterField
+          key={parameter}
+          address={{ attachment: 'particleEmitter', parameter }}
+          label={t(`particleEmitter.${parameter}`)}
+          value={emitter[parameter]}
+          disabled={disabled}
+          onCommit={(next) =>
+            typeof next === 'number' && onCommit({ ...emitter, [parameter]: next })
+          }
+        />
+      ))}
       <StagePointerBrushFields
         value={emitter.pointerBrush}
         scope={{ ...scope, pathParts: [...scope.pathParts, 'pointerBrush'] }}

@@ -15,6 +15,7 @@ import { InspectorSection } from './InspectorSection';
 import { canvasSubtreeBounds } from '../canvas-subtree-bounds';
 import { ScrubNumberField } from './ScrubNumberField';
 import { StageRectFields } from './StageRectFields';
+import { StageParameterControl } from './StageParameterControl';
 import { StageGridMeshField } from './StageGridMeshField';
 import { VecField, type Vec3Tuple } from './VecField';
 
@@ -178,6 +179,7 @@ export function StageTransformInspector({
         defaultOpen
       >
         <VecField
+          parameter="transform.position"
           label={t('stageInspector.transform.position')}
           value={position}
           dimensions={dimensions}
@@ -193,26 +195,37 @@ export function StageTransformInspector({
             <div className="text-[11px] text-muted-foreground">
               {t('stageInspector.transform.rotation')}
             </div>
-            <ScrubNumberField
-              axis="z"
-              ariaLabel={t('stageInspector.transform.rotationZ')}
-              value={rotationDeg[2]}
-              step={1}
-              suffix="°"
-              disabled={disabled}
-              onScrub={
-                transientScrub
-                  ? (z) => scrubTransformField('rotationDeg', [rotationDeg[0], rotationDeg[1], z])
-                  : undefined
-              }
-              onScrubCancel={cancelScrub}
-              onCommit={(z) =>
-                commitTransformField('rotationDeg', [rotationDeg[0], rotationDeg[1], z])
-              }
-            />
+            <StageParameterControl
+              path="transform.rotationDeg"
+              label={t('stageInspector.transform.rotation')}
+              value={rotationDeg}
+            >
+              {({ value: shown, readOnly }) => (
+                <ScrubNumberField
+                  axis="z"
+                  ariaLabel={t('stageInspector.transform.rotationZ')}
+                  value={shown[2]}
+                  step={1}
+                  suffix="°"
+                  disabled={disabled}
+                  readOnly={readOnly}
+                  onScrub={
+                    transientScrub
+                      ? (z) =>
+                          scrubTransformField('rotationDeg', [rotationDeg[0], rotationDeg[1], z])
+                      : undefined
+                  }
+                  onScrubCancel={cancelScrub}
+                  onCommit={(z) =>
+                    commitTransformField('rotationDeg', [rotationDeg[0], rotationDeg[1], z])
+                  }
+                />
+              )}
+            </StageParameterControl>
           </div>
         ) : (
           <VecField
+            parameter="transform.rotationDeg"
             label={t('stageInspector.transform.rotation')}
             value={rotationDeg}
             dimensions={3}
@@ -228,6 +241,7 @@ export function StageTransformInspector({
         )}
 
         <VecField
+          parameter="transform.scale"
           label={t('stageInspector.transform.scale')}
           value={scale}
           dimensions={dimensions}
@@ -239,6 +253,7 @@ export function StageTransformInspector({
         />
 
         <VecField
+          parameter="transform.pivot"
           label={t('stageInspector.transform.pivot')}
           value={pivot}
           dimensions={dimensions}

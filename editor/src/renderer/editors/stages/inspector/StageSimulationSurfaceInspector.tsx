@@ -8,6 +8,7 @@ import {
   StageNumberField,
   StageRoleMaterialField,
 } from './StageGpuStateFields';
+import { StageParameterField } from './StageParameterField';
 import { StagePointerBrushFields } from './StagePointerBrushFields';
 
 type Surface = NonNullable<StageNodeData['simulationSurface']>;
@@ -80,6 +81,15 @@ export function StageSimulationSurfaceInspector({
           onCommit={(patch) => onCommit({ ...surface, ...patch })}
         />
       </div>
+      <StageParameterField
+        address={{ attachment: 'simulationSurface', parameter: 'timeScale' }}
+        label={t('simulationSurface.timeScale')}
+        value={surface.timeScale}
+        disabled={disabled}
+        onCommit={(timeScale) =>
+          typeof timeScale === 'number' && onCommit({ ...surface, timeScale })
+        }
+      />
       <StagePointerBrushFields
         value={surface.pointerBrush}
         scope={{ ...scope, pathParts: [...scope.pathParts, 'pointerBrush'] }}

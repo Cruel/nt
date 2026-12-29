@@ -127,7 +127,7 @@
       "evidence": "src/renderer/test/engine-shader-source-editor.test.tsx"
     },
     "stages": {
-      "disposition": "read-only preview preparation status, local selection, mode, grid visibility, manipulation tool/axis/orientation, new-node drafts, Composition test inputs and preview space; resident preview-only playhead, timeline and Model clip audition; speculative timeline retiming and field drafts with atomic native owner-scoped CommandBus commits including Model Node lanes; Composition Contract drafts applied in one native owner-scoped command; native record-owned node tree and mounted Composition input mutations; Model attachment, root ownership, texture/clip/node override and tracked region edits through native owner-scoped commands; speculative native transform with explicit CommandBus release; local Stage Node reference search and viewport picking into automatically committed valid gaze and IK edits; Compositing, Grid Mesh and flatten-bounds edits through native owner-scoped commands; ordered Stage Output postprocess applications through the native output command and shared Material Application editor; HDR Stage Output bloom through the same output command; preview-only Stage Output inspection mode and diagnostic toggle; resident preview-only video and simulation transport, preview loading status and dismissible errors; Simulation Surface, Particle Emitter and Reactive Spring brush settings and live Material texture bindings through native Node commands, with public surface exports in the Composition Contract draft",
+      "disposition": "read-only preview preparation status, local selection, mode, grid visibility, manipulation tool/axis/orientation, new-node drafts, Composition test inputs and preview space; resident preview-only playhead, timeline and Model clip audition; speculative timeline retiming and field drafts with atomic native owner-scoped CommandBus commits including Model Node lanes; Composition Contract drafts applied in one native owner-scoped command; native record-owned node tree and mounted Composition input mutations; Model attachment, root ownership, texture/clip/node override and tracked region edits through native owner-scoped commands; speculative native transform with explicit CommandBus release; local Stage Node reference search and viewport picking into automatically committed valid gaze and IK edits; Compositing, Grid Mesh and flatten-bounds edits through native owner-scoped commands; ordered Stage Output postprocess applications through the native output command and shared Material Application editor; HDR Stage Output bloom through the same output command; preview-only Stage Output inspection mode and diagnostic toggle; resident preview-only video and simulation transport, preview loading status and dismissible errors; Simulation Surface, Particle Emitter and Reactive Spring brush settings and live Material texture bindings through native Node commands, with public surface exports in the Composition Contract draft; parameter source menu with atomic bind, unbind and reset; local Response Mapping draft with explicit Apply",
       "evidence": "src/renderer/test/stage-editor.test.tsx, src/renderer/test/composition-editor.test.tsx, src/renderer/test/motion-track-timeline.test.tsx, src/renderer/test/stage-node-selector.test.tsx, src/renderer/test/stage-surface-output-inspectors.test.tsx, src/renderer/test/stage-core-attachment-inspectors.test.tsx, src/renderer/test/room-preview-pooling.test.tsx, src/renderer/test/stage-node-inspector.test.tsx, src/renderer/test/stage-visual-video.test.tsx, src/renderer/test/material-application-editor.test.ts"
     },
     "tests": {
@@ -562,6 +562,15 @@
       "onChange": 2,
       "onValueChange": 1
     },
+    "scenes/StageImpulseFields.tsx": {
+      "onChange": 1,
+      "onCommit": 1,
+      "onValueChange": 3
+    },
+    "scenes/StageParticleFields.tsx": {
+      "onChange": 2,
+      "onValueChange": 1
+    },
     "scenes/StagePlaybackFields.tsx": {
       "onChange": 9,
       "onCheckedChange": 5,
@@ -588,18 +597,32 @@
     },
     "stages/CompositionContractPanel.tsx": {
       "onChange": 16,
-      "onClick": 10,
-      "onValue": 6
+      "onClick": 12,
+      "onValue": 7
     },
     "stages/CompositionEditor.tsx": {
       "onClick": 1,
+      "onCommit": 1,
       "onError": 1,
+      "onScrub": 1,
+      "onScrubCancel": 1,
       "onValue": 1
     },
     "stages/CompositionInputControl.tsx": {
       "onBlur": 1,
       "onChange": 3,
       "onKeyDown": 1
+    },
+    "stages/CompositionNumericField.tsx": {
+      "onCommit": 2,
+      "onScrub": 2
+    },
+    "stages/CompositionSurfaceFields.tsx": {
+      "onBlur": 1,
+      "onChange": 1,
+      "onClick": 2,
+      "onKeyDown": 1,
+      "onValueChange": 1
     },
     "stages/DurableStageInput.tsx": {
       "onBlur": 1,
@@ -615,6 +638,12 @@
     "stages/FocusedPreviewPlayhead.tsx": {
       "onChange": 3,
       "onClick": 4
+    },
+    "stages/FocusedSimulationControls.tsx": {
+      "onBlur": 1,
+      "onChange": 3,
+      "onClick": 5,
+      "onKeyDown": 1
     },
     "stages/HumanoidModelFields.tsx": {
       "onChange": 21,
@@ -632,6 +661,16 @@
     "stages/inspector/InspectorSection.tsx": {
       "onClick": 2
     },
+    "stages/inspector/LiveSlider.tsx": {
+      "onBlur": 2,
+      "onChange": 2,
+      "onFocus": 1,
+      "onKeyDown": 2,
+      "onKeyUp": 1,
+      "onPointerCancel": 1,
+      "onPointerDown": 1,
+      "onPointerUp": 1
+    },
     "stages/inspector/NodeInspectorHeader.tsx": {
       "onBlur": 1,
       "onChange": 1,
@@ -648,6 +687,14 @@
       "onMouseDown": 2,
       "onPointerDown": 2
     },
+    "stages/inspector/StageAssetSelect.tsx": {
+      "onChange": 1
+    },
+    "stages/inspector/StageAudioSourceInspector.tsx": {
+      "onChange": 5,
+      "onCheckedChange": 1,
+      "onCommit": 1
+    },
     "stages/inspector/StageCameraInspector.tsx": {
       "onChange": 1,
       "onClick": 3
@@ -657,11 +704,38 @@
       "onClick": 2,
       "onCommit": 1
     },
+    "stages/inspector/StageColorMatrixField.tsx": {
+      "onClick": 1,
+      "onCommit": 3,
+      "onScrub": 4,
+      "onScrubCancel": 4,
+      "onValueChange": 1
+    },
+    "stages/inspector/StageCompositingInspector.tsx": {
+      "onChange": 3,
+      "onCheckedChange": 1,
+      "onClick": 1,
+      "onCommit": 6,
+      "onScrub": 4,
+      "onScrubCancel": 4,
+      "onValueChange": 1
+    },
     "stages/inspector/StageDeformationInspector.tsx": {
       "onChange": 13,
       "onCommit": 1,
       "onScrub": 4,
       "onScrubCancel": 4
+    },
+    "stages/inspector/StageGpuStateFields.tsx": {
+      "onChange": 1,
+      "onCommit": 2,
+      "onValueChange": 2
+    },
+    "stages/inspector/StageGridMeshField.tsx": {
+      "onClick": 2,
+      "onCommit": 1,
+      "onScrub": 1,
+      "onScrubCancel": 1
     },
     "stages/inspector/StageLayoutSurfaceInspector.tsx": {
       "onBlur": 1,
@@ -694,10 +768,33 @@
       "onError": 1,
       "onValueChange": 1
     },
+    "stages/inspector/StageParameterControl.tsx": {
+      "onClick": 12,
+      "onContextMenu": 1,
+      "onKeyDown": 1,
+      "onOpenChange": 1,
+      "onValue": 1
+    },
     "stages/inspector/StageParameterField.tsx": {
       "onCommit": 1,
       "onScrub": 1,
       "onScrubCancel": 1
+    },
+    "stages/inspector/StageParticleEmitterInspector.tsx": {
+      "onCheckedChange": 1,
+      "onCommit": 8
+    },
+    "stages/inspector/StagePointerBrushFields.tsx": {
+      "onCheckedChange": 2,
+      "onCommit": 1
+    },
+    "stages/inspector/StageRectFields.tsx": {
+      "onCommit": 1,
+      "onScrub": 1,
+      "onScrubCancel": 1
+    },
+    "stages/inspector/StageSimulationSurfaceInspector.tsx": {
+      "onCommit": 6
     },
     "stages/inspector/StageSurfaceSourceFields.tsx": {
       "onChange": 1,
@@ -761,6 +858,16 @@
       "onValue": 30,
       "onViewChange": 1
     },
+    "stages/MountedInputField.tsx": {
+      "onCommit": 1,
+      "onValue": 1,
+      "onValueChange": 1
+    },
+    "stages/ResponseMappingFields.tsx": {
+      "onChange": 8,
+      "onClick": 4,
+      "onValue": 2
+    },
     "stages/StageAddNodeMenu.tsx": {
       "onClick": 4,
       "onOpenChange": 2,
@@ -781,12 +888,6 @@
       "onValue": 6,
       "onValueChange": 6
     },
-    "stages/FocusedSimulationControls.tsx": {
-      "onBlur": 1,
-      "onChange": 3,
-      "onClick": 5,
-      "onKeyDown": 1
-    },
     "stages/StageEditor.tsx": {
       "onAddPatch": 1,
       "onAudition": 1,
@@ -804,15 +905,16 @@
       "onCreateAnimationFromVideo": 2,
       "onEditRegions": 1,
       "onError": 10,
-      "onFocusRegions": 1,
       "onFocusedDocumentApplied": 1,
       "onFocusedDocumentFailure": 1,
+      "onFocusRegions": 1,
       "onFrame": 1,
       "onFrameNode": 1,
       "onLayoutChanged": 2,
       "onLease": 1,
       "onLoadingChange": 1,
       "onOpenChange": 1,
+      "onPatch": 1,
       "onPendingVideosChange": 1,
       "onPlayingChange": 1,
       "onPositionChange": 1,
@@ -830,17 +932,13 @@
       "onSelectTool": 1,
       "onSetActiveViewportCamera": 1,
       "onShadowsChange": 1,
+      "onSource": 1,
       "onToggleGrid": 1,
       "onToggleInspector": 1,
       "onTogglePivotEdit": 1,
       "onTogglePreview": 1,
       "onToggleSnap": 1,
-      "onToggleTree": 1,
-      "onValue": 1
-    },
-    "stages/StageRoomContextBar.tsx": {
-      "onChange": 1,
-      "onClick": 1
+      "onToggleTree": 1
     },
     "stages/StageModelInspector.tsx": {
       "onBlur": 2,
@@ -871,6 +969,10 @@
       "onClick": 3,
       "onCommit": 2,
       "onValueChange": 5
+    },
+    "stages/StageRoomContextBar.tsx": {
+      "onChange": 1,
+      "onClick": 1
     },
     "stages/StageRootInspector.tsx": {
       "onChange": 3,
@@ -982,83 +1084,6 @@
       "onCommit": 2,
       "onDelete": 2,
       "onValueChange": 3
-    },
-    "stages/inspector/StageColorMatrixField.tsx": {
-      "onClick": 1,
-      "onCommit": 3,
-      "onScrub": 4,
-      "onScrubCancel": 4,
-      "onValueChange": 1
-    },
-    "stages/inspector/StageCompositingInspector.tsx": {
-      "onChange": 3,
-      "onCheckedChange": 1,
-      "onClick": 1,
-      "onCommit": 6,
-      "onScrub": 4,
-      "onScrubCancel": 4,
-      "onValueChange": 1
-    },
-    "stages/inspector/StageGridMeshField.tsx": {
-      "onClick": 2,
-      "onCommit": 1,
-      "onScrub": 1,
-      "onScrubCancel": 1
-    },
-    "stages/inspector/StageRectFields.tsx": {
-      "onCommit": 1,
-      "onScrub": 1,
-      "onScrubCancel": 1
-    },
-    "stages/inspector/LiveSlider.tsx": {
-      "onBlur": 2,
-      "onChange": 2,
-      "onFocus": 1,
-      "onKeyDown": 2,
-      "onKeyUp": 1,
-      "onPointerCancel": 1,
-      "onPointerDown": 1,
-      "onPointerUp": 1
-    },
-    "stages/inspector/StageAssetSelect.tsx": {
-      "onChange": 1
-    },
-    "stages/inspector/StageAudioSourceInspector.tsx": {
-      "onChange": 5,
-      "onCheckedChange": 1,
-      "onCommit": 1
-    },
-    "scenes/StageImpulseFields.tsx": {
-      "onChange": 1,
-      "onCommit": 1,
-      "onValueChange": 3
-    },
-    "scenes/StageParticleFields.tsx": {
-      "onChange": 2,
-      "onValueChange": 1
-    },
-    "stages/inspector/StageGpuStateFields.tsx": {
-      "onChange": 1,
-      "onCommit": 2,
-      "onValueChange": 2
-    },
-    "stages/inspector/StageParticleEmitterInspector.tsx": {
-      "onCheckedChange": 1,
-      "onCommit": 7
-    },
-    "stages/CompositionSurfaceFields.tsx": {
-      "onBlur": 1,
-      "onChange": 1,
-      "onClick": 2,
-      "onKeyDown": 1,
-      "onValueChange": 1
-    },
-    "stages/inspector/StagePointerBrushFields.tsx": {
-      "onCheckedChange": 2,
-      "onCommit": 1
-    },
-    "stages/inspector/StageSimulationSurfaceInspector.tsx": {
-      "onCommit": 5
     }
   }
 }

@@ -2149,24 +2149,25 @@ describe('Stage editor viewport command boundary', () => {
     };
     admitNativeRendererCommandFixture(project);
     render(<StageEditor tab={tab} />);
-    const user = userEvent.setup({ delay: null });
     const inputs = () =>
       useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[0]?.inputs;
-    const source = () => screen.getByRole('combobox', { name: 'rain from a Global Property' });
+    const rain = () => screen.getByRole('textbox', { name: 'rain' });
     fireEvent.click(screen.getByRole('button', { name: 'sky' }));
-    await waitFor(() => expect(source()).toBeEnabled());
-    fireEvent.click(source());
-    expect(await screen.findByRole('option', { name: /storm-count/ })).toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: /is-night/ })).toBeNull();
-    await user.click(screen.getByRole('option', { name: /rain-level/ }));
+    await screen.findByRole('button', { name: 'rain source: Default value' });
+    fireEvent.contextMenu(rain());
+    fireEvent.click(await screen.findByText('Bind Property'));
+    expect(await screen.findByText('storm-count')).toBeInTheDocument();
+    expect(screen.queryByText('is-night')).toBeNull();
+    fireEvent.click(screen.getByText('rain-level'));
     await waitFor(() =>
       expect(inputs()).toEqual({ rain: { kind: 'property', property: 'rain-level' } }),
     );
-    expect(source()).toHaveTextContent('rain-level');
-    expect(screen.queryByRole('textbox', { name: 'rain' })).toBeNull();
-    await waitFor(() => expect(source()).toBeEnabled());
-    fireEvent.click(source());
-    await user.click(await screen.findByRole('option', { name: 'No Property (use a value)' }));
+    await screen.findByRole('button', { name: 'rain source: Property rain-level' });
+    expect(rain()).toHaveValue('0.5');
+    expect(rain()).toHaveAttribute('readonly');
+    fireEvent.contextMenu(rain());
+    expect(await screen.findByText('Unbind')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Reset Override'));
     await waitFor(() => expect(inputs()).toBeUndefined());
     expect(useCommandStore.getState().history.entries).toHaveLength(2);
   });
@@ -2236,23 +2237,25 @@ describe('Stage editor viewport command boundary', () => {
       }),
     );
     fireEvent.click(screen.getByRole('button', { name: /^panel$/ }));
-    const offset = screen.getByRole('textbox', { name: 'offset' });
-    expect(offset).toHaveValue('1, 2');
-    fireEvent.change(offset, { target: { value: '5, 6' } });
-    fireEvent.blur(offset);
+    const offset = screen.getByRole('textbox', { name: 'offset X' });
+    expect(offset).toHaveValue('1');
+    fireEvent.focus(offset);
+    fireEvent.change(offset, { target: { value: '5' } });
+    fireEvent.keyDown(offset, { key: 'Enter' });
     await waitFor(() =>
       expect(
         getJsonAtPointer(
           useProjectStore.getState().document,
           '/stages/hall/data/nodes/2/inputs/offset',
         ),
-      ).toEqual([5, 6]),
+      ).toEqual([5, 2]),
     );
     expect(
       useProjectStore.getState().admittedProject?.compositions.panel?.data.inputs?.offset.default,
     ).toEqual([1, 2]);
     expect(useCommandStore.getState().history.entries).toHaveLength(2);
-    fireEvent.click(screen.getByRole('button', { name: 'Reset offset' }));
+    fireEvent.contextMenu(screen.getByRole('textbox', { name: 'offset X' }));
+    fireEvent.click(await screen.findByText('Reset Override'));
     await waitFor(() =>
       expect(
         useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2]?.inputs,

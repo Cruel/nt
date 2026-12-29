@@ -125,7 +125,7 @@ describe('Shared Stage Inspector primitives', () => {
     expect(onRemove).toHaveBeenCalledTimes(1);
   });
 
-  it('supports direct numeric typing, bounds validation, keyboard stepping, axis drag-scrubbing, Shift precision, and Escape / net-zero cancel', () => {
+  it('supports direct numeric typing, bounds validation, keyboard stepping, axis drag-scrubbing, Shift precision, and Escape / net-zero cancel', async () => {
     const onScrub = vi.fn();
     const onScrubCancel = vi.fn();
     const onCommit = vi.fn();
@@ -303,9 +303,15 @@ describe('Shared Stage Inspector primitives', () => {
     expect(onScrub).toHaveBeenLastCalledWith(32.1);
     fireEvent.mouseDown(window, { button: 2, buttons: 3, clientX: 120 });
     expect(onScrubCancel).toHaveBeenCalledTimes(1);
+    // Windows sends contextmenu on release, which may come long after the press.
+    await new Promise((resolve) => window.setTimeout(resolve, 550));
+    fireEvent.mouseUp(window, { button: 2, buttons: 1 });
     const contextEvent = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
     window.dispatchEvent(contextEvent);
     expect(contextEvent.defaultPrevented).toBe(true);
+    const laterEvent = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    window.dispatchEvent(laterEvent);
+    expect(laterEvent.defaultPrevented).toBe(false);
     fireEvent.pointerMove(window, { pointerId: 7, buttons: 1, clientX: 140 });
     fireEvent.pointerUp(window, { pointerId: 7, button: 0, clientX: 140 });
     expect(onCommit).not.toHaveBeenCalled();

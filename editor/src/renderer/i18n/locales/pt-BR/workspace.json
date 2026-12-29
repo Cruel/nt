@@ -9,7 +9,9 @@
     "maxParticles": "Máximo de partículas",
     "burstCount": "Partículas por rajada",
     "rate": "Partículas por segundo",
-    "noMaterials": "Crie primeiro um material de processamento e um de desenho de partículas."
+    "noMaterials": "Crie primeiro um material de processamento e um de desenho de partículas.",
+    "rateScale": "Escala da taxa",
+    "speedScale": "Escala da velocidade"
   },
   "simulationSurface": {
     "material": "Material de simulação",
@@ -55,7 +57,8 @@
     "textureGroup": {
       "image": "Recursos de imagem",
       "surface": "Superfícies de simulação"
-    }
+    },
+    "timeScale": "Escala de tempo"
   },
   "ambientMotion": {
     "entries": "Entradas de movimento ambiente",
@@ -662,7 +665,8 @@
       "editLayoutSurface": "Editar superfície de layout do nó do palco",
       "editCanvasLayout": "Editar layout de tela do nó do palco",
       "setActiveCamera": "Definir câmera ativa da viewport",
-      "editAudioSource": "Editar fonte de áudio"
+      "editAudioSource": "Editar fonte de áudio",
+      "editMountedInput": "Editar entrada da composição"
     },
     "visual": {
       "videoStart": "Início (ms)",
@@ -1067,6 +1071,65 @@
       "pan": "Somente panorâmica",
       "canvas": "Um Stage Canvas usa panorâmica estéreo. Ele mantém estas configurações de World, mas não as usa.",
       "noAssets": "Importe um asset de áudio primeiro."
+    },
+    "parameter": {
+      "menu": "Origem de {{label}}: {{source}}",
+      "setValue": "Definir valor",
+      "goToInput": "Ir para a entrada {{name}}",
+      "goToProperty": "Ir para a propriedade",
+      "editMapping": "Editar mapeamento",
+      "unbind": "Desvincular",
+      "bindInput": "Vincular entrada da composição",
+      "bindProperty": "Vincular propriedade",
+      "addDriver": "Adicionar driver reativo",
+      "reset": "Redefinir substituição",
+      "source": {
+        "literal": "Valor definido",
+        "default": "Valor padrão",
+        "input": "Entrada {{name}}",
+        "mappedInput": "Entrada {{name}}, mapeada",
+        "property": "Propriedade {{name}}",
+        "track": "Trilha de movimento {{name}}",
+        "additiveTrack": "Trilha de movimento {{name}}, somada",
+        "driver": "Driver reativo, somado"
+      },
+      "commands": {
+        "bind": "Vincular {{label}}",
+        "unbind": "Desvincular {{label}}",
+        "reset": "Redefinir {{label}}",
+        "driver": "Adicionar driver reativo a {{label}}"
+      },
+      "mapping": {
+        "title": "Mapeamento de {{label}}",
+        "apply": "Aplicar mapeamento",
+        "cancel": "Cancelar",
+        "remove": "Usar a entrada diretamente",
+        "fromMin": "Entrada de",
+        "fromMax": "Entrada até",
+        "toStart": "Saída inicial",
+        "toEnd": "Saída final",
+        "fromMinLabel": "{{target}}: mínimo da entrada",
+        "fromMaxLabel": "{{target}}: máximo da entrada",
+        "toStartLabel": "{{target}}: saída inicial",
+        "toEndLabel": "{{target}}: saída final",
+        "curve": "Pontos da curva: {{count}}",
+        "addCurve": "Adicionar curva",
+        "addStop": "Adicionar ponto",
+        "clearCurve": "Limpar curva",
+        "stopPosition": "{{target}}: posição do ponto {{index}} da curva",
+        "stopValue": "{{target}}: valor do ponto {{index}} da curva",
+        "stopMode": "{{target}}: modo do ponto {{index}} da curva",
+        "removeStop": "Remover o ponto {{index}} da curva de {{target}}",
+        "linear": "Linear",
+        "smooth": "Suave",
+        "problem": {
+          "range": "O início do intervalo de entrada deve ser menor que o fim.",
+          "domain": "As duas saídas devem estar dentro do intervalo deste campo.",
+          "zero": "A escala não pode chegar a zero nem cruzá-lo.",
+          "type": "As duas saídas devem corresponder ao tipo deste campo.",
+          "curve": "Os pontos da curva devem estar em ordem, de 0 a 1."
+        }
+      }
     }
   },
   "stageTree": {

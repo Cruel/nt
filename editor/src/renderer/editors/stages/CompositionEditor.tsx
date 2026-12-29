@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import { useProjectStore } from '@/project/project-store';
 import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
 import { CompositionInputControl, type CompositionValue } from './CompositionInputControl';
+import { CompositionNumericField, isNumericInput } from './CompositionNumericField';
+import type { ParameterValue } from './parameter-control';
 import { CompositionContractPanel } from './CompositionContractPanel';
 import { valueMatches } from './composition-contract-editing';
 import { StageEditor } from './StageEditor';
@@ -14,11 +16,13 @@ export function CompositionEditor({ tab }: WorkbenchEditorProps) {
   const record = project?.compositions[id];
   const [space, setSpace] = useState<'canvas-2d' | 'world-3d'>('canvas-2d');
   const [testInputs, setTestInputs] = useState<Record<string, CompositionValue>>({});
+  // A drag previews here, so that cancelling it leaves the chosen test value alone.
+  const [liveInput, setLiveInput] = useState<Record<string, CompositionValue>>({});
   // Do not change the input object on an unrelated transform publication.
   const declarations = record?.data.inputs;
   const effectiveInputKey = JSON.stringify(
     Object.fromEntries(
-      Object.entries(testInputs).filter(([name, value]) => {
+      Object.entries({ ...testInputs, ...liveInput }).filter(([name, value]) => {
         const declaration = declarations?.[name];
         return !!project && !!declaration && valueMatches(declaration, value, project);
       }),
@@ -28,6 +32,10 @@ export function CompositionEditor({ tab }: WorkbenchEditorProps) {
     () => JSON.parse(effectiveInputKey) as Record<string, CompositionValue>,
     [effectiveInputKey],
   );
+  const setTestInput = (name: string, value: CompositionValue) => {
+    setLiveInput({});
+    setTestInputs((previous) => ({ ...previous, [name]: value }));
+  };
   if (!record || !project)
     return <p className="p-4 text-sm text-muted-foreground">Composition not found.</p>;
   return (
@@ -53,15 +61,28 @@ export function CompositionEditor({ tab }: WorkbenchEditorProps) {
               {!selection &&
                 Object.entries(record.data.inputs ?? {}).map(([name, declaration]) => (
                   <div key={name} className="space-y-1">
-                    <CompositionInputControl
-                      name={name}
-                      declaration={declaration}
-                      value={effectiveTestInputs[name] ?? declaration.default}
-                      project={project}
-                      onValue={(value) =>
-                        setTestInputs((previous) => ({ ...previous, [name]: value }))
-                      }
-                    />
+                    {isNumericInput(declaration) ? (
+                      <CompositionNumericField
+                        declaration={declaration}
+                        label={declaration.label ?? name}
+                        value={
+                          (valueMatches(declaration, testInputs[name], project)
+                            ? testInputs[name]
+                            : declaration.default) as ParameterValue
+                        }
+                        onScrub={(value) => setLiveInput({ [name]: value })}
+                        onScrubCancel={() => setLiveInput({})}
+                        onCommit={(value) => setTestInput(name, value)}
+                      />
+                    ) : (
+                      <CompositionInputControl
+                        name={name}
+                        declaration={declaration}
+                        value={effectiveTestInputs[name] ?? declaration.default}
+                        project={project}
+                        onValue={(value) => setTestInput(name, value)}
+                      />
+                    )}
                     {Object.hasOwn(testInputs, name) && (
                       <button
                         type="button"

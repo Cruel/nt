@@ -48,17 +48,28 @@ function parseEditableNumber(raw: string): number | null {
 
 export function suppressNextContextMenu(): void {
   if (typeof window === 'undefined') return;
+  let timer: number | undefined;
   const cleanup = () => {
     window.clearTimeout(timer);
     window.removeEventListener('contextmenu', swallow, true);
+    window.removeEventListener('mouseup', release, true);
+    window.removeEventListener('pointerdown', cleanup, true);
   };
   const swallow = (event: Event) => {
     if (event.cancelable) event.preventDefault();
     event.stopPropagation();
     cleanup();
   };
-  const timer = window.setTimeout(cleanup, 500);
+  // Windows opens the menu when the button is released, however long it was held.
+  const release = (event: MouseEvent) => {
+    if (event.button === 2) timer = window.setTimeout(cleanup, 100);
+  };
   window.addEventListener('contextmenu', swallow, true);
+  window.addEventListener('mouseup', release, true);
+  // The current press has already been dispatched to this phase, so this sees only the next one.
+  window.setTimeout(() => {
+    if (timer === undefined) window.addEventListener('pointerdown', cleanup, true);
+  });
 }
 
 interface ActiveDrag {
@@ -84,6 +95,8 @@ export interface ScrubNumberFieldProps {
   dragPixelsPerStep?: number;
   precision?: number;
   disabled?: boolean;
+  /** Shows a value that comes from elsewhere. It can be focused and copied, but not changed. */
+  readOnly?: boolean;
   suffix?: string;
   liveCommitDebounceMs?: number;
   onScrub?: (next: number) => void;
@@ -104,6 +117,7 @@ export function ScrubNumberField({
   dragPixelsPerStep = 4,
   precision = 3,
   disabled = false,
+  readOnly = false,
   suffix,
   liveCommitDebounceMs = LIVE_COMMIT_DEBOUNCE_MS,
   onScrub,
@@ -260,13 +274,13 @@ export function ScrubNumberField({
   );
 
   const handleDragPointerDown = (event: React.PointerEvent<HTMLElement>) => {
-    if (disabled || event.button !== 0) return;
+    if (disabled || readOnly || event.button !== 0) return;
     startDrag(event.pointerId, event.clientX, event.buttons);
     event.stopPropagation();
   };
 
   const handleDragMouseDown = (event: React.MouseEvent<HTMLElement>) => {
-    if (disabled || event.button !== 0 || draggingRef.current) return;
+    if (disabled || readOnly || event.button !== 0 || draggingRef.current) return;
     startDrag(null, event.clientX, event.buttons);
     event.stopPropagation();
   };
@@ -488,12 +502,12 @@ export function ScrubNumberField({
         <span
           role="presentation"
           data-scrub-handle={axis}
-          data-scrub-disabled={disabled ? 'true' : undefined}
+          data-scrub-disabled={disabled || readOnly ? 'true' : undefined}
           onPointerDown={handleDragPointerDown}
           onMouseDown={handleDragMouseDown}
           className={cn(
             'flex h-full w-5 shrink-0 touch-none select-none items-center justify-center border-r font-mono text-[10px] font-semibold uppercase transition-colors',
-            disabled ? 'cursor-not-allowed' : 'cursor-ew-resize',
+            disabled || readOnly ? 'cursor-not-allowed' : 'cursor-ew-resize',
             AXIS_BADGE_STYLES[axis],
           )}
         >
@@ -503,12 +517,12 @@ export function ScrubNumberField({
         <span
           role="presentation"
           data-scrub-handle="label"
-          data-scrub-disabled={disabled ? 'true' : undefined}
+          data-scrub-disabled={disabled || readOnly ? 'true' : undefined}
           onPointerDown={handleDragPointerDown}
           onMouseDown={handleDragMouseDown}
           className={cn(
             'flex h-full shrink-0 touch-none select-none items-center border-r border-input/70 bg-muted/40 px-1.5 text-[11px] text-muted-foreground',
-            disabled ? 'cursor-not-allowed' : 'cursor-ew-resize hover:text-foreground',
+            disabled || readOnly ? 'cursor-not-allowed' : 'cursor-ew-resize hover:text-foreground',
           )}
         >
           {label}
@@ -519,9 +533,11 @@ export function ScrubNumberField({
         type="text"
         inputMode="decimal"
         aria-label={effectiveAriaLabel}
-        value={editing ? text : formatted}
+        value={editing && !readOnly ? text : formatted}
         disabled={disabled}
+        readOnly={readOnly}
         onFocus={(event) => {
+          if (readOnly) return;
           suppressBlurCommitRef.current = false;
           setEditing(true);
           setText(formatted);
@@ -532,6 +548,7 @@ export function ScrubNumberField({
           handleTextChange(event.currentTarget.value);
         }}
         onBlur={() => {
+          if (readOnly) return;
           if (suppressBlurCommitRef.current) {
             suppressBlurCommitRef.current = false;
             return;
@@ -539,6 +556,7 @@ export function ScrubNumberField({
           commitText(text);
         }}
         onKeyDown={(event) => {
+          if (readOnly) return;
           if (event.key === 'Enter') {
             event.preventDefault();
             suppressBlurCommitRef.current = true;

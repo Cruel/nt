@@ -65,6 +65,23 @@ pair. `LiveSlider`, `ScrubNumberField` and `VecField` accept it directly. Keep g
 conversion between authored and compiled data in the section that needs it. `StageLightInspector.tsx` is the
 example. The Transform, Compositing, Deformation and Model sections still connect their fields by hand.
 
+### Where a value comes from
+
+`StageParameterControl.tsx` adds the source menu to a numeric or vector field. Pass `parameter` to `VecField`,
+use `StageParameterField`, or wrap another control and give it the `readOnly` and `value` it receives. The path
+is the one that `bindings` uses, such as `transform.position` or `inputs.Wind`.
+
+- `parameter-control.ts` finds the source, evaluates bindings and builds the edit. It repeats the engine's
+  Response Mapping, so change both together.
+- A bound field is read-only and shows the value for the current test inputs. **Unbind** writes that value and
+  removes the binding in one undo step.
+- The strongest source comes first: a replace Motion Track, then the binding or Property, then the authored
+  value. Additive tracks and Reactive Drivers are listed after it. Focused previews have no session, so there
+  is never a saved override or a running operation to show.
+- `StageEditor.tsx` provides the context only for Nodes that the open record owns. Without it a field is plain,
+  so Nodes inside a mounted Composition stay read-only.
+- Dragging a Composition's test input previews at once and saves nothing.
+
 ### Full replacements
 
 Any other edit sends the whole document. The engine updates the Stage in place when the resources, space and

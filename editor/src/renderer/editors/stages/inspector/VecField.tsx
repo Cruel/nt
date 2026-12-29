@@ -1,9 +1,12 @@
 import { cn } from '@/lib/utils';
 import { ScrubNumberField, type ScrubAxis } from './ScrubNumberField';
+import { StageParameterControl } from './StageParameterControl';
 
 export type Vec3Tuple = [number, number, number];
 
 export interface VecFieldProps {
+  /** Address that bindings use for this field. It adds the source menu. */
+  parameter?: string;
   label: string;
   value: readonly [number, number, number];
   dimensions: 2 | 3;
@@ -13,6 +16,7 @@ export interface VecFieldProps {
   precision?: number;
   suffix?: string;
   disabled?: boolean;
+  readOnly?: boolean;
   liveCommitDebounceMs?: number;
   onScrub?: (next: Vec3Tuple) => void;
   onScrubCancel?: () => void;
@@ -23,7 +27,21 @@ export interface VecFieldProps {
 const AXES_2D: readonly ScrubAxis[] = ['x', 'y'];
 const AXES_3D: readonly ScrubAxis[] = ['x', 'y', 'z'];
 
-export function VecField({
+export function VecField({ parameter, ...props }: VecFieldProps) {
+  if (!parameter) return <VecInputs {...props} />;
+  return (
+    <StageParameterControl
+      path={parameter}
+      label={props.label}
+      value={props.value}
+      components={props.dimensions}
+    >
+      {({ value, readOnly }) => <VecInputs {...props} value={value} readOnly={readOnly} />}
+    </StageParameterControl>
+  );
+}
+
+function VecInputs({
   label,
   value,
   dimensions,
@@ -33,12 +51,13 @@ export function VecField({
   precision = 3,
   suffix,
   disabled = false,
+  readOnly,
   liveCommitDebounceMs,
   onScrub,
   onScrubCancel,
   onCommit,
   className,
-}: VecFieldProps) {
+}: Omit<VecFieldProps, 'parameter'>) {
   const axes = dimensions === 2 ? AXES_2D : AXES_3D;
 
   const replaceAxis = (index: number, nextComponent: number): Vec3Tuple => {
@@ -63,6 +82,7 @@ export function VecField({
             precision={precision}
             suffix={suffix}
             disabled={disabled}
+            readOnly={readOnly}
             liveCommitDebounceMs={liveCommitDebounceMs}
             onScrub={onScrub ? (next) => onScrub(replaceAxis(index, next)) : undefined}
             onScrubCancel={onScrubCancel}

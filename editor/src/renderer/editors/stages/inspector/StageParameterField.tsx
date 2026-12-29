@@ -1,10 +1,12 @@
 import {
   resolveStageParameter,
+  stageParameterPath,
   stageParameterAccepts,
   type StageParameterAddress,
   type StageParameterUnit,
 } from '../../../../shared/project-schema/stage-node-attachments';
 import { ScrubNumberField } from './ScrubNumberField';
+import { StageParameterControl } from './StageParameterControl';
 
 const UNIT_STEP: Record<StageParameterUnit, number> = {
   artwork: 0.01,
@@ -50,6 +52,7 @@ export function StageParameterField({
     key: string,
     ariaLabel: string,
     component: number,
+    readOnly: boolean,
     commit: (next: number) => number | [number, number],
   ) => (
     <ScrubNumberField
@@ -62,6 +65,7 @@ export function StageParameterField({
       step={step ?? UNIT_STEP[unit]}
       suffix={UNIT_SUFFIX[unit]}
       disabled={disabled}
+      readOnly={readOnly}
       onScrub={
         onScrub
           ? (next) => {
@@ -77,12 +81,18 @@ export function StageParameterField({
       }}
     />
   );
-  if (typeof current === 'number') return field(label, label, current, (next) => next);
-  const [x = 0, y = 0] = current;
   return (
-    <div className="grid grid-cols-2 gap-1">
-      {field(componentLabels[0], `${label} X`, x, (next) => [next, y])}
-      {field(componentLabels[1], `${label} Y`, y, (next) => [x, next])}
-    </div>
+    <StageParameterControl path={stageParameterPath(address)} label={label} value={current}>
+      {({ value: shown, readOnly }) => {
+        if (typeof shown === 'number') return field(label, label, shown, readOnly, (next) => next);
+        const [x = 0, y = 0] = shown;
+        return (
+          <div className="grid grid-cols-2 gap-1">
+            {field(componentLabels[0], `${label} X`, x, readOnly, (next) => [next, y])}
+            {field(componentLabels[1], `${label} Y`, y, readOnly, (next) => [x, next])}
+          </div>
+        );
+      }}
+    </StageParameterControl>
   );
 }

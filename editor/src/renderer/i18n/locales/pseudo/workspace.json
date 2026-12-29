@@ -9,7 +9,9 @@
     "maxParticles": "⟦Max particles⟧",
     "burstCount": "⟦Particles per burst⟧",
     "rate": "⟦Particles per second⟧",
-    "noMaterials": "⟦Create a Particle Process and a Particle Draw Material first.⟧"
+    "noMaterials": "⟦Create a Particle Process and a Particle Draw Material first.⟧",
+    "rateScale": "⟦Rate scale⟧",
+    "speedScale": "⟦Speed scale⟧"
   },
   "simulationSurface": {
     "material": "⟦Simulation Material⟧",
@@ -55,7 +57,8 @@
     "textureGroup": {
       "image": "⟦Image Assets⟧",
       "surface": "⟦Simulation Surfaces⟧"
-    }
+    },
+    "timeScale": "⟦Time scale⟧"
   },
   "ambientMotion": {
     "entries": "⟦Ambient Motion Entries⟧",
@@ -662,7 +665,8 @@
       "editLayoutSurface": "⟦Edit Stage node layout surface⟧",
       "editCanvasLayout": "⟦Edit Stage node canvas layout⟧",
       "setActiveCamera": "⟦Set active viewport camera⟧",
-      "editAudioSource": "⟦Edit Audio Source⟧"
+      "editAudioSource": "⟦Edit Audio Source⟧",
+      "editMountedInput": "⟦Edit Composition input⟧"
     },
     "visual": {
       "videoStart": "⟦Start (ms)⟧",
@@ -1067,6 +1071,65 @@
       "pan": "⟦Pan only⟧",
       "canvas": "⟦A Canvas Stage pans in stereo. It keeps these World settings but does not use them.⟧",
       "noAssets": "⟦Import an audio Asset first.⟧"
+    },
+    "parameter": {
+      "menu": "⟦{{label}} source: {{source}}⟧",
+      "setValue": "⟦Set Value⟧",
+      "goToInput": "⟦Go to input {{name}}⟧",
+      "goToProperty": "⟦Go to Property⟧",
+      "editMapping": "⟦Edit mapping⟧",
+      "unbind": "⟦Unbind⟧",
+      "bindInput": "⟦Bind Composition Input⟧",
+      "bindProperty": "⟦Bind Property⟧",
+      "addDriver": "⟦Add Reactive Driver⟧",
+      "reset": "⟦Reset Override⟧",
+      "source": {
+        "literal": "⟦Set value⟧",
+        "default": "⟦Default value⟧",
+        "input": "⟦Input {{name}}⟧",
+        "mappedInput": "⟦Input {{name}}, mapped⟧",
+        "property": "⟦Property {{name}}⟧",
+        "track": "⟦Motion Track {{name}}⟧",
+        "additiveTrack": "⟦Motion Track {{name}}, added⟧",
+        "driver": "⟦Reactive Driver, added⟧"
+      },
+      "commands": {
+        "bind": "⟦Bind {{label}}⟧",
+        "unbind": "⟦Unbind {{label}}⟧",
+        "reset": "⟦Reset {{label}}⟧",
+        "driver": "⟦Add Reactive Driver to {{label}}⟧"
+      },
+      "mapping": {
+        "title": "⟦{{label}} mapping⟧",
+        "apply": "⟦Apply mapping⟧",
+        "cancel": "⟦Cancel⟧",
+        "remove": "⟦Use input directly⟧",
+        "fromMin": "⟦Input from⟧",
+        "fromMax": "⟦Input to⟧",
+        "toStart": "⟦Output start⟧",
+        "toEnd": "⟦Output end⟧",
+        "fromMinLabel": "⟦{{target}} from min⟧",
+        "fromMaxLabel": "⟦{{target}} from max⟧",
+        "toStartLabel": "⟦{{target}} to start⟧",
+        "toEndLabel": "⟦{{target}} to end⟧",
+        "curve": "⟦Curve stops: {{count}}⟧",
+        "addCurve": "⟦Add curve⟧",
+        "addStop": "⟦Add stop⟧",
+        "clearCurve": "⟦Clear curve⟧",
+        "stopPosition": "⟦{{target}} curve stop {{index}} t⟧",
+        "stopValue": "⟦{{target}} curve stop {{index}} value⟧",
+        "stopMode": "⟦{{target}} curve stop {{index}} mode⟧",
+        "removeStop": "⟦Remove {{target}} curve stop {{index}}⟧",
+        "linear": "⟦Linear⟧",
+        "smooth": "⟦Smooth⟧",
+        "problem": {
+          "range": "⟦The input range must start below its end.⟧",
+          "domain": "⟦Both outputs must be within the range of this field.⟧",
+          "zero": "⟦Scale cannot reach or cross zero.⟧",
+          "type": "⟦Both outputs must match the type of this field.⟧",
+          "curve": "⟦Curve stops must be in order, from 0 to 1.⟧"
+        }
+      }
     }
   },
   "stageTree": {

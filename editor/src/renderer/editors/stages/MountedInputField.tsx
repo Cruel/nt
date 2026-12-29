@@ -11,16 +11,20 @@ import {
   type CompositionValue,
 } from './CompositionInputControl';
 import { mountInputValue, propertyChoices } from './composition-contract-editing';
+import { CompositionNumericField, isNumericInput } from './CompositionNumericField';
+import { StageParameterControl } from './inspector/StageParameterControl';
+import type { ParameterValue } from './parameter-control';
 
 export type MountInputSource = CompositionValue | CompositionPropertySource;
 
-/** One input of a mounted Composition: a fixed value, or a Global Property read live. */
+/** One input of a mounted Composition: a fixed value, a Global Property read live, or a binding. */
 export function MountedInputField({
   name,
   declaration,
   source,
   project,
   disabled,
+  allowProperty = true,
   onSource,
 }: {
   name: string;
@@ -28,12 +32,33 @@ export function MountedInputField({
   source: MountInputSource | undefined;
   project: AuthoringProject;
   disabled: boolean;
+  /** Only a mount on a Stage may read a Property. */
+  allowProperty?: boolean;
   onSource: (source: MountInputSource | undefined) => void;
 }) {
   const { t } = useTranslation('workspace');
   const label = declaration.label ?? name;
+  if (isNumericInput(declaration))
+    return (
+      <StageParameterControl
+        path={`inputs.${name}`}
+        label={label}
+        value={mountInputValue(source, declaration, project) as ParameterValue}
+      >
+        {({ value, readOnly }) => (
+          <CompositionNumericField
+            declaration={declaration}
+            label={label}
+            value={value}
+            disabled={disabled}
+            readOnly={readOnly}
+            onCommit={onSource}
+          />
+        )}
+      </StageParameterControl>
+    );
   const property = isCompositionPropertySource(source) ? source.property : undefined;
-  const choices = propertyChoices(project, declaration, 'input');
+  const choices = allowProperty ? propertyChoices(project, declaration, 'input') : [];
   return (
     <>
       {property === undefined && (

@@ -9,6 +9,7 @@ import {
 import { ColorField } from '@/components/ui/color-field';
 import { Switch } from '@/components/ui/switch';
 import { ScrubNumberField } from './ScrubNumberField';
+import { StageParameterControl } from './StageParameterControl';
 import { StageAssetSelect } from './StageAssetSelect';
 import { Button } from '@/components/ui/button';
 import {
@@ -346,22 +347,31 @@ function EmissionFields({
               }}
             />
           </div>
-          <ScrubNumberField
+          <StageParameterControl
+            path="compositing.emission.strength"
             label={label}
-            ariaLabel={label}
             value={emission.strength ?? emissionRules.defaultStrength}
-            min={0}
-            max={emissionRules.maximumStrength}
-            step={0.1}
-            disabled={disabled}
-            onCommit={(strength) =>
-              commit(
-                strength === emissionRules.defaultStrength
-                  ? withoutStrength
-                  : { ...withoutStrength, strength },
-              )
-            }
-          />
+          >
+            {({ value: shown, readOnly }) => (
+              <ScrubNumberField
+                label={label}
+                ariaLabel={label}
+                value={shown}
+                min={0}
+                max={emissionRules.maximumStrength}
+                step={0.1}
+                disabled={disabled}
+                readOnly={readOnly}
+                onCommit={(strength) =>
+                  commit(
+                    strength === emissionRules.defaultStrength
+                      ? withoutStrength
+                      : { ...withoutStrength, strength },
+                  )
+                }
+              />
+            )}
+          </StageParameterControl>
           <StageAssetSelect
             label={t('stageInspector.compositing.emission.image')}
             emptyLabel={t('stageInspector.compositing.mask.none')}

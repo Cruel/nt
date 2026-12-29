@@ -79,6 +79,8 @@ import { cameraPreviewVisibilityKey } from '../../../shared/camera-preview-prefe
 import { useOptionalWorkbenchEditorLocation } from '@/workbench/workbench-editor-location';
 import { registerWorkbenchTargetHandler } from '@/workbench/workbench-navigation';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
+import { buildVariablesEditorTab } from '@/workbench/editor-registry';
+import { navigateToWorkbenchTarget } from '@/workbench/workbench-navigation';
 import { useHotkeyPlatform } from '@/hotkeys/use-command-hotkey-label';
 import { useProjectStore } from '@/project/project-store';
 import { spatialEditOwner } from '@/project/spatial-edit-owner';
@@ -144,6 +146,12 @@ import { useHotspotFocusStore } from '@/components/hotspots/hotspot-focus-store'
 import { captureStageVisualFocus } from '@/components/hotspots/stage-visual-focus-session';
 import type { CompositionValue } from './CompositionInputControl';
 import { MountedInputField, type MountInputSource } from './MountedInputField';
+import { isNumericInput } from './CompositionNumericField';
+import { parameterPatch } from './parameter-control';
+import {
+  StageParameterContext,
+  type StageParameterContextValue,
+} from './inspector/StageParameterControl';
 import { MotionTrackTimeline } from './MotionTrackTimeline';
 import { FocusedControllerControls } from './FocusedControllerControls';
 import {
@@ -554,17 +562,16 @@ export function StageEditor({
   }, [inspectorPanel, selectNode, tab.id]);
   const selection = layers.find((layer) => layer.key === selectedKey);
   const mountedComposition =
-    !composition &&
     selection &&
     !selection.compositionId &&
     selection.node.composition &&
     project?.compositions[selection.node.composition.$ref.id];
   const mountedHandles = useMemo(
     () =>
-      mountedComposition && selection
+      !composition && mountedComposition && selection
         ? mountedInputHandles(project, stageId, JSON.parse(selection.key) as string[])
         : [],
-    [mountedComposition, project, selection, stageId],
+    [composition, mountedComposition, project, selection, stageId],
   );
   const selectedHandle = useMemo(
     () =>
@@ -578,6 +585,23 @@ export function StageEditor({
         : undefined,
     [collection, project, selection, stageId, tool],
   );
+  const inspectorRef = useRef<HTMLElement>(null);
+  const [openInput, setOpenInput] = useState<{ name: string } | null>(null);
+  useEffect(() => {
+    if (!openInput) return;
+    // The declarations appear only once no Node is selected, which this render has done.
+    const declaration = [
+      ...(inspectorRef.current?.querySelectorAll<HTMLDetailsElement>(
+        'details[data-composition-input]',
+      ) ?? []),
+    ].find((item) => item.dataset.compositionInput === openInput.name);
+    if (!declaration) return;
+    const panel = declaration.parentElement?.closest('details');
+    if (panel) panel.open = true;
+    declaration.open = true;
+    declaration.scrollIntoView?.({ block: 'nearest' });
+    declaration.querySelector('summary')?.focus();
+  }, [openInput]);
   const setMountedInput = (name: string, value: MountInputSource | undefined) => {
     if (composition || !selection || selection.compositionId || !edit) return;
     void commitMountedCompositionInput(stageId, JSON.parse(selection.key) as string[], name, value)
@@ -1761,7 +1785,7 @@ export function StageEditor({
           collapsedSize="0%"
           onResize={(size) => setInspectorCollapsed(size.asPercentage === 0)}
         >
-          <aside className="h-full overflow-auto p-2 text-xs">
+          <aside ref={inspectorRef} className="h-full overflow-auto p-2 text-xs">
             <h2 className="sr-only">Inspector</h2>
             {error && (
               <div
@@ -1914,6 +1938,14 @@ export function StageEditor({
                   setError(reason instanceof Error ? reason.message : String(reason));
                   return false;
                 }
+              };
+
+              const setInput = (name: string, source: MountInputSource | undefined) => {
+                if (!composition) return setMountedInput(name, source);
+                void applyNodePatch(
+                  parameterPatch(node, `inputs.${name}`, { value: source }),
+                  t('stageInspector.commands.editMountedInput'),
+                );
               };
 
               const removeAttachment = (patch: Partial<StageNodeData>, nameKey: string) => {
@@ -2911,9 +2943,14 @@ export function StageEditor({
                                     name={name}
                                     declaration={declaration}
                                     source={node.inputs?.[name]}
+                                    allowProperty={!composition}
                                     project={project}
-                                    disabled={nodeReadOnly}
-                                    onSource={(source) => setMountedInput(name, source)}
+                                    disabled={
+                                      nodeReadOnly ||
+                                      (!isNumericInput(declaration) &&
+                                        node.bindings?.[`inputs.${name}`] !== undefined)
+                                    }
+                                    onSource={(source) => setInput(name, source)}
                                   />
                                   <div className="flex flex-wrap items-center gap-1.5">
                                     {mountedHandles
@@ -2936,19 +2973,20 @@ export function StageEditor({
                                           })}
                                         </Button>
                                       ))}
-                                    {Object.hasOwn(node.inputs ?? {}, name) && (
-                                      <Button
-                                        type="button"
-                                        size="xs"
-                                        variant="ghost"
-                                        disabled={nodeReadOnly}
-                                        onClick={() => setMountedInput(name, undefined)}
-                                      >
-                                        {t('stageInspector.compositionInstance.resetInput', {
-                                          label: declaration.label ?? name,
-                                        })}
-                                      </Button>
-                                    )}
+                                    {Object.hasOwn(node.inputs ?? {}, name) &&
+                                      !isNumericInput(declaration) && (
+                                        <Button
+                                          type="button"
+                                          size="xs"
+                                          variant="ghost"
+                                          disabled={nodeReadOnly}
+                                          onClick={() => setInput(name, undefined)}
+                                        >
+                                          {t('stageInspector.compositionInstance.resetInput', {
+                                            label: declaration.label ?? name,
+                                          })}
+                                        </Button>
+                                      )}
                                   </div>
                                 </div>
                               ),
@@ -3193,6 +3231,33 @@ export function StageEditor({
                   )}
                 </div>
               );
+              const parameterContext: StageParameterContextValue | null =
+                project && !nodeReadOnly
+                  ? {
+                      owner: {
+                        project,
+                        node,
+                        nodePath,
+                        nodes: stage.data.nodes,
+                        motionTracks: stage.data.motionTracks ?? [],
+                        composition:
+                          composition && stage.data.kind === 'composition'
+                            ? {
+                                inputs: stage.data.inputs ?? {},
+                                testInputs: composition.testInputs,
+                              }
+                            : undefined,
+                      },
+                      tabId: tab.id,
+                      onCommit: applyNodePatch,
+                      onOpenInput: (name) => {
+                        selectNode(undefined);
+                        setOpenInput({ name });
+                      },
+                      onOpenProperty: (id) =>
+                        navigateToWorkbenchTarget({ tab: buildVariablesEditorTab(id) }),
+                    }
+                  : null;
               return (
                 <SimulationSurfaceOptions.Provider
                   value={
@@ -3201,7 +3266,9 @@ export function StageEditor({
                       : []
                   }
                 >
-                  {inspector}
+                  <StageParameterContext.Provider value={parameterContext}>
+                    {inspector}
+                  </StageParameterContext.Provider>
                 </SimulationSurfaceOptions.Provider>
               );
             })()}

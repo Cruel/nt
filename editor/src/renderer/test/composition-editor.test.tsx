@@ -1059,20 +1059,25 @@ data:
     fireEvent.change(screen.getByRole('combobox', { name: 'Preview space' }), {
       target: { value: 'world-3d' },
     });
-    const offset = screen.getByRole('textbox', { name: 'offset' });
-    fireEvent.change(offset, { target: { value: '12, 34' } });
-    fireEvent.blur(offset);
+    const offset = screen.getByRole('textbox', { name: 'offset X' });
+    fireEvent.focus(offset);
+    fireEvent.change(offset, { target: { value: '12' } });
+    fireEvent.keyDown(offset, { key: 'Enter' });
     fireEvent.click(screen.getByRole('checkbox', { name: 'enabled' }));
-    const count = screen.getByRole('spinbutton', { name: 'count' });
-    fireEvent.change(count, { target: { value: '4.5' } });
-    fireEvent.blur(count);
-    expect(count).toHaveAttribute('aria-invalid', 'true');
     await waitFor(() =>
       expect(preview.inputs).toMatchObject({
         space: 'world-3d',
-        testInputs: { offset: [12, 34], enabled: false },
+        testInputs: { offset: [12, 2], enabled: false },
       }),
     );
+    // A drag previews live, and a right-click puts the chosen test value back.
+    const handle = screen.getByText('count', { selector: '[data-scrub-handle]' });
+    fireEvent.mouseDown(handle, { button: 0, buttons: 1, clientX: 0 });
+    fireEvent.mouseMove(window, { buttons: 1, clientX: 8 });
+    expect(preview.inputs).toMatchObject({ testInputs: { count: 5 } });
+    fireEvent.mouseDown(window, { button: 2, buttons: 3 });
+    expect(fireEvent.contextMenu(handle)).toBe(false);
+    expect(preview.inputs).not.toHaveProperty('testInputs.count');
     fireEvent.click(screen.getByRole('button', { name: 'Reset offset' }));
     expect(preview.inputs).toMatchObject({ testInputs: { enabled: false } });
     expect(preview.inputs).not.toHaveProperty('testInputs.offset');
@@ -1206,5 +1211,120 @@ data:
         ],
       }),
     );
+  });
+
+  it('maps, edits and unbinds a transform from its own menu', async () => {
+    const project = createAuthoringProject();
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        nodes: [{ id: 'cloth', transform: { position: [3, 4, 5] } }],
+        inputs: {
+          wind: { type: 'number', default: 5, min: 0, max: 10 },
+          offset: { type: 'vec2', default: [7, 8] },
+          open: { type: 'boolean', default: true },
+        },
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    const user = userEvent.setup();
+    render(<CompositionEditor tab={tab} />);
+    const node = () =>
+      useProjectStore.getState().admittedProject!.compositions.panel!.data.nodes[0]!;
+    const x = () => screen.getByRole('textbox', { name: 'Position X' });
+    const menu = () => screen.getByRole('button', { name: /^Position source: / });
+    fireEvent.click(screen.getByRole('button', { name: 'cloth' }));
+
+    // Keyboard only, up to the submenu of inputs that fit.
+    menu().focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByText('Set Value')).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Bind Property' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Bind Composition Input' }));
+    const wind = await screen.findByText('wind', { selector: '[role=menuitem]' });
+    expect(screen.getByRole('menuitem', { name: 'offset' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'open' })).not.toBeInTheDocument();
+    fireEvent.click(wind);
+
+    const form = await screen.findByRole('group', { name: 'Position mapping' });
+    const end = within(form).getByRole('spinbutton', { name: 'Position to end 0' });
+    fireEvent.change(end, { target: { value: '23' } });
+    const from = within(form).getByRole('spinbutton', { name: 'Position from min' });
+    fireEvent.change(from, { target: { value: '10' } });
+    expect(within(form).getByRole('button', { name: 'Apply mapping' })).toBeDisabled();
+    fireEvent.change(from, { target: { value: '0' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Apply mapping' }));
+    await waitFor(() =>
+      expect(node().bindings?.['transform.position']).toEqual({
+        input: 'wind',
+        from: [0, 10],
+        to: [
+          [3, 4],
+          [23, 4],
+        ],
+      }),
+    );
+    await waitFor(() => expect(form).not.toBeInTheDocument());
+    expect(x()).toHaveValue('13');
+    expect(x()).toHaveAttribute('readonly');
+    expect(menu()).toHaveAccessibleName('Position source: Input wind, mapped');
+
+    fireEvent.contextMenu(x());
+    expect(await screen.findByText('Edit mapping')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Unbind' }));
+    await waitFor(() => expect(node().bindings).toBeUndefined());
+    expect(node().transform?.position).toEqual([13, 4, 5]);
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(node()).toMatchObject({
+      transform: { position: [3, 4, 5] },
+      bindings: { 'transform.position': { input: 'wind' } },
+    });
+
+    fireEvent.contextMenu(x());
+    fireEvent.click(await screen.findByText('Go to input wind'));
+    await waitFor(() => expect(screen.getByText('wind · number')).toHaveFocus());
+  });
+
+  it('binds an input of a nested mount in place of its value', async () => {
+    const project = createAuthoringProject();
+    const wind = { type: 'number' as const, default: 0, min: 0, max: 1 };
+    project.compositions.lantern = {
+      id: 'lantern',
+      label: 'Lantern',
+      data: { kind: 'composition', nodes: [], inputs: { sway: wind } },
+    };
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        nodes: [
+          {
+            id: 'lamp',
+            composition: { $ref: { collection: 'compositions', id: 'lantern' } },
+            inputs: { sway: 0.25 },
+          },
+        ],
+        inputs: { wind: { ...wind, default: 0.75 } },
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<CompositionEditor tab={tab} />);
+    const node = () =>
+      useProjectStore.getState().admittedProject!.compositions.panel!.data.nodes[0]!;
+    fireEvent.click(screen.getByRole('button', { name: 'lamp' }));
+    const sway = () => screen.getByRole('textbox', { name: 'sway' });
+    fireEvent.contextMenu(sway());
+    fireEvent.click(await screen.findByText('Bind Composition Input'));
+    fireEvent.click(await screen.findByText('wind', { selector: '[role=menuitem]' }));
+    await waitFor(() => expect(node().bindings).toEqual({ 'inputs.sway': 'wind' }));
+    expect(node().inputs).toBeUndefined();
+    expect(sway()).toHaveValue('0.75');
+    fireEvent.contextMenu(sway());
+    fireEvent.click(await screen.findByText('Unbind'));
+    await waitFor(() => expect(node().inputs).toEqual({ sway: 0.75 }));
+    expect(node().bindings).toBeUndefined();
   });
 });
