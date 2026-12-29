@@ -25,7 +25,7 @@ export function CompositionNumericField({
   readOnly?: boolean;
   onScrub?: (value: CompositionValue) => void;
   onScrubCancel?: () => void;
-  onCommit: (value: CompositionValue) => void;
+  onCommit: (value: CompositionValue) => void | Promise<unknown>;
 }) {
   const integer = declaration.type === 'integer';
   const common = {

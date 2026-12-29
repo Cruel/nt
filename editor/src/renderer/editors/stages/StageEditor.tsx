@@ -602,17 +602,26 @@ export function StageEditor({
     declaration.scrollIntoView?.({ block: 'nearest' });
     declaration.querySelector('summary')?.focus();
   }, [openInput]);
-  const setMountedInput = (name: string, value: MountInputSource | undefined) => {
-    if (composition || !selection || selection.compositionId || !edit) return;
-    void commitMountedCompositionInput(stageId, JSON.parse(selection.key) as string[], name, value)
-      .then((result) => {
-        if (!result.ok)
-          setError(result.diagnostics[0]?.message ?? 'Composition input was rejected.');
-        else setError(null);
-      })
-      .catch((reason: unknown) =>
-        setError(reason instanceof Error ? reason.message : String(reason)),
+  const setMountedInput = async (
+    name: string,
+    value: MountInputSource | undefined,
+  ): Promise<boolean> => {
+    if (composition || !selection || selection.compositionId || !edit) return false;
+    try {
+      const result = await commitMountedCompositionInput(
+        stageId,
+        JSON.parse(selection.key) as string[],
+        name,
+        value,
       );
+      setError(
+        result.ok ? null : (result.diagnostics[0]?.message ?? 'Composition input was rejected.'),
+      );
+      return result.ok;
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+      return false;
+    }
   };
   const pivotEligible =
     space === 'canvas-2d' &&
@@ -1940,12 +1949,26 @@ export function StageEditor({
                 }
               };
 
-              const setInput = (name: string, source: MountInputSource | undefined) => {
-                if (!composition) return setMountedInput(name, source);
-                void applyNodePatch(
-                  parameterPatch(node, `inputs.${name}`, { value: source }),
-                  t('stageInspector.commands.editMountedInput'),
-                );
+              const setInput = async (name: string, source: MountInputSource | undefined) => {
+                if (nodeReadOnly) return false;
+                transientScrub.markCommitted(true);
+                const ok = composition
+                  ? await applyNodePatch(
+                      parameterPatch(node, `inputs.${name}`, { value: source }),
+                      t('stageInspector.commands.editMountedInput'),
+                    )
+                  : await setMountedInput(name, source);
+                if (!ok) transientScrub.cancel();
+                return ok;
+              };
+              const scrubInput = (name: string, value: CompositionValue) => {
+                // A patch cannot add a member to an `inputs` object that the document omits.
+                const first = Object.keys(node.inputs ?? {}).length === 0;
+                transientScrub.previewOps([
+                  first
+                    ? { op: 'add', path: '/inputs', value: { [name]: value } }
+                    : { op: 'add', path: `/inputs/${name}`, value },
+                ]);
               };
 
               const removeAttachment = (patch: Partial<StageNodeData>, nameKey: string) => {
@@ -2950,6 +2973,10 @@ export function StageEditor({
                                       (!isNumericInput(declaration) &&
                                         node.bindings?.[`inputs.${name}`] !== undefined)
                                     }
+                                    onScrub={
+                                      nodeReadOnly ? undefined : (value) => scrubInput(name, value)
+                                    }
+                                    onScrubCancel={nodeReadOnly ? undefined : transientScrub.cancel}
                                     onSource={(source) => setInput(name, source)}
                                   />
                                   <div className="flex flex-wrap items-center gap-1.5">
@@ -2980,7 +3007,7 @@ export function StageEditor({
                                           size="xs"
                                           variant="ghost"
                                           disabled={nodeReadOnly}
-                                          onClick={() => setInput(name, undefined)}
+                                          onClick={() => void setInput(name, undefined)}
                                         >
                                           {t('stageInspector.compositionInstance.resetInput', {
                                             label: declaration.label ?? name,

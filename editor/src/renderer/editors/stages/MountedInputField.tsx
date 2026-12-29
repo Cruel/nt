@@ -25,6 +25,8 @@ export function MountedInputField({
   project,
   disabled,
   allowProperty = true,
+  onScrub,
+  onScrubCancel,
   onSource,
 }: {
   name: string;
@@ -34,7 +36,10 @@ export function MountedInputField({
   disabled: boolean;
   /** Only a mount on a Stage may read a Property. */
   allowProperty?: boolean;
-  onSource: (source: MountInputSource | undefined) => void;
+  onScrub?: (value: CompositionValue) => void;
+  onScrubCancel?: () => void;
+  /** Resolves to `false` if the edit was rejected. */
+  onSource: (source: MountInputSource | undefined) => Promise<boolean>;
 }) {
   const { t } = useTranslation('workspace');
   const label = declaration.label ?? name;
@@ -52,6 +57,8 @@ export function MountedInputField({
             value={value}
             disabled={disabled}
             readOnly={readOnly}
+            onScrub={onScrub}
+            onScrubCancel={onScrubCancel}
             onCommit={onSource}
           />
         )}
@@ -68,7 +75,7 @@ export function MountedInputField({
           value={mountInputValue(source, declaration, project)}
           project={project}
           disabled={disabled}
-          onValue={onSource}
+          onValue={(value) => void onSource(value)}
         />
       )}
       {(property !== undefined || choices.length > 0) && (
@@ -79,8 +86,8 @@ export function MountedInputField({
             disabled={disabled}
             placeholderItem={t('stageInspector.compositionInstance.noPropertySource')}
             onValueChange={(id) => {
-              if (id) onSource({ kind: 'property', property: id });
-              else if (property !== undefined) onSource(undefined);
+              if (id) void onSource({ kind: 'property', property: id });
+              else if (property !== undefined) void onSource(undefined);
             }}
           >
             {property !== undefined && !choices.some((record) => record.id === property) && (

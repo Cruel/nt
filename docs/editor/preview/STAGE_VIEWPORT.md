@@ -80,7 +80,8 @@ is the one that `bindings` uses, such as `transform.position` or `inputs.Wind`.
   is never a saved override or a running operation to show.
 - `StageEditor.tsx` provides the context only for Nodes that the open record owns. Without it a field is plain,
   so Nodes inside a mounted Composition stay read-only.
-- Dragging a Composition's test input previews at once and saves nothing.
+- Dragging a Composition's test input previews at once and saves nothing. Dragging a mount's input previews
+  through the transient patch and saves on release.
 
 ### Full replacements
 

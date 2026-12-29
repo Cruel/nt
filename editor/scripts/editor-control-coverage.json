@@ -860,6 +860,8 @@
     },
     "stages/MountedInputField.tsx": {
       "onCommit": 1,
+      "onScrub": 1,
+      "onScrubCancel": 1,
       "onValue": 1,
       "onValueChange": 1
     },
@@ -925,6 +927,8 @@
       "onResetInspection": 1,
       "onResetView": 1,
       "onResize": 3,
+      "onScrub": 1,
+      "onScrubCancel": 1,
       "onScrubStart": 1,
       "onSelect": 1,
       "onSelectNode": 2,

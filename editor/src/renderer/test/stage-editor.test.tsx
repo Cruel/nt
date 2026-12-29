@@ -2115,6 +2115,71 @@ describe('Stage editor viewport command boundary', () => {
     expect(mount().inputs?.offset).toEqual([40, 50]);
   });
 
+  it('previews a mount input while dragging, saves once on release and restores a rejected edit', async () => {
+    const project = createAuthoringProject();
+    project.compositions.weather = {
+      id: 'weather',
+      label: 'Weather',
+      data: {
+        kind: 'composition',
+        inputs: {
+          rain: { type: 'number', default: 0, step: 1 },
+          wind: { type: 'number', default: 0, step: 1 },
+        },
+        nodes: [],
+      },
+    };
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        nodes: [
+          { id: 'sky', composition: { $ref: { collection: 'compositions', id: 'weather' } } },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    const inputs = () =>
+      useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[0]?.inputs;
+    const history = () => useCommandStore.getState().history.entries.length;
+    fireEvent.click(screen.getByRole('button', { name: 'sky' }));
+    await screen.findByRole('textbox', { name: 'rain' });
+    const drag = async (name: string, ops: unknown) => {
+      host.transientPatch.mockClear();
+      host.transientClear.mockClear();
+      const handle = screen.getByText(name, { selector: '[data-scrub-handle]' });
+      fireEvent.pointerDown(handle, { pointerId: 1, button: 0, buttons: 1, clientX: 100 });
+      fireEvent.pointerMove(window, { pointerId: 1, buttons: 1, clientX: 120 });
+      await waitFor(() => expect(host.transientPatch).toHaveBeenCalled());
+      expect(host.transientPatch.mock.lastCall?.[0]).toMatchObject({ nodePath: ['sky'], ops });
+    };
+    const release = () => fireEvent.pointerUp(window, { pointerId: 1, clientX: 120 });
+
+    const before = history();
+    await drag('rain', [{ op: 'add', path: '/inputs', value: { rain: 5 } }]);
+    expect(inputs()).toBeUndefined();
+    release();
+    await waitFor(() => expect(inputs()).toEqual({ rain: 5 }));
+    expect(history()).toBe(before + 1);
+    expect(host.transientClear).not.toHaveBeenCalled();
+
+    await drag('wind', [{ op: 'add', path: '/inputs/wind', value: 5 }]);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(host.transientClear).toHaveBeenCalledTimes(1));
+    expect(history()).toBe(before + 1);
+
+    await drag('wind', [{ op: 'add', path: '/inputs/wind', value: 5 }]);
+    const commit = window.noveltea.nativeProjectPatch as ReturnType<typeof vi.fn>;
+    commit.mockImplementationOnce(() => Promise.reject(new Error('Rejected')));
+    release();
+    await waitFor(() => expect(host.transientClear).toHaveBeenCalledTimes(1));
+    expect(inputs()).toEqual({ rain: 5 });
+    expect(screen.getByRole('textbox', { name: 'wind' })).toHaveValue('0');
+  });
+
   it('chooses, shows and removes a Global Property source of a mount input', async () => {
     const project = createAuthoringProject();
     project.compositions.weather = {

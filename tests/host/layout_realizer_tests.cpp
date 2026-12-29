@@ -4545,6 +4545,53 @@ TEST_CASE("FocusedPreviewPresenter applies, clears, fences, and supersedes Stage
     REQUIRE(presenter.apply_stage_transient_patch(patch_gen3));
     CHECK(key_intensity() == 2.25f);
     CHECK(find_node("panel")->authored_transform.position == Vec3{3.0f, 4.0f, -2.0f});
+
+    // 6. A dragged Composition input reaches the nodes bound to it, only in the dragged mount.
+    document["compositions"] = core::json_access::parse(R"json([{
+        "id": "badge",
+        "inputs": {
+            "offset": {"type": "vec2", "default": [1, 2]},
+            "size": {"type": "vec3", "default": [1, 1, 1]}
+        },
+        "nodes": [{"id": "bound", "bindings": {
+            "transform.position": "offset", "transform.scale": "size"
+        }}]
+    }])json")
+                                   .value();
+    for (const char* id : {"first", "second"})
+        document["stages"][0]["nodes"].push_back(jsoncons::json::object(
+            {{"id", id},
+             {"composition", jsoncons::json::object({{"kind", "composition"}, {"id", "badge"}})}}));
+    const std::string rev4 = "sha256:" + std::string(64, 'd');
+    REQUIRE(presenter.apply(make_request("mounts", 4, rev4)));
+    drain_async();
+    REQUIRE(completions.back() == std::pair<std::string, std::string>{"mounts", "applied"});
+    const auto bound_transforms = [&]() {
+        std::vector<std::pair<Vec3, Vec3>> result;
+        for (const auto& node : world_backend.frame()->snapshot->stages.front().nodes)
+            if (node.key.address.terminal.back().text() == "bound")
+                result.emplace_back(node.authored_transform.position,
+                                    node.authored_transform.scale);
+        return result;
+    };
+    using Bound = std::vector<std::pair<Vec3, Vec3>>;
+    const Bound defaults{{{1, 2, 0}, {1, 1, 1}}, {{1, 2, 0}, {1, 1, 1}}};
+    REQUIRE(bound_transforms() == defaults);
+    auto drag = patch_gen3;
+    drag.base_revision = rev4;
+    drag.generation = 4;
+    drag.request_seq = 1;
+    drag.node_path = {core::StageNodeId::create("first").value()};
+    drag.ops = {{core::editor::StageTransientPatchOpKind::Add, "/inputs",
+                 jsoncons::json::object({{"offset", jsoncons::json::array({3, 4})}})}};
+    REQUIRE(presenter.apply_stage_transient_patch(drag));
+    CHECK(bound_transforms() == Bound{{{3, 4, 0}, {1, 1, 1}}, {{1, 2, 0}, {1, 1, 1}}});
+    REQUIRE(presenter.clear_stage_transient_patch({.project_instance_id = "project",
+                                                   .record_id = "world",
+                                                   .base_revision = rev4,
+                                                   .generation = 4,
+                                                   .request_seq = 2}));
+    CHECK(bound_transforms() == defaults);
 }
 #endif
 
