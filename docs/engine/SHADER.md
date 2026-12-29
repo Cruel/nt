@@ -65,7 +65,9 @@ compiler certifies the interface for GLSL 330, ESSL 300, and Metal.
   attachment 0. Wave speed is in texels per second and damping is per second. The optional
   linear `s_boundaryMask` uses red as water openness, with white for open water and black for
   reflective shorelines. Intermediate values damp the boundary. Rain rate controls the
-  per-texel rate of small drops.
+  per-texel rate of small drops. One seed gives the same drops on every device.
+  A field with a `linear` reader is stored as half floats, which devices round differently. Slow sums
+  such as the water level can then drift apart slightly between devices.
 - `simulation-trail-fade` advects and decays attachment 0, using a velocity in texels per
   second and a diffusion radius in texels. It interpolates previous-state taps in the shader
   and adds impulses to the red channel.

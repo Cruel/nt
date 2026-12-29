@@ -1,6 +1,7 @@
 $input v_texcoord0
 
 #include "bgfx_shader.sh"
+#include "nt_particle_state.sh"
 #include "simulation/simulation_inputs.sc"
 
 SAMPLER2D(s_boundaryMask, 4);
@@ -34,10 +35,10 @@ void main()
     float impulse = simulationImpulse(uv) * u_impulseStrength.x;
     if (u_rainRate.x > 0.0)
     {
-        vec2 cell = floor(uv * u_simResolution.xy);
-        vec2 salt = mod(u_simParams.yz, vec2(4093.0, 8191.0));
-        float random = fract(sin(dot(cell, vec2(12.9898, 78.233)) +
-                                 dot(salt, vec2(5.3983, 9.173))) * 43758.5453);
+        // The integer hash gives one seed the same rain on every device.
+        uvec2 cell = uvec2(uv * u_simResolution.xy);
+        uint salt = uint(mod(u_simParams.z, 1048576.0));
+        float random = nt_particle_hash(cell.x + (cell.y << 10u), uint(u_simParams.y), salt);
         impulse += 0.025 * (1.0 - step(u_rainRate.x * dt, random));
     }
     float nextHeight = openWater * (state.x + velocity + courant * courant * laplacian + impulse);
