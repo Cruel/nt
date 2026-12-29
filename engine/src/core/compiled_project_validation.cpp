@@ -6487,7 +6487,7 @@ private:
                         } else if constexpr (std::is_same_v<T, TriggerParticleBurstInstruction>) {
                             if (!m_input.spatial ||
                                 !valid_stage_node_address(instruction.target.address) ||
-                                instruction.count < 1 || instruction.count > max_particle_count)
+                                (instruction.count < 1) || (instruction.count > max_particle_count))
                                 error("compiled_project.invalid_particle_burst",
                                       "Invalid Particle Emitter burst target or count.",
                                       instruction_path);
