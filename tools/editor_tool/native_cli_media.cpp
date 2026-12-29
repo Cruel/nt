@@ -1,6 +1,5 @@
 #include "native_cli_media.hpp"
 #include <noveltea/core/json_access.hpp>
-#include "native_cli_paths.hpp"
 #include "native_cli_media_pin.hpp"
 
 #include <algorithm>
@@ -194,25 +193,36 @@ bool token_present(std::string_view text, std::string_view token)
 }
 } // namespace
 
-jsoncons::json inspect_native_media_tool()
+fs::path native_media_tool_path()
 {
-    const char* override = std::getenv("NOVELTEA_FFMPEG");
-    const bool bundled = override == nullptr;
-    fs::path executable;
-    if (!bundled) {
-        executable = native_path_from_utf8(override);
+#if defined(_WIN32)
+    const auto* override = _wgetenv(L"NOVELTEA_FFMPEG");
+#else
+    const auto* override = std::getenv("NOVELTEA_FFMPEG");
+#endif
+    if (override) {
+        const fs::path executable(override);
         if (!executable.is_absolute())
             throw std::runtime_error("NOVELTEA_FFMPEG must name an absolute executable path.");
-    } else {
-        const auto binary = executable_path();
-        const auto directory = binary.parent_path();
-        const auto install = directory.filename() == "bin" ? directory.parent_path() : directory;
-#if defined(_WIN32)
-        executable = install / "tools/ffmpeg/bin/ffmpeg.exe";
-#else
-        executable = install / "tools/ffmpeg/bin/ffmpeg";
-#endif
+        return executable;
     }
+    const auto directory = executable_path().parent_path();
+    const auto install = directory.filename() == "bin" ? directory.parent_path() : directory;
+#if defined(_WIN32)
+    return install / "tools/ffmpeg/bin/ffmpeg.exe";
+#else
+    return install / "tools/ffmpeg/bin/ffmpeg";
+#endif
+}
+
+jsoncons::json inspect_native_media_tool()
+{
+    const auto executable = native_media_tool_path();
+#if defined(_WIN32)
+    const bool bundled = _wgetenv(L"NOVELTEA_FFMPEG") == nullptr;
+#else
+    const bool bundled = std::getenv("NOVELTEA_FFMPEG") == nullptr;
+#endif
     const auto identity = run_checked(executable, {"-version"});
     const std::regex pattern(R"((?:^|\n)ffmpeg version (\S+))");
     std::smatch match;

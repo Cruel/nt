@@ -628,6 +628,11 @@ struct DirectoryDestination {
     }
     void add(const std::string& file, std::string_view bytes)
     {
+        add_stream(file, [&](const auto& write) { write(bytes); });
+    }
+    template <class Produce>
+    void add_stream(const std::string& file, Produce produce)
+    {
         if (temporary.empty()) {
             OwnerSecurity security(true);
             auto candidate = path.parent_path() / (L".noveltea-render-" + nonce());
@@ -639,7 +644,7 @@ struct DirectoryDestination {
                                   FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
         if (!output)
             fail(5, "render.destination", "Cannot create output file.");
-        write_all(output.value, bytes, 5);
+        produce([&](std::string_view chunk) { write_all(output.value, chunk, 5); });
         // The earlier folder is deleted after the swap, so the new one must be on disk.
         if (!FlushFileBuffers(output.value))
             fail(5, "render.destination", "Cannot flush output file.");

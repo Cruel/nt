@@ -609,6 +609,11 @@ struct DirectoryDestination {
     }
     void add(const std::string& file, std::string_view bytes)
     {
+        add_stream(file, [&](const auto& write) { write(bytes); });
+    }
+    template <class Produce>
+    void add_stream(const std::string& file, Produce produce)
+    {
         if (temporary.empty()) {
             auto candidate = ".noveltea-render-" + std::to_string(getpid()) + "-" +
                              std::to_string(Clock::now().time_since_epoch().count());
@@ -625,7 +630,7 @@ struct DirectoryDestination {
         if (!output)
             fail(5, "render.destination", "Cannot create output file.");
         files.push_back(file);
-        write_all(output.value, bytes, 5);
+        produce([&](std::string_view chunk) { write_all(output.value, chunk, 5); });
         // The earlier folder is deleted after the exchange, so the new one must be on disk.
         if (fsync(output.value) != 0)
             fail(5, "render.destination", "Cannot flush output file.");

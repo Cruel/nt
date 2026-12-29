@@ -70,11 +70,23 @@ uninterrupted simulation, with a Capture Manifest. Backends, exit codes and publ
 - **Size.** `--width` and `--height` are bounds, as in `render`. The default bounds are 1280×720.
 - **Not run:** gameplay, Controllers and saves.
 
-Limits: 60 s, 3,600 frames, 4 GiB of PNGs, 1920×1920. `--timeout-ms` defaults to 600000 and may be at most
-3600000. A single option outside its range exits with 2. A combination that is too large exits with 4.
+A capture is limited to 60 s, 3,600 frames, 4 GiB of total output and 1920×1920. `--timeout-ms`
+defaults to 600000 and may be at most 3600000. A single option outside its range exits with 2.
+A combination that is too large exits with 4.
 
-The size of the PNGs is checked before each frame is written.
+The size of the PNGs is checked before each frame is written. The manifest, optional pose data and
+optional video all count toward the total.
 With software rendering, long captures at the largest size need a higher `--timeout-ms` than the default.
+
+### Video
+
+`--video` adds a silent VP9 `capture.webm` beside the PNGs. The video includes every frame at the
+capture's resolution and fps. Its playback duration is the frame count divided by fps, to WebM's
+time precision. A requested duration that ends between frames still gives the last frame a full
+display interval. JSON output includes the absolute path in `capture.video`.
+
+The bundled [FFmpeg](MEDIA_TOOLS.md#ffmpeg) encodes the video within the capture's timeout.
+If encoding fails or the tool is missing, the command fails and keeps the previous output.
 
 ### Replacing an earlier capture
 
@@ -227,11 +239,12 @@ and `native_cli_render_transport_windows.hpp` hold processes and publishing. All
 
 Keep these rules when changing it:
 
-- The worker and the preparation process never learn the final path. Only the parent publishes the PNG.
+- The worker and the preparation process never learn the final path. Only the parent publishes the result.
 - Preparation, worker and media processes stay inside one process group on POSIX, or one Job Object that
   is closed with the parent on Windows, so a timeout or interruption ends them all.
-  FFmpeg is started by `tooling_alpha_encoder.cpp`, which creates its own group everywhere except inside a
-  render. On Linux the parent also collects processes that a killed child leaves behind.
+  The capture encoder goes through the render supervisor directly. Video Asset preparation uses
+  `tooling_alpha_encoder.cpp`, which creates its own group everywhere except inside a render.
+  On Linux the parent also collects processes that a killed child leaves behind.
 - The recheck always compares the pinned sources byte for byte. It may skip a second full preparation only
   when every directory listing and every other file in the Project is proven unchanged. Anything else,
   and every Windows render, uses the full recheck.

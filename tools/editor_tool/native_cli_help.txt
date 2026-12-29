@@ -100,7 +100,7 @@ Commands:
                Saved Project, static initialization only, Linux windowless rendering.
   capture model <asset-id> --output-dir <folder> [--vrma <asset-id>[:<clip-name>]] [--loop]
                [--duration-ms <1..60000>] [--fps <10|12|15|20|24|30|40|60|120>]
-               [--warmup-ms <0..60000>] [--springs <live|neutral>] [--dump-pose]
+               [--warmup-ms <0..60000>] [--springs <live|neutral>] [--dump-pose] [--video]
                [--wind <x,y,z>] [--expression <name=weight>]... [--gaze-target <target>]
                [--width <1..1920>] [--height <1..1920>]
                [--backend <auto|hardware|software>] [--timeout-ms <N>]
@@ -110,6 +110,7 @@ Commands:
                Evenly timed PNG frames of one uninterrupted simulation, capture.json, and optional
                poses.jsonl (local and model-space transforms in metres, glTF axes, xyzw quaternions).
                Camera stays fixed. Left and right are the avatar's own sides.
+               --video adds VP9 capture.webm and keeps every PNG.
                Replaces an earlier capture, deleting everything in its folder. Refuses any other
                folder that is not empty. Without --vrma, --duration-ms is required.
   daemon status

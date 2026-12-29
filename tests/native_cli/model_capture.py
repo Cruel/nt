@@ -2,6 +2,7 @@
 """Continuous Capture of a saved Model Asset through the public CLI."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from fractions import Fraction
 import hashlib
 import json
 import math
@@ -44,6 +45,28 @@ sys.exit(status)
 """
 
 
+ENCODER = """#!{python}
+import os, sys, time
+from pathlib import Path
+
+target = Path(sys.argv[-1].removeprefix("file:"))
+mode = os.environ["CAPTURE_ENCODER_MODE"]
+with target.open("wb") as video:
+    if mode == "oversize":
+        video.truncate(4 * 1024**3)
+        sys.exit(0)
+    video.write(b"partial")
+if mode == "fail":
+    sys.exit(1)
+if mode == "short":
+    report = Path(sys.argv[sys.argv.index("-progress") + 1].removeprefix("file:"))
+    report.write_text("frame=1\\nprogress=end\\n")
+    sys.exit(0)
+Path(os.environ["CAPTURE_ENCODER_PID"]).write_text(str(os.getpid()))
+time.sleep(600)
+"""
+
+
 def command(cli, project, output, *args, asset="avatar"):
     return [str(cli), "--json", "--project", str(project), "capture", "model", asset,
             "--output-dir", str(output), *map(str, args)]
@@ -69,6 +92,11 @@ def capture(cli, project, output, *args, code=0, asset="avatar", env=None):
         expected_files.add("poses.jsonl")
     else:
         assert "pose" not in response["capture"], response
+    if "--video" in args:
+        assert response["capture"]["video"] == str((output / "capture.webm").resolve()), response
+        expected_files.add("capture.webm")
+    else:
+        assert "video" not in response["capture"], response
     assert {p.name for p in output.iterdir()} == expected_files
     for frame in manifest["frames"]:
         content = (output / frame["file"]).read_bytes()
@@ -265,6 +293,88 @@ def capture_controls(cli, project, root, motion):
         output = root / "refused-controls"
         capture(cli, project, output, *short, *args, code=code)
         assert not output.exists(), args
+def video_capture(cli, project, root, output):
+    private = root / "video % scratch"
+    private.mkdir()
+    env = {"TMPDIR": str(private), "NOVELTEA_NO_DAEMON": "1"}
+    short = ("--duration-ms", 250, "--fps", 24, "--width", 161, "--backend", "software", "--video")
+    install = cli.parent.parent if cli.parent.name == "bin" else cli.parent
+    bundled = install / "tools/ffmpeg/bin/ffmpeg"
+    ffmpeg = os.environ.get("NOVELTEA_FFMPEG")
+    if not ffmpeg and not bundled.is_file():
+        ffmpeg = shutil.which("ffmpeg")
+    ffprobe = shutil.which("ffprobe")
+    if (ffmpeg or bundled.is_file()) and ffprobe:
+        video_output = root / "video"
+        video_env = {**env, "NOVELTEA_FFMPEG": str(Path(ffmpeg).resolve())} if ffmpeg else env
+        manifest = capture(cli, project, video_output, *short, "--dump-pose", env=video_env)
+        video = video_output / "capture.webm"
+        metadata = json.loads(subprocess.check_output([
+            ffprobe, "-v", "error", "-count_frames", "-show_entries",
+            "stream=codec_name,width,height,r_frame_rate,nb_read_frames:format=format_name,duration",
+            "-of", "json", str(video)], text=True, timeout=30))
+        stream, = metadata["streams"]
+        assert stream["codec_name"] == "vp9" and "webm" in metadata["format"]["format_name"]
+        assert (stream["width"], stream["height"]) == (manifest["width"], manifest["height"])
+        frames = len(manifest["frames"])
+        assert int(stream["nb_read_frames"]) == frames
+        assert Fraction(stream["r_frame_rate"]) == manifest["fps"]
+        assert abs(float(metadata["format"]["duration"]) - frames / manifest["fps"]) <= 0.001
+    else:
+        print("Skipping WebM metadata check because FFmpeg or ffprobe is unavailable.")
+
+    before = contents(output)
+
+    def kept():
+        assert contents(output) == before
+        assert not list(root.glob(".noveltea-render-*"))
+        assert not list(private.iterdir())
+
+    encoder, pid = root / "encoder", root / "encoder.pid"
+    encoder.write_text(ENCODER.format(python=sys.executable))
+    encoder.chmod(0o755)
+    for path, mode, code, diagnostic in (
+        (root / "missing-ffmpeg", "fail", 6, "capture.ffmpeg"),
+        ("ffmpeg", "fail", 6, "capture.ffmpeg"),
+        (encoder, "fail", 6, "capture.ffmpeg"),
+        (encoder, "oversize", 4, "capture.size_limit"),
+        (encoder, "short", 4, "capture.size_limit"),
+    ):
+        failure = capture(cli, project, output, *short, code=code,
+                          env={**env, "NOVELTEA_FFMPEG": str(path), "CAPTURE_ENCODER_MODE": mode})
+        assert failure["diagnostics"][-1]["code"] == diagnostic, failure
+        kept()
+
+    for code, extra, diagnostic in (
+        (130, (), "render.interrupted"),
+        (6, ("--timeout-ms", 15000), "render.timeout"),
+    ):
+        pid.unlink(missing_ok=True)
+        with subprocess.Popen(
+            command(cli, project, output, *short, *extra),
+            env={**os.environ, **env, "NOVELTEA_FFMPEG": str(encoder),
+                 "CAPTURE_ENCODER_MODE": "hang", "CAPTURE_ENCODER_PID": str(pid)},
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        ) as process:
+            try:
+                end = time.monotonic() + 60
+                while not pid.exists() or not pid.read_text():
+                    assert time.monotonic() < end and process.poll() is None, "Encoder did not start"
+                    time.sleep(0.02)
+                if code == 130:
+                    process.send_signal(signal.SIGINT)
+                stdout, stderr = process.communicate(timeout=30)
+                assert process.returncode == code and not stderr, (stdout, stderr)
+                assert json.loads(stdout)["diagnostics"][-1]["code"] == diagnostic, stdout
+                try:
+                    os.kill(int(pid.read_text()), 0)
+                    raise AssertionError("The encoder outlived the capture")
+                except ProcessLookupError:
+                    pass
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+        kept()
 
 
 def main():
@@ -369,6 +479,7 @@ def main():
             assert not refused.exists(), args
         capture_controls(cli, project, root, motion)
         replacement(cli, project, root, root / "long", motion)
+        video_capture(cli, project, root, root / "long")
         capture(cli, project, project / "assets/frames", *motion, *SIZE, code=5)
         assert not list(root.glob(".noveltea-render-*"))
 

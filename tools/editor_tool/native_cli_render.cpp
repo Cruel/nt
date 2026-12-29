@@ -1,6 +1,7 @@
 #include "native_cli_render.hpp"
 #include "native_cli_capture_contract.hpp"
 #include "native_cli_contract.hpp"
+#include "native_cli_media.hpp"
 #include "native_cli_paths.hpp"
 #include "native_focused_preview_preparation.hpp"
 #include "native_runtime_media.hpp"
@@ -11,6 +12,7 @@
 #include <miniz/miniz.h>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -45,6 +47,7 @@ struct CaptureOptions {
     std::optional<std::uint64_t> duration_ms;
     bool dump_pose = false;
     std::vector<std::string> overrides;
+    bool video = false;
 };
 
 struct Options {
@@ -114,6 +117,10 @@ Options parse_capture_options(const std::vector<std::string>& args)
             usage("Repeated capture option: " + flag);
         if (flag == "--loop") {
             result.stage.vrma_loop = true;
+            continue;
+        }
+        if (flag == "--video") {
+            capture.video = true;
             continue;
         }
         if (flag == "--dump-pose") {
@@ -1236,6 +1243,105 @@ void reprove(const Options& options, const fs::path& root, const fs::path& stagi
         fail(5, "render.source_drift", "Focused Project source or dependency closure changed.");
 }
 
+constexpr const char* capture_video_file = "capture.webm";
+
+void enforce_capture_size(std::uint64_t bytes)
+{
+    if (bytes > capture_max_bytes)
+        fail(4, "capture.size_limit", "Capture output exceeds 4 GiB.");
+}
+
+void encode_capture_video(const fs::path& staging, DirectoryDestination& destination,
+                          const Deadline& deadline, std::uint64_t fps, std::size_t frame_count,
+                          std::uint64_t remaining_bytes)
+{
+    if (remaining_bytes == 0)
+        fail(4, "capture.size_limit", "No space for video within the 4 GiB capture limit.");
+    fs::path executable;
+    try {
+        executable = native_media_tool_path();
+    } catch (const std::exception& error) {
+        fail(6, "capture.ffmpeg", error.what());
+    }
+    std::error_code error;
+    if (!fs::is_regular_file(executable, error))
+        fail(6, "capture.ffmpeg", "FFmpeg is unavailable at " + path_text(executable) + ".");
+
+    const auto video = staging / capture_video_file;
+    const auto progress = staging / "video-progress.txt";
+    // image2 treats percent signs in the input directory as part of its frame pattern.
+    std::string pattern = "file:";
+    for (const auto ch : path_text(staging / "frames")) {
+        pattern += ch;
+        if (ch == '%')
+            pattern += '%';
+    }
+    pattern += "/frame-%06d.png";
+    const auto process = supervise(deadline, executable,
+                                   {"-nostdin",
+                                    "-hide_banner",
+                                    "-loglevel",
+                                    "error",
+                                    "-xerror",
+                                    "-n",
+                                    "-nostats",
+                                    "-stats_period",
+                                    "3600",
+                                    "-progress",
+                                    native_path_from_utf8("file:" + path_text(progress)),
+                                    "-f",
+                                    "image2",
+                                    "-framerate",
+                                    std::to_string(fps),
+                                    "-start_number",
+                                    "0",
+                                    "-i",
+                                    native_path_from_utf8(pattern),
+                                    "-frames:v",
+                                    std::to_string(frame_count),
+                                    "-fps_mode",
+                                    "passthrough",
+                                    "-c:v",
+                                    "libvpx-vp9",
+                                    "-pix_fmt",
+                                    "yuv420p",
+                                    "-f",
+                                    "webm",
+                                    "-fs",
+                                    std::to_string(remaining_bytes),
+                                    native_path_from_utf8("file:" + path_text(video))});
+    if (!fs::is_regular_file(fs::symlink_status(video, error)))
+        fail(6, "capture.ffmpeg", "FFmpeg did not produce a capture video. " + process.log);
+    const auto size = fs::file_size(video, error);
+    if (error || size == 0 || process.status != 0)
+        fail(6, "capture.ffmpeg", "FFmpeg could not encode the capture. " + process.log);
+    if (size > remaining_bytes)
+        fail(4, "capture.size_limit", "Capture output exceeds 4 GiB.");
+
+    // FFmpeg can exit successfully when -fs cuts the encode short.
+    const auto report = read_bounded(progress, 64 * 1024, 6);
+    const auto last_frame = report.rfind("\nframe=");
+    const auto start = last_frame == std::string::npos ? 0 : last_frame + 1;
+    const auto end = report.find_first_of("\r\n", start);
+    if (report.substr(start, end - start) != "frame=" + std::to_string(frame_count))
+        fail(4, "capture.size_limit", "The capture video did not fit within the 4 GiB limit.");
+
+    std::ifstream input(video, std::ios::binary);
+    destination.add_stream(capture_video_file, [&](const auto& write) {
+        std::array<char, 64 * 1024> buffer;
+        std::uint64_t copied = 0;
+        while (input.read(buffer.data(), buffer.size()) || input.gcount() != 0) {
+            deadline.check();
+            copied += static_cast<std::uint64_t>(input.gcount());
+            if (copied > remaining_bytes)
+                fail(4, "capture.size_limit", "Capture output exceeds 4 GiB.");
+            write(std::string_view(buffer.data(), static_cast<std::size_t>(input.gcount())));
+        }
+        if (!input.eof() || input.bad() || copied != size)
+            fail(6, "capture.ffmpeg", "Cannot read the encoded capture video.");
+    });
+}
+
 // Copies the verified private frames beside the output, then describes them.
 Json publish_capture(const Options& options, const Json& request, const Json& response,
                      const Json& proof, const Json& sample, const fs::path& staging,
@@ -1246,6 +1352,7 @@ Json publish_capture(const Options& options, const Json& request, const Json& re
     const auto height = request.at("height").as<std::uint32_t>();
     const auto fps = request.at("fps").as<std::uint64_t>();
     Json frames = Json::array();
+    std::uint64_t bytes = 0;
     for (const auto& hash : response.at("frames").array_range()) {
         deadline.check();
         const auto index = frames.size();
@@ -1254,8 +1361,11 @@ Json publish_capture(const Options& options, const Json& request, const Json& re
         if (Json(digest(png)) != hash)
             fail(70, "render.invalid_png", "Worker PNG digest mismatch.");
         verify_png(png, width, height);
+        bytes += png.size();
+        enforce_capture_size(bytes);
         destination.add(name, png);
-        fs::remove(staging / "frames" / name);
+        if (!options.capture->video)
+            fs::remove(staging / "frames" / name);
         frames.push_back(
             Json::object({{"file", name},
                           {"tick", index * (capture_tick_rate / fps)},
@@ -1269,6 +1379,8 @@ Json publish_capture(const Options& options, const Json& request, const Json& re
         const auto pose_bytes = read_bounded(staging / capture_pose_file, pose_limit, 70);
         if (Json(digest(pose_bytes)) != response.at("poseSha256"))
             fail(70, "render.invalid_pose", "Worker pose JSONL digest mismatch.");
+        bytes += pose_bytes.size();
+        enforce_capture_size(bytes);
         destination.add(capture_pose_file, pose_bytes);
         fs::remove(staging / capture_pose_file);
         pose_file = capture_pose_file;
@@ -1298,7 +1410,13 @@ Json publish_capture(const Options& options, const Json& request, const Json& re
                       {"frames", frames}});
     std::string text;
     manifest.dump(text, jsoncons::indenting::indent);
-    destination.add("capture.json", text + "\n");
+    text += '\n';
+    bytes += text.size();
+    enforce_capture_size(bytes);
+    destination.add("capture.json", text);
+    if (options.capture->video)
+        encode_capture_video(staging, destination, deadline, fps, frames.size(),
+                             capture_max_bytes - bytes);
     recheck();
     destination.publish(deadline);
     Json result = Json::object({{"subject", options.stage.subject},
@@ -1313,6 +1431,8 @@ Json publish_capture(const Options& options, const Json& request, const Json& re
                                 {"renderer", response.at("renderer")}});
     if (dump_pose)
         result["pose"] = path_text(destination.path / capture_pose_file);
+    if (options.capture->video)
+        result["video"] = path_text(destination.path / capture_video_file);
     return result;
 }
 

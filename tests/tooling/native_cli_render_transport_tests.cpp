@@ -414,10 +414,13 @@ void publication_tests(const fs::path& root)
             return std::distance(fs::directory_iterator(directory), fs::directory_iterator{});
         };
         const auto before = count();
-        {
+        rejected(6, [&] {
             DirectoryDestination abandoned(folder, marker);
-            abandoned.add("a", "partial");
-        }
+            abandoned.add_stream("capture.webm", [&](const auto& write) {
+                write("partial");
+                fail(6, "render.timeout", "Output stream was interrupted.");
+            });
+        });
         require(count() == before, "Abandoned folder was left behind.");
         fs::create_directory(folder);
         DirectoryDestination loser(folder / "", marker);

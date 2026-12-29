@@ -80,6 +80,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
         (('comfyui', 'workflows'), [('comfyui', 'workflows', '--help')]),
         (('render',), [('render', '--help'), ('--help', 'render')]),
         (('render', 'stage'), [('render', 'stage', '--help'), ('--help', 'render', 'stage')]),
+        (('capture', 'model'), [('capture', 'model', '--help'), ('--help', 'capture', 'model')]),
     ]:
         expected = expected_scoped_help(*prefix)
         for cli_args in variants:
@@ -137,7 +138,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     }
     render_commands = {'render status', 'render model', 'render stage', 'render composition',
                        'render animation', 'render layout', 'render room', 'render text-style',
-                       'render material', 'render character'}
+                       'render material', 'render character', 'capture model'}
     claimed_platform = {'comfyui run', 'platform profiles', 'platform export',
                         'platform template list', 'platform template inspect',
                         'platform template install', 'platform template remove',

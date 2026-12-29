@@ -98,6 +98,9 @@ game packages and player templates.
   and a `media.tool` diagnostic. It changes nothing.
 - `NOVELTEA_FFMPEG` selects another build by absolute path. The check accepts any FFmpeg with the needed
   encoders, but preparing video requires version 9.0.1. Release checks clear this variable.
+- [Continuous Capture](CLI_RENDERING.md#video) uses the bundled tool or absolute override to encode VP9
+  in WebM. It requires the `libvpx-vp9` encoder and PNG sequence input. Encoding shares the capture
+  deadline and runs before the result is published.
 - `NOVELTEA_FFMPEG_ARCHIVE` gives a downloaded archive for offline builds. It must match the pinned hash.
 
 To move to a new FFmpeg release, change the pin file, `kCurrentPreparedMediaToolRelease` in
