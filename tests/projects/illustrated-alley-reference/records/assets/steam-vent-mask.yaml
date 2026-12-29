@@ -1,0 +1,8 @@
+id: steam-vent-mask
+label: Vents that let steam out
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/steam-vent-mask.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 128, height: 32, hasAlpha: false, orientation: 1}

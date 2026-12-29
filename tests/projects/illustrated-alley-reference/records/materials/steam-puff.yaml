@@ -1,0 +1,11 @@
+id: steam-puff
+label: Steam puff
+data:
+  base: {kind: preset, preset: particle-draw-standard}
+  parameters:
+    u_size: {value: [90, 90]}
+    u_softness: {value: 0.3}
+    u_tint: {value: [0.86, 0.88, 0.96, 0.5]}
+    u_opacityOverLife: {value: [{t: 0, value: 0, mode: linear}, {t: 0.2, value: 1, mode: linear}, {t: 1, value: 0, mode: linear}]}
+  textures:
+    s_texColor: {source: steam-puff, address: clamp, filter: linear}

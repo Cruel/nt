@@ -1,0 +1,8 @@
+id: alley-far-buildings
+label: Rooftops and lit windows behind the alley
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/alley-far-buildings.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 1600, height: 900, hasAlpha: true, orientation: 1}

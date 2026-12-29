@@ -1,0 +1,8 @@
+id: lantern
+label: Unlit paper lantern
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/lantern.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 256, height: 384, hasAlpha: true, orientation: 1}

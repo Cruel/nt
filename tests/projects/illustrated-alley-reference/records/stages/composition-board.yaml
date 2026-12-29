@@ -1,0 +1,87 @@
+id: composition-board
+label: Composition board
+data:
+  space: canvas-2d
+  toneMapping: aces
+  motionTracks:
+    # What Animate > Flicker writes for the Power of the second sign.
+    - id: sign-b-power
+      durationMs: 4000
+      loop: loop
+      root:
+        type: keyframes
+        durationMs: 4000
+        target: [sign-b]
+        property: compositionInput
+        parameter: power
+        frames:
+          - {timeMs: 0, value: 0.8}
+          - {timeMs: 60, value: 0.16}
+          - {timeMs: 120, value: 0.8}
+          - {timeMs: 200, value: 0.16}
+          - {timeMs: 260, value: 0.8}
+          - {timeMs: 340, value: 0.16}
+          - {timeMs: 400, value: 0.8}
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1280, 720]}
+    - id: sky
+      bounds: {x: -160, "y": -90, width: 1600, height: 900}
+      visual: {kind: image, image: alley-sky}
+    - id: far-buildings
+      bounds: {x: -160, "y": -90, width: 1600, height: 900}
+      visual: {kind: image, image: alley-far-buildings}
+    - id: walls
+      bounds: {x: -160, "y": -90, width: 1600, height: 900}
+      visual: {kind: image, image: alley-walls}
+    - id: sign-a
+      transform: {position: [30, 20, 0]}
+      composition: neon-sign
+      inputs: {power: 1, accent-power: 1}
+    - id: sign-b
+      transform: {position: [990, 20, 0]}
+      composition: neon-sign
+      inputs: {power: 0.8, accent-power: 0}
+      motion:
+        - id: sign-b-power
+          track: {kind: inline, id: sign-b-power}
+    - id: cloth-a
+      transform: {position: [180, 250, 0]}
+      composition: hanging-cloth
+      inputs: {wind: 0, wetness: 0}
+    - id: cloth-b
+      transform: {position: [1110, 250, 0]}
+      composition: hanging-cloth
+      inputs: {wind: 1, wetness: 1}
+    - id: lantern-a
+      transform: {position: [370, 190, 0]}
+      composition: lantern
+      inputs: {glow: 0.9, wind: 0.1}
+    - id: lantern-b
+      transform: {position: [900, 190, 0]}
+      composition: lantern
+      inputs: {glow: 0.4, wind: 0.8, tint: "#ff7050ff", flicker-rate: 0.6}
+    - id: steam-a
+      transform: {position: [560, 560, 0]}
+      composition: steam
+      inputs: {amount: 1, wind: 0}
+    - id: steam-b
+      transform: {position: [740, 560, 0]}
+      composition: steam
+      inputs: {amount: 0.4, wind: 1}
+    - id: puddle-a
+      transform: {position: [200, 580, 0]}
+      composition: puddle
+      inputs: {rain: 1, glow: 1}
+    - id: puddle-b
+      transform: {position: [700, 580, 0]}
+      composition: puddle
+      inputs: {rain: 0.1, glow: 0.2}
+    - id: rain-a
+      composition: rain
+      inputs: {intensity: 0.8, wind: 0.6}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}
+      colorPipeline: hdr
+      bloom: {intensity: 0.6}

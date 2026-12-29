@@ -1,0 +1,37 @@
+id: neon-sign
+label: Neon sign
+data:
+  inputs:
+    power: {type: number, default: 1, min: 0, max: 1, step: 0.05, label: Power}
+    accent-power: {type: number, default: 1, min: 0, max: 1, step: 0.05, label: Accent Power}
+    tint: {type: color, default: "#ffffffff", label: Tube Tint}
+  nodes:
+    # The origin is the top left corner of the sign.
+    - id: wall-glow
+      bounds: {x: -90, "y": -90, width: 436, height: 308}
+      visual: {kind: image, image: soft-glow}
+      compositing: {blendMode: add}
+      bindings:
+        visual.tint: {input: power, from: [0, 1], to: ["#ff408000", "#ff408048"]}
+    - id: sign
+      bounds: {x: 0, "y": 0, width: 256, height: 128}
+      visual: {kind: image, image: neon-sign}
+      compositing:
+        emission: {strength: 0, mask: {image: neon-sign-mask, channel: r}}
+      bindings:
+        # A failing tube stays dark for a while and then strikes, so the curve is not a straight line.
+        compositing.emission.strength:
+          input: power
+          from: [0, 1]
+          to: [0, 9]
+          curve: [{t: 0, value: 0, mode: linear}, {t: 0.3, value: 0.05, mode: linear}, {t: 1, value: 1, mode: linear}]
+        compositing.emission.tint: tint
+    # The same artwork again, cut down to the accent tubes, so that they switch on their own.
+    - id: accent
+      bounds: {x: 0, "y": 0, width: 256, height: 128}
+      visual: {kind: image, image: neon-sign}
+      compositing:
+        mask: {image: neon-sign-mask, channel: g, coordinates: artwork}
+        emission: {strength: 0}
+      bindings:
+        compositing.emission.strength: {input: accent-power, from: [0, 1], to: [0, 9]}

@@ -1,0 +1,8 @@
+id: alley-sky
+label: Night sky and distant skyline
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/alley-sky.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 1600, height: 900, hasAlpha: false, orientation: 1}

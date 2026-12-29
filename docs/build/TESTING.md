@@ -51,7 +51,8 @@ lists the stations and what to check in each, and feeds the in-game menu.
 - `editor/vite.config.ts`: Vitest settings, and which tests get a DOM
 - `editor/src/renderer/test-support/`: fakes for the native session, commands and files
 - `editor/src/renderer/test/fixtures/`: compiled Project samples and a minimal Project. C++ tests use them too
-- `tests/projects/`: Feature Lab, `spatial-reference-*` and the model and lighting Projects
+- `tests/projects/`: Feature Lab, `spatial-reference-*`, the model, lighting and
+  illustrated-alley Projects
 - `tests/doc-examples/`: Projects shown in the Agent Kit and the Website
 - `tests/assets/models.lock.json`: downloaded 3D models with their hashes
 - `tools/feature-lab/validate.mjs`: checks the catalog

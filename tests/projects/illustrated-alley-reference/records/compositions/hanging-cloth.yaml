@@ -1,0 +1,24 @@
+id: hanging-cloth
+label: Hanging cloth
+data:
+  inputs:
+    wind: {type: number, default: 0.2, min: 0, max: 1, step: 0.05, label: Wind}
+    wetness: {type: number, default: 0, min: 0, max: 1, step: 0.05, label: Wetness}
+  nodes:
+    # The origin is the middle of the rod.
+    - id: cloth
+      bounds: {x: -96, "y": 0, width: 192, height: 256}
+      visual: {kind: image, image: hanging-cloth}
+      gridMesh: {columns: 12, rows: 16}
+      deformation:
+        kind: sway
+        direction: [1, 0.15]
+        amplitude: 2
+        frequency: 0.35
+        phase: 0
+        anchor: [0.5, 0]
+        clock: gameplay
+        influence: {image: hanging-cloth-weight, channel: r}
+      bindings:
+        deformation.sway.amplitude: {input: wind, from: [0, 1], to: [2, 14]}
+        visual.tint: {input: wetness, from: [0, 1], to: ["#ffffff", "#7884a0"]}

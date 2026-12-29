@@ -1,0 +1,8 @@
+id: alley-foreground
+label: Dark eaves, cables and crates close to the viewer
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/alley-foreground.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 1600, height: 900, hasAlpha: true, orientation: 1}

@@ -1,0 +1,9 @@
+id: rain-streak
+label: Rain streak
+data:
+  base: {kind: preset, preset: particle-draw-standard}
+  parameters:
+    u_size: {value: [2, 26]}
+    u_softness: {value: 0.6}
+    u_tint: {value: [0.72, 0.82, 1, 0.55]}
+    u_orientation: {value: 1}

@@ -1,0 +1,8 @@
+id: lantern-paper-mask
+label: Glowing paper of the lantern
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/lantern-paper-mask.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 256, height: 384, hasAlpha: false, orientation: 1}

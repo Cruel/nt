@@ -619,6 +619,21 @@ if(TARGET noveltea-native-cli AND NOVELTEA_ENABLE_MODEL_3D AND NOVELTEA_ENABLE_O
     unset(_animated_model_reference_options)
 endif()
 
+if(TARGET noveltea-native-cli)
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    set(_illustrated_alley_reference_options)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET noveltea-stage-engine-worker)
+        list(APPEND _illustrated_alley_reference_options --render)
+    endif()
+    add_test(NAME illustrated_alley_reference_native
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_SOURCE_DIR}/tests/native_cli/illustrated_alley_reference.py"
+            --cli "$<TARGET_FILE:noveltea-native-cli>" ${_illustrated_alley_reference_options})
+    set_tests_properties(illustrated_alley_reference_native PROPERTIES
+        LABELS "presentation;particles" TIMEOUT 300)
+    unset(_illustrated_alley_reference_options)
+endif()
+
 if(TARGET noveltea-native-cli AND NOVELTEA_ENABLE_MODEL_VRM AND NOVELTEA_ENABLE_OZZ_ANIMATION)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
     add_test(NAME native_cli_humanoid_character_reference_admission

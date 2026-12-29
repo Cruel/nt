@@ -1,0 +1,8 @@
+id: interior-room
+label: Small tea room seen from inside
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/interior-room.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 1600, height: 900, hasAlpha: true, orientation: 1}

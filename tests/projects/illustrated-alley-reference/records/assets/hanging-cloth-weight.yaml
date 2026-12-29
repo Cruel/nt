@@ -1,0 +1,8 @@
+id: hanging-cloth-weight
+label: Freedom of the cloth to sway
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/hanging-cloth-weight.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 384, height: 512, hasAlpha: false, orientation: 1}

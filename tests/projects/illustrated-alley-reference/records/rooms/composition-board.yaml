@@ -1,0 +1,7 @@
+id: composition-board
+label: Composition board
+data:
+  displayName: Composition board
+  description: Two of each alley Composition, with different inputs.
+  stages:
+    - {slotId: board, stage: composition-board}

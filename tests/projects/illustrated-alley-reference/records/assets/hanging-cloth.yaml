@@ -1,0 +1,8 @@
+id: hanging-cloth
+label: Shop curtain on a rod
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/hanging-cloth.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 384, height: 512, hasAlpha: true, orientation: 1}

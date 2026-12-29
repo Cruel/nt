@@ -1,0 +1,8 @@
+id: passerby-weights
+label: Moving parts of the passerby
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/passerby-weights.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 512, height: 1024, hasAlpha: true, orientation: 1}

@@ -1,0 +1,19 @@
+id: steam-rise
+label: Rising steam
+data:
+  base: {kind: preset, preset: particle-process-standard}
+  parameters:
+    u_emissionShape: {value: 5}
+    u_emissionSize: {value: [120, 24, 0]}
+    u_direction: {value: [0, -1, 0]}
+    u_spread: {value: 14}
+    u_planar: {value: true}
+    u_speed: {value: [40, 70]}
+    u_lifetime: {value: [2.4, 3.4]}
+    u_startScale: {value: [0.6, 1]}
+    u_startRotation: {value: [0, 360]}
+    u_angularVelocity: {value: [-20, 20]}
+    u_turbulence: {value: 24}
+    u_scaleOverLife: {value: [{t: 0, value: 0.4, mode: linear}, {t: 1, value: 2, mode: linear}]}
+  textures:
+    s_emissionMask: {source: steam-vent-mask, address: clamp, filter: linear}

@@ -1,0 +1,43 @@
+id: rain
+label: Rain
+data:
+  inputs:
+    intensity: {type: number, default: 0.6, min: 0, max: 1, step: 0.05, label: Rain Intensity}
+    wind: {type: number, default: 0.2, min: 0, max: 1, step: 0.05, label: Wind}
+  nodes:
+    # The group keeps the shelter mask still while the emitters lean into the wind.
+    - id: view
+      flatten: true
+      flattenBounds: {x: 0, "y": 0, width: 1280, height: 720}
+      compositing:
+        mask: {image: rain-shelter-mask, channel: r, coordinates: local}
+      children:
+        - id: far
+          transform: {position: [640, -60, 0], scale: [0.7, 0.7, 1]}
+          bindings:
+            transform.rotationDeg: {input: wind, from: [0, 1], to: [[0, 0, 0], [0, 0, 9]]}
+            particleEmitter.rateScale: {input: intensity, from: [0, 1], to: [0, 1]}
+          particleEmitter:
+            processMaterial: {material: rain-fall, parameters: {}, textures: {}}
+            drawMaterial: {material: rain-streak, parameters: {}, textures: {}}
+            maxParticles: 3072
+            rate: 2100
+            seed: 11
+            prewarmSteps: 120
+        - id: near
+          transform: {position: [640, -60, 0]}
+          bindings:
+            transform.rotationDeg: {input: wind, from: [0, 1], to: [[0, 0, 0], [0, 0, 14]]}
+            # Close drops appear only once the rain is more than a drizzle.
+            particleEmitter.rateScale:
+              input: intensity
+              from: [0, 1]
+              to: [0, 1]
+              curve: [{t: 0, value: 0, mode: linear}, {t: 0.3, value: 0.05, mode: linear}, {t: 1, value: 1, mode: linear}]
+          particleEmitter:
+            processMaterial: {material: rain-fall, parameters: {}, textures: {}}
+            drawMaterial: {material: rain-streak, parameters: {u_size: {type: vec2, source: {kind: literal, value: [3, 44]}}}, textures: {}}
+            maxParticles: 1536
+            rate: 1050
+            seed: 23
+            prewarmSteps: 120

@@ -1,0 +1,8 @@
+id: passerby
+label: Standing person with an umbrella, front three-quarter view, feet at the bottom edge
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/passerby.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 512, height: 1024, hasAlpha: true, orientation: 1}

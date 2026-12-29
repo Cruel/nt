@@ -1,0 +1,12 @@
+id: rain-fall
+label: Falling rain
+data:
+  base: {kind: preset, preset: particle-process-standard}
+  parameters:
+    u_emissionShape: {value: 1}
+    u_emissionSize: {value: [2400, 20, 0]}
+    u_direction: {value: [0, 1, 0]}
+    u_spread: {value: 0}
+    u_speed: {value: [900, 1100]}
+    u_lifetime: {value: [1.2, 1.2]}
+    u_startScale: {value: [0.7, 1.2]}

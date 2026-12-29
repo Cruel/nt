@@ -1,0 +1,8 @@
+id: neon-sign-mask
+label: Tube groups of the neon sign
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/neon-sign-mask.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 512, height: 256, hasAlpha: false, orientation: 1}

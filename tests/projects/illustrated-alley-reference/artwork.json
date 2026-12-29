@@ -1,0 +1,15 @@
+{
+  "layers": [
+    {"name": "alley-sky", "width": 1600, "height": 900, "transparency": "opaque", "mask": "none", "purpose": "Night sky and distant skyline. Farthest parallax layer; 160 px spare on the left and right, 90 px above and below."},
+    {"name": "alley-far-buildings", "width": 1600, "height": 900, "transparency": "alpha", "mask": "none", "purpose": "Rooftops and lit windows behind the alley. Transparent above the roofs. Same spare margin as the sky."},
+    {"name": "alley-walls", "width": 1600, "height": 900, "transparency": "alpha", "mask": "none", "purpose": "Main alley: side walls, awning, wet street and the vent. Transparent where the alley opens to the distance. The street starts at y = 650."},
+    {"name": "alley-foreground", "width": 1600, "height": 900, "transparency": "alpha", "mask": "none", "purpose": "Dark eaves, cables and crates close to the viewer. Nearest parallax layer; keep the middle clear."},
+    {"name": "interior-room", "width": 1600, "height": 900, "transparency": "alpha", "mask": "none", "purpose": "Small tea room seen from inside. The window (x 900 to 1300, y 200 to 520) is transparent, so rain shows through it."},
+    {"name": "lantern", "width": 256, "height": 384, "transparency": "alpha", "mask": "lantern-paper-mask: white where the paper lights up, black on the frame, cord and tassel", "purpose": "Unlit paper lantern. The cord leaves the picture at the top center, which is the point that it swings from."},
+    {"name": "hanging-cloth", "width": 384, "height": 512, "transparency": "alpha", "mask": "hanging-cloth-weight: black at the rod, white at the free hem", "purpose": "Shop curtain on a rod. The rod is in the top 32 px and does not move. Leave 32 px clear at both sides for the sway."},
+    {"name": "neon-sign", "width": 512, "height": 256, "transparency": "alpha", "mask": "neon-sign-mask: red on the main tubes, green on the accent tubes, black elsewhere", "purpose": "Sign plate with unlit, brightly colored tubes in two groups that switch separately."},
+    {"name": "puddle-reflection", "width": 768, "height": 256, "transparency": "opaque", "mask": "puddle-shore: white where there is water, black on dry ground, with a soft edge", "purpose": "What the puddle mirrors, painted upside down: walls, sky and the glow of the sign and lanterns."},
+    {"name": "steam-puff", "width": 256, "height": 256, "transparency": "alpha", "mask": "none (steam-vent-mask places the vents, not the artwork)", "purpose": "One soft white puff. Many copies overlap, so keep it faint and reach zero alpha before the edge."},
+    {"name": "passerby", "width": 512, "height": 1024, "transparency": "alpha", "mask": "passerby-weights: red head, green hair and scarf, blue torso, alpha coat hem", "purpose": "Standing person with an umbrella, front three-quarter view, feet at the bottom edge. Moves by grid deformation."}
+  ]
+}

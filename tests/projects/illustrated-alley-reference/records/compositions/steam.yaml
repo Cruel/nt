@@ -1,0 +1,20 @@
+id: steam
+label: Steam
+data:
+  inputs:
+    amount: {type: number, default: 0.6, min: 0, max: 1, step: 0.05, label: Amount}
+    wind: {type: number, default: 0.2, min: 0, max: 1, step: 0.05, label: Wind}
+  nodes:
+    # The origin is the middle of the vent. The mask lets steam out only between its bars.
+    - id: plume
+      bindings:
+        transform.rotationDeg: {input: wind, from: [0, 1], to: [[0, 0, 0], [0, 0, 40]]}
+        particleEmitter.rateScale: {input: amount, from: [0, 1], to: [0, 1]}
+        particleEmitter.speedScale: {input: wind, from: [0, 1], to: [1, 1.6]}
+      particleEmitter:
+        processMaterial: {material: steam-rise, parameters: {}, textures: {}}
+        drawMaterial: {material: steam-puff, parameters: {}, textures: {}}
+        maxParticles: 128
+        rate: 24
+        seed: 5
+        prewarmSteps: 240

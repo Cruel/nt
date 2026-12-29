@@ -1,0 +1,75 @@
+id: lantern
+label: Lantern
+data:
+  inputs:
+    glow: {type: number, default: 0.7, min: 0, max: 1, step: 0.05, label: Glow}
+    wind: {type: number, default: 0.2, min: 0, max: 1, step: 0.05, label: Wind}
+    tint: {type: color, default: "#ffb060ff", label: Light Color}
+    flicker-rate: {type: number, default: 1, min: 0, max: 4, step: 0.1, label: Flicker Rate}
+  signals:
+    touched: {}
+  motionTracks:
+    - id: flame-emission-strength
+      durationMs: 4000
+      loop: loop
+      root:
+        type: keyframes
+        durationMs: 4000
+        target: [hook, swing, flame]
+        property: stageParameter
+        parameter: compositing.emission.strength
+        frames:
+          - {timeMs: 0, value: 5}
+          - {timeMs: 60, value: 1}
+          - {timeMs: 120, value: 5}
+          - {timeMs: 200, value: 1}
+          - {timeMs: 260, value: 5}
+          - {timeMs: 340, value: 1}
+          - {timeMs: 400, value: 5}
+  nodes:
+    # The origin is the hook. A pointer pass or an impulse swings everything below it.
+    - id: hook
+      reactiveDrivers:
+        - type: spring
+          property: rotationDeg
+          stiffness: 40
+          dampingRatio: 0.15
+          maxDisplacement: 18
+          pointerBrush: {interactionBounds: {x: -56, "y": 30, width: 112, height: 130}, strength: 1}
+      children:
+        - id: halo
+          bounds: {x: -150, "y": -55, width: 300, height: 300}
+          visual: {kind: image, image: soft-glow}
+          compositing: {blendMode: add}
+          bindings:
+            visual.tint: {input: glow, from: [0, 1], to: ["#ff984800", "#ff984850"]}
+        - id: swing
+          flatten: true
+          flattenBounds: {x: -64, "y": 0, width: 128, height: 192}
+          gridMesh: {columns: 8, rows: 12}
+          deformation: {kind: sway, direction: [1, 0], amplitude: 1, frequency: 0.4, phase: 0, anchor: [0.5, 0], clock: gameplay}
+          bindings:
+            deformation.sway.amplitude: {input: wind, from: [0, 1], to: [1, 12]}
+          children:
+            - id: paper
+              bounds: {x: -64, "y": 0, width: 128, height: 192}
+              visual: {kind: image, image: lantern}
+              compositing:
+                emission: {strength: 0, mask: {image: lantern-paper-mask, channel: r}}
+              bindings:
+                compositing.emission.strength: {input: glow, from: [0, 1], to: [0, 6]}
+                compositing.emission.tint: tint
+              inputRegion:
+                shape: bounds
+                signal: {name: touched, payload: {}}
+            - id: flame
+              bounds: {x: -18, "y": 76, width: 36, height: 56}
+              visual: {kind: image, image: soft-glow}
+              compositing:
+                emission: {strength: 5, tint: "#ffd090"}
+              bindings:
+                visual.tint: {input: glow, from: [0, 1], to: ["#ffc07000", "#ffc070ff"]}
+                motion.flame-emission-strength.playbackRate: flicker-rate
+              motion:
+                - id: flame-emission-strength
+                  track: {kind: inline, id: flame-emission-strength}

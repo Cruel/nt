@@ -1,0 +1,14 @@
+id: puddle-mirror
+label: Rippled reflection
+data:
+  base: {kind: preset, preset: engine-2d}
+  shaderOutput: sdr-and-linear-hdr
+  shader:
+    fragment: {kind: project, path: shaders/puddle-mirror.fs.sc}
+  parameters:
+    u_ripple: {type: float, value: 1}
+    u_glow: {type: float, value: 0}
+    u_wetness: {type: float, value: 1}
+  textures:
+    s_reflection: {source: puddle-reflection, address: clamp, filter: linear}
+    s_shore: {source: puddle-shore, address: clamp, filter: linear}
