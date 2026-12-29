@@ -1,14 +1,31 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { FocusedPreviewPlayhead } from '@/editors/stages/FocusedPreviewPlayhead';
+import { MotionTrackTimeline } from '@/editors/stages/MotionTrackTimeline';
+import { useCommandStore } from '@/commands/command-store';
+import { useProjectStore } from '@/project/project-store';
 import type { PreviewHostLease } from '@/preview/preview-host-pool';
+import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
 import {
+  addKeyframeAtTime,
+  applyMultiKeyMove,
+  computeGridStep,
+  copyKeysFromTrack,
   createInlineTrack,
+  deleteSelectedKeys,
   easingPresets,
+  extractTrackLanes,
   initialFrameValue,
   editFrame,
   editSegment,
+  minTrackDuration,
   normalizeTrack,
+  pasteKeys,
+  resizeTrackDuration,
+  sampleKeyframeSegment,
+  setKeyEasing,
+  snapTime,
   updateMarker,
 } from '@/editors/stages/motion-track-editing';
 
@@ -322,5 +339,240 @@ describe('resident timeline transport', () => {
       request.mockRestore();
       cancel.mockRestore();
     }
+  });
+});
+
+describe('flat lane model and direct key editing', () => {
+  it('extracts flat lanes, marks non-flat segments read-only, and samples with outgoing easing', () => {
+    const nodes = [{ id: 'hero' }];
+    const track = createInlineTrack('walk', ['hero']);
+    track.root = {
+      type: 'parallel',
+      durationMs: 1000,
+      children: [
+        {
+          type: 'keyframes',
+          durationMs: 1000,
+          target: ['hero'],
+          property: 'position',
+          frames: [
+            { timeMs: 0, value: [0, 0, 0], easing: 'quadratic-in' },
+            { timeMs: 1000, value: [100, 0, 0] },
+          ],
+        },
+        {
+          type: 'oscillate',
+          durationMs: 800,
+          target: ['hero'],
+          kind: 'vertical',
+          amplitude: 10,
+          periodMs: 400,
+        },
+      ],
+    };
+    const lanes = extractTrackLanes(track.root, nodes);
+    expect(lanes).toHaveLength(2);
+    expect(lanes[0]).toMatchObject({ label: 'hero · position', editable: true, path: [0] });
+    expect(lanes[1]).toMatchObject({
+      label: 'hero · vertical oscillation',
+      editable: false,
+      treePath: [1],
+    });
+    if (lanes[0]!.segment.type !== 'keyframes') throw new Error('Expected keyframes');
+    // quadratic-in at u=0.5 is 0.25 (outgoing easing from key 0).
+    expect(sampleKeyframeSegment(lanes[0]!.segment, 500)).toEqual([25, 0, 0]);
+    expect(sampleKeyframeSegment(lanes[0]!.segment, -50)).toEqual([0, 0, 0]);
+    expect(sampleKeyframeSegment(lanes[0]!.segment, 1500)).toEqual([100, 0, 0]);
+
+    const stepMs = computeGridStep(1000);
+    expect(stepMs).toBe(250);
+    expect(snapTime(244, { stepMs, candidates: [240], thresholdMs: 20 })).toBe(240);
+    expect(snapTime(230, { stepMs, candidates: [500], thresholdMs: 20 })).toBe(250);
+    expect(snapTime(237, { stepMs, candidates: [240], thresholdMs: 20, bypass: true })).toBe(237);
+  });
+
+  it('supports atomic multi-key edits, copy/paste, easing, and safe duration resizing', () => {
+    const track = createInlineTrack('move', ['hero']);
+    track.durationMs = 1000;
+    track.root = {
+      type: 'keyframes',
+      durationMs: 1000,
+      target: ['hero'],
+      property: 'position',
+      frames: [
+        { timeMs: 0, value: [0, 0, 0] },
+        { timeMs: 500, value: [100, 0, 0] },
+      ],
+    };
+    const withMid = addKeyframeAtTime(track, [], 250);
+    if (withMid.root.type !== 'keyframes') throw new Error('Expected keyframes');
+    expect(withMid.root.frames[1]).toEqual({ timeMs: 250, value: [50, 0, 0] });
+
+    const eased = setKeyEasing(withMid, [], 250, 'cubic-out');
+    if (eased.root.type !== 'keyframes') throw new Error('Expected keyframes');
+    expect(eased.root.frames[1]?.easing).toBe('cubic-out');
+
+    const moved = applyMultiKeyMove(
+      eased,
+      [
+        { path: [], timeMs: 250 },
+        { path: [], timeMs: 500 },
+      ],
+      100,
+    );
+    if (moved.root.type !== 'keyframes') throw new Error('Expected keyframes');
+    expect(moved.root.frames.map((f) => f.timeMs)).toEqual([0, 350, 600]);
+    expect(() => applyMultiKeyMove(moved, [{ path: [], timeMs: 350 }], -350)).toThrow(/occupied/);
+
+    const copied = copyKeysFromTrack(moved, [
+      { path: [], timeMs: 350 },
+      { path: [], timeMs: 600 },
+    ]);
+    const pasted = pasteKeys(moved, copied, 700);
+    if (pasted.track.root.type !== 'keyframes') throw new Error('Expected keyframes');
+    expect(pasted.track.root.frames.map((f) => f.timeMs)).toEqual([0, 350, 600, 700, 950]);
+    expect(() => pasteKeys(moved, copied, 350)).toThrow(/occupied/);
+
+    expect(minTrackDuration(pasted.track)).toBe(950);
+    expect(() => resizeTrackDuration(pasted.track, 800)).toThrow(/950/);
+    expect(resizeTrackDuration(pasted.track, 1200).durationMs).toBe(1200);
+
+    const deleted = deleteSelectedKeys(pasted.track, [{ path: [], timeMs: 700 }]);
+    const deletedRoot = deleted.root;
+    if (deletedRoot.type !== 'keyframes') throw new Error('Expected keyframes');
+    expect(deletedRoot.frames.map((f) => f.timeMs)).toEqual([0, 350, 600, 950]);
+    expect(() =>
+      deleteSelectedKeys(
+        deleted,
+        deletedRoot.frames.map((f) => ({ path: [], timeMs: f.timeMs })),
+      ),
+    ).toThrow(/at least one/);
+  });
+
+  it('edits flat lanes directly, cancels gestures, resizes safely, and opens read-only segments in the tree', async () => {
+    const project = createAuthoringProject();
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        nodes: [{ id: 'hero' }],
+        motionTracks: [
+          {
+            id: 'intro',
+            durationMs: 1000,
+            root: {
+              type: 'parallel',
+              durationMs: 1000,
+              children: [
+                {
+                  type: 'keyframes',
+                  durationMs: 1000,
+                  target: ['hero'],
+                  property: 'position',
+                  frames: [
+                    { timeMs: 0, value: [0, 0, 0] },
+                    { timeMs: 1000, value: [100, 0, 0] },
+                  ],
+                },
+                {
+                  type: 'oscillate',
+                  durationMs: 1000,
+                  target: ['hero'],
+                  kind: 'scale',
+                  amplitude: 0.2,
+                  periodMs: 500,
+                },
+              ],
+            },
+          },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    const onError = vi.fn();
+    function Harness() {
+      const stage = useProjectStore((state) => state.admittedProject!.stages.hall!);
+      return (
+        <MotionTrackTimeline
+          owner={{ collection: 'stages', id: 'hall' }}
+          tracks={stage.data.motionTracks ?? []}
+          nodes={stage.data.nodes}
+          edit
+          onError={onError}
+        />
+      );
+    }
+    render(<Harness />);
+    expect(screen.getByRole('button', { name: 'Lanes' })).toHaveAttribute('aria-pressed', 'true');
+    const lane = screen.getByRole('group', { name: 'Lane hero · position' });
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 1000 } as DOMRect);
+
+    // Double-click adds a keyframe with interpolated value (snapped to 500 ms).
+    fireEvent.doubleClick(lane, { clientX: 490 });
+    const track = () =>
+      useProjectStore.getState().admittedProject!.stages.hall!.data.motionTracks![0]!;
+    await waitFor(() => {
+      expect(onError.mock.calls.filter((call) => call[0] !== null)).toEqual([]);
+      const root = track().root;
+      if (root.type !== 'parallel' || root.children[0]?.type !== 'keyframes') throw new Error();
+      expect(root.children[0].frames).toEqual([
+        { timeMs: 0, value: [0, 0, 0] },
+        { timeMs: 500, value: [50, 0, 0] },
+        { timeMs: 1000, value: [100, 0, 0] },
+      ]);
+    });
+
+    // Change easing preset of the selected key from the lane toolbar.
+    const easingSelect = screen.getByLabelText('Key easing');
+    fireEvent.change(easingSelect, { target: { value: 'sine-out' } });
+    await waitFor(() => {
+      const root = track().root;
+      if (root.type !== 'parallel' || root.children[0]?.type !== 'keyframes') throw new Error();
+      expect(root.children[0].frames[1]?.easing).toBe('sine-out');
+    });
+    await waitFor(() => expect(screen.getByLabelText('Key easing')).not.toBeDisabled());
+
+    // Cancel drag via Escape.
+    const key500 = screen.getByRole('button', { name: 'hero · position keyframe 500 ms' });
+    const entriesBefore = useCommandStore.getState().history.entries.length;
+    fireEvent.pointerDown(key500, { button: 0, clientX: 500, pointerId: 1 });
+    fireEvent.pointerMove(key500, { clientX: 250, pointerId: 1 });
+    fireEvent.keyDown(key500, { key: 'Escape' });
+    fireEvent.pointerUp(key500, { button: 0, clientX: 250, pointerId: 1 });
+    expect(useCommandStore.getState().history.entries).toHaveLength(entriesBefore);
+
+    // Drag with Alt bypasses snap and commits once.
+    fireEvent.pointerDown(key500, { button: 0, clientX: 500, pointerId: 2 });
+    fireEvent.pointerMove(key500, { clientX: 263, pointerId: 2, altKey: true });
+    fireEvent.pointerUp(key500, { button: 0, clientX: 263, pointerId: 2, altKey: true });
+    await waitFor(() => {
+      const root = track().root;
+      if (root.type !== 'parallel' || root.children[0]?.type !== 'keyframes') throw new Error();
+      expect(root.children[0].frames[1]?.timeMs).toBe(263);
+    });
+    expect(useCommandStore.getState().history.entries).toHaveLength(entriesBefore + 1);
+    await waitFor(() => expect(screen.getByLabelText('Key easing')).not.toBeDisabled());
+
+    // Cancel drag via concurrent working revision change.
+    const key263 = screen.getByRole('button', { name: 'hero · position keyframe 263 ms' });
+    fireEvent.pointerDown(key263, { button: 0, clientX: 263, pointerId: 3 });
+    fireEvent.pointerMove(key263, { clientX: 400, pointerId: 3 });
+    act(() =>
+      useCommandStore.setState({
+        nativeWorkingRevision: useCommandStore.getState().nativeWorkingRevision! + 1,
+      }),
+    );
+    fireEvent.pointerUp(key263, { button: 0, clientX: 400, pointerId: 3 });
+    expect(useCommandStore.getState().history.entries).toHaveLength(entriesBefore + 1);
+
+    // Read-only oscillate lane opens the segment tree focused on that segment.
+    fireEvent.click(screen.getByRole('button', { name: 'Open in segment tree' }));
+    expect(screen.getByRole('button', { name: 'Segment tree' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(document.querySelector('[data-focused-segment="true"]')).toBeInTheDocument();
   });
 });

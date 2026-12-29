@@ -85,6 +85,7 @@ describe.skipIf(!addon || !cli)('Motion Track physical YAML round-trip', () => {
       const fixture = admitNativeRendererCommandFixture(prepared.completeProject);
       const view = render(<Timeline key="stage" collection="stages" id="foreground" />);
       fireEvent.click(screen.getByRole('button', { name: 'Add track' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Segment tree' }));
       await ready();
       fireEvent.change(screen.getByLabelText('Node'), { target: { value: '["marker"]' } });
       await ready();
@@ -104,6 +105,7 @@ describe.skipIf(!addon || !cli)('Motion Track physical YAML round-trip', () => {
 
       view.rerender(<Timeline key="composition" collection="compositions" id="panel" />);
       fireEvent.click(screen.getByRole('button', { name: 'Add track' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Segment tree' }));
       await ready();
       fireEvent.click(screen.getByRole('button', { name: 'Add marker' }));
       await ready();
