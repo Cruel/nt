@@ -1,6 +1,6 @@
 # Stateful GPU simulations, particles and 1D parameter LUTs
 
-Status: proposed design for [Stateful GPU Runtime](../rendering/plans/PRESENTATION_ROADMAP.md#3-stateful-gpu-runtime-field-simulations-particles-curves--tactile-impulses) ([#1004](https://github.com/Cruel/nt/issues/1004)).
+Status: accepted design for [Stateful GPU Runtime](../rendering/plans/PRESENTATION_ROADMAP.md#3-stateful-gpu-runtime-field-simulations-particles-curves--tactile-impulses) ([#1004](https://github.com/Cruel/nt/issues/1004), certified on #1018).
 
 Two-dimensional field simulations (`Simulation Surface`) and GPU particle pools
 (`Particle Emitter`) share the same persistent MRT float pipeline in

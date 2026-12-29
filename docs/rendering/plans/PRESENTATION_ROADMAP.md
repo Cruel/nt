@@ -65,8 +65,8 @@ flowchart LR
 
     COMP["<b>1. Visual Compositing &amp;<br/>Grid Deformation</b><br/>BlendMode · Masks · Clip/Blur · 2D/3D Grids"]:::done
     HDR["<b>2. Internal HDR Color Pipeline &amp;<br/>Stage-Output Postprocess</b><br/>RGBA16F · Linear→Bloom→ToneMap · Output Chains"]:::done
-    GPU["<b>3. Stateful GPU Runtime</b><br/>Wave 1: Ping-Pong Pool &amp; Field Sims<br/>Wave 2: GPU Particles, LUT Curves &amp; Preview"]:::next
-    COORD["<b>4. Parameter Coordination &amp;<br/>Integrated Diorama Witness</b><br/>Composition Input Tracks · Unified Binding UI"]:::queued
+    GPU["<b>3. Stateful GPU Runtime</b><br/>Wave 1: Ping-Pong Pool &amp; Field Sims<br/>Wave 2: GPU Particles, LUT Curves &amp; Preview"]:::done
+    COORD["<b>4. Parameter Coordination &amp;<br/>Integrated Diorama Witness</b><br/>Composition Input Tracks · Unified Binding UI"]:::next
     AUDIO["<b>5. 3D Positional Audio</b><br/>AudioSource · Camera Listener · Pan Tracking"]:::done
 
     COMP --> GPU
@@ -81,7 +81,7 @@ flowchart LR
 |---|---|---|---|
 | **[1. Visual Compositing & Grid Deformation](COMPOSITING_AND_GRID_DEFORMATION.md)** | None | **Certified (#906–#924)** | Registered Compositing and Deformation attachments, explicit Canvas isolation, live Stage Outputs, shared grids, typed numeric control, native inspection overlays and a dedicated reference Project. |
 | **2. Internal HDR Color Pipeline & Stage-Output Postprocess** | Coordinate shared contracts with Spec 1 | **Certified (#958–#975)** | Per-output Canvas and World HDR, Compositing emission, visible-brightness bloom, one SDR resolve, ordered Stage Output Postprocess Chains and strict SDR parity. |
-| **3. Stateful GPU Runtime (Field Simulations, Particles, Curves & Impulses)** | Soft dependency on **Spec 1** (`BlendMode`, linear masks) & **Spec 2** (`RenderHost` float target capabilities) | **[Spec #1004 published](https://github.com/Cruel/nt/issues/1004) ([ADR 0026](../../adr/0026-stateful-gpu-simulations-and-particles.md))** | **Wave 1:** Dedicated ping-pong MRT float pool, 64-view Simulation band, data-output `simulation` role (`shallow-water` + `trail-fade`), occurrence-scoped `Simulation Surface`s & `CompositionContract` exports, disposable local pointer-UV, 8-slot `Spatial Impulse` queue & `ReactiveSpring` kicks. **Wave 2:** 3-`vec4` `particle-process` + `particle-draw` roles, `Particle Emitter`, standard configurable preset, inline 1D `Curve`/`Gradient` `s_paramLut` params, native stateful preview & `gpu-simulation-reference` V2 witness. |
+| **3. Stateful GPU Runtime (Field Simulations, Particles, Curves & Impulses)** | Soft dependency on **Spec 1** (`BlendMode`, linear masks) & **Spec 2** (`RenderHost` float target capabilities) | **Certified (#1005–#1018)** | **Wave 1:** Dedicated ping-pong MRT float pool, 64-view Simulation band, data-output `simulation` role (`shallow-water` + `trail-fade`), occurrence-scoped `Simulation Surface`s & `CompositionContract` exports, disposable local pointer-UV, 8-slot `Spatial Impulse` queue & `ReactiveSpring` kicks. **Wave 2:** 3-`vec4` `particle-process` + `particle-draw` roles, `Particle Emitter`, standard configurable preset, inline 1D `Curve`/`Gradient` `s_paramLut` params, native stateful preview & `gpu-simulation-reference` V2 witness. |
 | **4. Parameter Coordination, Unified Binding & Integrated Reference Witness** | After **Specs 1–3** land their attachments | Queue as final integration spec *(numeric `Composition` input tracks can split earlier if desired)* | Motion Track channels for numeric `Composition` inputs & new attachment params, unified Editor binding control with full Authoritative/Finite/Controller/Disposable precedence, and the capstone **integrated illustrated-environment reference project** (V2 witness + reusable diorama `Composition`s). |
 | **5. 3D Positional Audio (`AudioSource`)** | None | **Certified (#991–#1003)** | Audio Source attachments, one logical Audio Listener per mounted Stage and Audio Spatial Bindings for cues. |
 
@@ -181,7 +181,7 @@ At resolve, the direct core of an Add draw over empty space is capped at scene c
 
 ### 3. Stateful GPU Runtime: Field Simulations, Particles, Curves & Tactile Impulses
 
-[Parent specification #1004](https://github.com/Cruel/nt/issues/1004) owns delivery and acceptance as one cohesive specification delivered in two sequential waves (Wave 1: Simulation Foundation, Field PDEs & Tactile Impulses; Wave 2: GPU Particles, 1D Curve/Gradient LUTs & Stateful Preview) under one integrated V2 certification gate. [ADR 0026](../../adr/0026-stateful-gpu-simulations-and-particles.md) records the settled pool/view-ledger, data-output Material, sampler-ceiling, compute-ready particle bus and preview authority decisions; `CONTEXT.md` defines **Simulation Surface**, **Particle Emitter**, **Spatial Impulse** and exported `Composition Contract` surfaces. Implementation is pending.
+[Parent specification #1004](https://github.com/Cruel/nt/issues/1004) owns delivery and acceptance as one cohesive specification delivered in two sequential waves (Wave 1: Simulation Foundation, Field PDEs & Tactile Impulses; Wave 2: GPU Particles, 1D Curve/Gradient LUTs & Stateful Preview) under one integrated V2 certification gate. [ADR 0026](../../adr/0026-stateful-gpu-simulations-and-particles.md) records the settled pool/view-ledger, data-output Material, sampler-ceiling, compute-ready particle bus and preview authority decisions; `CONTEXT.md` defines **Simulation Surface**, **Particle Emitter**, **Spatial Impulse** and exported `Composition Contract` surfaces. Implementation (#1005–#1017) and integrated V2 certification ([#1018](https://github.com/Cruel/nt/issues/1018)) are complete on `master`.
 
 #### Persistent ping-pong pool, view ledger and capabilities
 
@@ -434,4 +434,4 @@ Tracked here so nothing from the archived roadmap or adjacent discussions is los
 - **Built-in system Layout visual shell redesign** (tracked in `docs/archive/reports/BUILT_IN_LAYOUT_AUDIT.md`).
 - **Tracked engineering follow-ups:** `#817` (compiler parity discrepancy), `#839` (procedural test consolidation), `#840` (60 FPS VRM spring headroom).
 
-<!-- not-in-repo: renderer_webgpu.cpp tests/projects/gpu-simulation-reference/ -->
+<!-- not-in-repo: renderer_webgpu.cpp -->
