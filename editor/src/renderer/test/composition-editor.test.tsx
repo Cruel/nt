@@ -1,5 +1,6 @@
 import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
 import { emptyMaterialApplication } from '../../shared/project-schema/authoring-material-applications';
+import type { StageNodeData } from '../../shared/project-schema/authoring-spatial';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
@@ -977,6 +978,28 @@ data:
     expect(targets('color', { emission: {} })).toEqual(['compositing.emission.tint']);
     expect(targets('number', { emission: {} })).toContain('compositing.emission.strength');
     expect(targets('color', {})).toEqual([]);
+  });
+
+  it('binds Particle Emitter and Simulation Surface controls to matching inputs', () => {
+    const material = emptyMaterialApplication('any');
+    const targets = (type: 'boolean' | 'number', node: Partial<StageNodeData>) =>
+      bindingTargets(
+        { id: 'node', ...node },
+        { type } as Parameters<typeof bindingTargets>[1],
+        createAuthoringProject(),
+      ).filter((path) => /^(particleEmitter|simulationSurface)\./u.test(path));
+    const emitter = { particleEmitter: { processMaterial: material, drawMaterial: material } };
+    expect(targets('boolean', emitter)).toEqual(['particleEmitter.emitting']);
+    expect(targets('number', emitter)).toEqual([
+      'particleEmitter.rateScale',
+      'particleEmitter.speedScale',
+    ]);
+    expect(
+      targets('number', {
+        simulationSurface: { material, resolution: { width: 64, height: 64 } },
+      }),
+    ).toEqual(['simulationSurface.timeScale']);
+    expect(targets('boolean', {})).toEqual([]);
   });
 
   it('binds the playing state and clip of an Audio Source to matching inputs', () => {

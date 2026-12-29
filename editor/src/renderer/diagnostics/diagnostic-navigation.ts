@@ -424,7 +424,9 @@ export function resolveProjectDiagnosticTarget(
         segments[offset] === 'visual' &&
         segments[offset + 1] === 'audio'
           ? 'visual.audio'
-          : segments[offset] === 'simulationSurface' || segments[offset] === 'reactiveDrivers'
+          : segments[offset] === 'simulationSurface' ||
+              segments[offset] === 'particleEmitter' ||
+              segments[offset] === 'reactiveDrivers'
             ? segments[offset]
             : null;
       if (anchor) {
@@ -581,6 +583,8 @@ export function resolveProjectDiagnosticTarget(
           : project.scenes[id].data.events[index];
       if (event?.type === 'inject-stage-impulse')
         return rowTarget(tab, 'impulse', { rowId: event.id });
+      if (event?.type === 'set-particle-emitting' || event?.type === 'trigger-particle-burst')
+        return rowTarget(tab, 'particles', { rowId: event.id });
     }
     if (scope === 'data' && field === 'steps') {
       const index = indexedSegment(segments[4]);

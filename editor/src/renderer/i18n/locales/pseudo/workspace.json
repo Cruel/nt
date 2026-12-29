@@ -1,5 +1,14 @@
 {
   "particleEmitter": {
+    "edit": "⟦Edit Particle Emitter⟧",
+    "processMaterial": "⟦Particle Process Material⟧",
+    "drawMaterial": "⟦Particle Draw Material⟧",
+    "emitting": "⟦Emitting⟧",
+    "oneShot": "⟦One-shot⟧",
+    "localSpace": "⟦Local space⟧",
+    "maxParticles": "⟦Max particles⟧",
+    "burstCount": "⟦Particles per burst⟧",
+    "rate": "⟦Particles per second⟧",
     "noMaterials": "⟦Create a Particle Process and a Particle Draw Material first.⟧"
   },
   "simulationSurface": {
@@ -48,6 +57,21 @@
       "surface": "⟦Simulation Surfaces⟧"
     }
   },
+  "stageParticles": {
+    "title": {
+      "set-particle-emitting": "⟦Set particle emitting⟧",
+      "trigger-particle-burst": "⟦Trigger particle burst⟧"
+    },
+    "add": {
+      "set-particle-emitting": "⟦Add particle emitting⟧",
+      "trigger-particle-burst": "⟦Add particle burst⟧"
+    },
+    "target": "⟦Particle Emitter target⟧",
+    "start": "⟦Start⟧",
+    "stop": "⟦Stop⟧",
+    "clear": "⟦Clear override⟧",
+    "count": "⟦Burst particles⟧"
+  },
   "stageImpulse": {
     "title": "⟦Inject Stage impulse⟧",
     "add": "⟦Add Stage impulse⟧",
@@ -56,7 +80,7 @@
     "invocation": "⟦Scene Invocation⟧",
     "runtime-session": "⟦Runtime Session⟧",
     "kind": "⟦Impulse type⟧",
-    "simulation": "⟦Simulation Surface⟧",
+    "simulation": "⟦Simulation Surface or Particle Emitter⟧",
     "spring": "⟦Reactive spring⟧",
     "target": "⟦Impulse target⟧",
     "u": "⟦Local U⟧",

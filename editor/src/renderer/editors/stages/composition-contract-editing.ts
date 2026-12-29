@@ -390,6 +390,7 @@ export function bindingTargets(
     )
       targets.push('audioSource.asset');
   }
+  if (node.particleEmitter && input.type === 'boolean') targets.push('particleEmitter.emitting');
   const parameterType = { number: 'number', vec2: 'vector2', color: 'rgb' }[input.type as string];
   if (parameterType)
     targets.push(

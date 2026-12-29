@@ -309,6 +309,64 @@ describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
     expect(surface()).toBeUndefined();
   });
 
+  it('attaches a Particle Emitter, edits it and restores it after removal', async () => {
+    const project = createAuthoringProject();
+    const material = (id: string, preset: Parameters<typeof defaultMaterialData>[1]) => {
+      project.materials[id] = { id, label: id, data: defaultMaterialData(id, preset) };
+    };
+    material('move-a', 'particle-process-standard');
+    material('move-b', 'particle-process-standard');
+    material('draw', 'particle-draw-standard');
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        continuity: 'room-local',
+        nodes: [{ id: 'sparks' }],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sparks' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Attachment' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Particle Emitter' }));
+    const emitter = () =>
+      useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[0]?.particleEmitter;
+    const edit = async (label: string, value: string) => {
+      const input = await screen.findByLabelText(label);
+      fireEvent.change(input, { target: { value } });
+      fireEvent.blur(input);
+    };
+    (await screen.findByRole('combobox', { name: 'Particle Process Material' })).focus();
+    await userEvent.keyboard('{ArrowDown}');
+    await screen.findByRole('option', { name: 'move-b' });
+    expect(screen.queryByRole('option', { name: 'draw' })).toBeNull();
+    await userEvent.click(await screen.findByRole('option', { name: 'move-b' }));
+    await waitFor(() => expect(emitter()?.processMaterial.material.$ref.id).toBe('move-b'));
+    await edit('Particles per burst', '500');
+    await waitFor(() => expect(emitter()?.burstCount).toBe(500));
+    // A smaller pool takes the burst with it, because the schema rejects a larger burst.
+    await edit('Max particles', '200');
+    await waitFor(() => expect(emitter()).toMatchObject({ maxParticles: 200, burstCount: 200 }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Emitting' }));
+    await waitFor(() => expect(emitter()?.emitting).toBe(false));
+    fireEvent.click(screen.getByRole('switch', { name: 'Pointer brush' }));
+    await waitFor(() => expect(emitter()?.pointerBrush?.interactionBounds).toBeDefined());
+    const edited = emitter();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Particle Emitter' }));
+    await waitFor(() => expect(emitter()).toBeUndefined());
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(emitter()).toEqual(edited);
+    await act(async () => {
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    });
+    expect(emitter()).toBeUndefined();
+  });
+
   it('edits Visual properties, launches Edit Regions, and live-scrubs visualOpacity with single Undo commit and Escape cancel', async () => {
     const flushRaf = stubRaf();
     admitNativeRendererCommandFixture(createBaseProject('canvas-2d'));

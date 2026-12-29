@@ -618,6 +618,13 @@ describe('Stage Node attachment registry', () => {
     expect(eligible({ compositing: {} })).toEqual([]);
     expect(eligible({ flatten: true })).toEqual(['compositing.blurRadius']);
     expect(eligible({ compositing: { mask: {} } })).toHaveLength(5);
+    // Motion Tracks are numeric, so the Boolean particleEmitter.emitting is absent.
+    expect(eligible({ particleEmitter: {} })).toEqual([
+      'particleEmitter.rateScale',
+      'particleEmitter.speedScale',
+    ]);
+    expect(eligible({ simulationSurface: {} })).toEqual(['simulationSurface.timeScale']);
+    expect(paths).not.toContain('particleEmitter.emitting');
     expect(eligible({ deformation: { kind: 'sway' } })).toContain('deformation.sway.tilt');
     for (const [kind, count] of [
       ['bend', 5],

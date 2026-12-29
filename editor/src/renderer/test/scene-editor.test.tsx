@@ -6,6 +6,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { emptyMaterialApplication } from '../../shared/project-schema/authoring-material-applications';
 import { SceneEditor } from '@/editors/scenes/SceneEditor';
 import { projectEdits } from '@/commands/project-editing';
 import { saveActiveSaveUnit } from '@/project/project-save-coordinator';
@@ -174,6 +175,72 @@ describe('SceneEditor', () => {
       expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
     });
     expect(current()?.impulse).toMatchObject({ velocity: [0, 0, 0] });
+  });
+
+  it('authors particle steps and impulses on a Particle Emitter', async () => {
+    const project = createAuthoringProject();
+    const stage = defaultStageData();
+    const material = emptyMaterialApplication('any');
+    stage.nodes.push(
+      { id: 'plain' },
+      { id: 'sparks', particleEmitter: { processMaterial: material, drawMaterial: material } },
+    );
+    project.stages.wall = { id: 'wall', label: 'Wall', data: stage };
+    project.sessionStages = [
+      { slotId: 'main', stage: { $ref: { collection: 'stages', id: 'wall' } } },
+    ];
+    project.scenes.opening = { id: 'opening', label: 'Opening', data: defaultSceneData('Opening') };
+    admitNativeRendererCommandFixture(project);
+    render(<SceneEditor tab={tab} />);
+    const current = (type: string) =>
+      useProjectStore
+        .getState()
+        .admittedProject?.scenes.opening?.data.events.find((step) => step.type === type);
+    const add = async (name: string) => {
+      await userEvent.click(screen.getByRole('button', { name: 'Add step' }));
+      await userEvent.click(await screen.findByRole('menuitem', { name }));
+    };
+    const target = {
+      owner: 'runtime-session',
+      target: { slotId: 'main', address: { compositionInstances: [], terminal: ['sparks'] } },
+    };
+
+    await add('Add particle emitting');
+    await waitFor(() =>
+      expect(current('set-particle-emitting')).toMatchObject({ ...target, emitting: true }),
+    );
+    const choose = async (option: string) => {
+      (await screen.findByRole('combobox', { name: 'Emitting' })).focus();
+      await userEvent.keyboard('{ArrowDown}');
+      await userEvent.click(await screen.findByRole('option', { name: option }));
+    };
+    await choose('Stop');
+    await waitFor(() =>
+      expect(current('set-particle-emitting')).toMatchObject({ emitting: false }),
+    );
+    await choose('Clear override');
+    await waitFor(() => expect(current('set-particle-emitting')).toMatchObject({ emitting: null }));
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    // Consecutive edits of one Scene field share an Undo step.
+    expect(current('set-particle-emitting')).toMatchObject({ emitting: true });
+
+    await add('Add particle burst');
+    const count = await screen.findByLabelText('Burst particles');
+    fireEvent.change(count, { target: { value: '40' } });
+    fireEvent.blur(count);
+    await waitFor(() =>
+      expect(current('trigger-particle-burst')).toMatchObject({ ...target, count: 40 }),
+    );
+
+    await add('Add Stage impulse');
+    await waitFor(() =>
+      expect(current('inject-stage-impulse')).toMatchObject({
+        ...target,
+        impulse: { kind: 'simulation' },
+      }),
+    );
   });
 
   it('lists only earlier enabled Play Video Events for cinematic target pickers (#890)', () => {

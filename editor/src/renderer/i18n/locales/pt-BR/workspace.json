@@ -1,5 +1,14 @@
 {
   "particleEmitter": {
+    "edit": "Editar emissor de partículas",
+    "processMaterial": "Material de processamento de partículas",
+    "drawMaterial": "Material de desenho de partículas",
+    "emitting": "Emitindo",
+    "oneShot": "Disparo único",
+    "localSpace": "Espaço local",
+    "maxParticles": "Máximo de partículas",
+    "burstCount": "Partículas por rajada",
+    "rate": "Partículas por segundo",
     "noMaterials": "Crie primeiro um material de processamento e um de desenho de partículas."
   },
   "simulationSurface": {
@@ -48,6 +57,21 @@
       "surface": "Superfícies de simulação"
     }
   },
+  "stageParticles": {
+    "title": {
+      "set-particle-emitting": "Definir emissão de partículas",
+      "trigger-particle-burst": "Disparar rajada de partículas"
+    },
+    "add": {
+      "set-particle-emitting": "Adicionar emissão de partículas",
+      "trigger-particle-burst": "Adicionar rajada de partículas"
+    },
+    "target": "Emissor de partículas de destino",
+    "start": "Iniciar",
+    "stop": "Parar",
+    "clear": "Limpar substituição",
+    "count": "Partículas da rajada"
+  },
   "stageImpulse": {
     "title": "Injetar impulso no palco",
     "add": "Adicionar impulso ao palco",
@@ -56,7 +80,7 @@
     "invocation": "Invocação da cena",
     "runtime-session": "Sessão de execução",
     "kind": "Tipo de impulso",
-    "simulation": "Superfície de simulação",
+    "simulation": "Superfície de simulação ou emissor de partículas",
     "spring": "Mola reativa",
     "target": "Alvo do impulso",
     "u": "U local",

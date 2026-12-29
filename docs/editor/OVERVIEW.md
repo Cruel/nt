@@ -64,15 +64,6 @@ In `editor/src/renderer/`:
 4. Mark it with `data-workbench-anchor`, and link its diagnostics in `diagnostics/diagnostic-navigation.ts`.
 5. Update `editor/scripts/editor-control-coverage.json`.
 
-### Author a Simulation Surface
-
-Add the attachment to a Stage or Composition Node after creating a simulation-role Material. Enable
-the pointer brush on a Simulation Surface or Reactive Spring, and supply explicit bounds when the
-Node has no supported geometry. Use the Composition Contract to publish a local surface or
-re-export a nested Composition's public surface. Apply those contract changes together. Stage Node
-Material texture overrides can select an Image Asset, a local surface or a mounted public surface.
-Use **Inject Stage impulse** in a Scene for a local UV impulse or a spring channel velocity kick.
-
 ### Add an editor or tab
 
 1. Register the component in `default-editors.tsx`, with [mount and preview policies](workbench/PERSISTENT_EDITOR_HOSTS.md)
@@ -92,6 +83,7 @@ label to every locale.
 
 - A shortcut: [Hotkeys](HOTKEYS.md#add-a-command)
 - A Project setting: [Project Settings](project/PROJECT_SETTINGS.md#add-a-setting)
+- Simulation Surface, Particle Emitter or Stage impulse controls: [GPU simulation authoring](GPU_SIMULATION_AUTHORING.md)
 - An editor preference: `stores/preferences-store.ts`, then `routes/settings.tsx`
 - Interface state remembered for each Project on this computer: its schema in
   `editor/src/shared/project-schema/editor-project-state.ts`, then `workbench/project-editor-state.ts`, which collects it

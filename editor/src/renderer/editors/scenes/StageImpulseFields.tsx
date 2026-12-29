@@ -40,7 +40,7 @@ const channelKey = (channel: Channel) =>
 function targets(project: AuthoringProject, scene: SceneData, owner: Owner, kind: Impulse['kind']) {
   const channels = new Map<string, Map<string, Spring>>();
   const choices = stageNodeTargets(project, scene, owner, (node, key) => {
-    if (kind === 'simulation') return Boolean(node.simulationSurface);
+    if (kind === 'simulation') return Boolean(node.simulationSurface || node.particleEmitter);
     const options = channels.get(key) ?? new Map<string, Spring>();
     for (const driver of node.reactiveDrivers ?? []) {
       if (driver.type !== 'spring') continue;

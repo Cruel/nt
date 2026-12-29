@@ -22,6 +22,7 @@ import {
   Sun,
   Type,
   Volume2,
+  Sparkles,
   Waves,
   X,
 } from 'lucide-react';
@@ -114,6 +115,7 @@ import { StageCompositingInspector } from './inspector/StageCompositingInspector
 import { StageDeformationInspector } from './inspector/StageDeformationInspector';
 import { SimulationSurfaceOptions } from '@/components/materials/simulation-surface-options';
 import { simulationSurfaceTargets } from './simulation-surface-targets';
+import { StageParticleEmitterInspector } from './inspector/StageParticleEmitterInspector';
 import { StageSimulationSurfaceInspector } from './inspector/StageSimulationSurfaceInspector';
 import { stageNodeHasPointerBounds } from '../../../shared/project-schema/authoring-spatial';
 import { StageAudioSourceInspector } from './inspector/StageAudioSourceInspector';
@@ -524,7 +526,12 @@ export function StageEditor({
     selectNodes(selectedKeysRef.current.filter((key) => layers.some((layer) => layer.key === key)));
   }, [layers, selectNodes]);
   useEffect(() => {
-    const handlers = ['visual.audio', 'simulationSurface', 'reactiveDrivers'].map((anchor) =>
+    const handlers = [
+      'visual.audio',
+      'simulationSurface',
+      'particleEmitter',
+      'reactiveDrivers',
+    ].map((anchor) =>
       registerWorkbenchTargetHandler(tab.id, anchor, ({ payload }) => {
         if (
           !payload ||
@@ -2641,6 +2648,62 @@ export function StageEditor({
                               node.simulationSurface,
                               simulationSurface,
                               t('simulationSurface.edit'),
+                            );
+                            setError(
+                              result.ok
+                                ? null
+                                : (result.diagnostics[0]?.message ??
+                                    t('stageAttachments.rejected')),
+                            );
+                            return result.ok;
+                          } catch (reason) {
+                            setError(reason instanceof Error ? reason.message : String(reason));
+                            return false;
+                          }
+                        }}
+                      />
+                    </InspectorSection>
+                  )}
+
+                  {node.particleEmitter && project && (
+                    <InspectorSection
+                      title={t('stageInspector.attachments.particleEmitter')}
+                      icon={<Sparkles className="size-3.5 text-amber-400" aria-hidden="true" />}
+                      onRemove={
+                        nodeReadOnly
+                          ? undefined
+                          : () =>
+                              removeAttachment(
+                                { particleEmitter: undefined },
+                                'stageInspector.attachments.particleEmitter',
+                              )
+                      }
+                      removeLabel={t('stageInspector.removeAttachment', {
+                        name: t('stageInspector.attachments.particleEmitter'),
+                      })}
+                    >
+                      <StageParticleEmitterInspector
+                        key={selection.key}
+                        emitter={node.particleEmitter}
+                        project={project}
+                        scope={{
+                          ...nodeFieldScope,
+                          pathParts: [...nodeFieldScope.pathParts, 'particleEmitter'],
+                        }}
+                        disabled={nodeReadOnly}
+                        derivedBounds={derivedPointerBounds}
+                        defaultBounds={defaultPointerBounds}
+                        onCommit={async (particleEmitter) => {
+                          if (nodeReadOnly) return false;
+                          try {
+                            const result = await commitSpatialNodeField(
+                              collection,
+                              stageId,
+                              nodePath,
+                              'particleEmitter',
+                              node.particleEmitter,
+                              particleEmitter,
+                              t('particleEmitter.edit'),
                             );
                             setError(
                               result.ok

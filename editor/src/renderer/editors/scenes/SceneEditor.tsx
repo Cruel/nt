@@ -1,5 +1,6 @@
 import { registerWorkbenchTargetHandler } from '@/workbench/workbench-navigation';
 import { initialStageImpulse, StageImpulseFields } from './StageImpulseFields';
+import { particleEmitterTargets, StageParticleFields } from './StageParticleFields';
 import {
   StagePlaybackFields,
   VideoPlaybackFields,
@@ -197,6 +198,8 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
       | 'set-stage-audio-playing'
       | 'set-stage-audio-loop-range'
       | 'trigger-stage-audio'
+      | 'set-particle-emitting'
+      | 'trigger-particle-burst'
       | 'model-playback'
       | 'play-video'
       | 'transition-group';
@@ -218,6 +221,8 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
     step.type === 'set-stage-audio-playing' ||
     step.type === 'set-stage-audio-loop-range' ||
     step.type === 'trigger-stage-audio' ||
+    step.type === 'set-particle-emitting' ||
+    step.type === 'trigger-particle-burst' ||
     step.type === 'model-playback' ||
     step.type === 'play-video' ||
     step.type === 'transition-group'
@@ -373,9 +378,9 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
     acknowledged,
   );
   const [selectedId, setSelectedId] = useState<string | null>(data.events[0]?.id ?? null);
-  useEffect(
-    () =>
-      registerWorkbenchTargetHandler(tab.id, 'impulse', ({ payload }) => {
+  useEffect(() => {
+    const handlers = ['impulse', 'particles'].map((anchor) =>
+      registerWorkbenchTargetHandler(tab.id, anchor, ({ payload }) => {
         if (
           payload &&
           typeof payload === 'object' &&
@@ -385,8 +390,9 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
           setSelectedId(payload.rowId);
         return false;
       }),
-    [tab.id],
-  );
+    );
+    return () => handlers.forEach((unregister) => unregister());
+  }, [tab.id]);
   const [stageEditError, setStageEditError] = useState<string | null>(null);
   const [scrubMs, setScrubMs] = useState(0);
   const [timelinePlaying, setTimelinePlaying] = useState(false);
@@ -494,7 +500,11 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
     }
   };
   const stepTitle = (type: SceneStepType) =>
-    type === 'inject-stage-impulse' ? t('stageImpulse.title') : title(type);
+    type === 'inject-stage-impulse'
+      ? t('stageImpulse.title')
+      : type === 'set-particle-emitting' || type === 'trigger-particle-burst'
+        ? t(`stageParticles.title.${type}`)
+        : title(type);
   const stepForProject = (
     type: SceneStepType,
     label?: string,
@@ -517,6 +527,13 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
     ) {
       for (const owner of ['active-room', 'invocation', 'runtime-session'] as const) {
         const target = audioSourceTargets(project, data, owner, step.type).values().next().value;
+        if (target) return { ...step, owner, target };
+      }
+      return step;
+    }
+    if (step.type === 'set-particle-emitting' || step.type === 'trigger-particle-burst') {
+      for (const owner of ['active-room', 'invocation', 'runtime-session'] as const) {
+        const target = particleEmitterTargets(project, data, owner).values().next().value;
         if (target) return { ...step, owner, target };
       }
       return step;
@@ -783,7 +800,9 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                 >
                   {type === 'inject-stage-impulse'
                     ? t('stageImpulse.add')
-                    : 'Add ' + stepTitle(type)}
+                    : type === 'set-particle-emitting' || type === 'trigger-particle-burst'
+                      ? t(`stageParticles.add.${type}`)
+                      : 'Add ' + stepTitle(type)}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
@@ -1540,6 +1559,16 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
               selected.type === 'set-stage-audio-loop-range' ||
               selected.type === 'trigger-stage-audio') && (
               <StageAudioFields
+                project={project}
+                scene={data}
+                sceneId={sceneId}
+                step={selected}
+                replace={replaceStep}
+              />
+            )}
+            {(selected.type === 'set-particle-emitting' ||
+              selected.type === 'trigger-particle-burst') && (
+              <StageParticleFields
                 project={project}
                 scene={data}
                 sceneId={sceneId}

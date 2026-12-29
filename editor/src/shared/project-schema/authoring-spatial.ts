@@ -426,6 +426,7 @@ const fixedStepFields = {
 };
 
 export const MAX_PARTICLES = 65536;
+export const MAX_PARTICLE_RATE = 1_000_000;
 export const particleEmitterSchemaFor = <T extends z.ZodType>(material: T) =>
   z
     .object({
@@ -449,7 +450,7 @@ export const particleEmitterSchemaFor = <T extends z.ZodType>(material: T) =>
       rate: z
         .number()
         .min(0)
-        .max(1_000_000)
+        .max(MAX_PARTICLE_RATE)
         .optional()
         .describe('Particles per second. Defaults to 60.'),
       rateScale: parameterComponent('particleEmitter', undefined, 'rateScale')
