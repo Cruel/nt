@@ -32,4 +32,7 @@ data:
           }
       motion:
         - id: reveal
-          track: {kind: record, track: reveal}
+          track: {
+              kind: record,
+              track: reveal
+            }
