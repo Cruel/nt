@@ -15,7 +15,9 @@ data:
     - id: pulse
       transform: {position: [0, -2, 3]}
       light: {kind: point, color: "#ff9060", intensity: 0, range: 6}
-      motion: {track: lab-world-light-pulse}
+      motion:
+        - id: lab-world-light-pulse
+          track: {kind: record, track: lab-world-light-pulse}
     - id: receiver
       mesh: {primitive: plane, size: [15, 8, 1], materialApplication: {material: lab-world-receiver}, receiveShadows: true}
     - id: pbr

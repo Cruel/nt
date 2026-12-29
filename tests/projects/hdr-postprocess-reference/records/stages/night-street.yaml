@@ -38,7 +38,9 @@ data:
       visualColor: "#c0c0c0"
       compositing:
         emission: {strength: 0}
-      motion: {track: tube-wakes}
+      motion:
+        - id: tube-wakes
+          track: {kind: record, track: tube-wakes}
     - id: dark-tube
       bounds: {x: 1040, "y": 180, width: 180, height: 40}
       visualColor: "#c0c0c0"

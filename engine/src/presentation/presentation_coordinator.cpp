@@ -1,6 +1,7 @@
 #include "noveltea/presentation/presentation_coordinator.hpp"
 #include "noveltea/presentation/presentation_operation_requests.hpp"
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/stage_motion.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -1089,12 +1090,12 @@ Result<void, Diagnostics> PresentationCoordinator::update_reconstructible_activi
                     continue;
                 if (const auto* actor = std::get_if<StageCharacterBinding>(&binding->second)) {
                     const auto has_active_motion = [&](const MountedStageNode& target) {
-                        const auto desired = snapshot.stages->desired_motion.find(target.key);
-                        if (desired != snapshot.stages->desired_motion.end()) {
-                            const auto* bound = std::get_if<BoundStageNodeMotion>(&desired->second);
-                            return bound != nullptr && bound->enabled;
-                        }
-                        return target.ambient_motion.has_value();
+                        if (!target.ambient_motion &&
+                            !snapshot.stages->desired_motion.contains(target.key))
+                            return false;
+                        const auto motions =
+                            resolve_node_ambient_motions(*snapshot.stages, stage, target);
+                        return motions && !motions.value().empty();
                     };
                     // Character idle lowers to an ambient Motion Track on its Sprite layers.
                     const bool oscillates =

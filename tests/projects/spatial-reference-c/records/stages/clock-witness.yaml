@@ -29,9 +29,9 @@ data:
           kind: image,
           image: red
         }
-      motion: {
-          track: game-clock
-        }
+      motion:
+        - id: game-clock
+          track: {kind: record, track: game-clock}
     - id: unscaled-track
       transform: {
           position: [
@@ -50,9 +50,9 @@ data:
           kind: image,
           image: red
         }
-      motion: {
-          track: unscaled-clock
-        }
+      motion:
+        - id: unscaled-clock
+          track: {kind: record, track: unscaled-clock}
     - id: gameplay-driver
       transform: {
           position: [

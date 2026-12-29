@@ -300,10 +300,10 @@ Result<void, Diagnostics> validate_canvas_clip_motion(const StageSnapshot& snaps
         for (const auto& entry : node.motion) {
             if (!entry.track)
                 continue;
-            const auto found = snapshot.motion_tracks.find(*entry.track);
-            if (found != snapshot.motion_tracks.end())
-                if (auto valid = validate_canvas_clip_track(
-                        stage, node.occurrence, MotionTrackRefKind::Record, found->second);
+            if (const auto* track = find_motion_track(
+                    snapshot.motion_tracks, inline_motion_tracks(stage, node), *entry.track))
+                if (auto valid = validate_canvas_clip_track(stage, node.occurrence,
+                                                            entry.track->kind, *track);
                     !valid)
                     return valid;
         }
@@ -317,12 +317,14 @@ Result<void, Diagnostics> validate_canvas_clip_motion(const StageSnapshot& snaps
         }
         if (tracks)
             for (const auto& track : *tracks)
-                if (auto valid =
-                        validate_track(stage, node.occurrence, MotionTrackRefKind::Inline, track,
-                                       std::ranges::any_of(node.motion,
-                                                           [&](const auto& entry) {
-                                                               return entry.track == track.id;
-                                                           }));
+                if (auto valid = validate_track(
+                        stage, node.occurrence, MotionTrackRefKind::Inline, track,
+                        std::ranges::any_of(node.motion,
+                                            [&](const auto& entry) {
+                                                return entry.track ==
+                                                       MotionTrackRef{MotionTrackRefKind::Inline,
+                                                                      track.id};
+                                            }));
                     !valid)
                     return valid;
     }

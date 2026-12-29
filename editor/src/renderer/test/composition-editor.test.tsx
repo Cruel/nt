@@ -237,7 +237,18 @@ data:
       data: {
         kind: 'composition',
         nodes: [
-          { id: 'first', motion: { track: { $ref: { collection: 'motion-tracks', id: 'bob' } } } },
+          {
+            id: 'first',
+            motion: [
+              {
+                id: 'bob',
+                track: {
+                  kind: 'record',
+                  track: { $ref: { collection: 'motion-tracks', id: 'bob' } },
+                },
+              },
+            ],
+          },
         ],
       },
     };

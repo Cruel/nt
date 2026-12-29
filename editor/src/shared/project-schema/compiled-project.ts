@@ -1798,6 +1798,10 @@ const modelIkSchema = strict({
   smoothMs: modelSmoothMsSchema,
 });
 
+const compiledStageMotionTrackSchema = z.discriminatedUnion('kind', [
+  strict({ kind: z.literal('record'), id }),
+  strict({ kind: z.literal('inline'), id }),
+]);
 const sceneInstructionCommon = { condition: compiledConditionSchema.optional(), id };
 const compiledSceneInputBindingSchema = strict({ inputId: id, value: runtimeValueSchema });
 const compiledMaterialOccurrenceTargetSchema = z.discriminatedUnion('kind', [
@@ -2428,12 +2432,8 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
       }),
       mode: z.literal('ambient'),
       action: z.enum(['set', 'disable', 'clear']),
-      track: z
-        .discriminatedUnion('kind', [
-          strict({ kind: z.literal('record'), id }),
-          strict({ kind: z.literal('inline'), id }),
-        ])
-        .nullable(),
+      entry: id.nullable(),
+      track: compiledStageMotionTrackSchema.nullable(),
       enabled: z.boolean(),
       playbackRate: finiteNumber.positive().max(64),
     }),
@@ -2449,10 +2449,7 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
         }),
       }),
       mode: z.literal('once'),
-      track: z.discriminatedUnion('kind', [
-        strict({ kind: z.literal('record'), id }),
-        strict({ kind: z.literal('inline'), id }),
-      ]),
+      track: compiledStageMotionTrackSchema,
       persistence: z.enum(['commit', 'transient']),
       await: z.boolean(),
       skippable: z.boolean(),
@@ -3936,11 +3933,18 @@ const stageNodeWireFields = strict({
   composition: typedReference('composition').optional(),
   inputs: compiledCompositionSchemas.values.optional(),
   bindings: compositionBindingsSchema.optional(),
-  motion: strict({
-    track: typedReference('motion-track'),
-    playbackRate: positiveFiniteNumber.max(64).optional(),
-    enabled: z.boolean().optional(),
-  }).optional(),
+  motion: z
+    .array(
+      strict({
+        id,
+        track: compiledStageMotionTrackSchema.optional(),
+        playbackRate: positiveFiniteNumber.max(64).optional(),
+        enabled: z.boolean().optional(),
+      }),
+    )
+    .min(1)
+    .max(8)
+    .optional(),
   reactiveDrivers: z.array(reactiveDriverSchema).max(64).optional(),
   controller: validateControllerSchema(
     stageControllerSchemaFor(

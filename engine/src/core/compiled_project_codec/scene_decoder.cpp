@@ -2980,7 +2980,8 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
         if (!mode)
             return std::nullopt;
         if (*mode == StageMotionMode::Ambient) {
-            SCENE_FIELDS("action", "enabled", "mode", "owner", "playbackRate", "target", "track");
+            SCENE_FIELDS("action", "enabled", "entry", "mode", "owner", "playbackRate", "target",
+                         "track");
         } else {
             SCENE_FIELDS("await", "clock", "mode", "owner", "persistence", "playbackRate",
                          "skippable", "target", "track");
@@ -3050,29 +3051,6 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
             decoder.error(k_code_type, "Expected a stage-motion target object.",
                           pointer_child(pointer, "target"));
         }
-        const auto decode_track_ref =
-            [&](const jsoncons::json& item,
-                const std::string& path) -> std::optional<MotionTrackRef> {
-            if (!item.is_object()) {
-                decoder.error(k_code_type, "Expected a Motion Track reference object.", path);
-                return std::nullopt;
-            }
-            if (!decoder.object(item, path, {"id", "kind"}))
-                return std::nullopt;
-            const auto* ref_kind_value = decoder.member(item, "kind", path);
-            const auto* ref_id_value = decoder.member(item, "id", path);
-            auto ref_kind = ref_kind_value ? decoder.enumeration<MotionTrackRefKind>(
-                                                 *ref_kind_value, pointer_child(path, "kind"),
-                                                 {{"record", MotionTrackRefKind::Record},
-                                                  {"inline", MotionTrackRefKind::Inline}})
-                                           : std::nullopt;
-            auto ref_id = ref_id_value
-                              ? decoder.id<MotionTrackId>(*ref_id_value, pointer_child(path, "id"))
-                              : std::nullopt;
-            if (!ref_kind || !ref_id)
-                return std::nullopt;
-            return MotionTrackRef{*ref_kind, std::move(*ref_id)};
-        };
         auto playback_rate =
             rate_value ? decoder.finite_number(*rate_value, pointer_child(pointer, "playbackRate"))
                        : std::nullopt;
@@ -3096,7 +3074,8 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
             std::optional<MotionTrackRef> track;
             bool track_ok = track_value != nullptr;
             if (track_value && !track_value->is_null()) {
-                track = decode_track_ref(*track_value, pointer_child(pointer, "track"));
+                track =
+                    decode_motion_track_ref(decoder, *track_value, pointer_child(pointer, "track"));
                 track_ok = track.has_value();
             }
             if (action && track_ok) {
@@ -3112,19 +3091,33 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                     track_ok = false;
                 }
             }
-            return owner && target && action && enabled && playback_rate && track_ok
+            const auto* entry_value = decoder.member(value, "entry", pointer);
+            std::optional<AmbientMotionEntryId> entry;
+            bool entry_ok = entry_value != nullptr;
+            if (entry_value && !entry_value->is_null()) {
+                entry =
+                    decoder.id<AmbientMotionEntryId>(*entry_value, pointer_child(pointer, "entry"));
+                entry_ok = entry.has_value();
+            } else if (entry_value && action == StageMotionAmbientAction::Set) {
+                decoder.error(k_code_variant,
+                              "Ambient stage-motion set requires an Ambient Motion Entry ID.",
+                              pointer_child(pointer, "entry"));
+                entry_ok = false;
+            }
+            return owner && target && action && enabled && playback_rate && track_ok && entry_ok
                        ? std::optional<SceneInstruction>(StageMotionInstruction{
                              std::move(*id), std::move(condition), *owner, std::move(*target),
                              StageMotionMode::Ambient, *action, std::move(track), *enabled,
                              *playback_rate, StageMotionPersistence::Transient, ImmediateWait{},
-                             true, LayoutClockDomain::Gameplay})
+                             true, LayoutClockDomain::Gameplay, std::move(entry)})
                        : std::nullopt;
         }
         const auto* persistence_value = decoder.member(value, "persistence", pointer);
         const auto* await_value = decoder.member(value, "await", pointer);
         const auto* skippable_value = decoder.member(value, "skippable", pointer);
         const auto* clock_value = decoder.member(value, "clock", pointer);
-        auto track = track_value ? decode_track_ref(*track_value, pointer_child(pointer, "track"))
+        auto track = track_value ? decode_motion_track_ref(decoder, *track_value,
+                                                           pointer_child(pointer, "track"))
                                  : std::nullopt;
         auto persistence = persistence_value
                                ? decoder.enumeration<StageMotionPersistence>(

@@ -5,7 +5,9 @@ data:
   nodes:
     - id: camera
       camera: {projection: canvas-2d, referenceSize: [1920, 1080], parallaxReferenceDistance: 1000, zoom: 1}
-      motion: {track: spatial-canvas-pan}
+      motion:
+        - id: spatial-canvas-pan
+          track: {kind: record, track: spatial-canvas-pan}
     - id: backdrop
       plane: world-background
       visualColor: "#141a26"

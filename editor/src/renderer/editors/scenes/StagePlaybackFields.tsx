@@ -5,6 +5,8 @@ import type { SceneData, SceneStepData } from '../../../shared/project-schema/au
 import {
   normalizeInlineStage,
   roomStageSlotId,
+  type CompositionData,
+  type StageData,
   type StageNodeData,
 } from '../../../shared/project-schema/authoring-spatial';
 import { Input } from '@/components/ui/input';
@@ -14,6 +16,7 @@ import { Switch } from '@/components/ui/switch';
 import { SemanticNumberInput } from '../scene-dialogue-fields';
 import { addressLabel } from '../stages/StageNodeSelector';
 
+type SpatialRecordData = StageData | CompositionData;
 type Step = Extract<SceneStepData, { type: 'stage-playback' }>;
 const commands: Step['command'][] = [
   { action: 'play' },
@@ -47,12 +50,13 @@ export function stageNodeTargets(
   project: AuthoringProject,
   scene: SceneData,
   owner: Step['owner'],
-  accepts: (node: StageNodeData, key: string) => boolean,
+  accepts: (node: StageNodeData, key: string, record: SpatialRecordData) => boolean,
 ) {
   const choices = new Map<string, Step['target']>();
   function visit(
     slotId: string,
-    nodes: StageNodeData[],
+    record: SpatialRecordData,
+    nodes: StageNodeData[] = record.nodes,
     instances: string[][] = [],
     parent: string[] = [],
     ancestors: string[] = [],
@@ -61,22 +65,24 @@ export function stageNodeTargets(
       const terminal = [...parent, node.id];
       const address = { compositionInstances: instances, terminal };
       const key = slotId + ' / ' + addressLabel(address);
-      if (accepts(node, key)) choices.set(key, { slotId, address });
+      if (accepts(node, key, record)) choices.set(key, { slotId, address });
       if (
         node.composition &&
         instances.length < 16 &&
         !ancestors.includes(node.composition.$ref.id)
       ) {
-        const children = project.compositions[node.composition.$ref.id]?.data.nodes;
-        if (children)
+        const nested = project.compositions[node.composition.$ref.id]?.data;
+        if (nested)
           visit(
             slotId,
-            children,
+            nested,
+            nested.nodes,
             [...instances, terminal],
             [],
             [...ancestors, node.composition.$ref.id],
           );
-      } else if (node.children) visit(slotId, node.children, instances, terminal, ancestors);
+      } else if (node.children)
+        visit(slotId, record, node.children, instances, terminal, ancestors);
     }
   }
   for (const record of Object.values(project.rooms)) {
@@ -94,7 +100,7 @@ export function stageNodeTargets(
           'inline' in mount
             ? normalizeInlineStage(mount.inline)
             : project.stages[mount.stage.$ref.id]?.data;
-        if (stage) visit(roomStageSlotId(mount), stage.nodes);
+        if (stage) visit(roomStageSlotId(mount), stage);
       } catch {
         /* Room validation reports invalid inline shorthand. */
       }
@@ -103,12 +109,12 @@ export function stageNodeTargets(
   if (owner === 'runtime-session')
     for (const mount of project.sessionStages ?? []) {
       const stage = project.stages[mount.stage.$ref.id]?.data;
-      if (stage) visit(mount.slotId, stage.nodes);
+      if (stage) visit(mount.slotId, stage);
     }
   for (const event of scene.events) {
     if (event.type !== 'mount-stage' || event.owner !== owner) continue;
     const stage = project.stages[event.stage.$ref.id]?.data;
-    if (stage) visit(event.slotId, stage.nodes);
+    if (stage) visit(event.slotId, stage);
   }
   return choices;
 }

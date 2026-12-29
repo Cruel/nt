@@ -525,16 +525,12 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
             occurrence,
             std::chrono::duration<double>(elapsed_since(now, state.started_at)).count());
     }
-    for (auto& [occurrence, entries] : frame.ambient_motions) {
-        const auto stage = std::ranges::find(frame.snapshot->stages, entries.front().mount,
-                                             &core::MountedStage::key);
-        if (stage == frame.snapshot->stages.end())
-            continue;
+    // Node order decides which replace track wins. Occurrence IDs do not follow it.
+    const auto sample_ambient = [&](const core::MountedStage& stage,
+                                    const core::MountedStageNode& node,
+                                    auto& entries) -> std::optional<core::Diagnostics> {
         const auto& phases = frame.snapshot->model_motion_phases;
-        const auto binding =
-            std::ranges::find(stage->nodes, occurrence, &core::MountedStageNode::occurrence);
-        const auto node_phases =
-            binding == stage->nodes.end() ? phases.end() : phases.find(binding->key);
+        const auto node_phases = phases.find(node.key);
         for (auto& motion : entries) {
             double elapsed_ms = 0.0;
             if (clock) {
@@ -552,12 +548,20 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
                     elapsed_ms = static_cast<double>(phase->second.elapsed_us) / 1000.0;
             auto evaluated = motion.prepared.sample_at(elapsed_ms);
             if (!evaluated)
-                return Result::failure(std::move(evaluated).error());
+                return std::move(evaluated).error();
             // Ambient tracks are visual-only and never dispatch gameplay marker signals.
-            accumulate_motion_track_sample(*stage, occurrence, motion.track_kind, evaluated.value(),
-                                           false, samples);
+            accumulate_motion_track_sample(stage, node.occurrence, motion.track_kind,
+                                           evaluated.value(), false, samples);
         }
-    }
+        return std::nullopt;
+    };
+    if (!frame.ambient_motions.empty())
+        for (const auto& stage : frame.snapshot->stages)
+            for (const auto& node : stage.nodes)
+                if (const auto found = frame.ambient_motions.find(node.occurrence);
+                    found != frame.ambient_motions.end())
+                    if (auto error = sample_ambient(stage, node, found->second))
+                        return Result::failure(std::move(*error));
     // Neutral is the authored Model pose, not a live ambient Model lane
     // at an arbitrary host clock. Other media retain their existing preview
     // behavior. A fixed scrub or explicit Live mode admits Model lanes.
@@ -3416,6 +3420,25 @@ core::Diagnostics StagePresentationBackend::take_diagnostics()
                          .severity = core::ErrorSeverity::Warning});
             }
         }
+    }
+    if (current && m_revision && m_motion_conflict_revision != m_revision) {
+        m_motion_conflict_revision = m_revision;
+        std::set<core::AmbientMotionConflict> active;
+        for (const auto& stage : current->snapshot->stages)
+            for (auto& conflict : core::ambient_motion_conflicts(*current->snapshot, stage)) {
+                if (!m_motion_conflicts.contains(conflict))
+                    m_diagnostics.push_back(
+                        {.code = "motion.ambient_conflict",
+                         .message = "Ambient Motion Entry '" + conflict.entry.text() + "' on '" +
+                                    conflict.node.address.terminal.back().text() + "' overrides '" +
+                                    conflict.overridden_entry.text() + "' on '" +
+                                    conflict.overridden_node.address.terminal.back().text() +
+                                    "', which replaces the same channel.",
+                         .severity = core::ErrorSeverity::Warning});
+                active.insert(std::move(conflict));
+            }
+        // A conflict that ended may warn again.
+        m_motion_conflicts = std::move(active);
     }
     if (current && m_revision)
         for (const auto& output : current->outputs) {

@@ -1164,7 +1164,8 @@ TEST_CASE("coordinator reflects desired stage motion overrides in reconstructibl
 
     // Disabling the ambient motion via desired_motion clears actor_idles from activity.
     REQUIRE(occurrences.bind_desired_motion(
-        {{{mount, {{}, {actor.id, layer.id}}}, DisabledStageNodeMotion{}}}));
+        {{{mount, {{}, {actor.id, layer.id}}},
+          {{idle_ambient_motion_entry(), DisabledStageNodeMotion{}}}}}));
     snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
     REQUIRE(coordinator.reconcile_snapshot(snapshot));
     REQUIRE(coordinator.checkpoint_status().reconstructible_activity.has_value());

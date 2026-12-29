@@ -98,6 +98,8 @@ std::optional<RuntimeValue> decode_runtime_value(Decoder&, const jsoncons::json&
                                                  bool allow_null = true);
 std::optional<PersistableValue> decode_persistable_value(Decoder&, const jsoncons::json&,
                                                          std::string_view);
+std::optional<MotionTrackRef> decode_motion_track_ref(Decoder&, const jsoncons::json&,
+                                                      const std::string&);
 std::optional<TextContent> decode_text(Decoder&, const jsoncons::json&, std::string_view);
 
 template<class T>

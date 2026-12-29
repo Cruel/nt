@@ -34,7 +34,7 @@ import {
   interactableRefSchema,
   layoutRefSchema,
   materialRefSchema,
-  motionTrackRefSchema,
+  stageMotionTrackRefSchema,
   roomRefSchema,
   runtimeScalarSchema,
   sceneRefSchema,
@@ -626,10 +626,6 @@ const postprocessEffectStepSchema = strict({
   order: z.number().int(),
   clock: z.enum(sceneMaterialClockValues),
 });
-const stageMotionTrackRefSchema = z.discriminatedUnion('kind', [
-  strict({ kind: z.literal('record'), track: motionTrackRefSchema }),
-  strict({ kind: z.literal('inline'), id: entityIdSchema }),
-]);
 const stageMotionTargetSchema = strict({
   slotId: entityIdSchema,
   address: strict({
@@ -773,6 +769,11 @@ const stageMotionStepSchema = z.discriminatedUnion('mode', [
     target: stageMotionTargetSchema,
     mode: z.literal('ambient'),
     action: z.enum(['set', 'disable', 'clear']),
+    entry: entityIdSchema
+      .optional()
+      .describe(
+        'Ambient Motion Entry of the Node. Set requires it, and adds the entry if the Node has none with this ID. Disable and clear without it affect every entry.',
+      ),
     track: stageMotionTrackRefSchema.nullable(),
     enabled: z.boolean().default(true),
     playbackRate: z.number().finite().positive().max(64).default(1),
@@ -2441,6 +2442,13 @@ export function validateSceneData(
     }
     if (step.type === 'stage-motion') {
       if (step.mode === 'ambient') {
+        if (step.action === 'set' && !step.entry)
+          diagnostics.push(
+            diagnostic(
+              `${path}/entry`,
+              'Ambient stage-motion set requires an Ambient Motion Entry ID.',
+            ),
+          );
         if (step.action === 'set' && !step.track)
           diagnostics.push(
             diagnostic(`${path}/track`, 'Ambient stage-motion set requires a Motion Track.'),

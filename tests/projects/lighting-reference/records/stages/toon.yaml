@@ -18,7 +18,9 @@ data:
     - id: animated-custom
       transform: {position: [0, 0, 0]}
       mesh: {primitive: plane, size: [3, 3, 1], materialApplication: {material: custom}}
-      motion: {track: material-ramp}
+      motion:
+        - id: material-ramp
+          track: {kind: record, track: material-ramp}
     - id: custom-model
       transform: {position: [4, 0, 0], scale: [1.5, 1.5, 1.5]}
       model:

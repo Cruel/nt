@@ -102,7 +102,7 @@ describe('Stage Node attachment registry', () => {
       attachmentViolations(undefined, {
         composition: {},
         controller: {},
-        motion: {},
+        motion: [{}, {}],
         reactiveDrivers: [{}],
         inputRegions: [{ shape: 'bounds' }],
         dropSurface: {},

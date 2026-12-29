@@ -494,7 +494,7 @@ TEST_CASE("Continuous Stage claims project sibling presence and gate offscreen r
           {"id":"shared","space":"canvas-2d","continuity":"continuous","nodes":[
             {"id":"camera","camera":{"projection":"canvas-2d"}},
             {"id":"near","transform":{"position":[10,10,0]},"bounds":{"x":0,"y":0,"width":192,"height":108}},
-            {"id":"far","transform":{"position":[1700,0,0]},"bounds":{"x":0,"y":0,"width":192,"height":108},"painterOrder":1,"motion":{"track":{"kind":"motion-track","id":"offscreen"}}}
+            {"id":"far","transform":{"position":[1700,0,0]},"bounds":{"x":0,"y":0,"width":192,"height":108},"painterOrder":1,"motion":[{"id":"offscreen","track":{"kind":"record","id":"offscreen"}}]}
           ],"outputs":[{"camera":{"compositionInstances":[],"terminal":["camera"]},
                         "target":{"kind":"viewport"}}]}
         ])")

@@ -2054,6 +2054,8 @@ struct StageMotionInstruction {
     PresentationInstructionWait wait;
     bool skippable = true;
     LayoutClockDomain clock;
+    // Ambient only. Absent means every entry, which Set does not allow.
+    std::optional<AmbientMotionEntryId> entry = std::nullopt;
 };
 struct SetCompositionInputsInstruction {
     SceneStepId id;

@@ -225,8 +225,8 @@ using SavedStageParameterState = std::map<SavedStageNodeKey, StageParameterOverr
 using SavedStageAudioState = std::map<SavedStageNodeKey, StageAudioOverride>;
 using SavedStageParticleEmittingState = std::map<SavedStageNodeKey, bool>;
 using SavedControlledStagePlayback = std::map<SavedStageNodeKey, ControlledStagePlayback>;
-using SavedStageMotionState = std::map<SavedStageNodeKey, DesiredStageNodeMotion>;
-using SavedModelMotionPhases = std::map<SavedStageNodeKey, ModelMotionPhase>;
+using SavedStageMotionState = std::map<SavedStageNodeKey, DesiredAmbientMotion>;
+using SavedModelMotionPhases = std::map<SavedStageNodeKey, ModelMotionPhases>;
 using SavedModelPlaybackState = std::map<SavedStageNodeKey, SavedModelPlayback>;
 using SavedStageCompositionInputs = std::map<SavedStageNodeKey, CompositionInputs>;
 

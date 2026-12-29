@@ -13,7 +13,9 @@ data:
     - id: ear-probe
       transform: {position: [-4.5, 1.2, 3.5]}
       mesh: {primitive: box, size: [0.5, 0.5, 0.5]}
-      motion: {track: spatial-listener-pass}
+      motion:
+        - id: spatial-listener-pass
+          track: {kind: record, track: spatial-listener-pass}
     - id: left-fountain
       transform: {position: [-3.5, 0.5, 1]}
       mesh: {primitive: box, size: [0.9, 0.9, 0.9], materialApplication: {material: lab-world-pbr}}

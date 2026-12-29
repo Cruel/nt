@@ -290,7 +290,7 @@
         },
         {
           "input": "editor/src/shared/project-schema/authoring-spatial.ts",
-          "sha256": "4a35ddbbe441e4d6a9d93b8472c39d9b7fe3897eaf5d5f71eb16e31bad23d9c9"
+          "sha256": "684d4b55525692d810af6dea6cfc81593f1002cbac63185707519716bdebdf7a"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.models",
@@ -326,7 +326,7 @@
         },
         {
           "input": "engine/contracts/stage-node-attachments.json",
-          "sha256": "079eeb51d64ca5c95281a3d5de796b304cc80771be9269bdb2fd91964fc29eac"
+          "sha256": "bec2f77343139debb713412a8065ba1d9aa2a4665e2dbbfc69d59d6c29c2c08b"
         }
       ]
     },
@@ -388,7 +388,7 @@
         },
         {
           "input": "editor/src/shared/project-schema/authoring-scenes.ts",
-          "sha256": "86f1f67c7ca233ba21b02f29a423fffb529e69572fc0854ec9b4e01f21cb4717"
+          "sha256": "961a5218f73f4775689a58f4d8c6cb4f652474942c5a0ceee55615498c8de885"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.profile",

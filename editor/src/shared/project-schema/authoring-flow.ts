@@ -50,6 +50,11 @@ export const motionTrackRefSchema = withSchemaDocumentation(
   }),
   { name: 'MotionTrackRef' },
 );
+export const stageMotionTrackRefSchema = z.discriminatedUnion('kind', [
+  strict({ kind: z.literal('record'), track: motionTrackRefSchema }),
+  strict({ kind: z.literal('inline'), id: entityIdSchema }),
+]);
+export type StageMotionTrackRef = z.infer<typeof stageMotionTrackRefSchema>;
 export const sceneRefSchema = typedRef('scenes');
 export const scriptRefSchema = typedRef('scripts');
 export const interactableRefSchema = typedRef('interactables');

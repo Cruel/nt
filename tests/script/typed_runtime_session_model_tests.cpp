@@ -141,12 +141,19 @@ TEST_CASE("Runtime tracked Model clickability reconstructs after Load and semant
                 {"id":"open-door","durationMs":2000,"loop":"ping-pong","clock":"gameplay",
                  "root":{"type":"keyframes","durationMs":2000,"target":"self","modelNode":"door",
                     "property":"position","frames":[{"timeMs":0,"value":[0,0,0]},
-                                                   {"timeMs":2000,"value":[2,0,0]}]}}
+                                                   {"timeMs":2000,"value":[2,0,0]}]}},
+                {"id":"rise","durationMs":3000,"loop":"ping-pong","clock":"gameplay",
+                 "blend":"additive",
+                 "root":{"type":"keyframes","durationMs":3000,"target":"self","modelNode":"door",
+                    "property":"position","frames":[{"timeMs":0,"value":[0,0,0]},
+                                                   {"timeMs":3000,"value":[0,0.5,0]}]}}
             ])")
                                            .value();
-            prop["motion"] = jsoncons::json::object(
-                {{"track",
-                  jsoncons::json::object({{"kind", "motion-track"}, {"id", "open-door"}})}});
+            prop["motion"] = noveltea::core::json_access::parse(R"([
+                {"id":"open","track":{"kind":"record","id":"open-door"}},
+                {"id":"rise","track":{"kind":"record","id":"rise"},"playbackRate":0.5}
+            ])")
+                                 .value();
         }
         prop["inputRegions"] = noveltea::core::json_access::parse(R"([
             {"id":"handle","modelNode":"door","shape":"rect",
@@ -199,6 +206,7 @@ TEST_CASE("Runtime tracked Model clickability reconstructs after Load and semant
         REQUIRE(phases.size() == 1);
         CHECK(phases.begin()->second.begin()->second.elapsed_us == 1000000);
         CHECK(phases.begin()->second.begin()->second.track.id.text() == "open-door");
+        CHECK(phases.begin()->second.size() == 2);
     }
     const auto slot = core::TypedSaveSlotId::manual(1);
     check(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}));

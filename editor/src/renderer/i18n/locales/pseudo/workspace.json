@@ -57,6 +57,28 @@
       "surface": "⟦Simulation Surfaces⟧"
     }
   },
+  "ambientMotion": {
+    "entries": "⟦Ambient Motion Entries⟧",
+    "track": "⟦Motion Track of {{id}}⟧",
+    "missingTrack": "⟦{{id}} (missing)⟧",
+    "boundTrack": "⟦Set by a binding⟧",
+    "inlineTrack": "⟦{{label}} (inline)⟧",
+    "enabled": "⟦Enable {{id}}⟧",
+    "remove": "⟦Remove {{id}}⟧",
+    "add": "⟦Add entry⟧",
+    "edit": "⟦Edit ambient motion⟧",
+    "target": "⟦Motion target⟧",
+    "action": "⟦Motion action⟧",
+    "actions": {
+      "set": "⟦Set entry⟧",
+      "disable": "⟦Disable⟧",
+      "clear": "⟦Clear override⟧"
+    },
+    "entry": "⟦Ambient Motion Entry⟧",
+    "everyEntry": "⟦Every entry⟧",
+    "rate": "⟦Playback rate⟧",
+    "startEnabled": "⟦Enabled⟧"
+  },
   "stageParticles": {
     "title": {
       "set-particle-emitting": "⟦Set particle emitting⟧",

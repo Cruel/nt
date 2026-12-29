@@ -1007,7 +1007,8 @@ TEST_CASE("Continuous Stage save restores durable overrides without running Room
     const core::StageNodeKey camera{key.mount, {{}, {id<core::StageNodeId>("alternate")}}};
     const core::TransformOverride transform{.position = Vec3{12, 34, 0}};
     REQUIRE(kernel->state().set_stage_node_transform(project, key, transform));
-    REQUIRE(kernel->state().set_stage_node_motion(project, key, core::DisabledStageNodeMotion{}));
+    REQUIRE(kernel->state().set_stage_node_motion(project, key, std::nullopt,
+                                                  core::DisabledStageNodeMotion{}));
     REQUIRE(kernel->state().set_stage_node_transform(project, camera, transform));
     core::StageOccurrences live;
     auto project_live = [&] {
@@ -1037,7 +1038,7 @@ TEST_CASE("Continuous Stage save restores durable overrides without running Room
     CHECK(rows[0]["owner"] == jsoncons::json(jsoncons::json::object(
                                   {{"kind", "continuous-stage"}, {"stage", "shared"}})));
     CHECK(rows[0]["slot"] == "continuous");
-    CHECK(rows[1]["motion"]["mode"] == "disabled");
+    CHECK(rows[1]["motion"]["idle"]["mode"] == "disabled");
     auto decoded = core::decode_save_state(project, encoded.value(), "continuous-save.json");
     REQUIRE(decoded);
     auto restored = core::FlowExecutor::restore_session(project, decoded.value());
@@ -1221,7 +1222,7 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
     intruder["program"]["events"] = noveltea::core::json_access::parse(R"([
       {"id":"mutate","timeline":{"trackId":"main","startMs":0,"durationMs":0},
        "completionDependencies":[],"instruction":{"id":"mutate","kind":"stage-motion",
-       "mode":"ambient","action":"disable","enabled":false,"playbackRate":1,"track":null,
+       "mode":"ambient","action":"disable","entry":null,"enabled":false,"playbackRate":1,"track":null,
        "owner":"active-room","target":{"slotId":"first",
           "address":{"compositionInstances":[],"terminal":["object"]}}}}
     ])")
@@ -1333,7 +1334,7 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
         address};
     REQUIRE(kernel->state().set_stage_node_transform(project, overlay_key,
                                                      {.position = Vec3{40, 0, 0}}));
-    REQUIRE(kernel->state().set_stage_node_motion(project, overlay_key,
+    REQUIRE(kernel->state().set_stage_node_motion(project, overlay_key, std::nullopt,
                                                   core::DisabledStageNodeMotion{}));
     project_stages();
     CHECK(occurrences.resolve(key)->occurrence == live);

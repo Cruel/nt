@@ -579,24 +579,15 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
         result["target"] = step.at("target");
         const auto mode = str(step, "mode");
         result["mode"] = mode;
-        const auto lower_track = [](const Json& value) -> Json {
-            if (value.is_null())
-                return nullptr;
-            const auto track_kind = str(value, "kind");
-            if (track_kind == "record") {
-                const auto& ref = object(value.at("track"), "$ref");
-                return Json::object({{"kind", "record"}, {"id", str(ref, "id")}});
-            }
-            return Json::object({{"kind", "inline"}, {"id", str(value, "id")}});
-        };
         if (mode == "ambient") {
             result["action"] = step.at("action");
-            result["track"] = lower_track(optional(step, "track"));
+            result["entry"] = optional(step, "entry");
+            result["track"] = lower_stage_motion_track(optional(step, "track"));
             result["enabled"] = step.contains("enabled") ? step.at("enabled") : Json(true);
             result["playbackRate"] =
                 step.contains("playbackRate") ? step.at("playbackRate") : Json(1);
         } else {
-            result["track"] = lower_track(step.at("track"));
+            result["track"] = lower_stage_motion_track(step.at("track"));
             result["persistence"] = step.at("persistence");
             result["await"] = step.at("await");
             result["skippable"] = step.at("skippable");

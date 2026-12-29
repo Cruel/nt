@@ -323,6 +323,9 @@ void scene_local(ValidationResult& result, const Json& data)
                     const auto action = str(&event, "action");
                     const auto* track = field(&event, "track");
                     const bool has_track = track && !track->is_null();
+                    if (action == "set" && str(&event, "entry").empty())
+                        issue(result, base + "/entry", "scene.stage-motion.entry-required",
+                              "Ambient stage-motion set requires an Ambient Motion Entry ID.");
                     if (action == "set" && !has_track)
                         issue(result, base + "/track", "scene.stage-motion.track-required",
                               "Ambient stage-motion set requires a Motion Track.");

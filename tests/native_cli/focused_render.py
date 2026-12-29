@@ -767,7 +767,7 @@ data:
             shutil.copy2(source_root / "tests/projects/spatial-reference-d/records/motion-tracks/reveal.yaml",
                          tracks / "reveal.yaml")
             canvas.write_text(canvas.read_text().split("    - id: flat")[0] +
-                              "      motion: {track: reveal}\n")
+                              "      motion:\n        - id: reveal\n          track: {kind: record, track: reveal}\n")
             strengths = []
             for sample_time in (0, 500, 1000):
                 call(frame_args("text-stage", output, "a", "--time-ms", str(sample_time)))

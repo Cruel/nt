@@ -84,7 +84,9 @@ data:
         style: caption-style
         content: {localized: caption.sample, markup: active-text}
         bounds: {x: 0, "y": 0, width: 1500, height: 200}
-      motion: {track: reveal}
+      motion:
+        - id: reveal
+          track: {kind: record, track: reveal}
 ''')
         tracks = root / "records/motion-tracks"
         tracks.mkdir(exist_ok=True)

@@ -1228,7 +1228,7 @@ export const stageNodeAttachmentRegistry = [
     id: 'motion',
     fields: ['motion'],
     spaces: ['canvas-2d', 'world-3d'],
-    cardinality: 'singleton',
+    cardinality: 'multi',
     group: '',
     conflicts: [],
     requires: [],

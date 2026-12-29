@@ -332,7 +332,7 @@ def author_stagger_workload(source):
         'id: foreground\nlabel: Stagger workload\ndata:\n  space: canvas-2d\n'
         '  nodes:\n'
         '    - id: camera\n      camera: {projection: canvas-2d, referenceSize: [1920, 1080]}\n'
-        '    - id: grid\n      motion: {track: grid-stagger}\n      children:\n' + nodes)
+        '    - id: grid\n      motion:\n        - id: grid-stagger\n          track: {kind: record, track: grid-stagger}\n      children:\n' + nodes)
     targets = ", ".join(f"[{node_id}]" for node_id in node_ids)
     (records / "motion-tracks/grid-stagger.yaml").write_text(
         'id: grid-stagger\nlabel: Grid stagger\ndata:\n  durationMs: 1630\n'
@@ -405,7 +405,7 @@ def package(output, cli, variant):
             '  nodes:\n'
             '    - id: camera\n      camera: {projection: canvas-2d, referenceSize: [1920, 1080]}\n'
             '    - id: marker\n      bounds: {x: -40, "y": -40, width: 80, height: 80}\n'
-            '      visual: {kind: image, image: white}\n      motion: {track: drift}\n'
+            '      visual: {kind: image, image: white}\n      motion:\n        - id: drift\n          track: {kind: record, track: drift}\n'
             '    - id: mount\n      transform: {position: [0, 400, 0]}\n      composition: panel\n'
             '  outputs:\n    - camera: {compositionInstances: [], terminal: [camera]}\n'
             '      target: {kind: viewport, admitsInput: false}\n')
@@ -414,7 +414,7 @@ def package(output, cli, variant):
         (compositions / "panel.yaml").write_text(
             'id: panel\nlabel: Panel\ndata:\n  nodes:\n'
             '    - id: marker\n      bounds: {x: -40, "y": -40, width: 80, height: 80}\n'
-            '      visual: {kind: image, image: white}\n      motion: {track: drift}\n')
+            '      visual: {kind: image, image: white}\n      motion:\n        - id: drift\n          track: {kind: record, track: drift}\n')
         tracks = source / "records/motion-tracks"
         tracks.mkdir(exist_ok=True)
         (tracks / "drift.yaml").write_text(
@@ -568,7 +568,7 @@ def readback(output, variant):
             grid = next(n for n in stage["nodes"] if n["id"] == "grid")
             track = next(t for t in game["motionTracks"] if t["id"] == "grid-stagger")
             targets = [[f"marker-{index}"] for index in range(64)]
-            if (grid["motion"]["track"] != {"kind": "motion-track", "id": "grid-stagger"} or
+            if (grid["motion"][0]["track"] != {"kind": "record", "id": "grid-stagger"} or
                     [n["id"] for n in grid["children"]] != [t[0] for t in targets] or
                     track["root"]["type"] != "stagger" or track["root"]["stepMs"] != 10 or
                     track["root"]["targets"] != targets or track["loop"] != "ping-pong" or
@@ -598,7 +598,7 @@ def readback(output, variant):
             for collection, owner in [("stages", "foreground"), ("compositions", "panel")]:
                 record = next(record for record in game[collection] if record["id"] == owner)
                 marker = next(node for node in record["nodes"] if node["id"] == "marker")
-                if marker["motion"]["track"] != {"kind": "motion-track", "id": "drift"}:
+                if marker["motion"][0]["track"] != {"kind": "record", "id": "drift"}:
                     raise RuntimeError(f"{variant}: {owner} lost the authored motion binding")
             # The Electron witness reads the actual exported package, including
             # the compiled Motion Track and its resource bytes.
@@ -611,7 +611,7 @@ def readback(output, variant):
             mounts = [node for node in stage["nodes"] if node["id"].startswith("mount-")]
             if (track["loop"] != "ping-pong" or len(mounts) != 64 or
                     any(node["composition"] != {"kind": "composition", "id": "panel"} for node in mounts) or
-                    panel["nodes"][0]["motion"]["track"] != {"kind": "motion-track", "id": "drift"}):
+                    panel["nodes"][0]["motion"][0]["track"] != {"kind": "record", "id": "drift"}):
                 raise RuntimeError(f"{variant}: unexpected compiled performance fixture")
     print(f"{variant}: archive hash, features, Save Contract, Stage mounts and assets: pass")
 

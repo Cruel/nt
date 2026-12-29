@@ -23,7 +23,10 @@ import {
   seedDefaultStageLights,
   spatialLightSchema,
   modelAttachmentSchema,
+  type AmbientMotionEntryData,
+  type StageNodeData,
 } from '../../shared/project-schema/authoring-spatial';
+import { removeAmbientEntry, removeAmbientMotion } from '../editors/stages/ambient-motion-editing';
 import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
 import {
   defaultSceneStep,
@@ -1240,5 +1243,70 @@ data:
       },
     });
     expect(result.saveContract).not.toEqual(baseline.saveContract);
+  });
+});
+
+describe('Ambient Motion Entries', () => {
+  const track = { kind: 'inline', id: 'bob' };
+  const parse = (node: object) =>
+    stageDataSchema.safeParse({
+      kind: 'stage',
+      space: 'canvas-2d',
+      nodes: [{ id: 'node', ...node }],
+    });
+  const entries = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({ id: `entry-${index}`, track }));
+
+  it('accepts one to eight entries that name inline or catalog tracks', () => {
+    expect(parse({ motion: entries(8) }).success).toBe(true);
+    expect(
+      parse({
+        motion: [
+          {
+            id: 'sway',
+            track: { kind: 'record', track: { $ref: { collection: 'motion-tracks', id: 'sway' } } },
+            enabled: false,
+            playbackRate: 0.5,
+          },
+        ],
+      }).success,
+    ).toBe(true);
+    expect(parse({ motion: entries(9) }).success).toBe(false);
+  });
+
+  it.each([
+    [{ track }, ['nodes', 0, 'motion']],
+    [{ track: { $ref: { collection: 'motion-tracks', id: 'bob' } } }, ['nodes', 0, 'motion']],
+    [
+      [{ id: 'bob', track: { $ref: { collection: 'motion-tracks', id: 'bob' } } }],
+      ['nodes', 0, 'motion', 0, 'track'],
+    ],
+    [[{ track }], ['nodes', 0, 'motion', 0, 'id']],
+  ])('rejects %j at its location', (motion, location) => {
+    const result = parse({ motion });
+    expect(result.success).toBe(false);
+    expect(
+      result.error?.issues.some((issue) => location.every((part, i) => issue.path[i] === part)),
+    ).toBe(true);
+  });
+
+  it('drops the bindings of a removed entry and keeps the others', () => {
+    const binding = { kind: 'input' as const, input: 'speed' };
+    const node = {
+      motion: entries(2) as AmbientMotionEntryData[],
+      bindings: {
+        'motion.entry-0.playbackRate': binding,
+        'motion.entry-1.enabled': binding,
+        opacity: binding,
+      } as unknown as StageNodeData['bindings'],
+    };
+    expect(removeAmbientEntry(node, 'entry-0')).toEqual({
+      motion: [entries(2)[1]],
+      bindings: { 'motion.entry-1.enabled': binding, opacity: binding },
+    });
+    expect(removeAmbientMotion(node)).toEqual({
+      motion: undefined,
+      bindings: { opacity: binding },
+    });
   });
 });

@@ -30,6 +30,6 @@ data:
             text: "[size=120][icon=red][/size]",
             markup: active-text
           }
-      motion: {
-          track: reveal
-        }
+      motion:
+        - id: reveal
+          track: {kind: record, track: reveal}

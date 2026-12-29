@@ -2236,4 +2236,28 @@ decode_audio_spatial_binding(Decoder& d, const jsoncons::json& value, const std:
     return result;
 }
 
+std::optional<MotionTrackRef> decode_motion_track_ref(Decoder& decoder, const jsoncons::json& value,
+                                                      const std::string& path)
+{
+    if (!value.is_object()) {
+        decoder.error(k_code_type, "Expected a Motion Track reference object.", path);
+        return std::nullopt;
+    }
+    if (!decoder.object(value, path, {"id", "kind"}))
+        return std::nullopt;
+    const auto* kind_value = decoder.member(value, "kind", path);
+    const auto* id_value = decoder.member(value, "id", path);
+    auto kind =
+        kind_value
+            ? decoder.enumeration<MotionTrackRefKind>(
+                  *kind_value, pointer_child(path, "kind"),
+                  {{"record", MotionTrackRefKind::Record}, {"inline", MotionTrackRefKind::Inline}})
+            : std::nullopt;
+    auto id =
+        id_value ? decoder.id<MotionTrackId>(*id_value, pointer_child(path, "id")) : std::nullopt;
+    if (!kind || !id)
+        return std::nullopt;
+    return MotionTrackRef{*kind, std::move(*id)};
+}
+
 } // namespace noveltea::core::compiled::wire::detail

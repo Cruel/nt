@@ -630,18 +630,23 @@ Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
         if (target == "visible" && type.kind == K::Boolean) {
             node.visible = std::get<bool>(value);
         } else if (target.starts_with("motion.")) {
-            if (node.motion.empty())
-                node.motion.emplace_back();
-            auto& entry = node.motion.front();
-            if (target == "motion.track" && type.kind == K::MotionTrack)
-                entry.track = std::get<MotionTrackId>(value);
-            else if (target == "motion.enabled" && type.kind == K::Boolean)
-                entry.enabled = std::get<bool>(value);
-            else if (target == "motion.playbackRate" &&
-                     (type.kind == K::Integer || type.kind == K::Number))
-                entry.playback_rate = std::holds_alternative<double>(value)
-                                          ? std::get<double>(value)
-                                          : static_cast<double>(std::get<std::int64_t>(value));
+            const auto separator = target.rfind('.');
+            const auto field = std::string_view(target).substr(separator + 1);
+            const auto id = separator > 7 ? std::string_view(target).substr(7, separator - 7)
+                                          : std::string_view{};
+            const auto entry = std::ranges::find_if(
+                node.motion, [&](const auto& candidate) { return candidate.id.text() == id; });
+            if (entry == node.motion.end())
+                return reject("Motion binding must name an Ambient Motion Entry of its Node");
+            if (field == "track" && type.kind == K::MotionTrack)
+                entry->track =
+                    MotionTrackRef{MotionTrackRefKind::Record, std::get<MotionTrackId>(value)};
+            else if (field == "enabled" && type.kind == K::Boolean)
+                entry->enabled = std::get<bool>(value);
+            else if (field == "playbackRate" && (type.kind == K::Integer || type.kind == K::Number))
+                entry->playback_rate = std::holds_alternative<double>(value)
+                                           ? std::get<double>(value)
+                                           : static_cast<double>(std::get<std::int64_t>(value));
             else
                 return reject("Invalid Motion Track input binding");
         } else if (target.starts_with("inputs.") && nested) {
@@ -878,6 +883,7 @@ public:
     Result<std::vector<ExpandedNode>, Diagnostics> expand(const Stage& stage,
                                                           std::size_t initial_depth = 0)
     {
+        m_stage_tracks = stage.motion_tracks;
         if (stage.tone_mapping > ToneMapping::None)
             return fail<std::vector<ExpandedNode>>("spatial.invalid_tone_mapping",
                                                    "Unknown Stage tone mapping curve.");
@@ -1266,15 +1272,14 @@ private:
         std::map<const MotionTrack*, std::set<MotionChannel>> channels_by_track;
         for (std::size_t i = 0; i < m_nodes.size(); ++i) {
             const auto& effective = m_nodes[i].effective();
-            std::vector<const MotionTrack*> tracks;
+            std::vector<std::pair<const MotionTrack*, MotionTrackRefKind>> tracks;
             for (const auto& entry : effective.motion)
                 if (entry.track)
-                    if (const auto found = m_definitions.motion_tracks.find(*entry.track);
-                        found != m_definitions.motion_tracks.end())
-                        tracks.push_back(&found->second);
+                    if (const auto* track = ambient_track(*entry.track, m_nodes[i].authored.record))
+                        tracks.push_back({track, entry.track->kind});
             if (effective.motion.empty() && effective.ambient_motion)
-                tracks.push_back(&*effective.ambient_motion);
-            for (const MotionTrack* track : tracks) {
+                tracks.push_back({&*effective.ambient_motion, MotionTrackRefKind::Record});
+            for (const auto& [track, kind] : tracks) {
                 auto found = channels_by_track.find(track);
                 if (found == channels_by_track.end()) {
                     auto channels = motion_track_channels(*track);
@@ -1287,6 +1292,15 @@ private:
                 const auto target_index =
                     [&](const MotionChannel& channel) -> std::optional<std::size_t> {
                     std::size_t target = i;
+                    if (kind == MotionTrackRefKind::Inline && !channel.target.empty()) {
+                        const StageNodeAddress address{m_nodes[i].address.composition_instances,
+                                                       channel.target};
+                        const auto found_node =
+                            std::ranges::find(m_nodes, address, &ExpandedNode::address);
+                        if (found_node == m_nodes.end())
+                            return std::nullopt;
+                        return static_cast<std::size_t>(found_node - m_nodes.begin());
+                    }
                     if (!channel.target.empty() && !children) {
                         children.emplace();
                         for (std::size_t j = 0; j < m_nodes.size(); ++j)
@@ -1476,21 +1490,27 @@ private:
                 }
                 m_activity_controller_seen = true;
             }
-            for (const auto& entry : effective.motion) {
-                const auto track = m_definitions.motion_tracks.find(*entry.track);
-                if (track == m_definitions.motion_tracks.end()) {
-                    m_errors.push_back(Diagnostic{.code = "motion.missing_track",
-                                                  .message = "Unknown selected Motion Track",
-                                                  .json_pointer = node_path + "/motion/track"});
+            for (std::size_t entry_index = 0; entry_index < effective.motion.size();
+                 ++entry_index) {
+                const auto& ref = *effective.motion[entry_index].track;
+                const auto* track = ambient_track(ref, record);
+                if (!track) {
+                    m_errors.push_back(
+                        Diagnostic{.code = "motion.missing_track",
+                                   .message = "Unknown selected Motion Track: " + ref.id.text(),
+                                   .json_pointer = node_path + "/motion/" +
+                                                   std::to_string(entry_index) + "/track"});
                     return false;
                 }
-                for (std::size_t marker_index = 0; marker_index < track->second.markers.size();
+                for (std::size_t marker_index = 0; marker_index < track->markers.size();
                      ++marker_index) {
-                    const auto& marker = track->second.markers[marker_index];
+                    const auto& marker = track->markers[marker_index];
                     if (!marker.composition_signal)
                         continue;
                     const auto signal_path =
-                        record_path(m_definitions.motion_tracks, track->first, "motionTracks") +
+                        (ref.kind == MotionTrackRefKind::Record
+                             ? record_path(m_definitions.motion_tracks, ref.id, "motionTracks")
+                             : inline_track_path(*track, record)) +
                         "/markers/" + std::to_string(marker_index) + "/signal";
                     if (!contract) {
                         m_errors.push_back(
@@ -1560,7 +1580,37 @@ private:
         return true;
     }
 
+    std::span<const MotionTrack>
+    inline_tracks(const std::variant<StageId, CompositionId>& record) const
+    {
+        if (const auto* composition = std::get_if<CompositionId>(&record)) {
+            const auto found = m_definitions.compositions.find(*composition);
+            if (found == m_definitions.compositions.end())
+                return {};
+            return found->second.motion_tracks;
+        }
+        return m_stage_tracks;
+    }
+
+    const MotionTrack* ambient_track(const MotionTrackRef& ref,
+                                     const std::variant<StageId, CompositionId>& record) const
+    {
+        return find_motion_track(m_definitions.motion_tracks, inline_tracks(record), ref);
+    }
+
+    std::string inline_track_path(const MotionTrack& track,
+                                  const std::variant<StageId, CompositionId>& record) const
+    {
+        const auto owner =
+            std::holds_alternative<StageId>(record)
+                ? record_path(m_definitions.stages, std::get<StageId>(record), "stages")
+                : record_path(m_definitions.compositions, std::get<CompositionId>(record),
+                              "compositions");
+        return owner + "/motionTracks/" + std::to_string(&track - inline_tracks(record).data());
+    }
+
     const SpatialDefinitions& m_definitions;
+    std::span<const MotionTrack> m_stage_tracks;
     std::optional<StageSpace> m_space;
     const CompositionAssetKinds* m_assets;
     const StageMountKey* m_mount;
@@ -3557,9 +3607,88 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
     return Result<void, Diagnostics>::success();
 }
 
+namespace {
+// Two replace tracks that both start enabled would fight over one channel for good. Bound entries
+// count with the default of their input, so an owner may still switch between variants.
+Result<void, Diagnostics> validate_ambient_conflicts(const SpatialDefinitions& definitions,
+                                                     const std::vector<StageNode>& roots,
+                                                     std::span<const MotionTrack> inline_tracks,
+                                                     const CompositionContract* contract,
+                                                     const std::string& path)
+{
+    std::map<MotionChannel, std::string> writers;
+    const auto bound = [&](const StageNode& node, const AmbientMotionEntry& entry,
+                           std::string_view field) -> const CompositionValue* {
+        const auto binding =
+            node.bindings.find("motion." + entry.id.text() + "." + std::string(field));
+        if (!contract || binding == node.bindings.end())
+            return nullptr;
+        const auto input = contract->inputs.find(binding->second);
+        return input == contract->inputs.end() ? nullptr : &input->second.default_value;
+    };
+    Diagnostics errors;
+    const auto visit = [&](const auto& self, const std::vector<StageNode>& nodes,
+                           const StageNodePath& prefix, const std::string& nodes_path) -> void {
+        for (std::size_t i = 0; i < nodes.size(); ++i) {
+            const auto& node = nodes[i];
+            const auto node_path = nodes_path + "/" + std::to_string(i);
+            auto address = prefix;
+            address.push_back(node.id);
+            for (std::size_t j = 0; j < node.motion.size(); ++j) {
+                const auto& entry = node.motion[j];
+                auto enabled = entry.enabled;
+                auto ref = entry.track;
+                if (const auto* value = bound(node, entry, "enabled"))
+                    if (const auto* flag = std::get_if<bool>(value))
+                        enabled = *flag;
+                if (const auto* value = bound(node, entry, "track"))
+                    if (const auto* id = std::get_if<MotionTrackId>(value))
+                        ref = MotionTrackRef{MotionTrackRefKind::Record, *id};
+                const auto* track = enabled && ref ? find_motion_track(definitions.motion_tracks,
+                                                                       inline_tracks, *ref)
+                                                   : nullptr;
+                if (!track || track->blend != MotionBlend::Replace)
+                    continue;
+                const auto channels = motion_track_channels(*track);
+                if (!channels)
+                    continue;
+                const auto entry_path = node_path + "/motion/" + std::to_string(j);
+                for (auto channel : channels.value()) {
+                    if (ref->kind == MotionTrackRefKind::Record || channel.target.empty())
+                        channel.target.insert(channel.target.begin(), address.begin(),
+                                              address.end());
+                    const auto [writer, inserted] = writers.try_emplace(channel, entry_path);
+                    if (inserted || writer->second == entry_path)
+                        continue;
+                    errors.push_back({.code = "motion.ambient_conflict",
+                                      .message = "Ambient Motion Entry '" + entry.id.text() +
+                                                 "' replaces a channel that " + writer->second +
+                                                 " also replaces. Only one may start enabled.",
+                                      .json_pointer = entry_path});
+                    break;
+                }
+            }
+            self(self, node.children, address, node_path + "/children");
+        }
+    };
+    visit(visit, roots, {}, path + "/nodes");
+    return errors.empty() ? Result<void, Diagnostics>::success()
+                          : Result<void, Diagnostics>::failure(std::move(errors));
+}
+} // namespace
+
+Result<void, Diagnostics> validate_stage_ambient_motion(const SpatialDefinitions& definitions,
+                                                        const Stage& stage)
+{
+    return validate_ambient_conflicts(definitions, stage.nodes, stage.motion_tracks, nullptr,
+                                      record_path(definitions.stages, stage.id, "stages"));
+}
+
 Result<void, Diagnostics> validate_stage_definition(const SpatialDefinitions& definitions,
                                                     const Stage& stage)
 {
+    if (auto conflicts = validate_stage_ambient_motion(definitions, stage); !conflicts)
+        return conflicts;
     if (!std::isfinite(stage.spring_wind.x) || !std::isfinite(stage.spring_wind.y) ||
         !std::isfinite(stage.spring_wind.z) ||
         (stage.space == StageSpace::Canvas2D && stage.spring_wind != Vec3{}))
@@ -3590,6 +3719,11 @@ Result<void, Diagnostics> validate_composition_definition(const SpatialDefinitio
                                                           const CompositionAssetKinds* assets,
                                                           const CompositionInputs& overrides)
 {
+    if (auto conflicts = validate_ambient_conflicts(
+            definitions, composition.nodes, composition.motion_tracks, &composition.contract,
+            record_path(definitions.compositions, composition.id, "compositions"));
+        !conflicts)
+        return conflicts;
     return StageExpansion(definitions, std::nullopt, assets)
         .validate_composition(composition, overrides);
 }
@@ -4883,6 +5017,18 @@ void StageOccurrences::bind_blur_reservations(const std::set<StageNodeKey>& node
                 node.reserve_blur = true;
 }
 
+bool within_ambient_motion_limit(std::span<const AmbientMotionEntry> authored,
+                                 const DesiredAmbientMotion& overrides) noexcept
+{
+    const auto added = std::ranges::count_if(overrides, [&](const auto& item) {
+        const auto& [id, value] = item;
+        return std::ranges::find(authored, id, &AmbientMotionEntry::id) == authored.end() &&
+               !(id == idle_ambient_motion_entry() &&
+                 std::holds_alternative<DisabledStageNodeMotion>(value));
+    });
+    return authored.size() + static_cast<std::size_t>(added) <= max_ambient_motion_entries;
+}
+
 Result<std::vector<StageNodeKey>, Diagnostics>
 StageOccurrences::bind_desired_motion(const StageMotionState& desired_motion)
 {
@@ -4899,64 +5045,55 @@ StageOccurrences::bind_desired_motion(const StageMotionState& desired_motion)
         if (alias != m_snapshot.operation_aliases.end() &&
             alias->second.mount.owner != key.mount.owner && resolve(alias->second)) {
             effective.erase(key);
-            effective.insert_or_assign(alias->second, value);
+            auto& merged = effective[alias->second];
+            for (const auto& [id, motion] : value)
+                merged.insert_or_assign(id, motion);
         }
     }
-    for (const auto& [key, value] : effective) {
+    for (const auto& [key, entries] : effective) {
         const auto* node = resolve(key);
         if (!node) {
             if (owners.contains(key.mount.owner))
                 missing.push_back(key);
             continue;
         }
-        if (!valid_stage_node_motion(value))
-            return fail<std::vector<StageNodeKey>>("spatial.invalid_desired_motion",
-                                                   "Invalid Stage Node motion override");
-        if (const auto* bound = std::get_if<BoundStageNodeMotion>(&value)) {
-            const auto stage = std::ranges::find_if(
-                m_snapshot.stages, [&](const auto& s) { return s.key == key.mount; });
-            const MotionTrack* track = nullptr;
-            if (bound->track.kind == MotionTrackRefKind::Record) {
-                const auto found = m_snapshot.motion_tracks.find(bound->track.id);
-                if (found == m_snapshot.motion_tracks.end())
-                    return fail<std::vector<StageNodeKey>>("motion.missing_track",
-                                                           "Unknown standalone Motion Track: " +
-                                                               bound->track.id.text());
-                track = &found->second;
-            } else {
-                if (stage != m_snapshot.stages.end()) {
-                    const std::vector<MotionTrack>* tracks = nullptr;
-                    if (const auto* comp_id = std::get_if<CompositionId>(&node->authored.record)) {
-                        if (const auto it = stage->composition_motion_tracks.find(*comp_id);
-                            it != stage->composition_motion_tracks.end())
-                            tracks = &it->second;
-                    } else
-                        tracks = &stage->motion_tracks;
-                    if (tracks) {
-                        const auto found =
-                            std::ranges::find(*tracks, bound->track.id, &MotionTrack::id);
-                        if (found != tracks->end())
-                            track = &*found;
-                    }
-                }
+        if (!within_ambient_motion_limit(node->motion, entries))
+            return fail<std::vector<StageNodeKey>>(
+                "motion.entry_limit", "A Stage Node plays at most 8 Ambient Motion Entries");
+        for (const auto& [id, value] : entries) {
+            if (!valid_stage_node_motion(value))
+                return fail<std::vector<StageNodeKey>>("spatial.invalid_desired_motion",
+                                                       "Invalid Stage Node motion override");
+            if (const auto* bound = std::get_if<BoundStageNodeMotion>(&value)) {
+                const auto stage = std::ranges::find_if(
+                    m_snapshot.stages, [&](const auto& s) { return s.key == key.mount; });
+                const auto* track = find_motion_track(m_snapshot.motion_tracks,
+                                                      stage == m_snapshot.stages.end()
+                                                          ? std::span<const MotionTrack>{}
+                                                          : inline_motion_tracks(*stage, *node),
+                                                      bound->track);
                 if (!track)
-                    return fail<std::vector<StageNodeKey>>("motion.missing_track",
-                                                           "Unknown inline Motion Track: " +
-                                                               bound->track.id.text());
-            }
-            if (stage != m_snapshot.stages.end()) {
-                auto targets = validate_attachment_motion_targets(*stage, node->occurrence,
-                                                                  bound->track.kind, *track);
-                if (!targets)
-                    return Result<std::vector<StageNodeKey>, Diagnostics>::failure(targets.error());
-                auto aligned =
-                    validate_canvas_clip_track(*stage, node->occurrence, bound->track.kind, *track);
-                if (!aligned)
-                    return Result<std::vector<StageNodeKey>, Diagnostics>::failure(
-                        std::move(aligned).error());
+                    return fail<std::vector<StageNodeKey>>(
+                        "motion.missing_track",
+                        std::string("Unknown ") +
+                            (bound->track.kind == MotionTrackRefKind::Record ? "standalone"
+                                                                             : "inline") +
+                            " Motion Track: " + bound->track.id.text());
+                if (stage != m_snapshot.stages.end()) {
+                    auto targets = validate_attachment_motion_targets(*stage, node->occurrence,
+                                                                      bound->track.kind, *track);
+                    if (!targets)
+                        return Result<std::vector<StageNodeKey>, Diagnostics>::failure(
+                            targets.error());
+                    auto aligned = validate_canvas_clip_track(*stage, node->occurrence,
+                                                              bound->track.kind, *track);
+                    if (!aligned)
+                        return Result<std::vector<StageNodeKey>, Diagnostics>::failure(
+                            std::move(aligned).error());
+                }
             }
         }
-        mounted.emplace(key, value);
+        mounted.emplace(key, entries);
     }
     m_snapshot.desired_motion = std::move(mounted);
     return Result<std::vector<StageNodeKey>, Diagnostics>::success(std::move(missing));

@@ -21,6 +21,7 @@ import {
   defaultSceneData,
   defaultSceneStep,
   sceneStepDataSchema,
+  type SceneStepData,
 } from '../../shared/project-schema/authoring-scenes';
 import {
   admitNativeRendererCommandFixture,
@@ -241,6 +242,67 @@ describe('SceneEditor', () => {
         impulse: { kind: 'simulation' },
       }),
     );
+  });
+
+  it('names the Ambient Motion Entry of an ambient cue', async () => {
+    const project = createAuthoringProject();
+    const stage = defaultStageData();
+    const track = (id: string) => ({
+      id,
+      durationMs: 100,
+      root: {
+        type: 'keyframes' as const,
+        durationMs: 100,
+        target: ['prop'],
+        property: 'position' as const,
+        frames: [{ timeMs: 0, value: [0, 0, 0] as [number, number, number] }],
+      },
+    });
+    stage.motionTracks = [track('bob'), track('sway')];
+    stage.nodes.push({
+      id: 'prop',
+      motion: [{ id: 'idle', track: { kind: 'inline', id: 'bob' } }],
+    });
+    project.stages.wall = { id: 'wall', label: 'Wall', data: stage };
+    project.sessionStages = [
+      { slotId: 'main', stage: { $ref: { collection: 'stages', id: 'wall' } } },
+    ];
+    const scene = defaultSceneData('Opening');
+    const cue = {
+      ...defaultSceneStep('stage-motion', 'Sway'),
+      owner: 'runtime-session',
+      target: { slotId: 'main', address: { compositionInstances: [], terminal: ['prop'] } },
+      mode: 'ambient',
+      action: 'disable',
+      track: null,
+    } as SceneStepData;
+    scene.events = [cue];
+    project.scenes.opening = { id: 'opening', label: 'Opening', data: scene };
+    admitNativeRendererCommandFixture(project);
+    render(<SceneEditor tab={tab} />);
+    const current = () =>
+      useProjectStore.getState().admittedProject?.scenes.opening?.data.events[0];
+    fireEvent.click((await screen.findAllByText('Sway'))[0]!);
+    const choose = async (name: string, option: string) => {
+      (await screen.findByRole('combobox', { name })).focus();
+      await userEvent.keyboard('{ArrowDown}');
+      await userEvent.click(await screen.findByRole('option', { name: option }));
+    };
+
+    await choose('Ambient Motion Entry', 'idle');
+    await waitFor(() => expect(current()).toMatchObject({ action: 'disable', entry: 'idle' }));
+    await choose('Motion action', 'Set entry');
+    await waitFor(() =>
+      expect(current()).toMatchObject({
+        action: 'set',
+        entry: 'idle',
+        track: { kind: 'inline', id: 'bob' },
+      }),
+    );
+    const entry = screen.getByLabelText('Ambient Motion Entry');
+    fireEvent.change(entry, { target: { value: 'sway' } });
+    fireEvent.blur(entry);
+    await waitFor(() => expect(current()).toMatchObject({ entry: 'sway' }));
   });
 
   it('lists only earlier enabled Play Video Events for cinematic target pickers (#890)', () => {

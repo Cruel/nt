@@ -1562,23 +1562,24 @@ const StageNode* resolve_authored_world_node(const CompiledProject& project,
                : nullptr;
 }
 
-struct BoundAttachments {
+struct BoundNode {
     std::vector<StageAttachment> attachments;
+    std::vector<AmbientMotionEntry> motion;
     bool flatten = false;
 };
 
-// Composition bindings can differ for each occurrence, so this returns the bound attachments.
-Result<std::optional<BoundAttachments>, Diagnostics>
-resolve_bound_attachments(const CompiledProject& project, const SessionState& state,
-                          const StageNodeKey& key)
+// Composition bindings can differ for each occurrence, so this returns the bound Node.
+Result<std::optional<BoundNode>, Diagnostics> resolve_bound_node(const CompiledProject& project,
+                                                                 const SessionState& state,
+                                                                 const StageNodeKey& key)
 {
-    using Result = core::Result<std::optional<BoundAttachments>, Diagnostics>;
+    using Result = core::Result<std::optional<BoundNode>, Diagnostics>;
     const auto stage_id = resolve_authored_stage(project, state, key);
     if (!stage_id)
         return Result::success(std::nullopt);
     const auto found = [](const auto* node) {
         return Result::success(
-            node ? std::optional{BoundAttachments{node->attachments, node->flatten}}
+            node ? std::optional{BoundNode{node->attachments, node->motion, node->flatten}}
                  : std::nullopt);
     };
     if (key.address.composition_instances.empty())
@@ -1669,12 +1670,12 @@ SessionState::set_stage_node_parameters(const CompiledProject& project, StageNod
             feature_error("spatial.invalid_desired_parameters",
                           "Invalid Compositing or Deformation override target or value"));
     };
-    auto target = resolve_bound_attachments(project, *this, key);
+    auto target = resolve_bound_node(project, *this, key);
     if (!target)
         return Result<void, Diagnostics>::failure(target.error());
     if (!*target.value_if())
         return invalid();
-    auto& [attachments, flatten] = **target.value_if();
+    auto& [attachments, motion, flatten] = **target.value_if();
     if (patch.empty()) {
         m_stage_parameters.erase(key);
         return Result<void, Diagnostics>::success();
@@ -1696,7 +1697,7 @@ Result<void, Diagnostics> SessionState::set_stage_node_audio(const CompiledProje
     auto owner = validate_presentation_owner(project, key.mount.owner);
     if (!owner)
         return owner;
-    auto target = resolve_bound_attachments(project, *this, key);
+    auto target = resolve_bound_node(project, *this, key);
     if (!target)
         return Result<void, Diagnostics>::failure(target.error());
     const auto* source =
@@ -1728,7 +1729,7 @@ SessionState::set_stage_node_particle_emitting(const CompiledProject& project, S
     auto owner = validate_presentation_owner(project, key.mount.owner);
     if (!owner)
         return owner;
-    auto target = resolve_bound_attachments(project, *this, key);
+    auto target = resolve_bound_node(project, *this, key);
     if (!target)
         return Result<void, Diagnostics>::failure(target.error());
     const auto* emitter =
@@ -1750,7 +1751,7 @@ Result<void, Diagnostics> SessionState::validate_particle_burst(const CompiledPr
     auto owner = validate_presentation_owner(project, key.mount.owner);
     if (!owner)
         return owner;
-    auto target = resolve_bound_attachments(project, *this, key);
+    auto target = resolve_bound_node(project, *this, key);
     if (!target)
         return Result<void, Diagnostics>::failure(target.error());
     const auto* emitter =
@@ -1764,6 +1765,7 @@ Result<void, Diagnostics> SessionState::validate_particle_burst(const CompiledPr
 
 Result<void, Diagnostics>
 SessionState::set_stage_node_motion(const CompiledProject& project, StageNodeKey key,
+                                    std::optional<AmbientMotionEntryId> entry,
                                     std::optional<DesiredStageNodeMotion> value)
 {
     auto owner = validate_presentation_owner(project, key.mount.owner);
@@ -1773,26 +1775,64 @@ SessionState::set_stage_node_motion(const CompiledProject& project, StageNodeKey
         (project.spatial() && !valid_continuous_stage_node(*project.spatial(), key)))
         return Result<void, Diagnostics>::failure(
             feature_error("spatial.invalid_desired_motion", "Invalid Stage Node address"));
+    const auto erase_phase = [&](const AmbientMotionEntryId& id) {
+        const auto phases = m_model_motion_phases.find(key);
+        if (phases != m_model_motion_phases.end() && phases->second.erase(id) != 0 &&
+            phases->second.empty())
+            m_model_motion_phases.erase(phases);
+    };
+    const auto current = m_stage_motion.find(key);
     if (!value) {
-        m_model_motion_phases.erase(key);
-        m_stage_motion.erase(key);
+        if (!entry) {
+            m_model_motion_phases.erase(key);
+            m_stage_motion.erase(key);
+        } else if (current != m_stage_motion.end() && current->second.erase(*entry) != 0) {
+            erase_phase(*entry);
+            if (current->second.empty())
+                m_stage_motion.erase(current);
+        }
         return Result<void, Diagnostics>::success();
     }
-    if (!valid_stage_node_motion(*value))
+    const auto* bound = std::get_if<BoundStageNodeMotion>(&*value);
+    if (!valid_stage_node_motion(*value) || (bound && !entry))
         return Result<void, Diagnostics>::failure(
             feature_error("spatial.invalid_desired_motion", "Invalid Stage Node motion override"));
-    if (const auto* bound = std::get_if<BoundStageNodeMotion>(&*value);
-        bound && bound->track.kind == MotionTrackRefKind::Record) {
+    if (bound && bound->track.kind == MotionTrackRefKind::Record) {
         const auto* spatial = project.spatial();
         if (!spatial || !spatial->motion_tracks.contains(bound->track.id))
             return Result<void, Diagnostics>::failure(
                 feature_error("motion.missing_track",
                               "Unknown standalone Motion Track: " + bound->track.id.text()));
     }
-    const auto previous = m_stage_motion.find(key);
-    if (previous == m_stage_motion.end() || previous->second != *value)
-        m_model_motion_phases.erase(key);
-    m_stage_motion.insert_or_assign(std::move(key), std::move(*value));
+    auto target = resolve_bound_node(project, *this, key);
+    if (!target)
+        return Result<void, Diagnostics>::failure(target.error());
+    const auto authored =
+        *target.value_if() ? (*target.value_if())->motion : std::vector<AmbientMotionEntry>{};
+    auto next = current == m_stage_motion.end() ? DesiredAmbientMotion{} : current->second;
+    if (entry) {
+        // Disabling an entry that does not play is not an override.
+        if (!bound && *target.value_if() && !next.contains(*entry) &&
+            std::ranges::find(authored, *entry, &AmbientMotionEntry::id) == authored.end())
+            return Result<void, Diagnostics>::success();
+        next.insert_or_assign(*entry, *value);
+    } else {
+        for (auto& [id, motion] : next)
+            motion = *value;
+        for (const auto& authored_entry : authored)
+            next.insert_or_assign(authored_entry.id, *value);
+        // Only the generated idle can be playing here.
+        if (next.empty())
+            next.emplace(idle_ambient_motion_entry(), *value);
+    }
+    if (!within_ambient_motion_limit(authored, next))
+        return Result<void, Diagnostics>::failure(feature_error(
+            "motion.entry_limit", "A Stage Node plays at most 8 Ambient Motion Entries"));
+    for (const auto& [id, motion] : next)
+        if (current == m_stage_motion.end() || !current->second.contains(id) ||
+            current->second.at(id) != motion)
+            erase_phase(id);
+    m_stage_motion.insert_or_assign(std::move(key), std::move(next));
     return Result<void, Diagnostics>::success();
 }
 

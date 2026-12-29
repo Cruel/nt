@@ -384,10 +384,10 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/command\//, OWNER],
   [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/wait\//, OWNER],
   // #679 adds the canonical `stage-motion` Scene cue (`ambient` / `once`) at the preserved
-  // authoring schema version. Mode, persistence, playback rate, await, and track ref leaves
+  // authoring schema version. Entry, mode, persistence, playback rate, await, and track ref leaves
   // all affect the owning Scene's compiled presentation program and dependency graph.
   [
-    /^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:mode|persistence|playbackRate|await)$|^\/scenes\/\*\/data\/(?:steps|events)\/\*\/track(?:\/|$)/,
+    /^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:entry|mode|persistence|playbackRate|await)$|^\/scenes\/\*\/data\/(?:steps|events)\/\*\/track(?:\/|$)/,
     OWNER,
   ],
   [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:set|clear|resetAll|patch)(?:\/|$)/, OWNER],
@@ -1958,7 +1958,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     assets: '7f7bef8e',
     bootstrapModule: 'd01eb484',
     characters: 'cb6c4bd2',
-    compositions: 'ab59b1c1',
+    compositions: '50369da3',
     dialogues: 'a012245c',
     entrypoint: 'a61673d4',
     export: 'a3c1d6b3',
@@ -1976,13 +1976,13 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     profileProperties: '7610ba84',
     profiles: '1bd1be66',
     project: 'da3be83d',
-    rooms: 'f5f3efc3',
-    scenes: '94918d24',
+    rooms: 'c1280c81',
+    scenes: 'cb1996c2',
     schema: '63fb9bb9',
     scripts: 'ed763f32',
     sessionStages: '664fb502',
     settings: '9abfe215',
-    stages: '37cb79ff',
+    stages: '1d135c83',
     tests: 'e24b04c2',
     traits: '371bbceb',
     typography: 'c0ee9914',

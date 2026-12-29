@@ -808,6 +808,51 @@ describe('Progressive-disclosure Stage Node Inspector (#861)', () => {
     });
   });
 
+  it('lists, adds, retargets, disables and removes Ambient Motion Entries', async () => {
+    const project = createAuthoringProject();
+    const track = (id: string, property: 'position' | 'scale') => ({
+      id,
+      durationMs: 100,
+      root: {
+        type: 'keyframes' as const,
+        durationMs: 100,
+        target: ['prop'],
+        property,
+        frames: [{ timeMs: 0, value: [1, 1, 1] as [number, number, number] }],
+      },
+    });
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        nodes: [{ id: 'prop', motion: [{ id: 'idle', track: { kind: 'inline', id: 'bob' } }] }],
+        motionTracks: [track('bob', 'position'), track('sway', 'scale')],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    const motion = () =>
+      useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!.motion;
+    fireEvent.click(screen.getByRole('button', { name: 'prop' }));
+
+    fireEvent.change(await screen.findByLabelText('Motion Track of idle'), {
+      target: { value: 'inline:sway' },
+    });
+    await waitFor(() =>
+      expect(motion()).toEqual([{ id: 'idle', track: { kind: 'inline', id: 'sway' } }]),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Add entry' }));
+    await waitFor(() =>
+      expect(motion()?.[1]).toEqual({ id: 'bob', track: { kind: 'inline', id: 'bob' } }),
+    );
+    fireEvent.click(screen.getByRole('switch', { name: 'Enable bob' }));
+    await waitFor(() => expect(motion()?.[1]).toMatchObject({ enabled: false }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove idle' }));
+    await waitFor(() => expect(motion()?.map((entry) => entry.id)).toEqual(['bob']));
+  });
+
   it('supports multi-select batch Show/Hide All, Group Under New Node with reference rewriting, and protected Delete Selected', async () => {
     const project = createAuthoringProject();
     project.stages.hall = {

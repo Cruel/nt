@@ -3648,8 +3648,8 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                    core::compiled::StageMotionAmbientAction::Disable) {
                             next_motion = core::DisabledStageNodeMotion{};
                         }
-                        auto updated =
-                            m_state.set_stage_node_motion(m_project, target_key, next_motion);
+                        auto updated = m_state.set_stage_node_motion(m_project, target_key,
+                                                                     value.entry, next_motion);
                         if (!updated)
                             return fault(updated.error());
                         return commit(frame->scene, step, {sequential, core::SceneStepReady{}});

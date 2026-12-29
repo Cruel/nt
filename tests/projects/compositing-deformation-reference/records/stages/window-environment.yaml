@@ -82,7 +82,9 @@ data:
       flattenBounds: {x: 610, "y": 230, width: 630, height: 220}
       compositing:
         colorMatrix: [1.15, 0.1, 0, 0, 0.04, 0, 0.92, 0.08, 0, 0, 0, 0.05, 0.8, 0, 0.02, 0, 0, 0, 1, 0]
-      motion: {track: env-blur-pulse}
+      motion:
+        - id: env-blur-pulse
+          track: {kind: record, track: env-blur-pulse}
       children:
         - id: outer-bg
           bounds: {x: 630, "y": 250, width: 240, height: 180}

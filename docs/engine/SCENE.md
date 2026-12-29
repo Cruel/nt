@@ -25,6 +25,8 @@ A Scene is an ordered sequence of stable semantic Events. `sceneStepTypeValues` 
   `set-composition-inputs`, `set-stage-light`, `set-stage-parameters`,
   `set-stage-audio-playing`, `set-stage-audio-loop-range`, `trigger-stage-audio`, `inject-stage-impulse`,
   `model-playback`
+  An ambient `stage-motion` step names an [Ambient Motion Entry](MOTION_TRACK.md#live-realization-scene-cues-and-persistence)
+  with `entry`.
 - Text, audio and video: `show-text`, `audio-cue`, `audio-filter`, `play-video`, `video-playback`
 - Gameplay: `set-variable`, `gameplay-effect-batch`, `runtime-world-transaction`,
   `directed-room-change`, `navigation-attempt`, `call-interaction`, `run-lua`

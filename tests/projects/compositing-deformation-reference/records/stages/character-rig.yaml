@@ -48,7 +48,9 @@ data:
             scale: [1.08, 1.06]
             strength: 0.1
             influence: {image: sway-weight, channel: r}
-          motion: {track: rig-breath-motion}
+          motion:
+            - id: rig-breath-motion
+              track: {kind: record, track: rig-breath-motion}
         - id: hair
           bounds: {x: 380, "y": 100, width: 520, height: 520}
           visual: {kind: image, image: character-hair}
@@ -73,7 +75,9 @@ data:
             g: {pivot: [0.5, 0.51], translation: [0, 0], scale: [1.08, 1.03], rotation: 0}
             b: {pivot: [0.5, 0.62], translation: [0, 5], scale: [1.05, 0.94], rotation: 0}
             a: {pivot: [0.5, 0.76], translation: [0, 8], scale: [0.97, 1.05], rotation: 0}
-          motion: {track: rig-face-motion}
+          motion:
+            - id: rig-face-motion
+              track: {kind: record, track: rig-face-motion}
         - id: face-mark
           bounds: {x: 380, "y": 100, width: 520, height: 520}
           visualColor: "#ff6b81"

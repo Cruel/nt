@@ -26,7 +26,9 @@ data:
           - id: marker
             bounds: {x: 0, "y": 0, width: 120, height: 120}
             visualColor: "#efc33c"
-            motion: {track: vn-motion}
+            motion:
+              - id: vn-motion
+                track: {kind: record, track: vn-motion}
             reactiveDrivers:
               - {type: pointer-parallax, property: position, axisScale: [40, 0, 0], maxOffset: 40, smoothTimeMs: 120}
           - id: door

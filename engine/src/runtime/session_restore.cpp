@@ -611,10 +611,9 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
         auto owner = restore_presentation_owner(key.owner, frame_ids, *state);
         if (!owner)
             return Result<SessionState, Diagnostics>::failure(owner.error());
-        auto restored = state->set_stage_node_motion(
-            project, StageNodeKey{{std::move(owner).value(), key.slot}, key.address}, value);
-        if (!restored)
-            return Result<SessionState, Diagnostics>::failure(restored.error());
+        // validate_save_state() has checked the entries, their tracks and the limit.
+        state->m_stage_motion.emplace(
+            StageNodeKey{{std::move(owner).value(), key.slot}, key.address}, value);
     }
 
     state->m_controlled_playback.clear();
@@ -646,14 +645,12 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
                             saved.volume, saved.muted, saved.playback, std::move(source_event)});
     }
     state->m_model_motion_phases.clear();
-    for (const auto& [key, phase] : save.model_motion_phases) {
+    for (const auto& [key, phases] : save.model_motion_phases) {
         auto owner = restore_presentation_owner(key.owner, frame_ids, *state);
         if (!owner)
             return Result<SessionState, Diagnostics>::failure(owner.error());
         state->m_model_motion_phases.emplace(
-            StageNodeKey{{std::move(owner).value(), key.slot}, key.address},
-            std::map<AmbientMotionEntryId, ModelMotionPhase>{
-                {default_ambient_motion_entry(), phase}});
+            StageNodeKey{{std::move(owner).value(), key.slot}, key.address}, phases);
     }
     state->m_model_playback.clear();
     for (const auto& [key, value] : save.model_playback) {

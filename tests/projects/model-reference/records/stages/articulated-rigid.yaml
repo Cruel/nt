@@ -19,7 +19,9 @@ data:
         script: articulation
         maxTransientNodes: 4
         dependencies: {models: [articulated-rigid]}
-      motion: {track: marker-motion}
+      motion:
+        - id: marker-motion
+          track: {kind: record, track: marker-motion}
       inputRegions:
         - id: door
           shape: box

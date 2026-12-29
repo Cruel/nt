@@ -44,7 +44,9 @@ data:
     - id: moving-marker
       transform: {position: [0, 1.2, 0]}
       mesh: {primitive: box, size: [0.3, 0.3, 0.3]}
-      motion: {track: mansion-motion}
+      motion:
+        - id: mansion-motion
+          track: {kind: record, track: mansion-motion}
   outputs:
     - camera: {compositionInstances: [], terminal: [cam-kitchen]}
       target: {kind: viewport}

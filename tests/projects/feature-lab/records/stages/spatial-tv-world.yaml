@@ -13,7 +13,9 @@ data:
     - id: viewer
       transform: {position: [-4.5, 1.2, 3.5]}
       mesh: {primitive: box, size: [0.45, 0.45, 0.45]}
-      motion: {track: spatial-listener-pass}
+      motion:
+        - id: spatial-listener-pass
+          track: {kind: record, track: spatial-listener-pass}
     - id: tv-screen
       transform: {position: [0, 1.2, 0]}
       bounds: {x: -1.6, "y": -0.9, width: 3.2, height: 1.8}

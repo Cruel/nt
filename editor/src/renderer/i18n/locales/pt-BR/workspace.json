@@ -57,6 +57,28 @@
       "surface": "Superfícies de simulação"
     }
   },
+  "ambientMotion": {
+    "entries": "Entradas de movimento ambiente",
+    "track": "Trilha de movimento de {{id}}",
+    "missingTrack": "{{id}} (ausente)",
+    "boundTrack": "Definida por um vínculo",
+    "inlineTrack": "{{label}} (embutida)",
+    "enabled": "Ativar {{id}}",
+    "remove": "Remover {{id}}",
+    "add": "Adicionar entrada",
+    "edit": "Editar movimento ambiente",
+    "target": "Alvo do movimento",
+    "action": "Ação de movimento",
+    "actions": {
+      "set": "Definir entrada",
+      "disable": "Desativar",
+      "clear": "Limpar substituição"
+    },
+    "entry": "Entrada de movimento ambiente",
+    "everyEntry": "Todas as entradas",
+    "rate": "Velocidade de reprodução",
+    "startEnabled": "Ativada"
+  },
   "stageParticles": {
     "title": {
       "set-particle-emitting": "Definir emissão de partículas",

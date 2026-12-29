@@ -27,7 +27,8 @@ def prepare_playback_witness(project, *, replay):
     stage = project / "records/stages/character-rig.yaml"
     source = stage.read_text()
     for motion in ("rig-breath-motion", "rig-face-motion"):
-        line = "          motion: {track: " + motion + "}\n"
+        line = ("          motion:\n            - id: " + motion +
+                "\n              track: {kind: record, track: " + motion + "}\n")
         assert source.count(line) == 1
         source = source.replace(line, "")
     assert source.count("frequency: 0.5") == source.count("        - id: hair\n") == 1

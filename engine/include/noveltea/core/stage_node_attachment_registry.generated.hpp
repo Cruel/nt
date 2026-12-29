@@ -31,7 +31,7 @@ inline constexpr std::array<Rule, 20> rules{{
     {"dropSurface", true, true, false, false, false, 0, 0, 0, false},
     {"controller", true, true, false, true, false, 0, 0, 0, false},
     {"reactiveDrivers", true, true, true, true, false, 0, 0, 0, false},
-    {"motion", true, true, false, true, false, 0, 0, 0, false},
+    {"motion", true, true, true, true, false, 0, 0, 0, false},
     {"flatten", true, false, false, true, false, 4, 0, 0, false},
     {"compositing", true, true, false, true, false, 68, 0, 278531, false},
     {"audioSource", true, true, false, true, false, 256, 0, 0, false},

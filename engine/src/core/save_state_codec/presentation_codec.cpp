@@ -2317,6 +2317,14 @@ jsoncons::json encode_stage_motion(const DesiredStageNodeMotion& value)
          {"playbackRate", bound.playback_rate}});
 }
 
+jsoncons::json encode_ambient_motion(const DesiredAmbientMotion& entries)
+{
+    auto result = jsoncons::json::object();
+    for (const auto& [id, value] : entries)
+        result.insert_or_assign(id.text(), encode_stage_motion(value));
+    return result;
+}
+
 std::optional<DesiredStageNodeMotion> decode_stage_motion(Decoder& d, const jsoncons::json& value,
                                                           std::string_view pointer)
 {
@@ -3594,7 +3602,7 @@ jsoncons::json encode_stage_nodes(const SaveState& save)
                              ? jsoncons::json::null()
                              : encode_stage_feature(feature->second)},
              {"motion", motion == save.stage_motion.end() ? jsoncons::json::null()
-                                                          : encode_stage_motion(motion->second)},
+                                                          : encode_ambient_motion(motion->second)},
              {"compositionInputs", inputs == save.stage_composition_inputs.end()
                                        ? jsoncons::json::null()
                                        : encode_composition_inputs(inputs->second)}});
@@ -3615,11 +3623,14 @@ jsoncons::json encode_stage_nodes(const SaveState& save)
             emitting != save.stage_particle_emitting.end())
             record.insert_or_assign("particleEmitting", emitting->second);
         if (phase != save.model_motion_phases.end()) {
-            jsoncons::json encoded = encode_stage_motion(
-                BoundStageNodeMotion{phase->second.track, true, phase->second.playback_rate});
-            encoded.insert_or_assign("elapsedUs",
-                                     static_cast<std::int64_t>(phase->second.elapsed_us));
-            record.insert_or_assign("modelMotionPhase", std::move(encoded));
+            auto phases = jsoncons::json::object();
+            for (const auto& [id, value] : phase->second) {
+                auto encoded = encode_stage_motion(
+                    BoundStageNodeMotion{value.track, true, value.playback_rate});
+                encoded.insert_or_assign("elapsedUs", static_cast<std::int64_t>(value.elapsed_us));
+                phases.insert_or_assign(id.text(), std::move(encoded));
+            }
+            record.insert_or_assign("modelMotionPhases", std::move(phases));
         }
         records.push_back(std::move(record));
     }
@@ -3640,6 +3651,49 @@ struct SavedStageRecords {
     SavedControlledStagePlayback controlled;
 };
 
+template<class Emplace>
+bool decode_ambient_entries(Decoder& d, const jsoncons::json& value, const std::string& pointer,
+                            Emplace&& emplace)
+{
+    if (!value.is_object() || value.empty()) {
+        d.error(k_type, "Expected a nonempty object of Ambient Motion Entries.", pointer);
+        return false;
+    }
+    for (const auto& member : value.object_range()) {
+        const std::string name(member.key());
+        const auto path = child(pointer, name);
+        auto id = AmbientMotionEntryId::create(name);
+        if (!id) {
+            d.error(k_value, "Invalid Ambient Motion Entry ID.", path);
+            return false;
+        }
+        if (!emplace(std::move(id).value(), member.value(), path))
+            return false;
+    }
+    return true;
+}
+
+std::optional<ModelMotionPhase> decode_model_motion_phase(Decoder& d, const jsoncons::json& value,
+                                                          std::string_view pointer)
+{
+    if (!d.object(value, pointer, {"mode", "track", "enabled", "playbackRate", "elapsedUs"}))
+        return std::nullopt;
+    const auto* elapsed = d.member(value, "elapsedUs", pointer);
+    const auto micros =
+        elapsed ? d.unsigned_integer<std::uint64_t>(*elapsed, child(pointer, "elapsedUs"))
+                : std::nullopt;
+    auto binding = value;
+    binding.erase("elapsedUs");
+    const auto motion = decode_stage_motion(d, binding, pointer);
+    const auto* bound = motion ? std::get_if<BoundStageNodeMotion>(&*motion) : nullptr;
+    if (!bound || !bound->enabled || !micros ||
+        *micros > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+        d.error(k_value, "Invalid durable Model Motion phase.", std::string(pointer));
+        return std::nullopt;
+    }
+    return ModelMotionPhase{bound->track, bound->playback_rate, static_cast<std::int64_t>(*micros)};
+}
+
 std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::json& value,
                                                     std::string_view pointer)
 {
@@ -3657,7 +3711,7 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
         const auto path = child(pointer, std::to_string(i));
         if (!d.object(entry, path,
                       {"owner", "slot", "address", "transform", "feature", "motion",
-                       "modelPlayback", "modelMotionPhase", "compositionInputs", "light",
+                       "modelPlayback", "modelMotionPhases", "compositionInputs", "light",
                        "audioSource", "audioPlayback", "compositing", "deformation",
                        "particleEmitter", "particleEmitting", "simulationSurface",
                        "controlledPlayback"}))
@@ -3670,7 +3724,7 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
         const auto* motion_value = d.member(entry, "motion", path);
         const auto* controlled = json_access::member(entry, "controlledPlayback");
         const auto* playback_value = json_access::member(entry, "modelPlayback");
-        const auto* phase_value = json_access::member(entry, "modelMotionPhase");
+        const auto* phase_value = json_access::member(entry, "modelMotionPhases");
         const auto* light_value = json_access::member(entry, "light");
         const auto* audio_value = json_access::member(entry, "audioPlayback");
         const auto* particle_emitting_value = json_access::member(entry, "particleEmitting");
@@ -3725,10 +3779,15 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
             result.features.emplace(key, std::move(*feature));
         }
         if (!motion_value->is_null()) {
-            auto motion = decode_stage_motion(d, *motion_value, child(path, "motion"));
-            if (!motion)
+            DesiredAmbientMotion entries;
+            if (!decode_ambient_entries(
+                    d, *motion_value, child(path, "motion"),
+                    [&](AmbientMotionEntryId id, const jsoncons::json& item, std::string_view ep) {
+                        auto motion = decode_stage_motion(d, item, ep);
+                        return motion && entries.emplace(std::move(id), std::move(*motion)).second;
+                    }))
                 return std::nullopt;
-            result.motion.emplace(key, std::move(*motion));
+            result.motion.emplace(key, std::move(entries));
         }
         if (controlled) {
             const auto state =
@@ -3756,25 +3815,15 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
             result.playback.emplace(key, std::move(*playback));
         }
         if (phase_value) {
-            const auto pp = child(path, "modelMotionPhase");
-            if (!d.object(*phase_value, pp,
-                          {"mode", "track", "enabled", "playbackRate", "elapsedUs"}))
+            ModelMotionPhases phases;
+            if (!decode_ambient_entries(
+                    d, *phase_value, child(path, "modelMotionPhases"),
+                    [&](AmbientMotionEntryId id, const jsoncons::json& item, std::string_view ep) {
+                        auto phase = decode_model_motion_phase(d, item, ep);
+                        return phase && phases.emplace(std::move(id), std::move(*phase)).second;
+                    }))
                 return std::nullopt;
-            const auto* elapsed = d.member(*phase_value, "elapsedUs", pp);
-            auto micros = elapsed
-                              ? d.unsigned_integer<std::uint64_t>(*elapsed, child(pp, "elapsedUs"))
-                              : std::nullopt;
-            auto binding = *phase_value;
-            binding.erase("elapsedUs");
-            auto motion = decode_stage_motion(d, binding, pp);
-            const auto* bound = motion ? std::get_if<BoundStageNodeMotion>(&*motion) : nullptr;
-            if (!bound || !bound->enabled || !micros ||
-                *micros > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
-                d.error(k_value, "Invalid durable Model Motion phase.", pp);
-                return std::nullopt;
-            }
-            result.phases.emplace(key, ModelMotionPhase{bound->track, bound->playback_rate,
-                                                        static_cast<std::int64_t>(*micros)});
+            result.phases.emplace(key, std::move(phases));
         }
         if (!composition_inputs_value->is_null()) {
             auto inputs = decode_composition_inputs(d, *composition_inputs_value,

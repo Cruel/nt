@@ -36,9 +36,9 @@ data:
       }
   nodes:
     - id: anchor
-      motion: {
-          track: ambient-signal
-        }
+      motion:
+        - id: ambient-signal
+          track: {kind: record, track: ambient-signal}
       bindings: {
           transform.position: offset
         }
@@ -87,11 +87,11 @@ data:
           bindings: {
               visual.source: image,
               visual.tint: color,
-              motion.playbackRate: speed
+              motion.tile-motion.playbackRate: speed
             }
-          motion: {
-              track: tile-motion
-            }
+          motion:
+            - id: tile-motion
+              track: {kind: record, track: tile-motion}
           materialApplication: {
               material: strength,
               parameters: {},

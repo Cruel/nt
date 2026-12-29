@@ -11,7 +11,9 @@ data:
         style: heading
         bounds: {x: 0, "y": 0, width: 1760, height: 100}
         content: {text: "Typography / office é Å", markup: active-text}
-      motion: {track: reveal}
+      motion:
+        - id: reveal
+          track: {kind: record, track: reveal}
     - id: scripts
       transform: {position: [80, 160, 0]}
       text:

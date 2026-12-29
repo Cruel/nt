@@ -525,12 +525,7 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
             return Result<SaveState, Diagnostics>::failure(owner.error());
         if (*owner.value_if()) {
             SavedStageNodeKey saved_key{**owner.value_if(), key.mount.slot, key.address};
-            const auto phase = entries.find(default_ambient_motion_entry());
-            if (entries.size() != 1 || phase == entries.end())
-                return Result<SaveState, Diagnostics>::failure(
-                    {{.code = "spatial.unsupported_saved_motion",
-                      .message = "Saved Model Motion phases hold only the default entry"}});
-            if (!save.model_motion_phases.emplace(std::move(saved_key), phase->second).second)
+            if (!save.model_motion_phases.emplace(std::move(saved_key), entries).second)
                 return Result<SaveState, Diagnostics>::failure(
                     {{.code = "spatial.duplicate_saved_key",
                       .message = "Duplicate saved Model Motion phase key"}});

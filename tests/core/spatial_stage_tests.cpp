@@ -378,7 +378,9 @@ TEST_CASE("Light Motion binding rejects non-Light and incompatible Light kinds",
     const auto stage_id = id<StageId>("world");
     auto lamp = node("lamp");
     lamp.attachments.emplace_back(Light{.kind = LightKind::Point});
-    lamp.motion = {AmbientMotionEntry{.track = track_id}};
+    lamp.motion = {
+        AmbientMotionEntry{.id = id<AmbientMotionEntryId>("sway"),
+                           .track = MotionTrackRef{MotionTrackRefKind::Record, track_id}}};
     auto sun = node("sun");
     sun.attachments.emplace_back(Light{.kind = LightKind::Directional});
     auto empty = node("empty");
@@ -402,13 +404,19 @@ TEST_CASE("Light Motion binding rejects non-Light and incompatible Light kinds",
     CHECK_FALSE(
         prepare_mounted_motion_track(stage, bad.occurrence, MotionTrackRefKind::Record, track));
     CHECK_FALSE(occurrences.bind_desired_motion(
-        {{bad.key, BoundStageNodeMotion{{MotionTrackRefKind::Record, track_id}, true, 1.}}}));
-    source.stages.at(stage_id).nodes[1].motion = {AmbientMotionEntry{.track = track_id}};
+        {{bad.key,
+          {{id<AmbientMotionEntryId>("sway"),
+            BoundStageNodeMotion{{MotionTrackRefKind::Record, track_id}, true, 1.}}}}}));
+    source.stages.at(stage_id).nodes[1].motion = {
+        AmbientMotionEntry{.id = id<AmbientMotionEntryId>("sway"),
+                           .track = MotionTrackRef{MotionTrackRefKind::Record, track_id}}};
     auto invalid = FeatureContractGraph::compile(source, {});
     REQUIRE_FALSE(invalid);
     CHECK(invalid.error().front().code == "motion.light_target");
     source.stages.at(stage_id).nodes[1].motion.clear();
-    source.stages.at(stage_id).nodes[2].motion = {AmbientMotionEntry{.track = track_id}};
+    source.stages.at(stage_id).nodes[2].motion = {
+        AmbientMotionEntry{.id = id<AmbientMotionEntryId>("sway"),
+                           .track = MotionTrackRef{MotionTrackRefKind::Record, track_id}}};
     invalid = FeatureContractGraph::compile(source, {});
     REQUIRE_FALSE(invalid);
     CHECK(invalid.error().front().code == "motion.light_target");
@@ -551,8 +559,10 @@ TEST_CASE("Ambient entries on one Node keep their own periods, clocks and epochs
     const auto swell = track("swell", 400, MotionProperty::Scale, {1, 1, 1}, {3, 1, 1},
                              LayoutClockDomain::UnscaledPresentation);
     auto actor = node("actor");
-    actor.motion = {{.id = id<AmbientMotionEntryId>("first"), .track = slide.id},
-                    {.id = id<AmbientMotionEntryId>("second"), .track = swell.id}};
+    actor.motion = {{.id = id<AmbientMotionEntryId>("first"),
+                     .track = MotionTrackRef{MotionTrackRefKind::Record, slide.id}},
+                    {.id = id<AmbientMotionEntryId>("second"),
+                     .track = MotionTrackRef{MotionTrackRefKind::Record, swell.id}}};
     // The generated idle stays silent beside authored entries.
     actor.ambient_motion = track("idle", 1000, MotionProperty::Pivot, {5, 5, 5}, {5, 5, 5},
                                  LayoutClockDomain::Gameplay);
@@ -627,8 +637,10 @@ TEST_CASE("Ambient replace layers apply before additive layers in any order",
     SpatialDefinitions source;
     source.motion_tracks = {{add.id, add}, {set.id, set}};
     auto actor = node("actor");
-    actor.motion = {{.id = id<AmbientMotionEntryId>("add"), .track = add.id},
-                    {.id = id<AmbientMotionEntryId>("set"), .track = set.id}};
+    actor.motion = {{.id = id<AmbientMotionEntryId>("add"),
+                     .track = MotionTrackRef{MotionTrackRefKind::Record, add.id}},
+                    {.id = id<AmbientMotionEntryId>("set"),
+                     .track = MotionTrackRef{MotionTrackRefKind::Record, set.id}}};
     source.stages.emplace(stage_id, Stage{stage_id, StageSpace::Canvas2D, {actor}, {}});
     const auto mounted = mount(shell(), "main", "canvas");
     StageOccurrences occurrences;
@@ -1302,7 +1314,7 @@ TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the 
     REQUIRE(restored.recompose(source, {durable}));
     const StageNodeKey binding{durable.key, address({"prop"})};
     REQUIRE(restored.bind_model_motion_phases({}));
-    const auto entry = default_ambient_motion_entry();
+    const auto entry = id<AmbientMotionEntryId>("idle");
     const auto zero = restored.snapshot().model_motion_phases.at(binding).at(entry);
     CHECK(zero.elapsed_us == 0);
     auto phase = zero;
@@ -1340,8 +1352,9 @@ TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the 
         several.motion_tracks = {{open.id, open}, {lift.id, lift}};
         const auto open_entry = id<AmbientMotionEntryId>("open");
         const auto lift_entry = id<AmbientMotionEntryId>("lift");
-        several.stages.at(stage_id).nodes[1].motion = {{.id = lift_entry, .track = lift.id},
-                                                       {.id = open_entry, .track = open.id}};
+        several.stages.at(stage_id).nodes[1].motion = {
+            {.id = lift_entry, .track = MotionTrackRef{MotionTrackRefKind::Record, lift.id}},
+            {.id = open_entry, .track = MotionTrackRef{MotionTrackRefKind::Record, open.id}}};
         StageOccurrences mounted_several;
         REQUIRE(mounted_several.recompose(several, {durable}));
         std::map<AmbientMotionEntryId, ModelMotionPhase> phases{
@@ -2238,9 +2251,13 @@ TEST_CASE("Stage Text uses Canvas projection and World billboard depth order",
     };
     source.motion_tracks.emplace(reveal_id, reveal_track({}));
     auto& world_stage = source.stages.at(world_id);
-    world_stage.nodes[1].motion = {AmbientMotionEntry{.track = reveal_id}};
+    world_stage.nodes[1].motion = {
+        AmbientMotionEntry{.id = id<AmbientMotionEntryId>("sway"),
+                           .track = MotionTrackRef{MotionTrackRefKind::Record, reveal_id}}};
     REQUIRE(FeatureContractGraph::compile(source, {}));
-    world_stage.nodes[0].motion = {AmbientMotionEntry{.track = reveal_id}};
+    world_stage.nodes[0].motion = {
+        AmbientMotionEntry{.id = id<AmbientMotionEntryId>("sway"),
+                           .track = MotionTrackRef{MotionTrackRefKind::Record, reveal_id}}};
     auto invalid = FeatureContractGraph::compile(source, {});
     REQUIRE_FALSE(invalid);
     CHECK(invalid.error().front().code == "motion.text_reveal_target");
@@ -5583,16 +5600,18 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     const StageNodeKey disabled_key{{owner, id<StageMountSlotId>("main")},
                                     address({"actor-disabled"})};
     const StageNodeKey inline_key{{owner, id<StageMountSlotId>("main")}, address({"actor-inline"})};
-    REQUIRE(state.value().set_stage_node_motion(project, disabled_key, DisabledStageNodeMotion{}));
+    const auto sway = id<AmbientMotionEntryId>("sway");
+    REQUIRE(state.value().set_stage_node_motion(project, disabled_key, sway,
+                                                DisabledStageNodeMotion{}));
     REQUIRE(state.value().set_stage_node_motion(
-        project, inline_key,
+        project, inline_key, sway,
         BoundStageNodeMotion{MotionTrackRef{MotionTrackRefKind::Inline, id<MotionTrackId>("idle")},
                              true, 1.5}));
     // Missing record motion track is rejected by SessionState.
     const StageNodeKey bad_record_key{{owner, id<StageMountSlotId>("main")},
                                       address({"actor-bad"})};
     CHECK_FALSE(state.value().set_stage_node_motion(
-        project, bad_record_key,
+        project, bad_record_key, sway,
         BoundStageNodeMotion{MotionTrackRef{MotionTrackRefKind::Record, track_id}, true, 1.0}));
 
     auto snapshot = make_save_state(project, state.value());
@@ -5806,7 +5825,9 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     auto phase_wire = encoded.value();
     auto& phase_row = phase_wire["presentation"]["stageNodes"][0];
     phase_row["motion"] = nullptr;
-    phase_row["modelMotionPhase"] = jsoncons::json::object(
+    auto& saved_phases = phase_row["modelMotionPhases"];
+    saved_phases = jsoncons::json::object();
+    saved_phases["sway"] = jsoncons::json::object(
         {{"mode", "track"},
          {"track", jsoncons::json::object({{"kind", "record"}, {"id", "missing-model-motion"}})},
          {"enabled", true},
@@ -5815,26 +5836,39 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     auto phase_decoded = decode_save_state_wire(phase_wire, "model-phase.json");
     REQUIRE(phase_decoded);
     REQUIRE(phase_decoded.value().model_motion_phases.size() == 1);
-    CHECK(phase_decoded.value().model_motion_phases.begin()->second.elapsed_us == 1234567);
+    CHECK(phase_decoded.value().model_motion_phases.begin()->second.at(sway).elapsed_us == 1234567);
     CHECK_FALSE(decode_save_state(project, phase_wire, "stale-model-phase.json"));
-    phase_row["modelMotionPhase"]["elapsedUs"] = -1;
+    saved_phases["sway"]["elapsedUs"] = -1;
     CHECK_FALSE(decode_save_state_wire(phase_wire, "negative-model-phase.json"));
-    phase_row["modelMotionPhase"]["elapsedUs"] = 1;
-    phase_row["modelMotionPhase"]["enabled"] = false;
+    saved_phases["sway"]["elapsedUs"] = 1;
+    saved_phases["sway"]["enabled"] = false;
     CHECK_FALSE(decode_save_state_wire(phase_wire, "disabled-model-phase.json"));
 
     // Reject invalid playbackRate (<= 0 or > 64) and unknown motion mode.
     auto bad_rate = encoded.value();
     for (auto& row : (bad_rate["presentation"]["stageNodes"]).array_range()) {
-        if (row["motion"]["mode"] == "track")
-            row["motion"]["playbackRate"] = 65.0;
+        if (row["motion"]["sway"]["mode"] == "track")
+            row["motion"]["sway"]["playbackRate"] = 65.0;
     }
     CHECK_FALSE(decode_save_state_wire(bad_rate, "bad-motion-rate.json"));
 
     auto bad_mode = encoded.value();
-    bad_mode["presentation"]["stageNodes"][0]["motion"] =
+    bad_mode["presentation"]["stageNodes"][0]["motion"]["sway"] =
         jsoncons::json::object({{"mode", "paused"}});
     CHECK_FALSE(decode_save_state_wire(bad_mode, "bad-motion-mode.json"));
+
+    // The former single-override shape, an empty map and the former phase member are all rejected.
+    auto old_shape = encoded.value();
+    old_shape["presentation"]["stageNodes"][0]["motion"] =
+        jsoncons::json::object({{"mode", "disabled"}});
+    const auto old_decoded = decode_save_state_wire(old_shape, "old-motion.json");
+    REQUIRE_FALSE(old_decoded);
+    CHECK(old_decoded.error().front().json_pointer == "/presentation/stageNodes/0/motion/mode");
+    old_shape["presentation"]["stageNodes"][0]["motion"] = jsoncons::json::object();
+    CHECK_FALSE(decode_save_state_wire(old_shape, "empty-motion.json"));
+    auto old_phase = phase_wire;
+    old_phase["presentation"]["stageNodes"][0]["modelMotionPhase"] = saved_phases["sway"];
+    CHECK_FALSE(decode_save_state_wire(old_phase, "old-model-phase.json"));
 }
 
 TEST_CASE("Desired Composition inputs survive a save independently per public mount",
@@ -5863,7 +5897,8 @@ TEST_CASE("Desired Composition inputs survive a save independently per public mo
         project, a, {{"image", id<AssetId>("audio-voice")}}));
     CHECK(state.value().stage_composition_inputs().at(a) == overrides);
     REQUIRE(state.value().set_stage_composition_inputs(project, b, {{"offset", Vec2{4, 5}}}));
-    REQUIRE(state.value().set_stage_node_motion(project, a, DisabledStageNodeMotion{}));
+    REQUIRE(
+        state.value().set_stage_node_motion(project, a, std::nullopt, DisabledStageNodeMotion{}));
 
     StageOccurrences previous;
     auto candidate = previous.prepare_with_composition_inputs(
@@ -5882,7 +5917,7 @@ TEST_CASE("Desired Composition inputs survive a save independently per public mo
     const auto& rows = encoded.value()["presentation"]["stageNodes"];
     REQUIRE(rows.size() == 2);
     CHECK(rows[0].size() == 7);
-    CHECK(rows[0]["motion"]["mode"] == "disabled");
+    CHECK(rows[0]["motion"]["idle"]["mode"] == "disabled");
     CHECK(rows[0]["compositionInputs"]["image"] ==
           jsoncons::json(jsoncons::json::object(
               {{"kind", "resource"}, {"type", "asset"}, {"id", "image-arrival-dialogue"}})));
@@ -6867,4 +6902,132 @@ TEST_CASE("Composition surface exports, grandchild re-exports, isolation and sim
         REQUIRE_FALSE(bad);
         CHECK(bad.error().front().code == "spatial.simulation_cycle");
     }
+}
+
+TEST_CASE("Ambient Motion Entries resolve inline tracks and reject two enabled replace writers",
+          "[spatial][motion-track][ambient-entries]")
+{
+    const auto stage_id = id<StageId>("room");
+    const auto fade = [](const char* name, StageNodePath target, double value) {
+        return MotionTrack{
+            id<MotionTrackId>(name),
+            100,
+            {100, MotionKeyframes{{std::move(target), MotionProperty::Opacity, {}}, {{0, value}}}}};
+    };
+    const auto entry = [](const char* name, MotionTrackRefKind kind, const char* track,
+                          bool enabled = true) {
+        return AmbientMotionEntry{id<AmbientMotionEntryId>(name),
+                                  MotionTrackRef{kind, id<MotionTrackId>(track)}, enabled};
+    };
+    using Kind = MotionTrackRefKind;
+    SpatialDefinitions source;
+    source.motion_tracks.emplace(id<MotionTrackId>("own"), fade("own", {}, 0.25));
+    auto lamp = node("lamp");
+    auto shade = node("shade");
+    lamp.children.push_back(shade);
+    auto other = node("other");
+    lamp.motion = {entry("own", Kind::Record, "own")};
+    other.motion = {entry("remote", Kind::Inline, "remote", false)};
+    Stage stage{stage_id, StageSpace::Canvas2D, {lamp, other}, {}};
+    // Inline targets are paths from the root of the owning record.
+    stage.motion_tracks = {fade("remote", {lamp.id}, 0.75),
+                           fade("child", {lamp.id, shade.id}, 0.5)};
+    source.stages.emplace(stage_id, stage);
+    REQUIRE(FeatureContractGraph::compile(source, {}));
+
+    // A different target is not a conflict, whichever Node holds the entry.
+    auto& nodes = source.stages.at(stage_id).nodes;
+    nodes[1].motion.push_back(entry("child", Kind::Inline, "child"));
+    REQUIRE(FeatureContractGraph::compile(source, {}));
+    nodes[1].motion[0].enabled = true;
+    const auto conflict = FeatureContractGraph::compile(source, {});
+    REQUIRE_FALSE(conflict);
+    CHECK(conflict.error().front().code == "motion.ambient_conflict");
+    CHECK(conflict.error().front().json_pointer == "/stages/0/nodes/1/motion/0");
+    nodes[1].motion[0].enabled = false;
+
+    nodes[1].motion[1].track->id = id<MotionTrackId>("own");
+    const auto missing = FeatureContractGraph::compile(source, {});
+    REQUIRE_FALSE(missing);
+    CHECK(missing.error().front().code == "motion.missing_track");
+    CHECK(missing.error().front().json_pointer == "/stages/0/nodes/1/motion/1/track");
+    nodes[1].motion[1].track->id = id<MotionTrackId>("child");
+
+    // Enabled at run time, the entry of the later Node wins and is reported.
+    const auto mounting = mount(shell(), "main", "room");
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mounting}));
+    const StageNodeKey lamp_key{mounting.key, address({"lamp"})};
+    const StageNodeKey other_key{mounting.key, address({"other"})};
+    const auto& mounted = occurrences.snapshot().stages.front();
+    CHECK(ambient_motion_conflicts(occurrences.snapshot(), mounted).empty());
+    const auto bound = [](Kind kind, const char* track) {
+        return BoundStageNodeMotion{{kind, id<MotionTrackId>(track)}, true, 1.};
+    };
+    REQUIRE(occurrences.bind_desired_motion(
+        {{other_key, {{id<AmbientMotionEntryId>("remote"), bound(Kind::Inline, "remote")}}}}));
+    const auto conflicts = ambient_motion_conflicts(occurrences.snapshot(), mounted);
+    REQUIRE(conflicts.size() == 1);
+    CHECK(conflicts.front().node == other_key);
+    CHECK(conflicts.front().entry.text() == "remote");
+    CHECK(conflicts.front().overridden_node == lamp_key);
+    const auto lamp_occurrence = occurrences.resolve(lamp_key)->occurrence;
+    auto sampled = sample_static_stage_motion(occurrences.snapshot(), mounted, 0);
+    REQUIRE(sampled);
+    CHECK(sampled.value().opacity.at(lamp_occurrence).replace == 0.75);
+
+    // Overriding one entry leaves the others playing. Added entries follow the authored ones.
+    REQUIRE(occurrences.bind_desired_motion(
+        {{other_key,
+          {{id<AmbientMotionEntryId>("child"), DisabledStageNodeMotion{}},
+           {id<AmbientMotionEntryId>("added"), bound(Kind::Record, "own")},
+           {id<AmbientMotionEntryId>("remote"), bound(Kind::Inline, "remote")}}}}));
+    const auto resolved = resolve_node_ambient_motions(occurrences.snapshot(), mounted,
+                                                       *occurrences.resolve(other_key));
+    REQUIRE(resolved);
+    REQUIRE(resolved.value().size() == 2);
+    CHECK(resolved.value()[0].entry.text() == "remote");
+    CHECK(resolved.value()[1].entry.text() == "added");
+
+    DesiredAmbientMotion too_many;
+    for (int i = 0; i < 7; ++i)
+        too_many.emplace(id<AmbientMotionEntryId>(("extra-" + std::to_string(i)).c_str()),
+                         bound(Kind::Record, "own"));
+    const auto limited = occurrences.bind_desired_motion({{other_key, too_many}});
+    REQUIRE_FALSE(limited);
+    CHECK(limited.error().front().code == "motion.entry_limit");
+}
+
+TEST_CASE("Desired motion addresses one Ambient Motion Entry or every entry",
+          "[spatial][motion-track][ambient-entries]")
+{
+    const auto project = scene_project(true);
+    auto created = SessionState::create(project);
+    REQUIRE(created);
+    auto& state = created.value();
+    const auto& frame = std::get<SceneFrame>(state.flow_stack().back());
+    const StageNodeKey key{
+        {ScenePresentationOwner{frame.frame_id, frame.scene}, id<StageMountSlotId>("main")},
+        address({"actor"})};
+    const auto first = id<AmbientMotionEntryId>("first");
+    const auto second = id<AmbientMotionEntryId>("second");
+    const BoundStageNodeMotion bound{
+        {MotionTrackRefKind::Inline, id<MotionTrackId>("idle")}, true, 1.};
+    // Only clearing and disabling can address every entry.
+    CHECK_FALSE(state.set_stage_node_motion(project, key, std::nullopt, bound));
+    REQUIRE(state.set_stage_node_motion(project, key, first, bound));
+    REQUIRE(state.set_stage_node_motion(project, key, second, bound));
+    REQUIRE(state.set_stage_node_motion(project, key, first, std::nullopt));
+    CHECK(state.stage_motion_state().at(key) == DesiredAmbientMotion{{second, bound}});
+    REQUIRE(state.set_stage_node_motion(project, key, std::nullopt, DisabledStageNodeMotion{}));
+    CHECK(state.stage_motion_state().at(key) ==
+          DesiredAmbientMotion{{second, DisabledStageNodeMotion{}}});
+    for (int i = 0; i < 7; ++i)
+        REQUIRE(state.set_stage_node_motion(
+            project, key, id<AmbientMotionEntryId>(("extra-" + std::to_string(i)).c_str()), bound));
+    const auto limited = state.set_stage_node_motion(project, key, first, bound);
+    REQUIRE_FALSE(limited);
+    CHECK(limited.error().front().code == "motion.entry_limit");
+    REQUIRE(state.set_stage_node_motion(project, key, std::nullopt, std::nullopt));
+    CHECK_FALSE(state.stage_motion_state().contains(key));
 }

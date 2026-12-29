@@ -6,7 +6,9 @@ data:
     - id: camera
       transform: {position: [1, 0, 6]}
       camera: {projection: perspective-3d, fovDeg: 50, near: 0.1, far: 100}
-      motion: {track: camera-track}
+      motion:
+        - id: camera-track
+          track: {kind: record, track: camera-track}
     - id: landmark
       mesh: {primitive: plane, size: [0.8, 0.8, 1], texture: panel}
   outputs:

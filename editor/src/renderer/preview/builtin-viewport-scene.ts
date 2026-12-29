@@ -72,7 +72,7 @@ function initialNodes(
       id: 'dark-box',
       transform: { position: [2, 0, -5] },
       mesh: { primitive: 'box', size: [1.2, 1.6, 1], transparent: true },
-      motion: { track: { kind: 'motion-track', id: 'dark-opacity' } },
+      motion: [{ id: 'dark-opacity', track: { kind: 'record', id: 'dark-opacity' } }],
     },
   ];
 }

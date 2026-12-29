@@ -586,8 +586,10 @@ style.
 The save stores desired state per Node, in `stageNodes`, keyed by the durable key:
 
 - a row has `owner`, `slot`, `address`, `transform`, `feature`, `motion` and `compositionInputs`, plus
-  optional `light`, `audioSource`, `audioPlayback`, `compositing`, `deformation`, `simulationSurface`, `modelPlayback`, `modelMotionPhase` and
+  optional `light`, `audioSource`, `audioPlayback`, `compositing`, `deformation`, `simulationSurface`, `modelPlayback`, `modelMotionPhases` and
   `controlledPlayback`. At least one value must be set.
+- `motion` and `modelMotionPhases` are nonempty objects keyed by
+  [Ambient Motion Entry](../engine/MOTION_TRACK.md#live-realization-scene-cues-and-persistence) ID.
 - `audioSource`, `compositing`, `deformation` and `simulationSurface` hold saved parameter overrides, keyed by the path inside the
   attachment, such as `{"mask.cutoff": 0.2, "emission.tint": [0.1, 0.2, 0.9]}` or `{"timeScale": 0.5}`. Empty objects, unknown paths and Nodes that cannot carry
   the parameter are rejected.

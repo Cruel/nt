@@ -1,5 +1,6 @@
 import { registerWorkbenchTargetHandler } from '@/workbench/workbench-navigation';
 import { initialStageImpulse, StageImpulseFields } from './StageImpulseFields';
+import { StageMotionFields } from './StageMotionFields';
 import { particleEmitterTargets, StageParticleFields } from './StageParticleFields';
 import {
   StagePlaybackFields,
@@ -1564,6 +1565,15 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                 sceneId={sceneId}
                 step={selected}
                 replace={replaceStep}
+              />
+            )}
+            {selected.type === 'stage-motion' && selected.mode === 'ambient' && (
+              <StageMotionFields
+                project={project}
+                scene={data}
+                sceneId={sceneId}
+                step={selected}
+                replace={replaceStageStep}
               />
             )}
             {(selected.type === 'set-particle-emitting' ||

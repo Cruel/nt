@@ -6502,6 +6502,13 @@ private:
                                       "Invalid Audio Source cue target or value.",
                                       instruction_path);
                         } else if constexpr (std::is_same_v<T, StageMotionInstruction>) {
+                            if (instruction.mode == StageMotionMode::Ambient
+                                    ? instruction.action == StageMotionAmbientAction::Set &&
+                                          !instruction.entry
+                                    : instruction.entry.has_value())
+                                error("compiled_project.invalid_stage_motion_entry",
+                                      "Only ambient stage-motion names an entry, and set must.",
+                                      instruction_path + "/entry");
                             if (instruction.track &&
                                 instruction.track->kind == MotionTrackRefKind::Record) {
                                 const auto* spatial = m_input.spatial.get();

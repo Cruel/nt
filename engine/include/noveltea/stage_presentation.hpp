@@ -688,6 +688,8 @@ private:
     core::Diagnostics m_diagnostics;
     std::map<core::PresentationSnapshotRevision, std::set<core::StageMountKey>> m_light_cap_reports;
     std::set<core::PresentationSnapshotRevision> m_blend_shadow_checked;
+    std::optional<core::PresentationSnapshotRevision> m_motion_conflict_revision;
+    std::set<core::AmbientMotionConflict> m_motion_conflicts;
     std::uint64_t m_generation = 0;
     std::uint32_t m_retained_structure_rebuilds = 0;
     std::uint32_t m_clock_batch_rebuilds = 0;

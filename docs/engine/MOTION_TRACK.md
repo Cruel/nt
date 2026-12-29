@@ -141,17 +141,35 @@ retained samples for a track that targets its own Node.
   Input Region reconstructs exactly. Unscaled bound Model Node tracks cannot
   write to gameplay-tracked Model ancestry. Ambient looping track markers never
   dispatch gameplay signals.
-- **Several entries per Node:** the runtime plays an ordered list of up to 8 entries
-  (`AmbientMotionEntry`), each with its own ID, clock epoch and Model phase. On recompose, an entry
-  with the same ID, track and rate keeps its phase, and only a changed entry restarts. All replace
-  layers apply before all additive layers for every property, whatever order the tracks are
-  evaluated in; between two replace tracks the last evaluated one wins. Authored, compiled and saved
-  forms still name one track per Node, which becomes the default entry. A desired motion override
-  replaces the whole list. [ADR 0027](../adr/0027-animated-composition-inputs-and-ambient-motion-entries.md)
-  describes the authored form.
+- **Ambient Motion Entries:** a Node lists up to 8 entries under `motion`, in order. Each has an ID that
+  is unique on the Node, a `track`, and optional `enabled` and `playbackRate`:
+
+  ```yaml
+  motion:
+    - id: flicker
+      track: { kind: inline, id: lamp-flicker }
+    - id: sway
+      track: { kind: record, track: gentle-sway }
+      playbackRate: 0.8
+  ```
+
+  An inline reference names a track of the Stage or Composition that owns the Node. A Composition
+  binding addresses `motion.<id>.track`, `motion.<id>.enabled` or `motion.<id>.playbackRate`. The entry
+  must exist, and may omit `track` only when a binding supplies it.
+  Each entry has its own clock epoch and Model phase. On recompose, an entry with the same ID, track
+  and rate keeps its phase, and only a changed entry restarts.
+- **Layers and conflicts:** all replace layers apply before all additive layers for every property. Two
+  replace tracks that write one channel in the same Stage or Composition are rejected with
+  `motion.ambient_conflict` when both start enabled, even from different Nodes. A bound entry counts with
+  the default of its input. If both become enabled at run time, the last in Node order, then list order,
+  wins, and `StagePresentationBackend` warns once until the conflict ends.
+  [ADR 0027](../adr/0027-animated-composition-inputs-and-ambient-motion-entries.md) explains the design.
 - **Canonical `stage-motion` Scene cue:**
-  - `mode: 'ambient'` (`action: 'set' | 'disable' | 'clear'`, `track`, `enabled`,
-    `playbackRate`) updates desired node motion bindings in `SessionState`.
+  - `mode: 'ambient'` (`action: 'set' | 'disable' | 'clear'`, `entry`, `track`, `enabled`,
+    `playbackRate`) updates desired entries in `SessionState`. `set` requires `entry`, and overrides an
+    authored entry or adds one within the limit of 8. Added entries follow the authored ones, by ID.
+    `disable` and `clear` without `entry` affect every entry. Disabling an entry that the Node does not
+    have changes nothing.
   - `mode: 'once'` (`persistence: 'commit' | 'transient'`, `await`, `skippable`,
     `clock`, `playbackRate`) lowers onto `PresentationCoordinator` and
     `StageTransitionBackend`. `commit` writes terminal transform values at admission
@@ -169,6 +187,10 @@ retained samples for a track that targets its own Node.
 - **Character idle lowering:** Character `bob`, `sway`, and `pulse` idles lower onto
   analytic `oscillate` `Motion Track`s (`MotionSpace::Viewport`, `MotionBlend::Additive`,
   `MotionTrackLoop::Loop`) on Character sprite layers. The idle plays only when its Node has no
-  ambient entry or desired motion override.
+  ambient entry or desired motion override. It does not count toward the 8 entries. Disabling every entry
+  of a Node that has none stops the idle, saved under the reserved entry ID `idle`.
 - **Saving:** a `stageNodes` row (see [Saved state](../architecture/SPATIAL_STAGE_CONTRACTS.md#saved-state))
-  stores only desired motion bindings: `disabled` or `{mode: "track", track, enabled, playbackRate}`.
+  maps the ID of each overridden entry to `{mode: "disabled"}` or
+  `{mode: "track", track, enabled, playbackRate}`. Entries without an override are not saved.
+  `modelMotionPhases` maps entry IDs to a phase that repeats the track and rate, and Load rejects a phase
+  that no longer matches them.

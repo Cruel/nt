@@ -129,7 +129,15 @@ describe.skipIf(!nativeFocusedWitness)('native focused Stage preview', () => {
           {
             id: 'box',
             mesh: { primitive: 'box', size: [1, 2, 3] },
-            motion: { track: { $ref: { collection: 'motion-tracks', id: 'drift' } } },
+            motion: [
+              {
+                id: 'drift',
+                track: {
+                  kind: 'record',
+                  track: { $ref: { collection: 'motion-tracks', id: 'drift' } },
+                },
+              },
+            ],
           },
         ],
       },

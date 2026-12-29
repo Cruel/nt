@@ -330,7 +330,9 @@ TEST_CASE("Ambient Motion Tracks animate transforms, visibility, opacity, and ma
     const auto unscaled_track = *unscaled_node.ambient_motion;
     defs.motion_tracks.emplace(unscaled_track.id, unscaled_track);
     unscaled_node.ambient_motion.reset();
-    unscaled_node.motion = {AmbientMotionEntry{.track = unscaled_track.id}};
+    unscaled_node.motion = {
+        AmbientMotionEntry{.id = id<AmbientMotionEntryId>("sway"),
+                           .track = MotionTrackRef{MotionTrackRefKind::Record, unscaled_track.id}}};
     defs.stages.emplace(stage_id, Stage{stage_id,
                                         StageSpace::Canvas2D,
                                         {camera, gameplay_node, unscaled_node},
@@ -444,9 +446,12 @@ TEST_CASE("Live ambient entries on one Node keep separate epochs and blend layer
     const auto dim = track("dim", 1000, MotionProperty::Opacity, .5, .5, MotionBlend::Replace);
     const auto drift = track("drift", 1000, MotionProperty::Position, Vec3{}, Vec3{200, 0, 0},
                              MotionBlend::Replace);
-    actor.motion = {{.id = id<AmbientMotionEntryId>("flicker"), .track = flicker.id},
-                    {.id = id<AmbientMotionEntryId>("dim"), .track = dim.id},
-                    {.id = id<AmbientMotionEntryId>("drift"), .track = drift.id}};
+    actor.motion = {{.id = id<AmbientMotionEntryId>("flicker"),
+                     .track = MotionTrackRef{MotionTrackRefKind::Record, flicker.id}},
+                    {.id = id<AmbientMotionEntryId>("dim"),
+                     .track = MotionTrackRef{MotionTrackRefKind::Record, dim.id}},
+                    {.id = id<AmbientMotionEntryId>("drift"),
+                     .track = MotionTrackRef{MotionTrackRefKind::Record, drift.id}}};
     SpatialDefinitions defs;
     defs.motion_tracks = {{flicker.id, flicker}, {dim.id, dim}, {drift.id, drift}};
     defs.stages.emplace(stage_id, Stage{stage_id,
@@ -479,6 +484,24 @@ TEST_CASE("Live ambient entries on one Node keep separate epochs and blend layer
     check(0, .6f);
     stages.realize(make_clock(700, 700, 200, 200));
     check(80, .8f);
+    CHECK(stages.take_diagnostics().empty());
+
+    // Two replace writers of one channel: the later entry wins and is reported once.
+    const auto dark = track("dark", 1000, MotionProperty::Opacity, .3, .3, MotionBlend::Replace);
+    defs.motion_tracks.emplace(dark.id, dark);
+    defs.stages.at(stage_id).nodes[1].motion.push_back(
+        {.id = id<AmbientMotionEntryId>("dark"),
+         .track = MotionTrackRef{MotionTrackRefKind::Record, dark.id}});
+    publish();
+    stages.realize(make_clock(700, 700, 0, 0));
+    check(80, .6f);
+    const auto diagnostics = stages.take_diagnostics();
+    REQUIRE(diagnostics.size() == 1);
+    CHECK(diagnostics.front().code == "motion.ambient_conflict");
+    CHECK(diagnostics.front().severity == ErrorSeverity::Warning);
+    publish();
+    stages.realize(make_clock(700, 700, 0, 0));
+    CHECK(stages.take_diagnostics().empty());
 }
 
 TEST_CASE("Ambient Motion Track epochs retain phase across compatible republishes and reset on "
@@ -524,7 +547,9 @@ TEST_CASE("Ambient Motion Track epochs retain phase across compatible republishe
     REQUIRE(occurrences.recompose(defs, {{mount, stage_id}}));
     REQUIRE(occurrences.bind_desired_motion(
         {{node_key,
-          BoundStageNodeMotion{MotionTrackRef{MotionTrackRefKind::Record, track_id}, true, 1.0}}}));
+          {{id<AmbientMotionEntryId>("sway"),
+            BoundStageNodeMotion{MotionTrackRef{MotionTrackRefKind::Record, track_id}, true,
+                                 1.0}}}}}));
     auto snap1 = std::make_shared<const StageSnapshot>(occurrences.snapshot());
     const auto actor_occ = snap1->stages[0].nodes[1].occurrence;
 
@@ -549,7 +574,9 @@ TEST_CASE("Ambient Motion Track epochs retain phase across compatible republishe
     // Incompatible replacement (playbackRate changed to 2.0) restarts phase at 0ms.
     REQUIRE(occurrences.bind_desired_motion(
         {{node_key,
-          BoundStageNodeMotion{MotionTrackRef{MotionTrackRefKind::Record, track_id}, true, 2.0}}}));
+          {{id<AmbientMotionEntryId>("sway"),
+            BoundStageNodeMotion{MotionTrackRef{MotionTrackRefKind::Record, track_id}, true,
+                                 2.0}}}}}));
     auto snap3 = std::make_shared<const StageSnapshot>(occurrences.snapshot());
     REQUIRE(stages.reconcile(snap3, PresentationSnapshotRevision::from_number(3),
                              Size{400.0f, 300.0f}));
@@ -629,7 +656,9 @@ TEST_CASE("Continuous Room Stage reconciliation retains texture residency and am
 
     const StageNodeKey key{continuous_stage_mount_key(shared), {{}, {actor.id}}};
     const StageMotionState motion{
-        {key, BoundStageNodeMotion{MotionTrackRef{MotionTrackRefKind::Record, track_id}, true, 1}}};
+        {key,
+         {{id<AmbientMotionEntryId>("sway"),
+           BoundStageNodeMotion{MotionTrackRef{MotionTrackRefKind::Record, track_id}, true, 1}}}}};
     StageOccurrences occurrences;
     const RoomStageCatalog catalog{{400, 300}, {}, {}, {}};
     const RoomStageGeometry geometry{};

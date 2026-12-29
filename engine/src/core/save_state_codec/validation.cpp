@@ -2482,20 +2482,26 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
                   "Stage feature has a stale owner or mismatched durable node key.");
     }
 
-    for (const auto& [key, motion] : save.stage_motion) {
+    for (const auto& [key, entries] : save.stage_motion) {
         if (!valid_saved_stage_key(project, save, key) || !valid_stage_node_address(key.address) ||
-            !valid_stage_node_motion(motion)) {
+            entries.empty() || !std::ranges::all_of(entries, [](const auto& entry) {
+                return valid_stage_node_motion(entry.second);
+            })) {
             error("save_codec.invalid_presentation_record",
                   "Stage motion override has a stale owner, invalid address, or invalid binding.");
             continue;
         }
-        if (const auto* bound = std::get_if<BoundStageNodeMotion>(&motion);
-            bound && bound->track.kind == MotionTrackRefKind::Record) {
-            const auto* spatial = project.spatial();
-            if (!spatial || !spatial->motion_tracks.contains(bound->track.id))
-                error("save_codec.invalid_presentation_record",
-                      "Stage motion override references a missing standalone Motion Track.");
-        }
+        if (!within_ambient_motion_limit({}, entries))
+            error("save_codec.invalid_presentation_record",
+                  "Stage motion override exceeds the Ambient Motion Entry limit.");
+        for (const auto& [id, motion] : entries)
+            if (const auto* bound = std::get_if<BoundStageNodeMotion>(&motion);
+                bound && bound->track.kind == MotionTrackRefKind::Record) {
+                const auto* spatial = project.spatial();
+                if (!spatial || !spatial->motion_tracks.contains(bound->track.id))
+                    error("save_codec.invalid_presentation_record",
+                          "Stage motion override references a missing standalone Motion Track.");
+            }
     }
 
     for (const auto& [key, inputs] : save.stage_composition_inputs) {
@@ -2736,13 +2742,19 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
         }
         return *owner == physical.owner && slot == physical.slot;
     };
-    for (const auto& [key, phase] : save.model_motion_phases) {
+    for (const auto& [key, phases] : save.model_motion_phases) {
         const auto* spatial = project.spatial();
         const auto stage_id = saved_stage_id(key);
-        bool valid =
-            valid_saved_stage_key(project, save, key) && valid_stage_node_address(key.address) &&
-            valid_stage_node_motion(BoundStageNodeMotion{phase.track, true, phase.playback_rate}) &&
-            phase.elapsed_us >= 0 && spatial && stage_id;
+        bool valid = valid_saved_stage_key(project, save, key) &&
+                     valid_stage_node_address(key.address) && !phases.empty() &&
+                     std::ranges::all_of(phases,
+                                         [](const auto& item) {
+                                             const auto& phase = item.second;
+                                             return phase.elapsed_us >= 0 &&
+                                                    valid_stage_node_motion(BoundStageNodeMotion{
+                                                        phase.track, true, phase.playback_rate});
+                                         }) &&
+                     spatial && stage_id;
         if (valid) {
             // Re-expand the exact authored occurrence to validate the binding,
             // including nested Composition targets and selector aliases.
@@ -2759,13 +2771,18 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
                     desired.emplace(binding, found->second);
                 for (const auto& [alias, motion] : save.stage_motion)
                     if (alias != key && aliases_phase_mount(alias, key, *stage_id))
-                        desired.insert_or_assign(binding, motion);
+                        for (const auto& [id, value] : motion)
+                            desired[binding].insert_or_assign(id, value);
                 auto bound = occurrences.bind_desired_motion(desired);
-                auto phases = bound ? occurrences.bind_model_motion_phases(
-                                          {{binding, {{default_ambient_motion_entry(), phase}}}})
-                                    : Result<void, Diagnostics>::failure(bound.error());
-                valid = phases.has_value() &&
-                        occurrences.snapshot().model_motion_phases.contains(binding);
+                auto accepted = bound ? occurrences.bind_model_motion_phases({{binding, phases}})
+                                      : Result<void, Diagnostics>::failure(bound.error());
+                const auto& mounted = occurrences.snapshot().model_motion_phases;
+                const auto found = mounted.find(binding);
+                // Every saved entry must still play, not only some of them.
+                valid = accepted.has_value() && found != mounted.end() &&
+                        std::ranges::all_of(phases, [&](const auto& item) {
+                            return found->second.contains(item.first);
+                        });
             }
         }
         if (!valid)

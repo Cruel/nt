@@ -36,6 +36,7 @@ import {
   layoutRefSchema,
   roomRefSchema,
   stageRefSchema,
+  stageMotionTrackRefSchema,
 } from './authoring-flow';
 import { visualSchema } from './authoring-animations';
 import {
@@ -56,7 +57,6 @@ import {
   compositionSignalsSchema,
   compositionSurfacesSchema,
   compositionBindingsSchema,
-  motionTrackRefSchema,
 } from './authoring-composition-contract';
 
 const finite = z.number().finite();
@@ -1207,6 +1207,25 @@ export const stageControllerSchema = validateControllerSchema(
   ),
 );
 
+export const MAX_AMBIENT_MOTION_ENTRIES = 8;
+export const ambientMotionEntrySchema = z
+  .object({
+    id: entityIdSchema,
+    track: stageMotionTrackRefSchema
+      .optional()
+      .describe('May be omitted only when a Composition binding supplies the track.'),
+    playbackRate: positive.max(64).optional(),
+    enabled: z.boolean().optional(),
+  })
+  .strict();
+export type AmbientMotionEntryData = z.infer<typeof ambientMotionEntrySchema>;
+
+export const ambientMotionBindingFields = ['track', 'enabled', 'playbackRate'] as const;
+export type AmbientMotionBindingField = (typeof ambientMotionBindingFields)[number];
+export function ambientMotionBindingTarget(entryId: string, field: AmbientMotionBindingField) {
+  return `motion.${entryId}.${field}` as const;
+}
+
 const nodeFields = z
   .object({
     id: entityIdSchema,
@@ -1256,14 +1275,7 @@ const nodeFields = z
     composition: compositionRefSchema.optional(),
     inputs: compositionSchemas.values.optional(),
     bindings: compositionBindingsSchema.optional(),
-    motion: z
-      .object({
-        track: motionTrackRefSchema,
-        playbackRate: positive.max(64).optional(),
-        enabled: z.boolean().optional(),
-      })
-      .strict()
-      .optional(),
+    motion: z.array(ambientMotionEntrySchema).min(1).max(MAX_AMBIENT_MOTION_ENTRIES).optional(),
     reactiveDrivers: z.array(reactiveDriverSchema).max(64).optional(),
     controller: stageControllerSchema.optional(),
   })
@@ -1424,6 +1436,7 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
           pointerBrush?: z.infer<typeof pointerBrushSchema>;
         };
         reactiveDrivers?: { pointerBrush?: z.infer<typeof pointerBrushSchema> }[];
+        motion?: AmbientMotionEntryData[];
         mesh?: {
           primitive?: string;
           transparent?: boolean;
@@ -1630,6 +1643,37 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
                 message: 'Only one Stage-owned node may declare an activity contract.',
               });
             seen = true;
+          }
+          const entries = node.motion ?? [];
+          entries.forEach((entry, entryIndex) => {
+            if (entries.findIndex((other) => other.id === entry.id) !== entryIndex)
+              ctx.addIssue({
+                code: 'custom',
+                path: [...nodePath, 'motion', entryIndex, 'id'],
+                message: `Duplicate Ambient Motion Entry ID '${entry.id}'.`,
+              });
+            if (!entry.track && !node.bindings?.[ambientMotionBindingTarget(entry.id, 'track')])
+              ctx.addIssue({
+                code: 'custom',
+                path: [...nodePath, 'motion', entryIndex, 'track'],
+                message: 'An Ambient Motion Entry needs a track or a binding that supplies one.',
+              });
+          });
+          for (const target of Object.keys(node.bindings ?? {})) {
+            if (
+              target.startsWith('motion.') &&
+              !entries.some((entry) =>
+                ambientMotionBindingFields.some(
+                  (field) => ambientMotionBindingTarget(entry.id, field) === target,
+                ),
+              )
+            )
+              ctx.addIssue({
+                code: 'custom',
+                path: [...nodePath, 'bindings', target],
+                message:
+                  'A motion binding must be motion.<entry>.track, .enabled or .playbackRate for an entry of this Node.',
+              });
           }
           if (node.children) visit(node.children, [...nodePath, 'children']);
         });

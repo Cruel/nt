@@ -1009,7 +1009,8 @@ void RuntimeSession::Impl::project_publication(WorkResult& work,
              .severity = core::ErrorSeverity::Warning});
     }
     for (const auto& key : stages.missing_desired_motion) {
-        auto removed = m_kernel->state().set_stage_node_motion(m_project, key, std::nullopt);
+        auto removed =
+            m_kernel->state().set_stage_node_motion(m_project, key, std::nullopt, std::nullopt);
         if (!removed) {
             core::append_diagnostics(result.diagnostics, std::move(removed).error());
             continue;

@@ -16,6 +16,8 @@ import {
   compositionDataSchema,
   type CompositionData,
   type StageNodeData,
+  ambientMotionBindingTarget,
+  type AmbientMotionBindingField,
 } from '../../../shared/project-schema/authoring-spatial';
 import type { z } from 'zod';
 import type { CompositionInput, CompositionValue } from './CompositionInputControl';
@@ -345,15 +347,18 @@ export function bindingTargets(
   project: AuthoringProject,
 ): string[] {
   const targets: string[] = [];
+  const entryTargets = (field: AmbientMotionBindingField) =>
+    (node.motion ?? []).map((entry) => ambientMotionBindingTarget(entry.id, field));
   const vector = input.type === 'vec2' || input.type === 'vec3';
   const image =
     input.type === 'asset' && input.allowedKinds?.length === 1 && input.allowedKinds[0] === 'image';
   if (vector) targets.push('transform.position', 'transform.scale', 'transform.pivot');
   if (input.type === 'vec3' && !input.viewportHandle) targets.push('transform.rotationDeg');
   if (input.viewportHandle) return targets;
-  if (input.type === 'boolean') targets.push('visible', 'motion.enabled');
-  if (input.type === 'integer' || input.type === 'number') targets.push('motion.playbackRate');
-  if (input.type === 'motion-track') targets.push('motion.track');
+  if (input.type === 'boolean') targets.push('visible', ...entryTargets('enabled'));
+  if (input.type === 'integer' || input.type === 'number')
+    targets.push(...entryTargets('playbackRate'));
+  if (input.type === 'motion-track') targets.push(...entryTargets('track'));
   if (node.visual) {
     if (input.type === 'color') targets.push('visual.tint');
     if (image || input.type === 'animation') targets.push('visual.source');

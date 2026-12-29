@@ -61,6 +61,12 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
   `canvasLayout` on the mounting Node.
 - Composable non-drawables (`inputRegions`, `dropSurface`, `light`, `camera`, `controller`,
   `reactiveDrivers`, `motion`, `flatten`) combine per the registry's space/cardinality rules.
+- `motion` lists up to 8 ambient loops, each with its own `id`, `track` and optional `playbackRate` and
+  `enabled`. Name an inline track of the same Stage or Composition with `track: { kind: inline, id }`, or
+  a catalog Motion Track with `track: { kind: record, track }`. Bind `motion.<id>.track`, `.enabled` or
+  `.playbackRate`. Only one enabled replace track may write a channel, so make the others
+  `blend: additive` or start them disabled. In a Scene, `stage-motion` with `mode: ambient` and
+  `action: set` needs `entry`. `disable` and `clear` without `entry` affect every entry.
 - `compositing: { blendMode: normal | add | screen | multiply }` combines a Visual, Mesh or flattened
   Canvas group with the backdrop without changing its Material. Artistic modes on a Mesh need
   `transparent: true` or a Material with `alphaMode: blend`. On a `flatten` Node it targets the

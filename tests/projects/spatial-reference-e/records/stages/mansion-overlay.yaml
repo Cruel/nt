@@ -16,7 +16,9 @@ data:
       transform: {position: [1700, 700, 0]}
       painterOrder: 1
       bounds: {x: 0, "y": 0, width: 140, height: 140}
-      motion: {track: hide-offscreen}
+      motion:
+        - id: hide-offscreen
+          track: {kind: record, track: hide-offscreen}
     - id: receiving-slot
       transform: {position: [280, 700, 0]}
       painterOrder: 2

@@ -473,8 +473,11 @@ public:
     [[nodiscard]] Result<void, Diagnostics> set_stage_node_transform(const CompiledProject& project,
                                                                      StageNodeKey key,
                                                                      TransformOverride value);
+    // Without a value this clears the override. Without an entry it applies to every entry, which
+    // only clearing and disabling can do.
     [[nodiscard]] Result<void, Diagnostics>
     set_stage_node_motion(const CompiledProject& project, StageNodeKey key,
+                          std::optional<AmbientMotionEntryId> entry,
                           std::optional<DesiredStageNodeMotion> value);
     [[nodiscard]] const DesiredMaterialParameter*
     material_parameter(const MaterialParameterTarget& occurrence, const PresentationOwner& owner,

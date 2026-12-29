@@ -18,7 +18,9 @@ data:
     - id: fountain
       transform: {position: [0, 0, 5]}
       mesh: {primitive: box, size: [0.9, 0.9, 0.9], materialApplication: {material: lab-world-pbr}}
-      motion: {track: spatial-fountain-orbit}
+      motion:
+        - id: spatial-fountain-orbit
+          track: {kind: record, track: spatial-fountain-orbit}
       audioSource:
         asset: spatial-fountain
         playback: loop
@@ -29,7 +31,9 @@ data:
     - id: radio
       transform: {position: [-3.5, 0.5, 2]}
       mesh: {primitive: box, size: [0.8, 0.6, 0.5], materialApplication: {material: lab-world-toon}}
-      motion: {track: spatial-radio-spin}
+      motion:
+        - id: spatial-radio-spin
+          track: {kind: record, track: spatial-radio-spin}
       audioSource:
         asset: spatial-radio
         playback: loop
@@ -65,7 +69,9 @@ data:
     - id: crosser
       transform: {position: [-5, 1.5, 7.6]}
       mesh: {primitive: box, size: [0.45, 0.45, 0.45], materialApplication: {material: lab-world-toon}}
-      motion: {track: spatial-crosser-sweep}
+      motion:
+        - id: spatial-crosser-sweep
+          track: {kind: record, track: spatial-crosser-sweep}
       audioSource:
         asset: spatial-radio
         playback: loop

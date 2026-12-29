@@ -1658,6 +1658,16 @@ Json compiled_instance(const Json& project, const NativeMessageProjection& messa
 }
 } // namespace
 
+Json lower_stage_motion_track(const Json& value)
+{
+    if (value.is_null())
+        return nullptr;
+    if (string(value, "kind") == "record")
+        return Json::object(
+            {{"kind", "record"}, {"id", string(object(value.at("track"), "$ref"), "id")}});
+    return Json::object({{"kind", "inline"}, {"id", string(value, "id")}});
+}
+
 Json lower_focused_character_definition(const Json& admitted_project,
                                         const NativeMessageProjection& messages,
                                         const std::string& id)
@@ -3787,7 +3797,9 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
                             entry = reference(entry, kind);
         }
         if (node.contains("motion"))
-            node["motion"]["track"] = reference(node["motion"].at("track"), "motion-track");
+            for (auto& entry : node["motion"].array_range())
+                if (entry.contains("track"))
+                    entry["track"] = lower_stage_motion_track(entry.at("track"));
         if (node.contains("inputs"))
             for (auto& entry : node["inputs"].object_range())
                 lower_composition_value(entry.value());

@@ -5,6 +5,7 @@
 #include "noveltea/core/presentation_operation_contracts.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 #include <chrono>
+#include <span>
 
 namespace noveltea::core {
 
@@ -50,7 +51,24 @@ struct ResolvedAmbientMotion {
     MotionTrack track;
     MotionTrackRefKind kind;
 };
-// Enabled tracks in list order. A desired override replaces the whole list.
+// Tracks an inline reference on this Node can name: those of the Stage or Composition owning it.
+[[nodiscard]] std::span<const MotionTrack> inline_motion_tracks(const MountedStage& stage,
+                                                                const MountedStageNode& node);
+[[nodiscard]] const MotionTrack*
+find_motion_track(const std::map<MotionTrackId, MotionTrack>& records,
+                  std::span<const MotionTrack> inline_tracks, const MotionTrackRef& ref);
+// Enabled replace tracks that write a channel which an earlier entry of the Stage also writes.
+// The later entry wins.
+struct AmbientMotionConflict {
+    StageNodeKey node;
+    AmbientMotionEntryId entry;
+    StageNodeKey overridden_node;
+    AmbientMotionEntryId overridden_entry;
+    auto operator<=>(const AmbientMotionConflict&) const = default;
+};
+[[nodiscard]] std::vector<AmbientMotionConflict>
+ambient_motion_conflicts(const StageSnapshot& snapshot, const MountedStage& stage);
+// Enabled tracks: authored entries in list order, then added ones by ID.
 [[nodiscard]] Result<std::vector<ResolvedAmbientMotion>, Diagnostics>
 resolve_node_ambient_motions(const StageSnapshot& snapshot, const MountedStage& stage,
                              const MountedStageNode& node);

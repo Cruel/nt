@@ -38,9 +38,9 @@ data:
               kind: image,
               image: white
             }
-          motion: {
-              track: sway
-            }
+          motion:
+            - id: sway
+              track: {kind: record, track: sway}
     - id: trajectories
       children:
         - id: finite-row
@@ -97,6 +97,6 @@ data:
                   kind: image,
                   image: green
                 }
-              motion: {
-                  track: sway
-                }
+              motion:
+                - id: sway
+                  track: {kind: record, track: sway}

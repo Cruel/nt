@@ -1622,6 +1622,40 @@ class Validator {
                                   "semantic." + id,
                                   "Particle Emitter pointer brush requires interactionBounds.");
                     }
+                    std::set<std::string> motion_entries;
+                    if (const auto* motion = field(node, "motion"); motion && motion->is_array())
+                        for (std::size_t j = 0; j < motion->size(); ++j) {
+                            const auto& entry = motion->at(j);
+                            const auto* entry_id = field(entry, "id");
+                            if (!entry_id || !entry_id->is_string())
+                                continue;
+                            const auto name = entry_id->template as<std::string>();
+                            const auto at = location + "/motion/" + std::to_string(j);
+                            if (!motion_entries.insert(name).second)
+                                issue(errors, at + "/id", "semantic." + id,
+                                      "Duplicate Ambient Motion Entry ID '" + name + "'.");
+                            if (!entry.contains("track") &&
+                                !(bindings && field(*bindings, "motion." + name + ".track")))
+                                issue(errors, at + "/track", "semantic." + id,
+                                      "An Ambient Motion Entry needs a track or a binding that "
+                                      "supplies one.");
+                        }
+                    if (bindings && bindings->is_object())
+                        for (const auto& binding : bindings->object_range()) {
+                            const std::string target(binding.key());
+                            if (!target.starts_with("motion."))
+                                continue;
+                            const auto separator = target.rfind('.');
+                            const auto name = separator > 7 ? target.substr(7, separator - 7) : "";
+                            const auto suffix = target.substr(separator + 1);
+                            if (!motion_entries.contains(name) ||
+                                (suffix != "track" && suffix != "enabled" &&
+                                 suffix != "playbackRate"))
+                                issue(errors, location + "/bindings/" + pointer_token(target),
+                                      "semantic." + id,
+                                      "A motion binding must be motion.<entry>.track, .enabled or "
+                                      ".playbackRate for an entry of this Node.");
+                        }
                     if (const auto* drivers = field(node, "reactiveDrivers");
                         drivers && drivers->is_array())
                         for (std::size_t j = 0; j < drivers->size(); ++j)

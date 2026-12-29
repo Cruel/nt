@@ -124,8 +124,8 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                   const std::map<MessageId, std::set<AssetId>>& text_icon_assets)
 {
     for (const auto& motion : node.motion)
-        if (motion.track)
-            entry.edges.insert(*motion.track);
+        if (motion.track && motion.track->kind == MotionTrackRefKind::Record)
+            entry.edges.insert(motion.track->id);
     if (transform.billboard != Billboard::None)
         entry.requires_spatial_3d = true;
     const auto material_edges = [&](const auto& material) {
@@ -1220,6 +1220,8 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         return Result<void, Diagnostics>::success();
     };
     for (const auto& [id, stage] : definitions.stages) {
+        if (auto motion = validate_stage_ambient_motion(definitions, stage); !motion)
+            return Result<FeatureContractGraph, Diagnostics>::failure(motion.error());
         auto checked = check_spawn_targets(check_spawn_targets, stage.nodes);
         if (!checked)
             return Result<FeatureContractGraph, Diagnostics>::failure(checked.error());
@@ -1557,10 +1559,11 @@ FeatureContractGraph::mounted_readiness(const StageSnapshot& snapshot) const
             }
             if (const auto desired = snapshot.desired_motion.find(node.key);
                 desired != snapshot.desired_motion.end()) {
-                if (const auto* binding = std::get_if<BoundStageNodeMotion>(&desired->second);
-                    binding && binding->enabled &&
-                    binding->track.kind == MotionTrackRefKind::Record)
-                    effective.edges.insert(binding->track.id);
+                for (const auto& [id, value] : desired->second)
+                    if (const auto* binding = std::get_if<BoundStageNodeMotion>(&value);
+                        binding && binding->enabled &&
+                        binding->track.kind == MotionTrackRefKind::Record)
+                        effective.edges.insert(binding->track.id);
             }
             if (node.composition) {
                 identities.reachable.insert(*node.composition);

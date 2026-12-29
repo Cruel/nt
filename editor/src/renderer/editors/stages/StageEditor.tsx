@@ -120,6 +120,8 @@ import { StageSimulationSurfaceInspector } from './inspector/StageSimulationSurf
 import { stageNodeHasPointerBounds } from '../../../shared/project-schema/authoring-spatial';
 import { StageAudioSourceInspector } from './inspector/StageAudioSourceInspector';
 import { AddAttachmentPopover } from './inspector/AddAttachmentPopover';
+import { StageAmbientMotionInspector } from './inspector/StageAmbientMotionInspector';
+import { ambientTrackOptions, removeAmbientMotion } from './ambient-motion-editing';
 import { StageMultiSelectInspector } from './inspector/StageMultiSelectInspector';
 import { StageTextInspector } from './StageTextInspector';
 import { StageAttachmentInspector } from './StageAttachmentInspector';
@@ -3156,7 +3158,7 @@ export function StageEditor({
                           ? undefined
                           : () =>
                               removeAttachment(
-                                { motion: undefined },
+                                removeAmbientMotion(node),
                                 'stageInspector.attachments.motion',
                               )
                       }
@@ -3164,7 +3166,12 @@ export function StageEditor({
                         name: t('stageInspector.attachments.motion'),
                       })}
                     >
-                      <div className="text-muted-foreground">{node.motion.track.$ref.id}</div>
+                      <StageAmbientMotionInspector
+                        node={node}
+                        tracks={ambientTrackOptions(project, stage.data.motionTracks ?? [])}
+                        disabled={nodeReadOnly}
+                        onPatch={(patch) => void applyNodePatch(patch, t('ambientMotion.edit'))}
+                      />
                     </InspectorSection>
                   )}
 
@@ -3176,6 +3183,7 @@ export function StageEditor({
                         space={space}
                         node={node}
                         allNodes={stage.data.nodes}
+                        inlineTracks={stage.data.motionTracks ?? []}
                         project={project}
                         disabled={!edit}
                         onAddPatch={applyNodePatch}

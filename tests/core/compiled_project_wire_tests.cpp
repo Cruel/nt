@@ -1287,7 +1287,7 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
             noveltea::core::json_access::parse(R"({"nodeCount":4,"writableNodes":[3],"clips":[]})")
                 .value();
         raw["motion"] = noveltea::core::json_access::parse(
-                            R"({"track":{"kind":"motion-track","id":"open-door"}})")
+                            R"([{"id":"open","track":{"kind":"record","id":"open-door"}}])")
                             .value();
         document["motionTracks"] = noveltea::core::json_access::parse(R"([
           {"id":"open-door","durationMs":1000,"root":{"type":"keyframes",
@@ -1307,6 +1307,17 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
         CHECK_FALSE(decode_compiled_project(document));
         root["modelNode"] = "Door";
         CHECK(decode_compiled_project(document));
+        for (const auto& [shape, location] :
+             {std::pair{R"({"track":{"kind":"record","id":"open-door"}})", "/motion"},
+              std::pair{R"([{"id":"open","track":{"kind":"motion-track","id":"open-door"}}])",
+                        "/motion/0/track/kind"},
+              std::pair{R"([{"track":{"kind":"record","id":"open-door"}}])", "/motion/0/id"},
+              std::pair{R"([])", "/motion"}}) {
+            raw["motion"] = noveltea::core::json_access::parse(shape).value();
+            const auto rejected = decode_compiled_project(document);
+            REQUIRE_FALSE(rejected);
+            CHECK(rejected.error().front().json_pointer.ends_with(location));
+        }
     }
     SECTION("Compiled Model node identities are asset-global")
     {

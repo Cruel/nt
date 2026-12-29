@@ -789,9 +789,11 @@ TEST_CASE("Composition binds typed local Visual, Material, transform and Motion 
                      {"visual.tint", "tint"},
                      {"materialApplication.parameters.strength", "strength"},
                      {"materialApplication.textures.overlay", "texture"},
-                     {"motion.track", "track"},
-                     {"motion.enabled", "enabled"},
-                     {"motion.playbackRate", "rate"}};
+                     {"motion.sway.track", "track"},
+                     {"motion.sway.enabled", "enabled"},
+                     {"motion.sway.playbackRate", "rate"}};
+    // The binding supplies the track, so the entry may omit it.
+    leaf.motion = {{.id = id<AmbientMotionEntryId>("sway")}};
     Composition composition{component, {leaf}};
     auto& inputs = composition.contract.inputs;
     inputs.emplace("position", CompositionInput{.type = {K::Vec2},
@@ -848,7 +850,8 @@ TEST_CASE("Composition binds typed local Visual, Material, transform and Motion 
                                .value) == 0.25);
     CHECK(visual.material->textures.front().source == alternate);
     REQUIRE(mounted.motion.size() == 1);
-    CHECK(mounted.motion.front().track == track_id);
+    CHECK(mounted.motion.front().id.text() == "sway");
+    CHECK(mounted.motion.front().track == MotionTrackRef{MotionTrackRefKind::Record, track_id});
     CHECK_FALSE(mounted.motion.front().enabled);
     CHECK(mounted.motion.front().playback_rate == 2);
     const auto& region = std::get<InputRegion>(mounted.attachments[1]);
@@ -856,6 +859,19 @@ TEST_CASE("Composition binds typed local Visual, Material, transform and Motion 
     CHECK(std::get<AssetId>(std::get<CompositionValue>(region.signal->payload.at("texture"))) ==
           alternate);
     auto& authored = definitions.compositions.at(component);
+    // A binding must name an entry of its Node and one of the three fields.
+    for (const auto* target : {"motion.track", "motion.enabled", "motion.other.enabled",
+                               "motion.sway.phase", "motion..enabled"}) {
+        CAPTURE(target);
+        const auto bindings = authored.nodes.front().bindings;
+        authored.nodes.front().bindings.emplace(target, "enabled");
+        const auto unknown = FeatureContractGraph::compile(definitions, resources);
+        REQUIRE_FALSE(unknown);
+        CHECK(unknown.error().front().code == "composition.binding");
+        CHECK(unknown.error().front().json_pointer ==
+              "/compositions/0/nodes/0/bindings/" + std::string(target));
+        authored.nodes.front().bindings = bindings;
+    }
     // A public viewport handle cannot be shared between two properties.
     authored.nodes.front().bindings.insert_or_assign("transform.pivot", "position");
     auto invalid = FeatureContractGraph::compile(definitions, resources);
@@ -887,7 +903,8 @@ TEST_CASE("Selected standalone Motion Track signals require their Composition co
     track.markers.front().composition_signal->name = "unknown";
     definitions.motion_tracks.emplace(invalid, track);
     StageNode node{.id = id<StageNodeId>("body")};
-    node.bindings.emplace("motion.track", "motion");
+    node.motion = {{.id = id<AmbientMotionEntryId>("sway")}};
+    node.bindings.emplace("motion.sway.track", "motion");
     Composition composition{component, {node}};
     composition.contract.inputs.emplace(
         "motion", CompositionInput{{CompositionInputKind::MotionTrack}, regular});
@@ -903,7 +920,8 @@ TEST_CASE("Selected standalone Motion Track signals require their Composition co
     CHECK(rejected.error().front().json_pointer == "/motionTracks/0/markers/0/signal/name");
     const auto stage_id = id<StageId>("stage");
     StageNode outside{.id = id<StageNodeId>("outside")};
-    outside.motion = {AmbientMotionEntry{.track = regular}};
+    outside.motion = {{.id = id<AmbientMotionEntryId>("sway"),
+                       .track = MotionTrackRef{MotionTrackRefKind::Record, regular}}};
     definitions.stages.emplace(stage_id, Stage{stage_id, StageSpace::Canvas2D, {outside}, {}});
     rejected = FeatureContractGraph::compile(definitions, {});
     REQUIRE_FALSE(rejected);

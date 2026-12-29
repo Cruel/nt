@@ -2561,14 +2561,41 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
     }
     if (const auto* motion = field(value, "motion")) {
         const auto p = pointer_child(path, "motion");
-        if (decoder.object(*motion, p, {"track", "enabled", "playbackRate"})) {
-            auto& entry = result.motion.emplace_back();
-            entry.track =
-                reference_field<MotionTrackId>(decoder, *motion, p, "track", "motion-track", true);
-            entry.enabled = boolean_field(decoder, *motion, p, "enabled", true);
-            if (const auto* rate = field(*motion, "playbackRate"))
-                entry.playback_rate =
-                    decoder.finite_number(*rate, pointer_child(p, "playbackRate")).value_or(0);
+        if (!motion->is_array() || motion->empty() || motion->size() > max_ambient_motion_entries)
+            decoder.error(k_code_type, "Expected a list of 1 to 8 Ambient Motion Entries.", p);
+        else {
+            auto entries = decoder.array<AmbientMotionEntry>(
+                *motion, p,
+                [&](const Json& item, const std::string& ep) -> std::optional<AmbientMotionEntry> {
+                    if (!decoder.object(item, ep, {"id", "track", "enabled", "playbackRate"}))
+                        return std::nullopt;
+                    const auto* id_value = decoder.member(item, "id", ep);
+                    auto id = id_value ? decoder.id<AmbientMotionEntryId>(*id_value,
+                                                                          pointer_child(ep, "id"))
+                                       : std::nullopt;
+                    if (!id)
+                        return std::nullopt;
+                    AmbientMotionEntry entry{.id = std::move(*id)};
+                    const bool bound =
+                        result.bindings.contains("motion." + entry.id.text() + ".track");
+                    if (const auto* track =
+                            bound ? field(item, "track") : decoder.member(item, "track", ep)) {
+                        entry.track =
+                            decode_motion_track_ref(decoder, *track, pointer_child(ep, "track"));
+                        if (!entry.track)
+                            return std::nullopt;
+                    }
+                    entry.enabled = boolean_field(decoder, item, ep, "enabled", true);
+                    if (const auto* rate = field(item, "playbackRate"))
+                        entry.playback_rate =
+                            decoder.finite_number(*rate, pointer_child(ep, "playbackRate"))
+                                .value_or(0);
+                    return entry;
+                });
+            if (entries) {
+                decoder.duplicate_ids(*entries, p, [](const auto& entry) { return entry.id; });
+                result.motion = std::move(*entries);
+            }
         }
     }
     if (field(value, "visual") || field(value, "visualOutput") || field(value, "visualColor") ||

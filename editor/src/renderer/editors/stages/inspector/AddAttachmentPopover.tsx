@@ -1,3 +1,4 @@
+import { addAmbientEntry, ambientTrackOptions } from '../ambient-motion-editing';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -114,6 +115,7 @@ export interface AddAttachmentPopoverProps {
   space: StageSpace;
   node: StageNodeData;
   allNodes: readonly StageNodeData[];
+  inlineTracks: readonly { id: string }[];
   project: AuthoringProject | null | undefined;
   disabled: boolean;
   onAddPatch: (patch: Partial<StageNodeData>, label: string) => Promise<boolean>;
@@ -132,6 +134,7 @@ export function AddAttachmentPopover({
   space,
   node,
   allNodes,
+  inlineTracks,
   project,
   disabled,
   onAddPatch,
@@ -162,15 +165,10 @@ export function AddAttachmentPopover({
       .sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
   }, [project]);
 
-  const trackOptions = useMemo(() => {
-    if (!project) return [];
-    return Object.values(project['motion-tracks'])
-      .map((record) => ({
-        id: record.id,
-        label: record.label || record.id,
-      }))
-      .sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
-  }, [project]);
+  const trackOptions = useMemo(
+    () => ambientTrackOptions(project, inlineTracks),
+    [project, inlineTracks],
+  );
 
   // An Audio Source needs an Asset from the start. The Inspector can then pick another.
   const firstAudioAsset = useMemo(
@@ -561,15 +559,13 @@ export function AddAttachmentPopover({
             <div className="max-h-56 space-y-0.5 overflow-y-auto">
               {filteredTracks.map((option) => (
                 <button
-                  key={option.id}
+                  key={option.key}
                   type="button"
                   onClick={() => {
                     setCustomPicker(null);
                     void onAddPatch(
                       {
-                        motion: {
-                          track: { $ref: { collection: 'motion-tracks', id: option.id } },
-                        },
+                        motion: addAmbientEntry(node.motion ?? [], option),
                       },
                       t('stageInspector.commands.addAttachment', {
                         name: t('stageInspector.attachments.motion'),

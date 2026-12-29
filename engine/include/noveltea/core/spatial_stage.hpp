@@ -996,12 +996,16 @@ struct GridMesh {
 inline constexpr std::size_t max_ambient_motion_entries = 8;
 
 struct AmbientMotionEntry {
-    AmbientMotionEntryId id = default_ambient_motion_entry();
-    std::optional<MotionTrackId> track = std::nullopt;
+    AmbientMotionEntryId id;
+    // Absent only until a Composition binding supplies it.
+    std::optional<MotionTrackRef> track = std::nullopt;
     bool enabled = true;
     double playback_rate = 1;
     bool operator==(const AmbientMotionEntry&) const = default;
 };
+// Counts authored and added entries together. A disabled idle is not an entry.
+[[nodiscard]] bool within_ambient_motion_limit(std::span<const AmbientMotionEntry> authored,
+                                               const DesiredAmbientMotion& overrides) noexcept;
 
 // Focused Room authoring provenance. These IDs identify fields in the Room
 // record, never the synthetic Stage node name or an external Stage record.
@@ -2162,6 +2166,9 @@ prepare_stage_transient_subtree(const SpatialDefinitions& definitions, const Mou
 
 [[nodiscard]] Result<void, Diagnostics>
 validate_stage_node(const StageNode& node, std::optional<StageSpace> space = std::nullopt);
+// Rejects Ambient Motion Entries that would replace one channel twice from the start.
+[[nodiscard]] Result<void, Diagnostics>
+validate_stage_ambient_motion(const SpatialDefinitions& definitions, const Stage& stage);
 [[nodiscard]] Result<void, Diagnostics>
 validate_stage_definition(const SpatialDefinitions& definitions, const Stage& stage);
 [[nodiscard]] Result<void, Diagnostics> validate_composition_definition(

@@ -56,6 +56,8 @@ lower_focused_character_definition(const jsoncons::json& admitted_project,
 // Initial scalar gameplay query evidence only. Never lower Flow programs or
 // presentation resources belonging to the queried entities.
 [[nodiscard]] jsoncons::json lower_focused_controller_queries(const jsoncons::json& project);
+// Compiled form of an authored stage-motion or ambient entry track.
+[[nodiscard]] jsoncons::json lower_stage_motion_track(const jsoncons::json& track);
 [[nodiscard]] jsoncons::json lower_subject_selector(const jsoncons::json& selector);
 [[nodiscard]] jsoncons::json lower_spatial_authoring_project(
     const jsoncons::json& project, const NativeMessageProjection& messages,

@@ -40,10 +40,10 @@ using DesiredStageNodeMotion = std::variant<DisabledStageNodeMotion, BoundStageN
             StageMountSlotId::create("continuous").value()};
 }
 
-// Entry behind the one ambient track that authored, saved and generated motion can name.
-[[nodiscard]] inline const AmbientMotionEntryId& default_ambient_motion_entry()
+// The generated Character idle. Authors name their own entries, so it only ever plays alone.
+[[nodiscard]] inline const AmbientMotionEntryId& idle_ambient_motion_entry()
 {
-    static const auto id = AmbientMotionEntryId::create("motion").value();
+    static const auto id = AmbientMotionEntryId::create("idle").value();
     return id;
 }
 
@@ -75,7 +75,9 @@ using StageParticleEmittingState = std::map<StageNodeKey, bool>;
 // Serial of the latest trigger per one-shot. Disposable, so a Save File has none.
 using StageAudioTriggers = std::map<StageNodeKey, std::uint64_t>;
 using ControlledStagePlaybackState = std::map<StageNodeKey, ControlledStagePlayback>;
-using StageMotionState = std::map<StageNodeKey, DesiredStageNodeMotion>;
+// Holds only overridden entries. An entry that the Node does not author is an added one.
+using DesiredAmbientMotion = std::map<AmbientMotionEntryId, DesiredStageNodeMotion>;
+using StageMotionState = std::map<StageNodeKey, DesiredAmbientMotion>;
 // Only gameplay-clock Model-targeted bound tracks carry durable elapsed phase.
 // Store the binding identity as well as phase so a replacement cannot inherit
 // the predecessor's elapsed time.
@@ -85,8 +87,8 @@ struct ModelMotionPhase {
     std::int64_t elapsed_us = 0;
     bool operator==(const ModelMotionPhase&) const = default;
 };
-using ModelMotionPhaseState =
-    std::map<StageNodeKey, std::map<AmbientMotionEntryId, ModelMotionPhase>>;
+using ModelMotionPhases = std::map<AmbientMotionEntryId, ModelMotionPhase>;
+using ModelMotionPhaseState = std::map<StageNodeKey, ModelMotionPhases>;
 using CompositionDesiredInputs = std::map<StageNodeKey, CompositionInputs>;
 
 [[nodiscard]] inline bool valid_stage_node_address(const StageNodeAddress& address) noexcept
