@@ -1161,4 +1161,48 @@ data:
     expect(screen.queryByText('Test inputs')).not.toBeInTheDocument();
     expect(screen.getByText('Composition: child (read-only)')).toBeInTheDocument();
   });
+
+  it('creates and edits a Response Mapping binding in the Node bindings panel', async () => {
+    const project = createAuthoringProject();
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        nodes: [{ id: 'cloth' }],
+        inputs: { wind: { type: 'number', default: 0 } },
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<CompositionEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'cloth' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Binding input' }), {
+      target: { value: 'wind' },
+    });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Binding target' }), {
+      target: { value: 'transform.position' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Bind input' }));
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'transform.position from max' }), {
+      target: { value: '10' },
+    });
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'transform.position to end 0' }), {
+      target: { value: '14' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply contract' }));
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.compositions.panel?.data.nodes[0]?.bindings?.[
+          'transform.position'
+        ],
+      ).toEqual({
+        input: 'wind',
+        from: [0, 10],
+        to: [
+          [0, 0],
+          [14, 0],
+        ],
+      }),
+    );
+  });
 });

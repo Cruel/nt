@@ -9,8 +9,12 @@ import { jsonValuesEqual, toJsonValue } from '@/project/json-value';
 import { recordSaveUnitId } from '@/project/save-unit-registry';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import {
+  compositionBindingInput,
   compositionInputTypeSchema,
+  compositionResponseEndpointKind,
   compositionSchemas,
+  type CompositionBinding,
+  type CompositionResponseEndpointKind,
 } from '../../../shared/project-schema/authoring-composition-contract';
 import {
   compositionDataSchema,
@@ -213,8 +217,8 @@ export function handleEligible(data: CompositionData, name: string, type: InputT
   const targets: string[] = [];
   function visit(nodes: StageNodeData[]) {
     for (const node of nodes) {
-      for (const [target, input] of Object.entries(node.bindings ?? {}))
-        if (input === name) targets.push(target);
+      for (const [target, binding] of Object.entries(node.bindings ?? {}))
+        if (typeof binding === 'string' && binding === name) targets.push(target);
       visit(node.children ?? []);
     }
   }
@@ -277,14 +281,41 @@ export async function commitCompositionData(
       Object.values(fields).forEach((type) => validateStyleDomain(type, latest.admittedProject!));
     const visit = (nodes: StageNodeData[]) => {
       for (const node of nodes) {
-        for (const [target, name] of Object.entries(node.bindings ?? {})) {
+        for (const [target, binding] of Object.entries(node.bindings ?? {})) {
+          const name = compositionBindingInput(binding as CompositionBinding);
           const input = parsed.inputs?.[name];
-          if (
-            !input ||
-            !Object.hasOwn(parsed.inputs ?? {}, name) ||
-            !bindingTargets(node, input, latest.admittedProject!).includes(target)
-          )
+          if (!input || !Object.hasOwn(parsed.inputs ?? {}, name))
             throw new Error(`Invalid binding '${node.id}/${target}' to input '${name}'.`);
+          if (typeof binding === 'string') {
+            if (!bindingTargets(node, input, latest.admittedProject!).includes(target))
+              throw new Error(`Invalid binding '${node.id}/${target}' to input '${name}'.`);
+          } else {
+            if (input.type !== 'number' && input.type !== 'integer')
+              throw new Error(
+                `Response Mapping '${node.id}/${target}' requires a number or integer input.`,
+              );
+            const endpointKind = compositionResponseEndpointKind(binding.to[0]);
+            const endpointType: CompositionInput = {
+              type: endpointKind,
+              default: binding.to[0],
+            };
+            if (!bindingTargets(node, endpointType, latest.admittedProject!).includes(target))
+              throw new Error(
+                `Invalid Response Mapping target '${node.id}/${target}' for '${endpointKind}'.`,
+              );
+            if (target === 'transform.scale') {
+              const start = binding.to[0];
+              const end = binding.to[1];
+              if (
+                Array.isArray(start) &&
+                Array.isArray(end) &&
+                start.some((v, i) => v === 0 || end[i] === 0 || v < 0 !== end[i]! < 0)
+              )
+                throw new Error(
+                  `Response Mapping '${node.id}/${target}' cannot cross or reach zero.`,
+                );
+            }
+          }
         }
         const signal = node.inputRegion?.signal;
         if (signal) {
@@ -324,6 +355,27 @@ export async function commitCompositionData(
   });
   if (!result.ok)
     throw new Error(result.diagnostics[0]?.message ?? 'Native Composition edit was rejected.');
+}
+
+export function responseMappingTargets(
+  node: StageNodeData,
+  input: CompositionInput,
+  project: AuthoringProject,
+): { target: string; kind: CompositionResponseEndpointKind }[] {
+  if (input.type !== 'number' && input.type !== 'integer') return [];
+  const found = new Map<string, CompositionResponseEndpointKind>();
+  const defaults: Record<CompositionResponseEndpointKind, CompositionValue> = {
+    number: 0,
+    vec2: [0, 0],
+    vec3: [0, 0, 0],
+    color: '#ffffff',
+  };
+  for (const kind of ['number', 'vec2', 'vec3', 'color'] as const) {
+    for (const target of bindingTargets(node, { type: kind, default: defaults[kind] }, project)) {
+      if (!found.has(target)) found.set(target, kind);
+    }
+  }
+  return [...found.entries()].map(([target, kind]) => ({ target, kind }));
 }
 
 export function editContractNode(

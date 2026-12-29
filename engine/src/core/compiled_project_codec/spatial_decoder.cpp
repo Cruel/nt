@@ -1,4 +1,5 @@
 #include "../audio_loop_codec.hpp"
+#include "../material_parameter_lut_json.hpp"
 #include "internal.hpp"
 
 #include "noveltea/core/spatial_stage.hpp"
@@ -2551,13 +2552,104 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
         const auto p = pointer_child(path, "bindings");
         if (!values->is_object())
             decoder.error(k_code_type, "Expected Composition input bindings.", p);
-        else
+        else {
+            const auto decode_endpoint =
+                [&](const Json& item,
+                    const std::string& ep) -> std::optional<CompositionResponseEndpoint> {
+                if (item.is_number()) {
+                    if (auto n = decoder.finite_number(item, ep))
+                        return CompositionResponseEndpoint{*n};
+                    return std::nullopt;
+                }
+                if (item.is_string()) {
+                    if (auto color = visual_color(decoder, item, ep))
+                        return CompositionResponseEndpoint{*color};
+                    return std::nullopt;
+                }
+                if (item.is_array() && item.size() == 2) {
+                    const auto* v0 = json_access::element(item, 0);
+                    const auto* v1 = json_access::element(item, 1);
+                    return CompositionResponseEndpoint{
+                        Vec2{v0 ? number(decoder, *v0, pointer_index(ep, 0)) : 0.0f,
+                             v1 ? number(decoder, *v1, pointer_index(ep, 1)) : 0.0f}};
+                }
+                if (item.is_array() && item.size() == 3)
+                    return CompositionResponseEndpoint{vector3(decoder, item, ep)};
+                decoder.error(k_code_type, "Expected a number, vec2, vec3 or color endpoint.", ep);
+                return std::nullopt;
+            };
             for (const auto& entry : values->object_range()) {
                 const auto target = std::string(entry.key());
                 const auto& raw = entry.value();
-                if (auto decoded = decoder.string(raw, pointer_child(p, target), true))
-                    result.bindings.emplace(target, std::move(*decoded));
+                const auto bp = pointer_child(p, target);
+                if (raw.is_string()) {
+                    if (auto decoded = decoder.string(raw, bp, true))
+                        result.bindings.emplace(target, CompositionBinding{std::move(*decoded)});
+                } else if (raw.is_object()) {
+                    if (!decoder.object(raw, bp, {"input", "from", "to", "curve"}))
+                        continue;
+                    const auto* input_val = decoder.member(raw, "input", bp);
+                    const auto* from_val = decoder.member(raw, "from", bp);
+                    const auto* to_val = decoder.member(raw, "to", bp);
+                    auto input = input_val
+                                     ? decoder.string(*input_val, pointer_child(bp, "input"), true)
+                                     : std::nullopt;
+                    if (!input || !from_val || !to_val)
+                        continue;
+                    CompositionResponseMapping mapping{.input = *input};
+                    const auto from_p = pointer_child(bp, "from");
+                    if (!from_val->is_array() || from_val->size() != 2) {
+                        decoder.error(k_code_type, "Expected two finite source range values.",
+                                      from_p);
+                        continue;
+                    }
+                    const auto f0 = decoder.finite_number(*json_access::element(*from_val, 0),
+                                                          pointer_index(from_p, 0));
+                    const auto f1 = decoder.finite_number(*json_access::element(*from_val, 1),
+                                                          pointer_index(from_p, 1));
+                    if (!f0 || !f1)
+                        continue;
+                    mapping.from = {*f0, *f1};
+                    if (!(*f0 < *f1)) {
+                        decoder.error(k_code_number, "Response Mapping requires from[0] < from[1].",
+                                      from_p);
+                        continue;
+                    }
+                    const auto to_p = pointer_child(bp, "to");
+                    if (!to_val->is_array() || to_val->size() != 2) {
+                        decoder.error(k_code_type, "Expected two target range endpoints.", to_p);
+                        continue;
+                    }
+                    const auto t0 =
+                        decode_endpoint(*json_access::element(*to_val, 0), pointer_index(to_p, 0));
+                    const auto t1 =
+                        decode_endpoint(*json_access::element(*to_val, 1), pointer_index(to_p, 1));
+                    if (!t0 || !t1)
+                        continue;
+                    if (t0->index() != t1->index()) {
+                        decoder.error(k_code_type,
+                                      "Response Mapping endpoints must have the same type.", to_p);
+                        continue;
+                    }
+                    mapping.to = {*t0, *t1};
+                    if (const auto* curve_val = field(raw, "curve")) {
+                        const auto curve_p = pointer_child(bp, "curve");
+                        auto curve = material_curve_from_json(*curve_val);
+                        if (!curve) {
+                            decoder.error(k_code_type, "Invalid Response Mapping curve stops.",
+                                          curve_p);
+                            continue;
+                        }
+                        mapping.curve = std::move(*curve);
+                    }
+                    result.bindings.emplace(target, CompositionBinding{std::move(mapping)});
+                } else {
+                    decoder.error(k_code_type,
+                                  "Expected a Composition input name or Response Mapping object.",
+                                  bp);
+                }
             }
+        }
     }
     if (const auto* motion = field(value, "motion")) {
         const auto p = pointer_child(path, "motion");
