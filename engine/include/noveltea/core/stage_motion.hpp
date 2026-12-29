@@ -26,6 +26,12 @@ struct StageMotionNodeSamples {
         MotionBlend blend;
         std::string parameter;
         MotionValue value;
+        // Set for a value that a Composition Input feeds, which names its Material exactly.
+        enum class Input {
+            None,
+            Attachment,
+            FlattenedGroup
+        } input = Input::None;
     };
     // Replace samples precede additive ones.
     std::map<StageOccurrenceId, std::vector<MaterialSample>> material_parameters = {};
@@ -97,6 +103,12 @@ void accumulate_motion_track_sample(const MountedStage& stage, StageOccurrenceId
                                     MotionTrackRefKind track_kind,
                                     const MotionTrackSampleView& sample, bool as_finite,
                                     StageMotionNodeSamples& out);
+// The Motion Track form of an animatable input value, and back.
+[[nodiscard]] MotionValue input_motion_value(const CompositionValue& value) noexcept;
+[[nodiscard]] CompositionValue input_composition_value(const MotionValue& value) noexcept;
+// Evaluate the bindings that depend on animated Composition Inputs. Call it after every track and
+// operation is accumulated, and again if more are added.
+void resolve_stage_input_motion(const MountedStage& stage, StageMotionNodeSamples& samples);
 Result<StageMotionNodeSamples, Diagnostics>
 sample_static_stage_motion(const StageSnapshot& snapshot, const MountedStage& stage,
                            double elapsed_ms);

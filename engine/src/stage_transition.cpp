@@ -474,6 +474,7 @@ void apply_commit_source_desired(const core::MountedStage& current_stage,
             channel.property != core::MotionProperty::Scale &&
             channel.property != core::MotionProperty::Pivot &&
             channel.property != core::MotionProperty::ModelMorphWeight &&
+            channel.property != core::MotionProperty::CompositionInput &&
             !core::is_attachment_motion_property(channel.property))
             continue;
         const auto occ = stage_detail::resolve_motion_target_occurrence(current_stage, binding_node,
@@ -483,6 +484,18 @@ void apply_commit_source_desired(const core::MountedStage& current_stage,
         const auto* current_node = node(current_stage, *occ);
         if (!current_node)
             continue;
+        if (channel.property == core::MotionProperty::CompositionInput) {
+            const auto* previous =
+                source_frame ? core::mounted_stage_node(*source_frame->snapshot, current_node->key)
+                             : nullptr;
+            if (!previous)
+                continue;
+            if (const auto source = previous->composition_inputs.find(channel.parameter);
+                source != previous->composition_inputs.end())
+                evaluation.input_motion[*occ][channel.parameter].source =
+                    core::input_motion_value(source->second);
+            continue;
+        }
         if (channel.property == core::MotionProperty::StageParameter) {
             const auto* previous =
                 source_frame ? core::mounted_stage_node(*source_frame->snapshot, current_node->key)
@@ -794,6 +807,7 @@ StageTransitionBackend::room_camera_sample(const RealizedStageFrame& frame,
             return Result::failure(std::move(sample).error());
         stage_detail::accumulate_motion_track_sample(
             *stage, camera, core::MotionTrackRefKind::Record, sample.value(), true, samples);
+        core::resolve_stage_input_motion(*stage, samples);
         auto evaluated = core::evaluate_stage(*stage, frame.snapshot->desired, samples.eval);
         if (!evaluated)
             return Result::failure(std::move(evaluated).error());
@@ -1891,6 +1905,7 @@ StageTransitionBackend::sample_active_world_outputs(
             }
         }
         if (has_motion) {
+            core::resolve_stage_input_motion(*stage, samples);
             for (const auto& active : m_active)
                 if (const auto* blend = std::get_if<WorldCameraBlend>(&active.effect);
                     blend && blend->camera == camera->key)
@@ -2115,6 +2130,7 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                     *current_stage, target_node->occurrence, stage_motion->track_kind,
                     evaluated.value(), true, merged_samples);
             }
+            core::resolve_stage_input_motion(*current_stage, merged_samples);
             return core::Result<bool, core::Diagnostics>::success(matched);
         };
         if (output.world) {

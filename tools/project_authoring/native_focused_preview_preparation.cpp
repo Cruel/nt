@@ -2748,6 +2748,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         if (!graph)
             throw Failure(4, diagnostic_message(graph.error()));
         core::append_diagnostics(result.diagnostics,
+                                 core::hidden_binding_diagnostics(*typed.value().definitions));
+        core::append_diagnostics(result.diagnostics,
                                  graph.value().shadow_caster_diagnostics(
                                      custom_shadow_vertex_materials(effective_materials)));
         std::set<std::string> focused_asset_ids;

@@ -562,6 +562,8 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
                     found != frame.ambient_motions.end())
                     if (auto error = sample_ambient(stage, node, found->second))
                         return Result::failure(std::move(*error));
+    for (const auto& stage : frame.snapshot->stages)
+        core::resolve_stage_input_motion(stage, samples);
     // Neutral is the authored Model pose, not a live ambient Model lane
     // at an arbitrary host clock. Other media retain their existing preview
     // behavior. A fixed scrub or explicit Live mode admits Model lanes.

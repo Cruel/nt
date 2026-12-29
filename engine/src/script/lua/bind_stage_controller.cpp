@@ -2998,7 +2998,8 @@ std::optional<core::Transform> StageControllerContext::transform(core::StageOccu
     // Local pose evaluation does not require rebuilding the Stage tree. The
     // inherited Camera offset is projection-only, not a durable local field.
     auto evaluated = core::evaluate_transform(
-        target->authored_transform, desired == m_snapshot->desired.end() ? empty : desired->second,
+        core::bound_transform(*target, *m_base_samples),
+        desired == m_snapshot->desired.end() ? empty : desired->second,
         layer(m_base_samples->motion_replace), layer(m_base_samples->finite),
         layer(m_base_samples->motion_additive), layer(m_base_samples->disposable), controller,
         core::identity_matrix);
@@ -3448,9 +3449,13 @@ std::optional<double> StageControllerContext::opacity(core::StageOccurrenceId id
     if (auto value = sample(id, &core::StageControllerSample::opacity))
         return value;
     std::optional<double> base;
-    if (const auto* visual = attachment<core::Visual>(node))
-        base = visual->color ? visual->color->a : 1.0;
-    else if (attachment<core::Mesh>(node) || attachment<core::StageText>(node))
+    if (const auto* visual = attachment<core::Visual>(node)) {
+        const auto inputs = m_base_samples->inputs.find(id);
+        const auto& tint = inputs != m_base_samples->inputs.end() && inputs->second.tint
+                               ? inputs->second.tint
+                               : visual->color;
+        base = tint ? tint->a : 1.0;
+    } else if (attachment<core::Mesh>(node) || attachment<core::StageText>(node))
         base = 1.0;
     if (base && m_motion_samples)
         if (const auto found = m_motion_samples->opacity.find(id);
@@ -3478,6 +3483,9 @@ std::optional<double> StageControllerContext::text_reveal(core::StageOccurrenceI
         if (const auto found = m_motion_samples->text_reveal.find(id);
             found != m_motion_samples->text_reveal.end())
             return found->second;
+    if (const auto found = m_base_samples->inputs.find(id);
+        found != m_base_samples->inputs.end() && found->second.text_reveal)
+        return *found->second.text_reveal;
     return text->reveal;
 }
 

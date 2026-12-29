@@ -93,7 +93,9 @@ enum class MotionProperty {
     LightOuterConeAngle,
     ModelMorphWeight,
     // Compositing or Deformation. `parameter` holds the canonical path.
-    StageParameter
+    StageParameter,
+    // A public input of a mounted Composition. `parameter` holds the input name.
+    CompositionInput
 };
 [[nodiscard]] constexpr bool is_light_motion_property(MotionProperty property)
 {
@@ -131,7 +133,9 @@ enum class MotionOscillationKind {
     Vertical,
     Scale,
     // One numeric Compositing or Deformation parameter.
-    Parameter
+    Parameter,
+    // One number input of a mounted Composition.
+    CompositionInput
 };
 
 // An empty path means self; otherwise the path is relative to the binding root.
@@ -169,7 +173,7 @@ struct MotionOscillate {
     std::int64_t phase_offset_ms = 0;
     MotionSpace space = MotionSpace::Local;
     LayoutClockDomain clock = LayoutClockDomain::Gameplay;
-    // Canonical path, for Parameter only.
+    // Canonical path for Parameter, or input name for CompositionInput.
     std::string parameter = {};
     bool operator==(const MotionOscillate&) const = default;
 };
@@ -274,6 +278,15 @@ prepare_motion_track(const MotionTrack& track, const ModelMotionTargetResolver& 
 [[nodiscard]] Result<void, Diagnostics> validate_motion_track(const MotionTrack& track);
 [[nodiscard]] Result<std::set<MotionChannel>, Diagnostics>
 motion_track_channels(const MotionTrack& track);
+// One writer of a Composition Input, with the value type of its keys.
+struct MotionInputWriter {
+    MotionChannel channel;
+    CompositionInputKind kind;
+    // A key color has alpha below 1.
+    bool translucent = false;
+};
+[[nodiscard]] Result<std::vector<MotionInputWriter>, Diagnostics>
+motion_track_input_writers(const MotionTrack& track);
 // Repeat overlap validation after selectors resolve, including aliases of the
 // same Model Node and stagger-expanded Stage targets.
 [[nodiscard]] Result<void, Diagnostics>

@@ -1,3 +1,4 @@
+import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import {
   resolveStageParameterPath,
   stageParameterAccepts,
@@ -43,6 +44,58 @@ export function nodeTargets(nodes: readonly StageNodeData[], prefix: string[] = 
   return nodes.flatMap((node) => {
     const path = [...prefix, node.id];
     return [path, ...nodeTargets(node.children ?? [], path)];
+  });
+}
+
+export type AnimatableInputKind = 'number' | 'vec2' | 'vec3' | 'color';
+export type MountInput = { name: string; kind: AnimatableInputKind; value: Frame['value'] };
+
+/** The value that keys of a new input lane start from. */
+export function inputKindDefault(kind: AnimatableInputKind): Frame['value'] {
+  switch (kind) {
+    case 'color':
+      return { r: 1, g: 1, b: 1, a: 1 };
+    case 'vec2':
+      return [0, 0];
+    case 'vec3':
+      return [0, 0, 0];
+    default:
+      return 0;
+  }
+}
+
+function inputFrameValue(kind: AnimatableInputKind, value: unknown): Frame['value'] {
+  if (kind === 'color') {
+    const hex = typeof value === 'string' ? /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(value) : null;
+    if (!hex) return inputKindDefault(kind);
+    const [r, g, b] = parseHexColor(`#${hex[1]}`);
+    return { r: r / 255, g: g / 255, b: b / 255, a: hex[2] ? parseInt(hex[2], 16) / 255 : 1 };
+  }
+  if (kind === 'number') return typeof value === 'number' ? value : 0;
+  return Array.isArray(value) && value.length === (kind === 'vec2' ? 2 : 3)
+    ? ([...value] as Frame['value'])
+    : inputKindDefault(kind);
+}
+
+/** Animatable inputs of a mount with their current values, or null if the target is unknown here. */
+export function mountInputs(
+  project: AuthoringProject | null,
+  nodes: readonly StageNodeData[],
+  target: Target,
+): MountInput[] | null {
+  let found: StageNodeData | undefined;
+  let level = nodes;
+  for (const id of target === 'self' ? [] : target) {
+    found = level.find((node) => node.id === id);
+    level = found?.children ?? [];
+  }
+  if (!found) return null;
+  const composition = found.composition && project?.compositions[found.composition.$ref.id]?.data;
+  if (!composition) return [];
+  return Object.entries(composition.inputs ?? {}).flatMap(([name, input]) => {
+    const kind = input.type;
+    if (kind !== 'number' && kind !== 'vec2' && kind !== 'vec3' && kind !== 'color') return [];
+    return [{ name, kind, value: inputFrameValue(kind, found.inputs?.[name] ?? input.default) }];
   });
 }
 
@@ -221,9 +274,15 @@ function validateTimeline(track: InlineTrack, validTargets?: readonly Target[]) 
     if (segment.type === 'oscillate') {
       if (segment.kind === 'scale' && Math.abs(segment.amplitude) >= 1)
         throw new Error('Scale oscillation amplitude must be less than one.');
-      if ((segment.kind === 'parameter') !== !!segment.parameter)
-        throw new Error('Parameter oscillation requires a Stage parameter.');
-      if (segment.parameter) {
+      if (
+        (segment.kind === 'parameter' || segment.kind === 'compositionInput') !==
+        !!segment.parameter
+      )
+        throw new Error('Parameter and input oscillation require a name.');
+      if (segment.kind === 'compositionInput' && segment.space === 'viewport')
+        throw new Error('Input oscillation requires local space.');
+      if (segment.kind === 'compositionInput') parameter = segment.parameter!;
+      else if (segment.parameter) {
         const found = resolveStageParameterPath(segment.parameter, 'motion-track');
         if (typeof found === 'string' || found.type !== 'number' || segment.space === 'viewport')
           throw new Error('Parameter oscillation requires one numeric local parameter.');
@@ -232,9 +291,11 @@ function validateTimeline(track: InlineTrack, validTargets?: readonly Target[]) 
       property =
         segment.kind === 'parameter'
           ? 'stageParameter'
-          : segment.kind === 'scale'
-            ? 'scale'
-            : 'position';
+          : segment.kind === 'compositionInput'
+            ? 'compositionInput'
+            : segment.kind === 'scale'
+              ? 'scale'
+              : 'position';
     } else {
       property = segment.property;
       parameter = segment.parameter ?? '';
@@ -242,8 +303,18 @@ function validateTimeline(track: InlineTrack, validTargets?: readonly Target[]) 
         throw new Error('Model Node lanes support local position, rotation and scale only.');
       if ((property === 'model-morph-weight') !== !!segment.modelMorph)
         throw new Error('Model morph lanes require a morph key.');
-      if ((property === 'materialParameter' || property === 'stageParameter') !== !!parameter)
-        throw new Error('Material and Stage parameters require a parameter name.');
+      if (
+        (property === 'materialParameter' ||
+          property === 'stageParameter' ||
+          property === 'compositionInput') !== !!parameter
+      )
+        throw new Error('Parameters and Composition inputs require a name.');
+      if (
+        property === 'compositionInput' &&
+        track.blend === 'additive' &&
+        segment.frames.some(({ value }) => typeof value === 'object' && !Array.isArray(value))
+      )
+        throw new Error('Color inputs require replace blend.');
       const descriptor =
         property === 'stageParameter' ? resolveStageParameterPath(parameter, 'motion-track') : null;
       if (typeof descriptor === 'string') throw new Error('Unknown Stage parameter.');
@@ -286,7 +357,9 @@ function validateTimeline(track: InlineTrack, validTargets?: readonly Target[]) 
                 ? kind !== 'number'
                 : property === 'materialParameter'
                   ? kind === 'boolean' || kind === 'string'
-                  : kind !== 'vec3'
+                  : property === 'compositionInput'
+                    ? !['number', 'vec2', 'vec3', 'object'].includes(kind)
+                    : kind !== 'vec3'
         )
           throw new Error('Keyframe value does not match its property.');
         if (
@@ -334,6 +407,7 @@ export const properties = [
   'textReveal',
   'materialParameter',
   'stageParameter',
+  'compositionInput',
   'lightColor',
   'lightGroundColor',
   'lightIntensity',
@@ -645,7 +719,15 @@ function cloneValue(value: Frame['value']): Frame['value'] {
   return value;
 }
 
-function interpolateValue(a: Frame['value'], b: Frame['value'], t: number): Frame['value'] {
+const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+const linearToSrgb = (c: number) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055);
+
+function interpolateValue(
+  a: Frame['value'],
+  b: Frame['value'],
+  t: number,
+  linearLight = false,
+): Frame['value'] {
   if (typeof a === 'boolean') return a;
   if (typeof a === 'number' && typeof b === 'number') return a + (b - a) * t;
   if (Array.isArray(a) && Array.isArray(b)) {
@@ -663,10 +745,15 @@ function interpolateValue(a: Frame['value'], b: Frame['value'], t: number): Fram
   if (typeof a === 'object' && a !== null && typeof b === 'object' && b !== null) {
     const oa = a as { r: number; g: number; b: number; a: number };
     const ob = b as { r: number; g: number; b: number; a: number };
+    const channel = (from: number, to: number) => {
+      if (!linearLight) return from + (to - from) * t;
+      const linear = srgbToLinear(from) + (srgbToLinear(to) - srgbToLinear(from)) * t;
+      return linearToSrgb(Math.max(0, Math.min(1, linear)));
+    };
     return {
-      r: oa.r + (ob.r - oa.r) * t,
-      g: oa.g + (ob.g - oa.g) * t,
-      b: oa.b + (ob.b - oa.b) * t,
+      r: channel(oa.r, ob.r),
+      g: channel(oa.g, ob.g),
+      b: channel(oa.b, ob.b),
       a: oa.a + (ob.a - oa.a) * t,
     };
   }
@@ -690,7 +777,7 @@ export function sampleKeyframeSegment(
       if (typeof a.value === 'boolean') return a.value;
       const u = (localTimeMs - a.timeMs) / Math.max(1, b.timeMs - a.timeMs);
       const t = evaluateEasing(a.easing, u);
-      return interpolateValue(a.value, b.value, t);
+      return interpolateValue(a.value, b.value, t, segment.property === 'compositionInput');
     }
   }
   return cloneValue(last.value);

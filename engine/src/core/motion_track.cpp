@@ -132,7 +132,8 @@ bool is_stage_rgb(MotionProperty property, const MotionValue& value)
 bool valid_channel_value(const MotionChannel& channel, const MotionValue& value)
 {
     if ((channel.property == MotionProperty::MaterialParameter ||
-         channel.property == MotionProperty::StageParameter) != !channel.parameter.empty())
+         channel.property == MotionProperty::StageParameter ||
+         channel.property == MotionProperty::CompositionInput) != !channel.parameter.empty())
         return false;
     switch (channel.property) {
     case MotionProperty::Position:
@@ -162,6 +163,11 @@ bool valid_channel_value(const MotionChannel& channel, const MotionValue& value)
         return false;
     case MotionProperty::MaterialParameter:
         return value.index() >= 3;
+    case MotionProperty::CompositionInput:
+        return std::holds_alternative<double>(value) ||
+               std::holds_alternative<std::array<double, 2>>(value) ||
+               std::holds_alternative<std::array<double, 3>>(value) ||
+               std::holds_alternative<compiled::MaterialColorValue>(value);
     case MotionProperty::StageParameter: {
         const auto* descriptor = stage_parameter_descriptor(
             channel.parameter, stage_node_registry::ParameterWriter::motionTrack);
@@ -185,7 +191,15 @@ MotionProperty oscillation_property(MotionOscillationKind kind)
 {
     if (kind == MotionOscillationKind::Parameter)
         return MotionProperty::StageParameter;
+    if (kind == MotionOscillationKind::CompositionInput)
+        return MotionProperty::CompositionInput;
     return kind == MotionOscillationKind::Scale ? MotionProperty::Scale : MotionProperty::Position;
+}
+
+bool is_parameter_oscillation(MotionOscillationKind kind)
+{
+    return kind == MotionOscillationKind::Parameter ||
+           kind == MotionOscillationKind::CompositionInput;
 }
 
 struct ScheduledChannel {
@@ -297,11 +311,12 @@ struct Schedule {
                         (body.kind != MotionOscillationKind::Horizontal &&
                          body.kind != MotionOscillationKind::Vertical &&
                          body.kind != MotionOscillationKind::Scale &&
-                         body.kind != MotionOscillationKind::Parameter))
+                         body.kind != MotionOscillationKind::Parameter &&
+                         body.kind != MotionOscillationKind::CompositionInput))
                         return fail("motion.invalid_oscillation", "Invalid analytic oscillation");
                     const MotionChannel channel{target ? *target : body.target,
                                                 oscillation_property(body.kind), body.parameter};
-                    if (body.kind == MotionOscillationKind::Parameter
+                    if (is_parameter_oscillation(body.kind)
                             ? body.space != MotionSpace::Local || !valid_channel_value(channel, 0.)
                             : !body.parameter.empty())
                         return fail("motion.invalid_oscillation",
@@ -456,6 +471,14 @@ struct MotionInterpolation {
 // Blends authored sRGB components in linear light. Endpoints stay exact, so a committed or held
 // value equals its keyframe.
 struct SrgbInterpolation {
+    compiled::MaterialColorValue interpolate(const compiled::MaterialColorValue& left,
+                                             const compiled::MaterialColorValue& right,
+                                             double fraction) const noexcept
+    {
+        const auto rgb = interpolate(StageRgb{left.r, left.g, left.b},
+                                     StageRgb{right.r, right.g, right.b}, fraction);
+        return {rgb[0], rgb[1], rgb[2], twink::lerp(left.a, right.a, fraction)};
+    }
     StageRgb interpolate(const StageRgb& left, const StageRgb& right,
                          double fraction) const noexcept
     {
@@ -543,6 +566,9 @@ twink::Result<LeafDefinition> prepare_leaf(const ScheduledChannel& channel, Moti
     if (channel.frames &&
         is_stage_rgb(channel.channel.property, channel.frames->frames.front().value))
         return prepare_keyframes<StageRgb, SrgbInterpolation>(channel, blend);
+    if (channel.frames && channel.channel.property == MotionProperty::CompositionInput &&
+        std::holds_alternative<compiled::MaterialColorValue>(channel.frames->frames.front().value))
+        return prepare_keyframes<compiled::MaterialColorValue, SrgbInterpolation>(channel, blend);
     if (channel.frames)
         return std::visit(
             [&](const auto& value) {
@@ -563,7 +589,7 @@ twink::Result<LeafDefinition> prepare_leaf(const ScheduledChannel& channel, Moti
                 return LeafSample::failure(sampled.error());
             if (sampled.is_absent())
                 return LeafSample::absent();
-            if (kind == MotionOscillationKind::Parameter)
+            if (is_parameter_oscillation(kind))
                 return checked_sample({sampled.value(), space}, property, blend);
             const auto amount = static_cast<float>(sampled.value());
             Vec3 value{};
@@ -578,6 +604,7 @@ twink::Result<LeafDefinition> prepare_leaf(const ScheduledChannel& channel, Moti
                 value = {1 + amount, 1 + amount, 1};
                 break;
             case MotionOscillationKind::Parameter:
+            case MotionOscillationKind::CompositionInput:
                 break;
             }
             return checked_sample({value, space}, property, blend);
@@ -668,6 +695,35 @@ Result<std::set<MotionChannel>, Diagnostics> motion_track_channels(const MotionT
     for (const auto& entry : schedule.channels)
         channels.insert(entry.channel);
     return Result<std::set<MotionChannel>, Diagnostics>::success(std::move(channels));
+}
+
+Result<std::vector<MotionInputWriter>, Diagnostics>
+motion_track_input_writers(const MotionTrack& track)
+{
+    using R = Result<std::vector<MotionInputWriter>, Diagnostics>;
+    auto schedule = schedule_track(track);
+    if (!schedule.errors.empty())
+        return R::failure(std::move(schedule.errors));
+    std::vector<MotionInputWriter> writers;
+    for (const auto& entry : schedule.channels) {
+        if (entry.channel.property != MotionProperty::CompositionInput)
+            continue;
+        MotionInputWriter writer{entry.channel, CompositionInputKind::Number};
+        if (entry.frames)
+            for (const auto& frame : entry.frames->frames) {
+                if (std::holds_alternative<std::array<double, 2>>(frame.value))
+                    writer.kind = CompositionInputKind::Vec2;
+                else if (std::holds_alternative<std::array<double, 3>>(frame.value))
+                    writer.kind = CompositionInputKind::Vec3;
+                else if (const auto* color =
+                             std::get_if<compiled::MaterialColorValue>(&frame.value)) {
+                    writer.kind = CompositionInputKind::Color;
+                    writer.translucent |= color->a < 1;
+                }
+            }
+        writers.push_back(std::move(writer));
+    }
+    return R::success(std::move(writers));
 }
 
 Result<void, Diagnostics> validate_model_motion_targets(const MotionTrack& track,

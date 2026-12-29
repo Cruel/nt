@@ -146,7 +146,8 @@ void apply_controller_material_parameters(
     QuadCommand& command,
     const std::map<std::string, core::compiled::MaterialParameterValue>& parameters);
 void apply_material_motion_samples(
-    QuadCommand& command, std::span<const core::StageMotionNodeSamples::MaterialSample> samples);
+    QuadCommand& command, std::span<const core::StageMotionNodeSamples::MaterialSample> samples,
+    bool flattened_group = false);
 void record_material_readback(core::StageMaterialReadback* readback, core::StageOccurrenceId node,
                               const QuadCommand& command);
 // A single clock tick spans all retained revisions. The decoder cache is

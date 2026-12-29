@@ -3228,6 +3228,7 @@ std::optional<MotionValue> motion_value(Decoder& decoder, const Json& value,
     }
     case MotionProperty::MaterialParameter:
     case MotionProperty::StageParameter:
+    case MotionProperty::CompositionInput:
         if (value.is_number()) {
             if (auto v = decoder.finite_number(value, path))
                 return *v;
@@ -3288,13 +3289,15 @@ std::optional<MotionSegment> motion_segment(Decoder& decoder, const Json& value,
                 return std::nullopt;
             const auto* kind_value = decoder.member(value, "kind", path);
             const auto* amp = decoder.member(value, "amplitude", path);
-            auto kind = kind_value ? decoder.enumeration<MotionOscillationKind>(
-                                         *kind_value, pointer_child(path, "kind"),
-                                         {{"horizontal", MotionOscillationKind::Horizontal},
-                                          {"vertical", MotionOscillationKind::Vertical},
-                                          {"scale", MotionOscillationKind::Scale},
-                                          {"parameter", MotionOscillationKind::Parameter}})
-                                   : std::nullopt;
+            auto kind = kind_value
+                            ? decoder.enumeration<MotionOscillationKind>(
+                                  *kind_value, pointer_child(path, "kind"),
+                                  {{"horizontal", MotionOscillationKind::Horizontal},
+                                   {"vertical", MotionOscillationKind::Vertical},
+                                   {"scale", MotionOscillationKind::Scale},
+                                   {"parameter", MotionOscillationKind::Parameter},
+                                   {"compositionInput", MotionOscillationKind::CompositionInput}})
+                            : std::nullopt;
             auto amplitude =
                 amp ? decoder.finite_number(*amp, pointer_child(path, "amplitude")) : std::nullopt;
             if (!kind || !amplitude)
@@ -3338,7 +3341,8 @@ std::optional<MotionSegment> motion_segment(Decoder& decoder, const Json& value,
                                           {"lightOuterConeAngle", P::LightOuterConeAngle},
                                           {"model-morph-weight", P::ModelMorphWeight},
                                           {"materialParameter", P::MaterialParameter},
-                                          {"stageParameter", P::StageParameter}})
+                                          {"stageParameter", P::StageParameter},
+                                          {"compositionInput", P::CompositionInput}})
                 : std::nullopt;
         if (!property || !frames_value)
             return std::nullopt;

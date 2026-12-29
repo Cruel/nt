@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <set>
 #include <tuple>
 
@@ -43,7 +44,245 @@ void accumulate_transform_channel(TransformOverride& target, MotionProperty prop
     }
 }
 
+MotionValue add_input_values(const MotionValue& base, const MotionValue& delta) noexcept
+{
+    if (base.index() != delta.index())
+        return base;
+    if (const auto* number = std::get_if<double>(&delta))
+        return std::get<double>(base) + *number;
+    const auto add = [&](const auto& values) -> MotionValue {
+        auto sum = std::get<std::decay_t<decltype(values)>>(base);
+        for (std::size_t i = 0; i < sum.size(); ++i)
+            sum[i] += values[i];
+        return sum;
+    };
+    if (const auto* values = std::get_if<std::array<double, 2>>(&delta))
+        return add(*values);
+    if (const auto* values = std::get_if<std::array<double, 3>>(&delta))
+        return add(*values);
+    return base;
+}
+
+// Keeps an animated scale away from zero, which has no inverse.
+Vec3 nondegenerate_scale(Vec3 scale) noexcept
+{
+    constexpr float minimum = 1e-4f;
+    for (float* component : {&scale.x, &scale.y, &scale.z})
+        if (std::abs(*component) < minimum)
+            *component = std::copysign(minimum, *component);
+    return scale;
+}
+
+class StageInputResolver {
+public:
+    StageInputResolver(const MountedStage& stage, StageMotionNodeSamples& samples)
+        : m_stage(stage), m_samples(samples)
+    {
+    }
+
+    void run()
+    {
+        for (const auto& [node, inputs] : m_stage.input_routes)
+            for (const auto& [name, input] : inputs)
+                // An animated outer input reaches this one through its own routes.
+                if (motion(node, name) && !animated_source(input))
+                    propagate(node, name, input, input.base);
+    }
+
+private:
+    const StageInputMotion* motion(std::size_t node, const std::string& name) const
+    {
+        const auto inputs = m_samples.eval.input_motion.find(m_stage.nodes[node].occurrence);
+        if (inputs == m_samples.eval.input_motion.end())
+            return nullptr;
+        const auto found = inputs->second.find(name);
+        return found == inputs->second.end() ? nullptr : &found->second;
+    }
+
+    bool animated_source(const StageInputRoutes& input) const
+    {
+        for (const auto* source = &input.source; *source;) {
+            const auto& [node, name] = **source;
+            if (motion(node, name))
+                return true;
+            source = &m_stage.input_routes.at(node).at(name).source;
+        }
+        return false;
+    }
+
+    void propagate(std::size_t node, const std::string& name, const StageInputRoutes& input,
+                   MotionValue value)
+    {
+        if (const auto* layers = motion(node, name))
+            value = layers->apply(value);
+        for (const auto& route : input.routes) {
+            auto routed = value;
+            if (route.mapping) {
+                const auto mapped =
+                    evaluate_response_mapping(*route.mapping, input_composition_value(value));
+                if (!mapped)
+                    continue;
+                routed = input_motion_value(*mapped);
+            }
+            if (route.property == MotionProperty::CompositionInput)
+                propagate(route.node, route.parameter,
+                          m_stage.input_routes.at(route.node).at(route.parameter), routed);
+            else
+                write(route, routed);
+        }
+    }
+
+    void write(const StageInputRoute& route, const MotionValue& value)
+    {
+        const auto& node = m_stage.nodes[route.node];
+        if (route.property == MotionProperty::MaterialParameter) {
+            write_material(node.occurrence, route, value);
+            return;
+        }
+        auto& out = m_samples.eval.inputs[node.occurrence];
+        const auto* number = std::get_if<double>(&value);
+        const auto vector = [&](const Vec3& authored) {
+            if (const auto* v = std::get_if<std::array<double, 2>>(&value))
+                return Vec3{static_cast<float>((*v)[0]), static_cast<float>((*v)[1]), authored.z};
+            if (const auto* v = std::get_if<std::array<double, 3>>(&value))
+                return Vec3{static_cast<float>((*v)[0]), static_cast<float>((*v)[1]),
+                            static_cast<float>((*v)[2])};
+            return authored;
+        };
+        const auto scalar = [&](double low, double high) {
+            return static_cast<float>(std::clamp(number ? *number : low, low, high));
+        };
+        std::optional<Color> color;
+        if (const auto* c = std::get_if<compiled::MaterialColorValue>(&value))
+            color = Color{static_cast<float>(c->r), static_cast<float>(c->g),
+                          static_cast<float>(c->b), static_cast<float>(c->a)};
+        if (!route.property) {
+            out.tint = color;
+            return;
+        }
+        constexpr double max_float = std::numeric_limits<float>::max();
+        const double max_angle = std::nextafter(90.f, 0.f);
+        const auto& authored = node.authored_transform;
+        using P = MotionProperty;
+        switch (*route.property) {
+        case P::Position:
+            out.transform.position = vector(authored.position);
+            break;
+        case P::Rotation:
+            out.transform.rotation = euler_yxz_degrees(vector({}));
+            break;
+        case P::Scale:
+            out.transform.scale = nondegenerate_scale(vector(authored.scale));
+            break;
+        case P::Pivot:
+            out.transform.pivot = vector(authored.pivot);
+            break;
+        case P::TextReveal:
+            out.text_reveal = scalar(0, 1);
+            break;
+        case P::ModelMorphWeight:
+            out.morph_weights.insert_or_assign(route.parameter, scalar(-4, 4));
+            break;
+        case P::LightColor:
+            out.light.color = color;
+            break;
+        case P::LightGroundColor:
+            out.light.ground_color = color;
+            break;
+        case P::LightIntensity:
+            out.light.intensity = scalar(0, max_float);
+            break;
+        case P::LightRange:
+            out.light.range = scalar(.001, max_float);
+            break;
+        case P::LightInnerConeAngle:
+            out.light.inner_cone_angle_deg = scalar(0, max_angle);
+            break;
+        case P::LightOuterConeAngle:
+            out.light.outer_cone_angle_deg = scalar(0, max_angle);
+            break;
+        case P::StageParameter: {
+            const auto base = stage_parameter(node.attachments, node.flatten, route.parameter);
+            const auto parameter =
+                color ? std::optional<StageParameterValue>{StageRgb{color->r, color->g, color->b}}
+                      : stage_parameter_value(value);
+            if (base && parameter)
+                out.parameters.insert_or_assign(
+                    route.parameter, constrain_stage_parameter(route.parameter, *parameter, *base));
+            break;
+        }
+        default:
+            break;
+        }
+    }
+
+    void write_material(StageOccurrenceId node, const StageInputRoute& route,
+                        const MotionValue& value)
+    {
+        using Sample = StageMotionNodeSamples::MaterialSample;
+        const auto input =
+            route.flatten ? Sample::Input::FlattenedGroup : Sample::Input::Attachment;
+        auto& parameters = m_samples.material_parameters[node];
+        const auto found = std::ranges::find_if(parameters, [&](const Sample& sample) {
+            return sample.input == input && sample.parameter == route.parameter;
+        });
+        if (found != parameters.end())
+            found->value = value;
+        else
+            parameters.insert(parameters.begin(),
+                              Sample{MotionBlend::Replace, route.parameter, value, input});
+    }
+
+    const MountedStage& m_stage;
+    StageMotionNodeSamples& m_samples;
+};
 } // namespace
+
+MotionValue input_motion_value(const CompositionValue& value) noexcept
+{
+    if (const auto* number = std::get_if<double>(&value))
+        return *number;
+    if (const auto* integer = std::get_if<std::int64_t>(&value))
+        return static_cast<double>(*integer);
+    if (const auto* v = std::get_if<Vec2>(&value))
+        return std::array<double, 2>{v->x, v->y};
+    if (const auto* v = std::get_if<Vec3>(&value))
+        return std::array<double, 3>{v->x, v->y, v->z};
+    if (const auto* c = std::get_if<Color>(&value))
+        return compiled::MaterialColorValue{c->r, c->g, c->b, c->a};
+    return 0.;
+}
+
+CompositionValue input_composition_value(const MotionValue& value) noexcept
+{
+    if (const auto* v = std::get_if<std::array<double, 2>>(&value))
+        return Vec2{static_cast<float>((*v)[0]), static_cast<float>((*v)[1])};
+    if (const auto* v = std::get_if<std::array<double, 3>>(&value))
+        return Vec3{static_cast<float>((*v)[0]), static_cast<float>((*v)[1]),
+                    static_cast<float>((*v)[2])};
+    if (const auto* c = std::get_if<compiled::MaterialColorValue>(&value))
+        return Color{static_cast<float>(c->r), static_cast<float>(c->g), static_cast<float>(c->b),
+                     static_cast<float>(c->a)};
+    if (const auto* number = std::get_if<double>(&value))
+        return *number;
+    return 0.;
+}
+
+MotionValue StageInputMotion::apply(MotionValue base) const noexcept
+{
+    for (const auto* layer : {&source, &replace, &finite})
+        if (*layer)
+            base = **layer;
+    if (additive)
+        base = add_input_values(base, *additive);
+    return base;
+}
+
+void resolve_stage_input_motion(const MountedStage& stage, StageMotionNodeSamples& samples)
+{
+    if (!samples.eval.input_motion.empty() && !stage.input_routes.empty())
+        StageInputResolver(stage, samples).run();
+}
 
 double StageMotionNodeSamples::OpacitySample::apply(double base) const noexcept
 {
@@ -158,6 +397,7 @@ sample_static_stage_motion(const StageSnapshot& snapshot, const MountedStage& st
                                            samples);
         }
     }
+    resolve_stage_input_motion(stage, samples);
     return Result::success(std::move(samples));
 }
 
@@ -255,7 +495,10 @@ Result<void, Diagnostics> validate_attachment_motion_targets(const MountedStage&
     auto channels = motion_track_channels(track);
     if (!channels)
         return Result<void, Diagnostics>::failure(channels.error());
+    bool has_inputs = false;
     for (const auto& channel : channels.value()) {
+        if (channel.property == MotionProperty::CompositionInput)
+            has_inputs = true;
         if (!is_attachment_motion_property(channel.property))
             continue;
         const auto target =
@@ -267,6 +510,23 @@ Result<void, Diagnostics> validate_attachment_motion_targets(const MountedStage&
             !supports_motion_channel(found->attachments, found->flatten, channel)) {
             auto [code, message] = attachment_motion_error(channel.property);
             return Result<void, Diagnostics>::failure({{std::move(code), std::move(message)}});
+        }
+    }
+    if (has_inputs) {
+        const auto writers = motion_track_input_writers(track);
+        if (!writers)
+            return Result<void, Diagnostics>::failure(writers.error());
+        for (const auto& writer : writers.value()) {
+            const auto target = resolve_motion_target_occurrence(stage, binding_node, track_kind,
+                                                                 writer.channel.target);
+            std::optional<std::size_t> index;
+            if (target)
+                index = static_cast<std::size_t>(
+                    std::ranges::find(stage.nodes, *target, &MountedStageNode::occurrence) -
+                    stage.nodes.begin());
+            if (auto checked = validate_motion_input_target(stage.input_routes, index, writer);
+                !checked)
+                return checked;
         }
     }
     return Result<void, Diagnostics>::success();
@@ -455,6 +715,15 @@ void accumulate_motion_track_sample(const MountedStage& stage, StageOccurrenceId
             parameters.insert(position, {sample.blend, channel.parameter, ch_sample.value});
             continue;
         }
+        if (channel.property == MotionProperty::CompositionInput) {
+            auto& input = out.eval.input_motion[occ][channel.parameter];
+            if (sample.blend == MotionBlend::Additive)
+                input.additive = input.additive ? add_input_values(*input.additive, ch_sample.value)
+                                                : ch_sample.value;
+            else
+                (as_finite ? input.finite : input.replace) = ch_sample.value;
+            continue;
+        }
         if (channel.property == MotionProperty::StageParameter) {
             auto& layer = sample.blend == MotionBlend::Additive ? out.eval.parameter_motion_additive
                           : as_finite                           ? out.eval.parameter_motion_finite
@@ -610,6 +879,7 @@ LogicalStageMotionTimeline::sample(const StageSnapshot& snapshot,
                                                false, samples);
             }
         }
+        resolve_stage_input_motion(stage, samples);
     }
     return Result::success(std::move(samples.eval));
 }

@@ -1,6 +1,7 @@
 #include "noveltea/core/composition_contract.hpp"
 #include "noveltea/core/feature_contract_graph.hpp"
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/stage_motion.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -1204,4 +1205,192 @@ TEST_CASE("Response Mapping rejects zero-crossing scale, bad target ranges and t
         defs.compositions.emplace(comp_id, comp);
         CHECK_FALSE(validate_composition_definition(defs, comp));
     }
+}
+
+namespace {
+MotionTrack input_track(const char* name, const char* input, MotionValue from, MotionValue to,
+                        MotionBlend blend = MotionBlend::Replace, StageNodePath target = {})
+{
+    return {
+        .id = id<MotionTrackId>(name),
+        .duration_ms = 1000,
+        .root = {1000, MotionKeyframes{{std::move(target), MotionProperty::CompositionInput, input},
+                                       {{0, std::move(from)}, {1000, std::move(to)}}}},
+        .loop = MotionTrackLoop::Loop,
+        .blend = blend};
+}
+
+CompositionInput input(CompositionInputKind kind, CompositionValue value)
+{
+    return {.type = {kind}, .default_value = std::move(value)};
+}
+
+// Stage mounts `a` and `b` show `outer`, whose `child` mount shows `inner`.
+SpatialDefinitions nested_input_definitions()
+{
+    SpatialDefinitions definitions;
+    const auto inner = id<CompositionId>("inner");
+    const auto outer = id<CompositionId>("outer");
+    StageNode group{
+        .id = id<StageNodeId>("group"), .flatten = true, .flatten_bounds = Rect{0, 0, 10, 10}};
+    group.attachments.emplace_back(Compositing{.emission = Emission{.strength = 1}});
+    group.bindings = {{"compositing.blurRadius", "level"}, {"compositing.emission.tint", "glow"}};
+    Composition leaf{inner, {group}};
+    leaf.contract.inputs.emplace("level", input(CompositionInputKind::Number, 0.));
+    leaf.contract.inputs.emplace("glow", input(CompositionInputKind::Color, Color{1, 1, 1, 1}));
+    definitions.compositions.emplace(inner, leaf);
+
+    StageNode child{.id = id<StageNodeId>("child"), .composition = inner};
+    child.bindings = {{"inputs.level", CompositionResponseMapping{"amount", {0, 1}, {0., 100.}}},
+                      {"inputs.glow", "glow"},
+                      {"transform.position", "offset"}};
+    Composition parent{outer, {child}};
+    parent.contract.inputs.emplace("amount", input(CompositionInputKind::Number, 0.));
+    parent.contract.inputs.emplace("glow", input(CompositionInputKind::Color, Color{1, 1, 1, 1}));
+    parent.contract.inputs.emplace("offset", input(CompositionInputKind::Vec2, Vec2{}));
+    definitions.compositions.emplace(outer, parent);
+
+    StageNode a{.id = id<StageNodeId>("a"), .composition = outer};
+    StageNode b{.id = id<StageNodeId>("b"), .composition = outer};
+    const auto stage = id<StageId>("stage");
+    definitions.stages.emplace(stage, Stage{stage, StageSpace::Canvas2D, {a, b}, {}});
+    return definitions;
+}
+
+AmbientMotionEntry entry(const char* name, MotionTrackRefKind kind = MotionTrackRefKind::Inline)
+{
+    return {.id = id<AmbientMotionEntryId>(name),
+            .track = MotionTrackRef{kind, id<MotionTrackId>(name)}};
+}
+
+StageMount shell_mount()
+{
+    return {{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+             id<StageMountSlotId>("main")},
+            id<StageId>("stage")};
+}
+
+std::string first_code(const Result<void, Diagnostics>& result)
+{
+    return result ? "" : result.error().front().code;
+}
+} // namespace
+
+TEST_CASE("Animated inputs follow the layer order through nested mounts and leave siblings alone",
+          "[composition][motion]")
+{
+    auto definitions = nested_input_definitions();
+    auto& stage = definitions.stages.begin()->second;
+    stage.motion_tracks = {
+        input_track("replace", "amount", 0., 1.),
+        input_track("extra", "amount", .1, .1, MotionBlend::Additive),
+        input_track("move", "offset", std::array<double, 2>{0, 0}, std::array<double, 2>{10, 20})};
+    stage.nodes[0].motion = {entry("extra"), entry("replace"), entry("move")};
+    REQUIRE(validate_stage_definition(definitions, stage));
+
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {shell_mount()}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto& mounted = snapshot.stages.front();
+    REQUIRE(mounted.nodes.size() == 6);
+    const auto blur = [&](std::size_t node, const StageEvaluationSamples& samples) {
+        const auto values = evaluate_stage_parameters(mounted.nodes[node], samples);
+        const auto found = values.find(stage_blur_parameter);
+        return found == values.end() ? -1. : std::get<double>(found->second);
+    };
+    // The mapping reaches 100, but the parameter stops at its maximum of 64.
+    for (const auto& [time, expected] : {std::pair{250., 35.}, {250., 35.}, {900., 64.}}) {
+        auto sampled = sample_static_stage_motion(snapshot, mounted, time);
+        REQUIRE(sampled);
+        CHECK(std::abs(blur(2, sampled.value().eval) - expected) < 1e-3);
+        CHECK(blur(5, sampled.value().eval) == -1.);
+        // A finite cue sits between the replace and additive tracks.
+        const auto finite = prepare_motion_track(input_track("finite", "amount", .2, .2));
+        REQUIRE(finite);
+        const auto value = finite.value().sample_at(0);
+        REQUIRE(value);
+        accumulate_motion_track_sample(mounted, mounted.nodes[0].occurrence,
+                                       MotionTrackRefKind::Record, value.value(), true,
+                                       sampled.value());
+        resolve_stage_input_motion(mounted, sampled.value());
+        CHECK(std::abs(blur(2, sampled.value().eval) - 30.) < 1e-3);
+    }
+
+    // Picking samples the same transforms as the picture.
+    LogicalStageMotionTimeline timeline;
+    timeline.reconcile(&snapshot, {});
+    const auto logical =
+        timeline.sample(snapshot, {.gameplay_time = std::chrono::milliseconds{500}});
+    REQUIRE(logical);
+    const auto evaluated = evaluate_stage(mounted, {}, logical.value());
+    REQUIRE(evaluated);
+    CHECK(evaluated.value()[1].transform.local.position == Vec3{5, 10, 0});
+    CHECK(evaluated.value()[4].transform.local.position == Vec3{});
+    // A saved Node transform still hides the bound value.
+    const auto saved = evaluate_stage(
+        mounted, {{mounted.nodes[1].key, TransformOverride{.position = Vec3{7, 7, 0}}}},
+        logical.value());
+    REQUIRE(saved);
+    CHECK(saved.value()[1].transform.local.position == Vec3{7, 7, 0});
+    // Any binding to the blur reserves its whole range.
+    const auto writers = stage_blur_writers(snapshot, mounted);
+    REQUIRE(writers);
+    CHECK(writers.value().contains(mounted.nodes[2].occurrence));
+}
+
+TEST_CASE("Input tracks reject bad targets, playback rates and translucent opaque colors",
+          "[composition][motion]")
+{
+    using Rgba = compiled::MaterialColorValue;
+    auto definitions = nested_input_definitions();
+    auto& stage = definitions.stages.begin()->second;
+    const auto validate = [&](MotionTrack track) {
+        stage.motion_tracks = {std::move(track)};
+        stage.nodes[0].motion = {entry("track")};
+        return validate_stage_definition(definitions, stage);
+    };
+    CHECK(validate(input_track("track", "glow", Rgba{1, 0, 0, 1}, Rgba{0, 1, 0, 1})));
+    CHECK(first_code(validate(input_track("track", "glow", Rgba{1, 0, 0, 1}, Rgba{0, 1, 0, .5}))) ==
+          "motion.input_translucent");
+    CHECK(first_code(validate(input_track("track", "missing", 0., 1.))) == "motion.input_target");
+    CHECK(first_code(validate(input_track("track", "glow", 0., 1.))) == "motion.input_target");
+
+    // Inside `outer`, a track can reach the input of `child` but not one of `outer` itself.
+    auto& outer = definitions.compositions.at(id<CompositionId>("outer"));
+    outer.motion_tracks = {input_track("own", "amount", 0., 1.)};
+    outer.nodes[0].motion = {entry("own")};
+    CHECK(first_code(validate_composition_definition(definitions, outer)) == "motion.input_target");
+    outer.motion_tracks = {input_track("own", "level", 0., 1.)};
+    CHECK(validate_composition_definition(definitions, outer));
+    const auto warnings = hidden_binding_diagnostics(definitions);
+    REQUIRE(warnings.size() == 1);
+    CHECK(warnings[0].code == "motion.binding_hidden");
+    CHECK(warnings[0].severity == ErrorSeverity::Warning);
+    CHECK(warnings[0].json_pointer.ends_with("/nodes/0/bindings/inputs.level"));
+    outer.nodes[0].motion.clear();
+    CHECK(hidden_binding_diagnostics(definitions).empty());
+
+    // The rate is reached through the nested mount.
+    auto& inner = definitions.compositions.at(id<CompositionId>("inner"));
+    inner.motion_tracks = {input_track("spin", "x", 0., 1.)};
+    inner.motion_tracks[0].root.body =
+        MotionKeyframes{{{}, MotionProperty::Opacity, {}}, {{0, 1.}}};
+    inner.nodes[0].motion = {entry("spin")};
+    inner.nodes[0].bindings.emplace("motion.spin.playbackRate", "level");
+    outer.nodes[0].bindings.insert_or_assign("inputs.level", "amount");
+    outer.contract.inputs.at("amount").default_value = 1.;
+    inner.contract.inputs.at("level").default_value = 1.;
+    stage.motion_tracks.clear();
+    stage.nodes[0].motion.clear();
+    REQUIRE(validate_stage_definition(definitions, stage));
+    // A Scene cue may play an inline track that no entry binds.
+    stage.motion_tracks = {
+        input_track("cue", "amount", 1., 2., MotionBlend::Replace, {id<StageNodeId>("a")})};
+    CHECK(first_code(validate_stage_definition(definitions, stage)) ==
+          "motion.input_playback_rate");
+    const auto rejected = validate(input_track("track", "amount", 1., 2.));
+    REQUIRE_FALSE(rejected);
+    CHECK(rejected.error().front().code == "motion.input_playback_rate");
+    CHECK(rejected.error().front().json_pointer.ends_with(
+        "/nodes/0/bindings/motion.spin.playbackRate"));
 }

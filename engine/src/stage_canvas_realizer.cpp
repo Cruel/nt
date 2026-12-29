@@ -547,6 +547,9 @@ StageTextPaint stage_text_paint(const core::StageText& text, const PreparedStage
     if (clock)
         paint.time_seconds = std::chrono::duration<double>(clock->gameplay_time).count();
     if (motion) {
+        if (const auto found = motion->eval.inputs.find(node);
+            found != motion->eval.inputs.end() && found->second.text_reveal)
+            paint.reveal = *found->second.text_reveal;
         if (const auto found = motion->text_reveal.find(node); found != motion->text_reveal.end())
             paint.reveal = found->second;
         if (const auto found = motion->opacity.find(node); found != motion->opacity.end())
@@ -1139,7 +1142,7 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
                     uniform->value = output.geometry.camera_zoom;
             }
         }
-        stage_detail::apply_material_motion_samples(composite, group->motion_parameters);
+        stage_detail::apply_material_motion_samples(composite, group->motion_parameters, true);
         if (group->application)
             stage_detail::record_material_readback(readback, group->node, composite);
         stage_detail::apply_controller_material_parameters(composite, group->controller_parameters);

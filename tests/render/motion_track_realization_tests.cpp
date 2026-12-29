@@ -415,6 +415,81 @@ TEST_CASE("Ambient Motion Tracks animate transforms, visibility, opacity, and ma
     CHECK(transitions.take_motion_markers().empty());
 }
 
+TEST_CASE("Animated Composition Inputs reach the drawn transform, tint and Material parameter",
+          "[motion-track][stage-presentation][composition]")
+{
+    MotionTestResources resources;
+    StagePresentationBackend stages(resources);
+    const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                              id<StageMountSlotId>("main")};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{400.0f, 300.0f}, 1.0f, 100.0f}});
+
+    StageNode sprite{.id = id<StageNodeId>("sprite")};
+    sprite.attachments.emplace_back(Visual{
+        .source = compiled::ImageVisual{id<AssetId>("sprite-a")},
+        .material =
+            compiled::MaterialApplication{
+                id<core::MaterialId>("tint-mat"),
+                {compiled::MaterialApplicationParameterOverride{
+                    "u_tint_strength", compiled::MaterialParameterType::Float,
+                    compiled::MaterialApplicationLiteralSource{0.25}}},
+                {}},
+        .color = Color{1.0f, 1.0f, 1.0f, 1.0f},
+        .bounds = Rect{0.0f, 0.0f, 40.0f, 40.0f},
+    });
+    sprite.bindings = {{"transform.position", "offset"},
+                       {"visual.tint", "tint"},
+                       {"materialApplication.parameters.u_tint_strength", "strength"}};
+    Composition composition{id<CompositionId>("lamp"), {sprite}};
+    composition.contract.inputs = {
+        {"offset", {.type = {CompositionInputKind::Vec2}, .default_value = Vec2{}}},
+        {"tint", {.type = {CompositionInputKind::Color}, .default_value = Color{0, 0, 0, 1}}},
+        {"strength", {.type = {CompositionInputKind::Number}, .default_value = 0.}}};
+
+    const auto lane = [](const char* input, MotionValue from, MotionValue to) {
+        return MotionSegment{1000, MotionKeyframes{{{}, MotionProperty::CompositionInput, input},
+                                                   {{0, std::move(from)}, {1000, std::move(to)}}}};
+    };
+    using Rgba = compiled::MaterialColorValue;
+    const auto track = id<MotionTrackId>("weather");
+    StageNode lamp{.id = id<StageNodeId>("lamp"), .composition = composition.id};
+    lamp.motion = {AmbientMotionEntry{.id = id<AmbientMotionEntryId>("weather"),
+                                      .track = MotionTrackRef{MotionTrackRefKind::Inline, track}}};
+    SpatialDefinitions defs;
+    defs.compositions.emplace(composition.id, composition);
+    const auto stage_id = id<StageId>("stage");
+    Stage stage{
+        stage_id, StageSpace::Canvas2D, {camera, lamp}, {{{{}, {camera.id}}, ViewportOutput{}}}};
+    stage.motion_tracks = {
+        {.id = track,
+         .duration_ms = 1000,
+         .root = {1000, MotionParallel{{lane("offset", std::array<double, 2>{0, 0},
+                                             std::array<double, 2>{100, 0}),
+                                        lane("tint", Rgba{0, 0, 0, 1}, Rgba{1, 1, 1, 1}),
+                                        lane("strength", 0., 1.)}}},
+         .loop = MotionTrackLoop::Loop}};
+    defs.stages.emplace(stage_id, stage);
+
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(defs, {{mount, stage_id}}));
+    auto snapshot = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(stages.reconcile(snapshot, PresentationSnapshotRevision::from_number(1),
+                             Size{400.0f, 300.0f}));
+    stages.realize(make_clock(0, 0, 0, 0));
+    stages.realize(make_clock(500, 500, 500, 500));
+    REQUIRE(stages.frame());
+    const auto* command =
+        find_node_command(*stages.frame(), snapshot->stages[0].nodes[2].occurrence);
+    REQUIRE(command);
+    CHECK(command_origin(*command).x == Catch::Approx(50.0f).margin(0.05f));
+    // Half way in linear light, not in sRGB.
+    CHECK(command->color.r == Catch::Approx(0.7354f).margin(0.01f));
+    REQUIRE_FALSE(command->material_uniform_overrides.empty());
+    CHECK(std::get<float>(command->material_uniform_overrides[0].value) ==
+          Catch::Approx(0.5f).margin(0.01f));
+}
+
 TEST_CASE("Live ambient entries on one Node keep separate epochs and blend layers",
           "[motion-track][stage-presentation]")
 {

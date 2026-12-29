@@ -40,6 +40,9 @@ fields.
   mappings cannot cross or reach zero, and colors with alpha below 1 are rejected wherever they
   reach emission tint or a Light color (directly or through nesting).
 - Values win in this order: desired override, mount value, default.
+- Motion Tracks may [animate an input](../engine/MOTION_TRACK.md#animated-composition-inputs) of a mount
+  from outside. Every binding that reads the input follows it. Stage Controllers and Reactive Drivers
+  cannot write inputs.
 - Nodes inside a Composition are private. Nothing outside may write to them.
 - The `set-composition-inputs` Scene step applies `resetAll`, then `clear`, then `set`. Clearing
   returns to the mount value or default. A rejected step restores the old values and the Flow

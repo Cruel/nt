@@ -965,9 +965,13 @@ void record_material_readback(core::StageMaterialReadback* readback, core::Stage
 }
 
 void apply_material_motion_samples(
-    QuadCommand& command, std::span<const core::StageMotionNodeSamples::MaterialSample> samples)
+    QuadCommand& command, std::span<const core::StageMotionNodeSamples::MaterialSample> samples,
+    bool flattened_group)
 {
+    using Input = core::StageMotionNodeSamples::MaterialSample::Input;
     for (const auto& entry : samples) {
+        if (entry.input == (flattened_group ? Input::Attachment : Input::FlattenedGroup))
+            continue;
         auto& uniforms = command.material_uniform_overrides;
         const auto existing = std::ranges::find_if(
             uniforms, [&](const auto& u) { return u.name == entry.parameter; });

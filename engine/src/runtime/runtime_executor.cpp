@@ -3693,11 +3693,16 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         std::ranges::any_of(channels.value(), [](const auto& channel) {
                             return channel.property == core::MotionProperty::StageParameter;
                         });
-                    if (model_targeted || light_targeted || parameter_targeted) {
+                    const bool input_targeted =
+                        std::ranges::any_of(channels.value(), [](const auto& channel) {
+                            return channel.property == core::MotionProperty::CompositionInput;
+                        });
+                    if (model_targeted || light_targeted || parameter_targeted || input_targeted) {
                         const auto* target_code = light_targeted ? "motion.light_target_invalid"
                                                   : parameter_targeted
                                                       ? "motion.parameter_target_invalid"
-                                                      : "motion.model_target_invalid";
+                                                  : input_targeted ? "motion.input_target"
+                                                                   : "motion.model_target_invalid";
                         const auto physical = resolve_model_playback_mount(
                             m_project, m_state, owner, value.target.slot);
                         if (!spatial || !physical)
@@ -3761,6 +3766,30 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                                                  terminal.value(), true, samples);
                             const bool additive =
                                 terminal.value().blend == core::MotionBlend::Additive;
+                            for (const auto& [occurrence, writes] : samples.eval.input_motion) {
+                                const auto* node = mounted.resolve(occurrence);
+                                if (!node) {
+                                    m_state = source_state;
+                                    return fault(
+                                        execution_error("motion.input_target",
+                                                        "Motion Track mount is unavailable."));
+                                }
+                                core::CompositionInputs next;
+                                const auto& saved = m_state.stage_composition_inputs();
+                                if (const auto found = saved.find(node->key); found != saved.end())
+                                    next = found->second;
+                                for (const auto& [name, motion] : writes)
+                                    next.insert_or_assign(
+                                        name, core::input_composition_value(
+                                                  motion.apply(core::input_motion_value(
+                                                      node->composition_inputs.at(name)))));
+                                auto committed = m_state.set_stage_composition_inputs(
+                                    m_project, node->key, std::move(next));
+                                if (!committed) {
+                                    m_state = source_state;
+                                    return fault(committed.error());
+                                }
+                            }
                             const auto& parameter_updates =
                                 additive ? samples.eval.parameter_motion_additive
                                          : samples.eval.parameter_motion_finite;

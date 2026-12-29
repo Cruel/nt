@@ -67,6 +67,10 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
   `.playbackRate`. Only one enabled replace track may write a channel, so make the others
   `blend: additive` or start them disabled. In a Scene, `stage-motion` with `mode: ambient` and
   `action: set` needs `entry`. `disable` and `clear` without `entry` affect every entry.
+- Animate a `number`, `vec2`, `vec3` or `color` input of a Composition from outside with a Motion Track
+  whose `target` is the mount Node: `property: compositionInput` and `parameter: <input name>`. Color
+  keys are `{ r, g, b, a }`. A Composition cannot animate its own inputs, and an input that reaches a
+  `motion.<id>.playbackRate` binding cannot be animated.
 - `compositing: { blendMode: normal | add | screen | multiply }` combines a Visual, Mesh or flattened
   Canvas group with the backdrop without changing its Material. Artistic modes on a Mesh need
   `transparent: true` or a Material with `alphaMode: blend`. On a `flatten` Node it targets the

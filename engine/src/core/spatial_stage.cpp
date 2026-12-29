@@ -20,6 +20,7 @@
 #include <iterator>
 #include <limits>
 #include <numeric>
+#include <ranges>
 #include <type_traits>
 
 namespace noveltea::core {
@@ -324,9 +325,14 @@ StageLighting evaluate_stage_lighting(const MountedStage& stage,
                 if (const auto source = samples->light_source_desired.find(node.occurrence);
                     source != samples->light_source_desired.end())
                     desired = source->second;
-            auto light =
-                authored ? apply_light_override(*authored, desired, LightOverridePolicy::Sampled)
-                         : std::nullopt;
+            auto light = authored ? std::optional{*authored} : std::nullopt;
+            if (light && samples)
+                if (const auto inputs = samples->inputs.find(node.occurrence);
+                    inputs != samples->inputs.end())
+                    light = apply_light_override(*light, inputs->second.light,
+                                                 LightOverridePolicy::Sampled);
+            if (light)
+                light = apply_light_override(*light, desired, LightOverridePolicy::Sampled);
             if (!light)
                 continue;
             if (samples)
@@ -528,6 +534,8 @@ struct ExpandedNode {
     const StageNode* definition;
     std::optional<StageNode> bound = std::nullopt;
     CompositionInputs mount_inputs = {};
+    // JSON pointer of the definition.
+    std::string path = {};
 
     const StageNode& effective() const { return bound ? *bound : *definition; }
 };
@@ -1065,6 +1073,127 @@ std::vector<std::size_t> place_producers(const std::vector<std::vector<std::size
     return order;
 }
 
+// The Motion Track channel that writes the same value as a Composition binding target.
+std::optional<MotionChannel> binding_motion_channel(std::string_view target)
+{
+    using P = MotionProperty;
+    static constexpr std::array<std::pair<std::string_view, P>, 13> fields{{
+        {"transform.position", P::Position},
+        {"transform.rotationDeg", P::Rotation},
+        {"transform.scale", P::Scale},
+        {"transform.pivot", P::Pivot},
+        {"visible", P::Visible},
+        {"text.reveal", P::TextReveal},
+        {"light.color", P::LightColor},
+        {"light.skyColor", P::LightColor},
+        {"light.groundColor", P::LightGroundColor},
+        {"light.intensity", P::LightIntensity},
+        {"light.range", P::LightRange},
+        {"light.innerConeAngleDeg", P::LightInnerConeAngle},
+        {"light.outerConeAngleDeg", P::LightOuterConeAngle},
+    }};
+    if (const auto found =
+            std::ranges::find(fields, target, &std::pair<std::string_view, P>::first);
+        found != fields.end())
+        return MotionChannel{{}, found->second, {}};
+    static constexpr std::array<std::pair<std::string_view, P>, 3> prefixes{{
+        {"inputs.", P::CompositionInput},
+        {"materialApplication.parameters.", P::MaterialParameter},
+        {"flattenMaterialApplication.parameters.", P::MaterialParameter},
+    }};
+    for (const auto& [prefix, property] : prefixes)
+        if (target.starts_with(prefix))
+            return MotionChannel{{}, property, std::string(target.substr(prefix.size()))};
+    if (constexpr std::string_view morph = "model.morphWeight."; target.starts_with(morph))
+        return MotionChannel{{}, P::ModelMorphWeight, {}, std::string(target.substr(morph.size()))};
+    if (stage_parameter_descriptor(target, stage_node_registry::ParameterWriter::compositionInput))
+        return MotionChannel{{}, P::StageParameter, std::string(target)};
+    return std::nullopt;
+}
+
+bool animatable_input(CompositionInputKind kind) noexcept
+{
+    using K = CompositionInputKind;
+    return kind == K::Number || kind == K::Vec2 || kind == K::Vec3 || kind == K::Color;
+}
+
+StageInputRouteTable build_input_routes(std::span<const ExpandedNode> nodes,
+                                        const SpatialDefinitions& definitions)
+{
+    StageInputRouteTable table;
+    std::map<StageNodeAddress, std::size_t> mounts;
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        const auto& node = nodes[i];
+        if (const auto& composition = node.effective().composition) {
+            const auto found = definitions.compositions.find(*composition);
+            if (found == definitions.compositions.end())
+                continue;
+            mounts.emplace(node.address, i);
+            for (const auto& [name, input] : found->second.contract.inputs) {
+                const auto value = node.mount_inputs.find(name);
+                if (animatable_input(input.type.kind) && value != node.mount_inputs.end())
+                    table[i].emplace(name,
+                                     StageInputRoutes{.kind = input.type.kind,
+                                                      .base = input_motion_value(value->second)});
+            }
+        }
+        if (node.definition->bindings.empty() || node.address.composition_instances.empty())
+            continue;
+        StageNodeAddress owner{node.address.composition_instances,
+                               node.address.composition_instances.back()};
+        owner.composition_instances.pop_back();
+        const auto mount = mounts.find(owner);
+        const auto inputs = mount == mounts.end() ? table.end() : table.find(mount->second);
+        if (inputs == table.end())
+            continue;
+        for (const auto& [target, binding] : node.definition->bindings) {
+            const auto input = inputs->second.find(binding.input);
+            if (input == inputs->second.end())
+                continue;
+            const auto pointer = composition_pointer_child(node.path + "/bindings", target);
+            if (target.starts_with("motion.")) {
+                input->second.rate_binding = pointer;
+                continue;
+            }
+            const auto channel = binding_motion_channel(target);
+            if (!channel && target != "visual.tint")
+                continue;
+            StageInputRoute route{.node = i, .mapping = binding.mapping};
+            if (channel) {
+                route.property = channel->property;
+                route.parameter = channel->model_node.value_or(channel->parameter);
+                route.flatten = target.starts_with("flattenMaterialApplication.");
+                if (channel->property == MotionProperty::CompositionInput) {
+                    const auto child = table.find(i);
+                    if (child == table.end())
+                        continue;
+                    const auto nested = child->second.find(route.parameter);
+                    if (nested == child->second.end())
+                        continue;
+                    nested->second.source.emplace(mount->second, binding.input);
+                }
+                if (!binding.mapping && input->second.kind == CompositionInputKind::Color &&
+                    (channel->property == MotionProperty::StageParameter ||
+                     is_light_motion_property(channel->property)))
+                    input->second.opaque_binding = pointer;
+            }
+            input->second.routes.push_back(std::move(route));
+        }
+    }
+    // Mounts precede the Nodes they expand, so one reverse pass reaches every outer input.
+    for (auto& [index, inputs] : std::views::reverse(table))
+        for (auto& [name, input] : inputs) {
+            if (!input.source)
+                continue;
+            auto& outer = table.at(input.source->first).at(input.source->second);
+            if (!input.rate_binding.empty())
+                outer.rate_binding = input.rate_binding;
+            if (!input.opaque_binding.empty() && outer.kind == CompositionInputKind::Color)
+                outer.opaque_binding = input.opaque_binding;
+        }
+    return table;
+}
+
 class StageExpansion {
 public:
     StageExpansion(const SpatialDefinitions& definitions, std::optional<StageSpace> space,
@@ -1082,7 +1211,7 @@ public:
     Result<std::vector<ExpandedNode>, Diagnostics> expand(const Stage& stage,
                                                           std::size_t initial_depth = 0)
     {
-        m_stage_tracks = stage.motion_tracks;
+        m_stage_tracks = m_root_tracks = stage.motion_tracks;
         if (stage.tone_mapping > ToneMapping::None)
             return fail<std::vector<ExpandedNode>>("spatial.invalid_tone_mapping",
                                                    "Unknown Stage tone mapping curve.");
@@ -1105,7 +1234,8 @@ public:
         if (!visit(stage.nodes, stage.id, {}, {}, std::nullopt, initial_depth, nullptr, {},
                    record_path(m_definitions.stages, stage.id, "stages") + "/nodes"))
             return Result<std::vector<ExpandedNode>, Diagnostics>::failure(std::move(m_errors));
-        if (!validate_text_motion_targets() || !validate_simulation_bindings())
+        if (!validate_inline_input_tracks() || !validate_text_motion_targets() ||
+            !validate_simulation_bindings())
             return Result<std::vector<ExpandedNode>, Diagnostics>::failure(std::move(m_errors));
         std::set<StageNodeAddress> cameras;
         for (const auto& node : m_nodes)
@@ -1194,10 +1324,11 @@ public:
                     .json_pointer =
                         composition_pointer_child(path + "/inputs", name) + "/viewportHandle"}});
         m_active_compositions.insert(composition.id);
+        m_root_tracks = composition.motion_tracks;
         if (!visit(composition.nodes, composition.id, {}, {}, std::nullopt, 0,
                    &composition.contract, inputs.value(), path + "/nodes"))
             return Result<void, Diagnostics>::failure(std::move(m_errors));
-        if (!validate_text_motion_targets() ||
+        if (!validate_inline_input_tracks() || !validate_text_motion_targets() ||
             !validate_simulation_bindings(&composition.contract, path))
             return Result<void, Diagnostics>::failure(std::move(m_errors));
         return Result<void, Diagnostics>::success();
@@ -1462,6 +1593,35 @@ private:
         return true;
     }
 
+    // A Scene cue may play an inline track that no entry binds.
+    bool validate_inline_input_tracks()
+    {
+        std::optional<StageInputRouteTable> routes;
+        for (const auto& track : m_root_tracks) {
+            const auto writers = motion_track_input_writers(track);
+            if (!writers) {
+                m_errors = writers.error();
+                return false;
+            }
+            for (const auto& writer : writers.value()) {
+                const StageNodeAddress address{{}, writer.channel.target};
+                const auto node = std::ranges::find(m_nodes, address, &ExpandedNode::address);
+                // The feature graph reports missing Nodes. A preview may expand only a subtree.
+                if (node == m_nodes.end())
+                    continue;
+                if (!routes)
+                    routes = build_input_routes(m_nodes, m_definitions);
+                if (auto checked = validate_motion_input_target(
+                        *routes, static_cast<std::size_t>(node - m_nodes.begin()), writer);
+                    !checked) {
+                    m_errors = std::move(checked).error();
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     bool validate_text_motion_targets()
     {
         // Record track paths are relative to the binding occurrence, including
@@ -1469,6 +1629,7 @@ private:
         // the same parent-before-child order as the runtime sampler.
         std::optional<std::map<std::pair<std::size_t, StageNodeId>, std::size_t>> children;
         std::map<const MotionTrack*, std::set<MotionChannel>> channels_by_track;
+        std::optional<StageInputRouteTable> input_routes;
         for (std::size_t i = 0; i < m_nodes.size(); ++i) {
             const auto& effective = m_nodes[i].effective();
             std::vector<std::pair<const MotionTrack*, MotionTrackRefKind>> tracks;
@@ -1516,6 +1677,24 @@ private:
                     }
                     return target;
                 };
+                if (std::ranges::any_of(found->second, [](const auto& c) {
+                        return c.property == MotionProperty::CompositionInput;
+                    })) {
+                    if (!input_routes)
+                        input_routes = build_input_routes(m_nodes, m_definitions);
+                    const auto writers = motion_track_input_writers(*track);
+                    if (!writers) {
+                        m_errors = writers.error();
+                        return false;
+                    }
+                    for (const auto& writer : writers.value())
+                        if (auto checked = validate_motion_input_target(
+                                *input_routes, target_index(writer.channel), writer);
+                            !checked) {
+                            m_errors = std::move(checked).error();
+                            return false;
+                        }
+                }
                 if (std::ranges::any_of(found->second,
                                         [](const auto& c) { return c.model_node.has_value(); })) {
                     auto checked = validate_model_motion_targets(
@@ -1748,6 +1927,7 @@ private:
                 }
             }
             m_nodes.push_back({{instances, path}, {record, path}, parent, &node, std::move(bound)});
+            m_nodes.back().path = node_path;
             if (node.composition) {
                 if (instances.size() + m_composition_depth_offset >= max_composition_depth)
                     return error("spatial.composition_depth",
@@ -1815,6 +1995,8 @@ private:
 
     const SpatialDefinitions& m_definitions;
     std::span<const MotionTrack> m_stage_tracks;
+    // Inline tracks of the expanded record.
+    std::span<const MotionTrack> m_root_tracks;
     std::optional<StageSpace> m_space;
     const CompositionAssetKinds* m_assets;
     const StageMountKey* m_mount;
@@ -3041,6 +3223,40 @@ bool set_stage_parameter(std::vector<StageAttachment>& attachments, bool flatten
     return true;
 }
 
+Result<void, Diagnostics> validate_motion_input_target(const StageInputRouteTable& table,
+                                                       std::optional<std::size_t> node,
+                                                       const MotionInputWriter& writer)
+{
+    const auto reject = [](std::string code, std::string message, std::string pointer = {}) {
+        return Result<void, Diagnostics>::failure({Diagnostic{.code = std::move(code),
+                                                              .message = std::move(message),
+                                                              .json_pointer = std::move(pointer)}});
+    };
+    const auto& name = writer.channel.parameter;
+    const auto mount = node ? table.find(*node) : table.end();
+    const auto input =
+        mount == table.end() ? decltype(mount->second.find(name)){} : mount->second.find(name);
+    if (mount == table.end() || input == mount->second.end())
+        return reject("motion.input_target",
+                      "Motion Track input '" + name +
+                          "' must name a number, vec2, vec3 or color input of a Composition mount");
+    if (input->second.kind != writer.kind)
+        return reject("motion.input_target",
+                      "Motion Track keys do not match the type of input '" + name + "'");
+    if (!input->second.rate_binding.empty())
+        return reject("motion.input_playback_rate",
+                      "Input '" + name + "' cannot be animated because the binding at " +
+                          input->second.rate_binding + " makes it a Motion Track playback rate",
+                      input->second.rate_binding);
+    if (writer.translucent && !input->second.opaque_binding.empty())
+        return reject("motion.input_translucent",
+                      "Motion Track color keys of input '" + name +
+                          "' need full alpha because the binding at " +
+                          input->second.opaque_binding + " has an opaque target",
+                      input->second.opaque_binding);
+    return Result<void, Diagnostics>::success();
+}
+
 bool supports_motion_channel(std::span<const StageAttachment> attachments, bool flatten,
                              const MotionChannel& channel) noexcept
 {
@@ -3059,6 +3275,8 @@ StageParameterOverride evaluate_stage_parameters(const MountedStageNode& node,
     const auto source = samples.parameter_source_desired.find(node.occurrence);
     auto result =
         source == samples.parameter_source_desired.end() ? node.desired_parameters : source->second;
+    if (const auto inputs = samples.inputs.find(node.occurrence); inputs != samples.inputs.end())
+        result.insert(inputs->second.parameters.begin(), inputs->second.parameters.end());
     for (const auto* layer : {&samples.parameter_motion_replace, &samples.parameter_motion_finite,
                               &samples.parameter_motion_additive}) {
         const auto writes = layer->find(node.occurrence);
@@ -3880,6 +4098,65 @@ Result<void, Diagnostics> validate_ambient_conflicts(const SpatialDefinitions& d
                           : Result<void, Diagnostics>::failure(std::move(errors));
 }
 } // namespace
+
+Diagnostics hidden_binding_diagnostics(const SpatialDefinitions& definitions)
+{
+    Diagnostics warnings;
+    for (const auto& [id, composition] : definitions.compositions) {
+        std::map<MotionChannel, std::string> writers;
+        std::vector<std::pair<MotionChannel, std::string>> bindings;
+        const auto visit = [&](const auto& self, const std::vector<StageNode>& nodes,
+                               const StageNodePath& prefix, const std::string& path) -> void {
+            for (std::size_t i = 0; i < nodes.size(); ++i) {
+                const auto& node = nodes[i];
+                const auto node_path = path + "/" + std::to_string(i);
+                auto address = prefix;
+                address.push_back(node.id);
+                for (const auto& [target, binding] : node.bindings)
+                    if (auto channel = binding_motion_channel(target)) {
+                        channel->target = address;
+                        bindings.emplace_back(
+                            std::move(*channel),
+                            composition_pointer_child(node_path + "/bindings", target));
+                    }
+                for (const auto& entry : node.motion) {
+                    // A bound entry can be switched off or changed, so it hides nothing for good.
+                    const auto field = "motion." + entry.id.text() + ".";
+                    if (!entry.enabled || !entry.track ||
+                        node.bindings.contains(field + "enabled") ||
+                        node.bindings.contains(field + "track"))
+                        continue;
+                    const auto* track = find_motion_track(definitions.motion_tracks,
+                                                          composition.motion_tracks, *entry.track);
+                    if (!track || track->blend != MotionBlend::Replace)
+                        continue;
+                    const auto channels = motion_track_channels(*track);
+                    if (!channels)
+                        continue;
+                    for (auto channel : channels.value()) {
+                        if (entry.track->kind == MotionTrackRefKind::Record ||
+                            channel.target.empty())
+                            channel.target.insert(channel.target.begin(), address.begin(),
+                                                  address.end());
+                        writers.try_emplace(std::move(channel), entry.id.text());
+                    }
+                }
+                self(self, node.children, address, node_path + "/children");
+            }
+        };
+        visit(visit, composition.nodes, {},
+              record_path(definitions.compositions, id, "compositions") + "/nodes");
+        for (const auto& [channel, path] : bindings)
+            if (const auto writer = writers.find(channel); writer != writers.end())
+                warnings.push_back(
+                    {.code = "motion.binding_hidden",
+                     .message = "Ambient Motion Entry '" + writer->second +
+                                "' always replaces this value, so the binding has no effect.",
+                     .severity = ErrorSeverity::Warning,
+                     .json_pointer = path});
+    }
+    return warnings;
+}
 
 Result<void, Diagnostics> validate_stage_ambient_motion(const SpatialDefinitions& definitions,
                                                         const Stage& stage)
@@ -4758,6 +5035,7 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
                 }
             }
         }
+        mounted.input_routes = build_input_routes(expanded.value(), definitions);
         for (const auto& [export_key, terminal_index] : expansion.surface_exports()) {
             mounted.composition_surface_exports.emplace(
                 std::pair{mounted.nodes[export_key.first].occurrence, export_key.second},
@@ -4999,6 +5277,14 @@ void StageOccurrences::bind_mesh_material_parameter(
         auto* mesh = std::get_if<Mesh>(&attachment);
         if (!mesh || !mesh->material || mesh->material->material != material)
             continue;
+        // The saved value sits above the bound one, animated or not.
+        for (auto& [mount, inputs] : m_snapshot.stages[stage_index].input_routes)
+            for (auto& [name, input] : inputs)
+                std::erase_if(input.routes, [&](const StageInputRoute& route) {
+                    return route.node == node_index &&
+                           route.property == MotionProperty::MaterialParameter && !route.flatten &&
+                           route.parameter == parameter.name;
+                });
         auto& parameters = mesh->material->parameters;
         const auto prior = std::ranges::find_if(
             parameters, [&](const auto& value) { return value.name == parameter.name; });
@@ -5955,11 +6241,39 @@ std::optional<SampledCameraLens> sample_camera_lens(const MountedStage& stage,
     return std::nullopt;
 }
 
+static void apply_input_tint(Visual& visual, StageOccurrenceId node,
+                             const StageEvaluationSamples& samples)
+{
+    if (const auto inputs = samples.inputs.find(node);
+        inputs != samples.inputs.end() && inputs->second.tint)
+        visual.color = inputs->second.tint;
+}
+
+static Transform bound_transform(const MountedStageNode& node,
+                                 const std::map<StageOccurrenceId, StageInputValues>& inputs)
+{
+    auto transform = node.authored_transform;
+    if (const auto input = inputs.find(node.occurrence); input != inputs.end()) {
+        const auto& values = input->second.transform;
+        transform.position = values.position.value_or(transform.position);
+        transform.rotation = values.rotation.value_or(transform.rotation);
+        transform.scale = values.scale.value_or(transform.scale);
+        transform.pivot = values.pivot.value_or(transform.pivot);
+    }
+    return transform;
+}
+
+Transform bound_transform(const MountedStageNode& node, const StageEvaluationSamples& samples)
+{
+    return bound_transform(node, samples.inputs);
+}
+
 static Result<std::vector<EvaluatedStageNode>, Diagnostics> evaluate_stage_layers(
     const MountedStage& stage, const StageDesiredState& desired,
     const StageTransformSamples& motion_replace, const StageTransformSamples& finite_operations,
     const StageTransformSamples& motion_additive, const StageTransformSamples& disposable,
-    const std::map<StageOccurrenceId, StageControllerSample>& controllers)
+    const std::map<StageOccurrenceId, StageControllerSample>& controllers,
+    const std::map<StageOccurrenceId, StageInputValues>& inputs)
 {
     std::map<StageOccurrenceId, Mat4> world;
     std::vector<EvaluatedStageNode> evaluated;
@@ -5979,13 +6293,13 @@ static Result<std::vector<EvaluatedStageNode>, Diagnostics> evaluate_stage_layer
                                                              "Missing evaluated parent");
             parent = &p->second;
         }
-        auto transform =
-            evaluate_transform(node.authored_transform, d == desired.end() ? empty : d->second,
-                               r == motion_replace.end() ? empty : r->second,
-                               f == finite_operations.end() ? empty : f->second,
-                               a == motion_additive.end() ? empty : a->second,
-                               t == disposable.end() ? empty : t->second,
-                               c == controllers.end() ? empty : c->second.transform, *parent);
+        auto transform = evaluate_transform(
+            bound_transform(node, inputs), d == desired.end() ? empty : d->second,
+            r == motion_replace.end() ? empty : r->second,
+            f == finite_operations.end() ? empty : f->second,
+            a == motion_additive.end() ? empty : a->second,
+            t == disposable.end() ? empty : t->second,
+            c == controllers.end() ? empty : c->second.transform, *parent);
         if (!transform)
             return fail<std::vector<EvaluatedStageNode>>("spatial.invalid_transform",
                                                          "Invalid evaluated Stage Node transform");
@@ -6012,16 +6326,16 @@ Result<std::vector<EvaluatedStageNode>, Diagnostics> evaluate_stage(
     const StageTransformSamples& motion_additive, const StageTransformSamples& disposable)
 {
     return evaluate_stage_layers(stage, desired, motion_replace, finite_operations, motion_additive,
-                                 disposable, {});
+                                 disposable, {}, {});
 }
 
 Result<std::vector<EvaluatedStageNode>, Diagnostics>
 evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
                const StageEvaluationSamples& samples)
 {
-    auto result =
-        evaluate_stage_layers(stage, desired, samples.motion_replace, samples.finite,
-                              samples.motion_additive, samples.disposable, samples.controllers);
+    auto result = evaluate_stage_layers(stage, desired, samples.motion_replace, samples.finite,
+                                        samples.motion_additive, samples.disposable,
+                                        samples.controllers, samples.inputs);
     if (!result)
         return result;
     for (std::size_t i = 0; i < stage.nodes.size(); ++i) {
@@ -6273,6 +6587,7 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                       point(b.x + b.width, b.y + b.height), point(b.x, b.y + b.height)},
                      node.canvas,
                      projected});
+                apply_input_tint(frame.sprites.back().visual, node.occurrence, samples);
                 if (!node.flatten) {
                     frame.sprites.back().blend_mode = stage_blend_mode(node.attachments);
                     frame.sprites.back().color_matrix = stage_color_matrix(node.attachments);
@@ -6529,8 +6844,9 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
     });
     std::vector<EvaluatedStageNode> target_nodes;
     if (needs_targets) {
-        auto settled = evaluate_stage_layers(stage, desired, samples.motion_replace, samples.finite,
-                                             samples.motion_additive, samples.disposable, {});
+        auto settled =
+            evaluate_stage_layers(stage, desired, samples.motion_replace, samples.finite,
+                                  samples.motion_additive, samples.disposable, {}, samples.inputs);
         if (!settled)
             return Result::failure(std::move(settled).error());
         target_nodes = std::move(settled).value();
@@ -6597,7 +6913,9 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
             if (const auto* visual = std::get_if<Visual>(&attachment)) {
                 if (visual->base_visible || !visual->tracks.empty()) {
                     const auto& b = visual->bounds;
-                    append_draw(i, *visual, b, visual->transparent,
+                    auto sampled = *visual;
+                    apply_input_tint(sampled, node.occurrence, samples);
+                    append_draw(i, std::move(sampled), b, visual->transparent,
                                 {b.x + b.width / 2, b.y + b.height / 2, 0});
                     frame.draws.back().grid_mesh = node.grid_mesh;
                     if (const auto* deformation = stage_deformation(node.attachments))
@@ -7770,10 +8088,12 @@ evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
         const auto values = motion.find(occurrence);
         return values == motion.end() || apply_keys(values->second, additive);
     };
+    const auto inputs = samples.inputs.find(occurrence);
     if (!apply_channels(visual && input.visual_clip_morphs ? *input.visual_clip_morphs
                                                            : input.clip_morphs) ||
-        !apply_keys(model.morph_weights) || !apply_keys(input.morph_weights) ||
-        !apply_motion(samples.model_morph_motion_replace) ||
+        !apply_keys(model.morph_weights) ||
+        (inputs != samples.inputs.end() && !apply_keys(inputs->second.morph_weights)) ||
+        !apply_keys(input.morph_weights) || !apply_motion(samples.model_morph_motion_replace) ||
         !apply_motion(samples.model_morph_motion_finite) ||
         !apply_motion(samples.model_morph_motion_additive, true))
         return R::failure({"model.pose_invalid", "Invalid Model morph pose channels."});

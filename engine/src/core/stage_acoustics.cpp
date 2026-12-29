@@ -170,6 +170,7 @@ StageEvaluationSamples stage_acoustic_inputs(const StageEvaluationSamples& sampl
     result.finite = samples.finite;
     result.motion_additive = samples.motion_additive;
     result.disposable = samples.disposable;
+    result.inputs = samples.inputs;
     const auto audio_only = [](const StageParameterOverride& values) {
         StageParameterOverride kept;
         for (const auto& [path, value] : values)

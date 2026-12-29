@@ -59,6 +59,8 @@ define the typed domain boundary.
   `parameter`, such as `compositing.blurRadius`. `compositing.emission.tint` takes sRGB
   `[r, g, b]`, interpolates in linear light and requires replace blend. See
   [Attachment parameters](../architecture/SPATIAL_STAGE_CONTRACTS.md#attachment-parameters).
+  `compositionInput` lanes target a Composition mount Node and name one of its inputs in
+  `parameter`. See [Animated Composition Inputs](#animated-composition-inputs).
   Light lanes target a local World3D Light attachment. `lightColor` and
   `lightGroundColor` take `#rrggbb` values, decoded and interpolated in linear
   RGB. `lightIntensity`, `lightRange`, `lightInnerConeAngle` and
@@ -74,7 +76,7 @@ define the typed domain boundary.
   to reject invalid shadow configurations.
 - `sequence` and `parallel` contain ordered `children`; `stagger` additionally
   requires `stepMs` and may supply an ordered `targets` list with a single leaf.
-- `oscillate` has `kind` (`horizontal`, `vertical`, `scale`, or `parameter` with a numeric
+- `oscillate` has `kind` (`horizontal`, `vertical`, `scale`, `compositionInput`, or `parameter` with a numeric
   Compositing or Deformation path in `parameter`), `amplitude`, `periodMs`, optional `phaseOffsetMs`,
   `space` and `clock`. Viewport-relative units are preserved in sampled channels
   for the realization boundary. Scale oscillation must remain positive and nondegenerate
@@ -127,6 +129,41 @@ coordinate fails with `motion.invalid_time` rather than producing a NaN phase.
 Warmed prepared sampling performs no heap allocation, and neither does accumulating it into
 retained samples for a track that targets its own Node.
 `noveltea_reactive_driver_allocation_tests` checks both.
+
+## Animated Composition Inputs
+
+A track may animate a `number`, `vec2`, `vec3` or `color` input of a Composition mount. Keys use the
+type of the input, and a color is an sRGB `{ r, g, b, a }` object that blends in linear light and only
+replaces. A `number` input also accepts `oscillate` with `kind: compositionInput`.
+
+```yaml
+- type: keyframes
+  durationMs: 2000
+  target: [storm]
+  property: compositionInput
+  parameter: rain-intensity
+  frames:
+    - { timeMs: 0, value: 0.2 }
+    - { timeMs: 2000, value: 1 }
+```
+
+- **Order:** a replace track applies over the saved override (or mount value or default), then a finite
+  cue, then additive tracks. The result feeds each binding at the authored layer of its parameter, so a
+  saved override of that parameter and the Node's own tracks still apply on top.
+- **Evaluation:** composing a Stage builds `MountedStage::input_routes`, a table of the bindings that read
+  each animatable input. `resolve_stage_input_motion` writes only the dependent values into
+  `StageEvaluationSamples::inputs`. The picture, static scrub and picking share it. It does nothing when
+  no input is animated.
+- **Range:** a value outside the range of a parameter is clamped at that parameter. Any binding to a blur
+  radius reserves its whole legal range.
+- **Commit:** a `commit` cue saves the final value as a desired input. This needs a mount that a Stage owns
+  directly, as `set-composition-inputs` does. A `transient` cue leaves saved inputs unchanged.
+- **Rejected:** a Composition cannot target its own inputs. `motion.input_playback_rate` rejects an input
+  that reaches an entry's `playbackRate`, also through nesting, and points at the binding.
+  `motion.input_translucent` rejects keys with alpha below 1 when the input reaches an emission tint or
+  Light color.
+- **Warning:** `motion.binding_hidden` reports a binding that an enabled ambient replace track always
+  covers.
 
 ## Live realization, Scene cues, and persistence
 

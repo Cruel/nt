@@ -53,10 +53,66 @@ bool ambient_entries_allocate_nothing()
         std::fprintf(stderr, "Ambient entry evaluation allocations: %zu\n", allocations);
     return valid && allocations == 0;
 }
+
+// An animated input that reaches a transform and a mapped Stage parameter.
+bool animated_inputs_allocate_nothing()
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    const std::string input = "a_long_composition_input_name";
+    const auto track = prepare_motion_track(
+        {.id = MotionTrackId::create("input").value(),
+         .duration_ms = 1000,
+         .root = {1000, MotionKeyframes{{{}, MotionProperty::CompositionInput, input},
+                                        {{0, 0.}, {1000, 1.}}}},
+         .loop = MotionTrackLoop::Loop});
+    if (!track)
+        return false;
+    MountedStage stage{continuous_stage_mount_key(StageId::create("stage").value()),
+                       StageId::create("stage").value(), StageSpace::Canvas2D};
+    const auto occurrence = StageOccurrenceId::from_number(1);
+    MountedStageNode node{.key = {stage.key, {}},
+                          .authored = {StageId::create("stage").value(), {}},
+                          .occurrence = occurrence};
+    node.attachments.emplace_back(Compositing{});
+    node.flatten = true;
+    stage.nodes.push_back(std::move(node));
+    stage.input_routes[0].emplace(
+        input, StageInputRoutes{
+                   .routes = {{.property = MotionProperty::StageParameter,
+                               .parameter = std::string(stage_blur_parameter),
+                               .mapping = CompositionResponseMapping{input, {0, 1}, {0., 32.}}},
+                              {.property = MotionProperty::Position,
+                               .mapping = CompositionResponseMapping{
+                                   input, {0, 1}, {Vec3{}, Vec3{1, 2, 3}}}}}});
+    StageMotionNodeSamples samples;
+    const auto evaluate = [&](double time) {
+        const auto sample = track.value().sample_at(time);
+        if (!sample)
+            return false;
+        accumulate_motion_track_sample(stage, occurrence, MotionTrackRefKind::Record,
+                                       sample.value(), false, samples);
+        resolve_stage_input_motion(stage, samples);
+        const auto& values = samples.eval.inputs.at(occurrence);
+        return values.transform.position && values.parameters.size() == 1;
+    };
+    bool valid = evaluate(0);
+    allocations = 0;
+    count_allocations = true;
+    for (int i = 0; i < 1024; ++i)
+        valid = evaluate(i * 17.) && valid;
+    count_allocations = false;
+    if (!valid || allocations != 0)
+        std::fprintf(stderr, "Animated input evaluation allocations: %zu, valid: %d\n", allocations,
+                     valid);
+    return valid && allocations == 0;
+}
 } // namespace
 
 int main()
 {
+    if (!animated_inputs_allocate_nothing())
+        return 1;
     if (!ambient_entries_allocate_nothing())
         return 1;
     using namespace noveltea;

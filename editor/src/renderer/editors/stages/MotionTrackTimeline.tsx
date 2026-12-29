@@ -35,8 +35,10 @@ import {
   easingPresets,
   extractTrackLanes,
   initialFrameValue,
+  inputKindDefault,
   keyRefId,
   minTrackDuration,
+  mountInputs,
   normalizeTrack,
   nodeTargets,
   pasteKeys,
@@ -46,6 +48,7 @@ import {
   setKeyEasing,
   snapTime,
   updateMarker,
+  type AnimatableInputKind,
   type CopiedKey,
   type InlineTrack,
   type KeyframeSegment,
@@ -53,6 +56,7 @@ import {
   type Frame,
   type Marker,
   type MotionLane,
+  type MountInput,
   type Target,
   type TrackOwner,
 } from './motion-track-editing';
@@ -92,6 +96,11 @@ function targetParameters(nodes: readonly StageNodeData[], target: Target): stri
   return found
     ? stageNodeParameterPaths(found, 'motion-track')
     : stageParameterPaths('motion-track');
+}
+function requireInput(inputs: MountInput[] | null): MountInput {
+  if (!inputs) return { name: 'value', kind: 'number', value: 0 };
+  if (!inputs[0]) throw new Error('This node has no animatable Composition input.');
+  return inputs[0];
 }
 const isNumericParameter = (path: string) => {
   const found = resolveStageParameterPath(path, 'motion-track');
@@ -312,7 +321,8 @@ function appendChild(segment: MotionSegmentData, targets: Target[]): MotionSegme
   if (!('children' in segment)) return segment;
   for (const target of targets.length ? targets : ['self' as const]) {
     for (const property of properties.filter(
-      (item) => item !== 'materialParameter' && item !== 'stageParameter',
+      (item) =>
+        item !== 'materialParameter' && item !== 'stageParameter' && item !== 'compositionInput',
     )) {
       const child: MotionSegmentData = {
         type: 'keyframes',
@@ -515,12 +525,14 @@ function SegmentRows({
   const [selectedTime, setSelectedTime] = useState<number | null>(null);
   const { sample } = useContext(TimelineRange);
   const nodes = useContext(TimelineNodes);
+  const project = useProjectStore((state) => state.admittedProject);
   const selected =
     segment.type === 'keyframes'
       ? segment.frames.findIndex((frame) => frame.timeMs === selectedTime)
       : -1;
   const change = (fn: (segment: MotionSegmentData) => MotionSegmentData) => edit(path, fn);
   const target = 'target' in segment ? segment.target : (targets[0] ?? 'self');
+  const inputs = mountInputs(project, nodes, displayTarget ?? target);
   const changeKind = (kind: string) =>
     change((old) => {
       if (kind === 'keyframes') return { ...leaf(target), durationMs: old.durationMs };
@@ -653,6 +665,10 @@ function SegmentRows({
                       : undefined;
                   if (property === 'stageParameter' && !stageParameter)
                     throw new Error('This node has no Compositing or Deformation parameter.');
+                  const input =
+                    property === 'compositionInput'
+                      ? requireInput(mountInputs(project, nodes, displayTarget ?? old.target))
+                      : undefined;
                   const { parameter: _parameter, modelMorph: _morph, ...rest } = old;
                   return {
                     ...rest,
@@ -660,11 +676,14 @@ function SegmentRows({
                     ...(property === 'model-morph-weight' ? { modelMorph: old.modelMorph } : {}),
                     ...(property === 'materialParameter' ? { parameter: 'value' } : {}),
                     ...(stageParameter ? { parameter: stageParameter } : {}),
+                    ...(input ? { parameter: input.name } : {}),
                     frames: old.frames.map((item) => ({
                       ...item,
-                      value: stageParameter
-                        ? stageParameterDefault(stageParameter)
-                        : initialFrameValue(property),
+                      value: input
+                        ? input.value
+                        : stageParameter
+                          ? stageParameterDefault(stageParameter)
+                          : initialFrameValue(property),
                     })),
                   };
                 })
@@ -696,6 +715,60 @@ function SegmentRows({
                   )
                 }
               />
+            )}
+            {segment.property === 'compositionInput' && inputs && (
+              <Choice
+                label="Composition input"
+                value={segment.parameter ?? ''}
+                options={[
+                  ...new Set([
+                    ...inputs.map((input) => input.name),
+                    ...(segment.parameter ? [segment.parameter] : []),
+                  ]),
+                ]}
+                disabled={disabled}
+                onValue={(parameter) =>
+                  change((old) => {
+                    const input = inputs.find((item) => item.name === parameter);
+                    return old.type === 'keyframes' && input
+                      ? {
+                          ...old,
+                          parameter,
+                          frames: old.frames.map((item) => ({ ...item, value: input.value })),
+                        }
+                      : old;
+                  })
+                }
+              />
+            )}
+            {segment.property === 'compositionInput' && !inputs && (
+              <>
+                <Field
+                  label="Composition input"
+                  value={segment.parameter ?? ''}
+                  disabled={disabled}
+                  onValue={(value) => change((old) => ({ ...old, parameter: value }))}
+                />
+                <Choice
+                  label="Input value type"
+                  value={parameterValueKind(segment.frames[0]!.value)}
+                  options={['number', 'vec2', 'vec3', 'color']}
+                  disabled={disabled}
+                  onValue={(value) =>
+                    change((old) =>
+                      old.type === 'keyframes'
+                        ? {
+                            ...old,
+                            frames: old.frames.map((item) => ({
+                              ...item,
+                              value: inputKindDefault(value as AnimatableInputKind),
+                            })),
+                          }
+                        : old,
+                    )
+                  }
+                />
+              </>
             )}
             {segment.property === 'materialParameter' && (
               <>
@@ -839,13 +912,24 @@ function SegmentRows({
           <Choice
             label="Oscillation"
             value={segment.kind}
-            options={['horizontal', 'vertical', 'scale', 'parameter']}
+            options={['horizontal', 'vertical', 'scale', 'parameter', 'compositionInput']}
             disabled={disabled}
             onValue={(value) =>
               change((old) => {
                 if (old.type !== 'oscillate') return old;
                 const { parameter: _parameter, ...rest } = old;
                 const kind = value as typeof segment.kind;
+                if (kind === 'compositionInput') {
+                  const numbers = mountInputs(project, nodes, displayTarget ?? old.target)?.filter(
+                    (input) => input.kind === 'number',
+                  );
+                  return {
+                    ...rest,
+                    kind,
+                    parameter: requireInput(numbers ?? null).name,
+                    space: 'local',
+                  };
+                }
                 if (kind !== 'parameter') return { ...rest, kind };
                 const parameter = targetParameters(nodes, displayTarget ?? old.target).find(
                   isNumericParameter,
@@ -872,6 +956,28 @@ function SegmentRows({
               onValue={(parameter) => change((old) => ({ ...old, parameter }))}
             />
           )}
+          {segment.kind === 'compositionInput' &&
+            (inputs ? (
+              <Choice
+                label="Composition input"
+                value={segment.parameter ?? ''}
+                options={[
+                  ...new Set([
+                    ...inputs.filter((input) => input.kind === 'number').map((input) => input.name),
+                    ...(segment.parameter ? [segment.parameter] : []),
+                  ]),
+                ]}
+                disabled={disabled}
+                onValue={(parameter) => change((old) => ({ ...old, parameter }))}
+              />
+            ) : (
+              <Field
+                label="Composition input"
+                value={segment.parameter ?? ''}
+                disabled={disabled}
+                onValue={(parameter) => change((old) => ({ ...old, parameter }))}
+              />
+            ))}
           {(['amplitude', 'periodMs', 'phaseOffsetMs'] as const).map((field) => (
             <Field
               key={field}

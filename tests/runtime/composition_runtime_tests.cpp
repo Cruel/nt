@@ -937,3 +937,53 @@ TEST_CASE(
     REQUIRE(replay.value()->dispatch(replay_last).accepted());
     CHECK(scene(*replay.value()).position.next_step == id<SceneStepId>("after"));
 }
+
+TEST_CASE("Finite input cues save the final value only when they commit",
+          "[composition][motion][runtime]")
+{
+    const bool commit = GENERATE(false, true);
+    CAPTURE(commit);
+    auto doc = document();
+    doc["compositions"][0]["inputs"]["rain"] =
+        noveltea::core::json_access::parse(R"json({"type":"number","default":0.25})json").value();
+    doc["motionTracks"] = noveltea::core::json_access::parse(R"json([{
+        "id":"cue-track","durationMs":100,"loop":"once","blend":"additive",
+        "root":{"type":"keyframes","durationMs":100,"target":"self",
+          "property":"compositionInput","parameter":"rain",
+          "frames":[{"timeMs":0,"value":0},{"timeMs":100,"value":0.5}]}
+    }])json")
+                              .value();
+    auto& events = doc["definitions"]["scenes"][0]["program"]["events"];
+    auto before = jsoncons::json(events[2]);
+    before["id"] = "before";
+    before["instruction"]["id"] = "before";
+    events = jsoncons::json::array({before, events[0], events[2]});
+    auto& cue = events[1]["instruction"];
+    cue = noveltea::core::json_access::parse(R"json({
+        "id":"cue","kind":"stage-motion","mode":"once","owner":"invocation",
+        "target":{"slotId":"main","address":{"compositionInstances":[],"terminal":["a"]}},
+        "track":{"kind":"record","id":"cue-track"},"persistence":"transient",
+        "await":false,"skippable":true,"playbackRate":1,"clock":"gameplay"
+    })json")
+              .value();
+    cue["persistence"] = commit ? "commit" : "transient";
+    auto decoded = decode_compiled_project(doc, "composition-input-cue.json");
+    REQUIRE(decoded);
+    Scripts scripts;
+    Presentation port;
+    presentation::RuntimePresentationModel model;
+    TypedMemorySaveSlotStore saves;
+    auto created = runtime::RuntimeSession::create(decoded.value(), scripts, model, port, saves);
+    REQUIRE(created);
+    auto& session = *created.value();
+    REQUIRE(session.dispatch(StartRuntimeInput{}).accepted());
+    const auto started = session.dispatch(ContinueInput{});
+    REQUIRE(started.accepted());
+    const auto& inputs = session.presentation_state().stage_composition_inputs();
+    if (!commit) {
+        CHECK(inputs.empty());
+        return;
+    }
+    REQUIRE(inputs.size() == 1);
+    CHECK(inputs.begin()->second == CompositionInputs{{"rain", .75}});
+}

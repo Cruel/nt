@@ -20,6 +20,7 @@ import {
   editFrame,
   editSegment,
   minTrackDuration,
+  mountInputs,
   normalizeTrack,
   pasteKeys,
   resizeTrackDuration,
@@ -177,6 +178,64 @@ describe('canonical Motion Track edits', () => {
     expect(() => normalizeTrack(wave('deformation.sway.anchor'))).toThrow();
     expect(() => normalizeTrack(wave('compositing.emission.tint'))).toThrow();
     expect(() => normalizeTrack(wave())).toThrow();
+  });
+
+  it('offers the animatable inputs of a mount and edits them as lanes', () => {
+    const project = createAuthoringProject();
+    project.compositions.lamp = {
+      id: 'lamp',
+      label: 'Lamp',
+      data: {
+        kind: 'composition',
+        inputs: {
+          glow: { type: 'number', default: 0.5 },
+          tint: { type: 'color', default: '#ff000080' },
+          on: { type: 'boolean', default: true },
+        },
+        nodes: [],
+      },
+    } as never;
+    const nodes = [
+      {
+        id: 'mount',
+        composition: { $ref: { collection: 'compositions', id: 'lamp' } },
+        inputs: { glow: 0.75 },
+      },
+      { id: 'plain' },
+    ] as never;
+    expect(mountInputs(project, nodes, ['mount'])).toEqual([
+      { name: 'glow', kind: 'number', value: 0.75 },
+      { name: 'tint', kind: 'color', value: { r: 1, g: 0, b: 0, a: 128 / 255 } },
+    ]);
+    expect(mountInputs(project, nodes, ['plain'])).toEqual([]);
+    expect(mountInputs(project, nodes, 'self')).toBeNull();
+
+    const track = createInlineTrack('input', ['mount']);
+    const lane = {
+      ...track,
+      root: {
+        type: 'keyframes' as const,
+        durationMs: 1000,
+        target: ['mount'],
+        property: 'compositionInput' as const,
+        parameter: 'tint',
+        frames: [
+          { timeMs: 0, value: { r: 0, g: 0, b: 0, a: 1 } },
+          { timeMs: 1000, value: { r: 1, g: 1, b: 1, a: 1 } },
+        ],
+      },
+    };
+    expect(normalizeTrack(lane)).toBeDefined();
+    expect(() =>
+      normalizeTrack({ ...lane, root: { ...lane.root, parameter: undefined } }),
+    ).toThrow();
+    // Colors only replace, and they blend in linear light like the runtime.
+    expect(normalizeTrack({ ...lane, blend: 'additive' })).toMatchObject({ blend: 'replace' });
+    expect(sampleKeyframeSegment(lane.root, 500)).toMatchObject({ r: expect.closeTo(0.7354, 3) });
+    expect(extractTrackLanes(lane.root)[0]).toMatchObject({
+      editable: true,
+      label: 'mount · compositionInput / tint',
+    });
   });
 
   it('retimes a frame in sorted order and rejects collisions without mutating the track', () => {

@@ -1287,6 +1287,37 @@ struct MountedStageNode {
     std::uint64_t audio_trigger = 0;
 };
 
+// One binding that reads an animatable Composition Input.
+struct StageInputRoute {
+    // Index of the bound Node in its Stage.
+    std::size_t node = 0;
+    // CompositionInput passes the value to a nested mount. Null is the Visual tint.
+    std::optional<MotionProperty> property = std::nullopt;
+    std::string parameter = {};
+    // The Material parameter belongs to the flattened group.
+    bool flatten = false;
+    std::optional<CompositionResponseMapping> mapping = std::nullopt;
+    bool operator==(const StageInputRoute&) const = default;
+};
+struct StageInputRoutes {
+    CompositionInputKind kind = CompositionInputKind::Number;
+    // The value without animation.
+    MotionValue base = 0.;
+    // The outer input that supplies this one, as a mount Node index and an input name.
+    std::optional<std::pair<std::size_t, std::string>> source = std::nullopt;
+    std::vector<StageInputRoute> routes = {};
+    // JSON pointers of the bindings that forbid animation, or translucent colors.
+    std::string rate_binding = {};
+    std::string opaque_binding = {};
+    bool operator==(const StageInputRoutes&) const = default;
+};
+// Animatable inputs of every mount Node, by Node index and input name.
+using StageInputRouteTable = std::map<std::size_t, std::map<std::string, StageInputRoutes>>;
+
+[[nodiscard]] Result<void, Diagnostics>
+validate_motion_input_target(const StageInputRouteTable& table, std::optional<std::size_t> node,
+                             const MotionInputWriter& writer);
+
 struct MountedStage {
     MountedStage(StageMountKey key, StageId stage, StageSpace space);
     ~MountedStage();
@@ -1309,6 +1340,7 @@ struct MountedStage {
     // Maps (mounted Composition occurrence, public export name) -> terminal Simulation Surface.
     std::map<std::pair<StageOccurrenceId, std::string>, StageOccurrenceId>
         composition_surface_exports = {};
+    StageInputRouteTable input_routes = {};
     bool operator==(const MountedStage&) const = default;
 };
 
@@ -1799,7 +1831,29 @@ struct ModelPoseTargetContext {
 model_pose_target_context(const MountedStage& stage, std::span<const EvaluatedStageNode> settled,
                           StageOccurrenceId occurrence, std::optional<StageOccurrenceId> camera);
 
+// Animation layers of one Composition Input.
+struct StageInputMotion {
+    // Commit predecessor. It stands in for the committed value.
+    std::optional<MotionValue> source = std::nullopt;
+    std::optional<MotionValue> replace = std::nullopt;
+    std::optional<MotionValue> finite = std::nullopt;
+    std::optional<MotionValue> additive = std::nullopt;
+    [[nodiscard]] MotionValue apply(MotionValue base) const noexcept;
+};
+// Authored values that animated Composition Inputs replace on one Node.
+struct StageInputValues {
+    TransformOverride transform = {};
+    LightOverride light = {};
+    StageParameterOverride parameters = {};
+    std::map<std::string, double> morph_weights = {};
+    std::optional<double> text_reveal = std::nullopt;
+    std::optional<Color> tint = std::nullopt;
+};
+
 struct StageEvaluationSamples {
+    std::map<StageOccurrenceId, std::map<std::string, StageInputMotion>> input_motion = {};
+    // Derived from `input_motion` by resolve_stage_input_motion.
+    std::map<StageOccurrenceId, StageInputValues> inputs = {};
     std::map<StageOccurrenceId, std::shared_ptr<const std::vector<WorldModelPrimitive>>> models =
         {};
     ModelPoseInputMap model_pose_inputs = {};
@@ -1848,6 +1902,9 @@ struct StageEvaluationSamples {
 [[nodiscard]] StageParameterOverride
 evaluate_stage_parameters(const MountedStageNode& node, const StageEvaluationSamples& samples);
 
+// The authored transform, with the fields that animated Composition Inputs feed.
+[[nodiscard]] Transform bound_transform(const MountedStageNode& node,
+                                        const StageEvaluationSamples& samples);
 // Evaluate the presentation channels without mutating the authored or desired Light.
 [[nodiscard]] Light evaluate_sampled_light(Light light, StageOccurrenceId occurrence,
                                            const StageEvaluationSamples& samples);
@@ -2169,6 +2226,8 @@ validate_stage_node(const StageNode& node, std::optional<StageSpace> space = std
 // Rejects Ambient Motion Entries that would replace one channel twice from the start.
 [[nodiscard]] Result<void, Diagnostics>
 validate_stage_ambient_motion(const SpatialDefinitions& definitions, const Stage& stage);
+// Warnings for bindings that an enabled ambient replace track always hides.
+[[nodiscard]] Diagnostics hidden_binding_diagnostics(const SpatialDefinitions& definitions);
 [[nodiscard]] Result<void, Diagnostics>
 validate_stage_definition(const SpatialDefinitions& definitions, const Stage& stage);
 [[nodiscard]] Result<void, Diagnostics> validate_composition_definition(
