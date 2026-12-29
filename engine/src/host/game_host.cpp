@@ -263,20 +263,15 @@ public:
     void inject_stage_impulse(const core::StageNodeKey& key,
                               const core::StageImpulse& impulse) override
     {
-        if (m_delegate && m_stage_impulses.empty() && !m_host.mandatory_assets_pending()) {
-            m_delegate->inject_stage_impulse(key, impulse);
-        } else if (m_stage_impulses.size() < 4096) {
+        // A Scene can cue a Stage that it mounts in the same dispatch, so wait for its publication.
+        if (m_stage_impulses.size() < 4096)
             m_stage_impulses.emplace_back(key, impulse);
-        }
     }
 
     void trigger_particle_burst(const core::StageNodeKey& key, std::uint32_t count) override
     {
-        if (m_delegate && m_particle_bursts.empty() && !m_host.mandatory_assets_pending()) {
-            m_delegate->trigger_particle_burst(key, count);
-        } else if (m_particle_bursts.size() < 4096) {
+        if (m_particle_bursts.size() < 4096)
             m_particle_bursts.emplace_back(key, count);
-        }
     }
 
     [[nodiscard]] const core::PresentationCheckpointStatus&
