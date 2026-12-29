@@ -403,6 +403,26 @@ export function StageModelInspector({
     onChange: (value: Record<string, number>) =>
       edit({ [field]: Object.keys(value).length ? value : undefined }),
   });
+  const MORPH_PATH = 'model.morphWeight.';
+  const boundMorphs = Object.keys(node.bindings ?? {}).flatMap((path) =>
+    path.startsWith(MORPH_PATH) ? [path.slice(MORPH_PATH.length)] : [],
+  );
+  const assetMorphs = (
+    model ? (project.assets[model.asset.$ref.id]?.data.modelBindings ?? []) : []
+  ).flatMap(({ kind, bindingKey }) =>
+    kind === 'morph' ? [{ key: bindingKey, label: bindingKey, defaultWeight: 0 }] : [],
+  );
+  const morphWeights = (
+    morphs: readonly { key: string; label: string; defaultWeight: number }[],
+    shownKeys: readonly string[] = boundMorphs,
+  ) => (
+    <ModelMorphWeightsFields
+      options={morphs}
+      shownKeys={shownKeys}
+      parameterPath={(key) => MORPH_PATH + key}
+      {...liveWeights('morphWeights')}
+    />
+  );
   const setMaterialOverride = (key: string, patch: Partial<SlotOverride>) => {
     if (!model) return;
     const overrides = { ...model.materialOverrides };
@@ -458,7 +478,9 @@ export function StageModelInspector({
     Object.keys(model?.morphWeights ?? {}).length;
   const morphOptions = resolved?.morphs ?? options?.morphs ?? [];
   const hasWeights =
-    !!metadata?.expressions?.length || morphOptions.length > 0 || expressionAndMorphCount > 0;
+    !!metadata?.expressions?.length ||
+    morphOptions.length > 0 ||
+    expressionAndMorphCount + boundMorphs.length > 0;
   const clipCount = model?.clips?.length ?? 0;
   const hasClips =
     !!options?.clips.length ||
@@ -635,6 +657,17 @@ export function StageModelInspector({
         )}
       </InspectorSection>
 
+      {/* Bindings address the Asset's morph keys, which stay known when the file cannot be read. */}
+      {!(metadata && options) && model && assetMorphs.length > 0 && (
+        <InspectorSection
+          title={t('stageModel.expressionsAndMorphs')}
+          icon={<Smile className="size-3 text-amber-500" aria-hidden="true" />}
+          parameters={['model.']}
+          defaultOpen
+        >
+          {morphWeights(assetMorphs, [...assetMorphs.map(({ key }) => key), ...boundMorphs])}
+        </InspectorSection>
+      )}
       {metadata && model && options && (
         <>
           {hasWeights && (
@@ -642,6 +675,7 @@ export function StageModelInspector({
               title={t('stageModel.expressionsAndMorphs')}
               icon={<Smile className="size-3 text-amber-500" aria-hidden="true" />}
               badge={<CountBadge count={expressionAndMorphCount} />}
+              parameters={['model.']}
               defaultOpen
             >
               {metadata.expressions?.length || Object.keys(model.expressionWeights ?? {}).length ? (
@@ -657,7 +691,7 @@ export function StageModelInspector({
                   {...liveWeights('expressionWeights')}
                 />
               ) : null}
-              <ModelMorphWeightsFields options={morphOptions} {...liveWeights('morphWeights')} />
+              {morphWeights(morphOptions)}
             </InspectorSection>
           )}
 

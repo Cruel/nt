@@ -15,6 +15,7 @@ import type {
 } from '../../../shared/project-schema/authoring-motion-tracks';
 import {
   ambientMotionBindingTarget,
+  type AmbientMotionBindingField,
   type StageNodeData,
 } from '../../../shared/project-schema/authoring-spatial';
 import {
@@ -22,6 +23,7 @@ import {
   stageNodeParameterPaths,
   stageParameterAccepts,
 } from '../../../shared/project-schema/stage-node-attachments';
+import type { MaterialApplicationParameterOverride } from '../../../shared/project-schema/authoring-material-applications';
 import { sampleMaterialCurve } from '../../../shared/material-parameter-lut';
 import type { CompositionInput, CompositionValue } from './CompositionInputControl';
 import {
@@ -34,7 +36,7 @@ import {
 /** A numeric field's value. Vectors always carry the length that the field stores. */
 export type ParameterValue = number | readonly number[];
 type InlineTrack = Pick<MotionTrackData, 'root' | 'blend'> & { id: string };
-type Reason = 'range' | 'domain' | 'zero' | 'type' | 'curve';
+type Reason = 'range' | 'domain' | 'alpha' | 'zero' | 'type' | 'curve';
 
 /** The record that directly owns the inspected Node. Nodes behind a mount have none. */
 export interface ParameterOwner {
@@ -55,6 +57,7 @@ export type ParameterSource =
   | { kind: 'default' }
   | { kind: 'input'; input: string; mapped: boolean }
   | { kind: 'property'; property: string }
+  | { kind: 'facet'; facet: string }
   | { kind: 'track'; track: string }
   | { kind: 'additive-track'; track: string }
   | { kind: 'driver' };
@@ -62,8 +65,8 @@ export type ParameterSource =
 export interface ParameterState {
   binding?: CompositionBinding;
   property?: string;
-  /** What the binding or Property supplies with the current test inputs. */
-  bound?: ParameterValue;
+  /** What the binding or mount Property supplies now, in the shape that the field stores. */
+  bound?: unknown;
   /** The strongest source first, then the ones added on top of it. */
   sources: ParameterSource[];
 }
@@ -72,21 +75,59 @@ const isNumeric = (value: unknown): value is ParameterValue =>
   typeof value === 'number' ||
   (Array.isArray(value) && value.every((item) => typeof item === 'number'));
 
-/** Deformation stores its behavior as `kind`, so that part of the address is not a member. */
-function storedPath(path: string): string[] {
-  const keys = path.split('.');
-  if (keys[0] === 'deformation') keys.splice(1, 1);
-  // Input names cannot contain a dot.
-  return keys;
+/** Where a Node stores the field. Entry names and Material names may themselves contain dots. */
+function storedPath(node: StageNodeData, path: string): string[] {
+  const [attachment, ...rest] = path.split('.');
+  switch (attachment) {
+    case 'deformation':
+      // Deformation stores its behavior as `kind`, so that part of the address is not a member.
+      return ['deformation', ...rest.slice(1)];
+    case 'model':
+      return ['model', 'morphWeights', rest.slice(1).join('.')];
+    case 'visual':
+      return [rest[0] === 'tint' ? 'visualColor' : 'visual'];
+    case 'materialApplication':
+    case 'flattenMaterialApplication': {
+      const keys = [attachment, rest[0]!, ...(rest.length > 1 ? [rest.slice(1).join('.')] : [])];
+      return attachment === 'materialApplication' && !node.materialApplication && node.mesh
+        ? ['mesh', ...keys]
+        : keys;
+    }
+    default:
+      return [attachment!, ...rest];
+  }
 }
 
-export function authoredParameter(node: StageNodeData, path: string): unknown {
-  return storedPath(path).reduce<unknown>(
+function motionField(path: string): { entry: string; field: AmbientMotionBindingField } | null {
+  if (!path.startsWith('motion.')) return null;
+  const [entry, field] = path.slice(7).split('.');
+  return { entry: entry!, field: field as AmbientMotionBindingField };
+}
+
+function memberAt(root: unknown, keys: readonly string[]): unknown {
+  return keys.reduce<unknown>(
     (value, key) =>
       typeof value === 'object' && value !== null && Object.hasOwn(value, key)
         ? (value as Record<string, unknown>)[key]
         : undefined,
-    node,
+    root,
+  );
+}
+
+export function authoredParameter(node: StageNodeData, path: string): unknown {
+  const motion = motionField(path);
+  if (motion) return node.motion?.find((entry) => entry.id === motion.entry)?.[motion.field];
+  return memberAt(node, storedPath(node, path));
+}
+
+/** Fields that their owner cannot omit, so they have no default to go back to. */
+export function parameterResettable(node: StageNodeData, path: string): boolean {
+  // A plain color is the whole Visual.
+  if (path === 'visual.tint') return !!(node.visual || node.materialApplication);
+  return (
+    !['visual.source', 'text.content', 'audioSource.asset'].includes(path) &&
+    !/^(?:flattenM|m)aterialApplication\.material$/u.test(path) &&
+    !/^motion\..*\.track$/u.test(path)
   );
 }
 
@@ -109,20 +150,30 @@ export function parameterPatch(
   node: StageNodeData,
   path: string,
   change: {
-    value?: CompositionValue | ParameterValue | CompositionPropertySource;
+    /** In the shape that the field stores. */
+    value?: unknown;
     binding?: CompositionBinding;
   },
 ): Partial<StageNodeData> {
-  const [attachment, ...rest] = storedPath(path);
+  const [attachment, ...rest] = storedPath(node, path);
   const patch: Record<string, unknown> = {};
   if (change.binding === undefined || attachment === 'inputs') {
     // A nested mount input cannot hold both a value and a binding.
     const value = change.binding === undefined ? change.value : undefined;
+    const motion = motionField(path);
     const holder = node[attachment as keyof StageNodeData] as Record<string, unknown> | undefined;
-    const next = withMember(holder, rest, value);
-    const optional = attachment === 'transform' || attachment === 'inputs';
-    if (holder || value !== undefined)
+    if (motion)
+      patch.motion = node.motion?.map((entry) =>
+        entry.id === motion.entry ? withMember(entry, [motion.field], value) : entry,
+      );
+    else if (!rest.length) patch[attachment!] = value;
+    else if (holder || value !== undefined) {
+      const next = withMember(holder, rest, value);
+      const optional = attachment === 'transform' || attachment === 'inputs';
+      if (attachment === 'model' && !Object.keys(next.morphWeights as object).length)
+        delete next.morphWeights;
       patch[attachment!] = optional && !Object.keys(next).length ? undefined : next;
+    }
   }
   const bindings: Record<string, CompositionBinding> = { ...node.bindings };
   delete bindings[path];
@@ -132,11 +183,19 @@ export function parameterPatch(
   return patch as Partial<StageNodeData>;
 }
 
-/** Same result as `evaluate_response_mapping` in the engine, for numbers and vectors. */
+const colorChannels = (hex: string) =>
+  [1, 3, 5, 7].map((at) => (at < hex.length ? parseInt(hex.slice(at, at + 2), 16) : 255));
+const colorHex = (channels: readonly number[]) =>
+  '#' +
+  (channels[3] === 255 ? channels.slice(0, 3) : channels)
+    .map((channel) => Math.round(channel).toString(16).padStart(2, '0'))
+    .join('');
+
+/** Same result as `evaluate_response_mapping` in the engine. Colors round to 8 bits. */
 export function evaluateResponseMapping(
   { from, to, curve }: CompositionResponseMapping,
   input: number,
-): ParameterValue | undefined {
+): ParameterValue | string | undefined {
   if (!(from[0] < from[1])) return undefined;
   const clamp = (value: number) => Math.min(1, Math.max(0, value));
   let t = clamp((input - from[0]) / (from[1] - from[0]));
@@ -146,14 +205,64 @@ export function evaluateResponseMapping(
   if (typeof start === 'number' && typeof end === 'number') return mix(start, end);
   if (Array.isArray(start) && Array.isArray(end))
     return start.map((item, index) => mix(item, end[index]!));
+  if (typeof start === 'string' && typeof end === 'string') {
+    const last = colorChannels(end);
+    return colorHex(colorChannels(start).map((item, index) => mix(item, last[index]!)));
+  }
   return undefined;
+}
+
+/** What the engine makes of an input's value, in the shape that the field stores. */
+function storedValue(node: StageNodeData, path: string, value: CompositionValue): unknown {
+  const reference = typeof value === 'object' && '$ref' in value ? value.$ref : undefined;
+  if (path.startsWith('transform.') && Array.isArray(value) && value.length === 2) {
+    // A planar value keeps the authored depth.
+    const authored = authoredParameter(node, path) as readonly number[] | undefined;
+    return [...value, authored?.[2] ?? (path === 'transform.scale' ? 1 : 0)];
+  }
+  if (path === 'visual.source')
+    return reference?.collection === 'animations'
+      ? { kind: 'animation', animation: value, motionId: null, playback: null }
+      : { kind: 'image', image: value };
+  if (path === 'text.content')
+    return { source: { kind: 'inline', text: value as string }, markup: 'plain' };
+  if (path === 'text.style')
+    return typeof value === 'object' && 'kind' in value ? value.id : undefined;
+  if (path === 'text.reveal') return Math.min(1, Math.max(0, value as number));
+  if (/^motion\..*\.track$/u.test(path)) return { kind: 'record', track: value };
+  const material = /^(?:flattenM|m)aterialApplication\.(parameters|textures)\./u.exec(path);
+  if (material?.[1] === 'textures') return { source: value };
+  if (material) {
+    const override = authoredParameter(node, path) as
+      | MaterialApplicationParameterOverride
+      | undefined;
+    if (!override) return undefined;
+    const { type } = override;
+    if (typeof value !== 'string') return { type, source: { kind: 'literal', value } };
+    const [r, g, b, a] = colorChannels(value).map((channel) => channel / 255);
+    return { type, source: { kind: 'literal', value: { r, g, b, a } } };
+  }
+  return value;
+}
+
+/** The part of a stored value that a Response Mapping can produce. */
+function mappableValue(value: unknown): ParameterValue | string | undefined {
+  if (isNumeric(value) || typeof value === 'string') return value;
+  if (typeof value !== 'object' || value === null) return undefined;
+  if ('source' in value) {
+    const source = value.source as MaterialApplicationParameterOverride['source'];
+    return source.kind === 'literal' ? mappableValue(source.value) : undefined;
+  }
+  if (!('r' in value)) return undefined;
+  const { r, g, b, a } = value as Record<'r' | 'g' | 'b' | 'a', number>;
+  return colorHex([r, g, b, a].map((channel) => Math.min(1, Math.max(0, channel)) * 255));
 }
 
 function evaluateBinding(
   owner: ParameterOwner,
   path: string,
   binding: CompositionBinding,
-): ParameterValue | undefined {
+): unknown {
   const name = compositionBindingInput(binding);
   const declaration = owner.composition?.inputs[name];
   if (!declaration) return undefined;
@@ -164,17 +273,25 @@ function evaluateBinding(
       : typeof input === 'number'
         ? evaluateResponseMapping(binding, input)
         : undefined;
-  if (!isNumeric(value)) return undefined;
-  if (path.startsWith('transform.') && typeof value !== 'number' && value.length === 2) {
-    // A planar value keeps the authored depth.
-    const authored = authoredParameter(owner.node, path) as readonly number[] | undefined;
-    return [...value, authored?.[2] ?? (path === 'transform.scale' ? 1 : 0)];
-  }
-  return value;
+  return value === undefined ? undefined : storedValue(owner.node, path, value as CompositionValue);
 }
 
 const samePath = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((id, index) => id === b[index]);
+
+const TRACK_PROPERTIES: Partial<Record<string, string>> = {
+  visible: 'visible',
+  textReveal: 'text.reveal',
+  lightColor: 'light.color',
+  lightGroundColor: 'light.groundColor',
+  lightIntensity: 'light.intensity',
+  lightRange: 'light.range',
+  lightInnerConeAngle: 'light.innerConeAngleDeg',
+  lightOuterConeAngle: 'light.outerConeAngleDeg',
+};
+/** Tracks and drivers name a Material Parameter without the application that holds it. */
+const materialParameterName = (path: string) =>
+  /^(?:flattenM|m)aterialApplication\.parameters\.(.+)$/u.exec(path)?.[1];
 
 function segmentWrites(
   segment: MotionSegmentData,
@@ -192,6 +309,13 @@ function segmentWrites(
     if (attachment === 'transform') return segment.property === member;
     if (attachment === 'inputs')
       return segment.property === 'compositionInput' && segment.parameter === member;
+    if (segment.property === 'materialParameter')
+      return segment.parameter === materialParameterName(path);
+    if (segment.property === 'model-morph-weight')
+      return `model.morphWeight.${segment.modelMorph}` === path;
+    // A hemisphere Light stores its main color as the sky color.
+    if (segment.property === 'lightColor' && path === 'light.skyColor') return true;
+    if (TRACK_PROPERTIES[segment.property] === path) return true;
     return segment.property === 'stageParameter' && segment.parameter === path;
   }
   if (segment.kind === 'horizontal' || segment.kind === 'vertical')
@@ -244,6 +368,8 @@ function tracksWriting(owner: ParameterOwner, path: string) {
 function driverWrites(node: StageNodeData, path: string): boolean {
   return (node.reactiveDrivers ?? []).some((driver) => {
     if (!('property' in driver)) return false;
+    if (driver.property === 'materialParameter')
+      return driver.parameter === materialParameterName(path);
     return driver.property === 'stageParameter'
       ? driver.parameter === path
       : `transform.${driver.property}` === path;
@@ -258,13 +384,16 @@ export function parameterState(owner: ParameterOwner, path: string): ParameterSt
     path.startsWith('inputs.') && isCompositionPropertySource(authored)
       ? authored.property
       : undefined;
-  let bound: ParameterValue | undefined;
+  const materialSource =
+    materialParameterName(path) === undefined
+      ? undefined
+      : (authored as MaterialApplicationParameterOverride | undefined)?.source;
+  let bound: unknown;
   if (binding !== undefined) bound = evaluateBinding(owner, path, binding);
   else if (property !== undefined) {
     const declaration = mountDeclaration(project, node, path);
-    const value =
-      declaration && mountInputValue(authored as CompositionPropertySource, declaration, project);
-    if (isNumeric(value)) bound = value;
+    if (declaration)
+      bound = mountInputValue(authored as CompositionPropertySource, declaration, project);
   }
   const tracks = tracksWriting(owner, path);
   // With several replace tracks on one field, the last one in Node order wins.
@@ -278,7 +407,11 @@ export function parameterState(owner: ParameterOwner, path: string): ParameterSt
         }
       : property !== undefined
         ? { kind: 'property', property }
-        : { kind: authored === undefined ? 'default' : 'literal' };
+        : materialSource && materialSource.kind !== 'literal'
+          ? materialSource.kind === 'property'
+            ? { kind: 'property', property: materialSource.property }
+            : { kind: 'facet', facet: materialSource.facet }
+          : { kind: authored === undefined ? 'default' : 'literal' };
   return {
     binding,
     property,
@@ -343,14 +476,17 @@ export function initialMapping(
   name: string,
   input: CompositionInput,
   kind: CompositionResponseEndpointKind,
-  shown: ParameterValue,
+  shown: unknown,
   direct: boolean,
 ): CompositionResponseMapping {
   const from: [number, number] =
     input.min !== undefined && input.max !== undefined && input.min < input.max
       ? [input.min, input.max]
       : [0, 1];
-  const end = Array.isArray(shown) ? shown.slice(0, kind === 'vec2' ? 2 : 3) : shown;
+  const value = mappableValue(shown);
+  const end = Array.isArray(value)
+    ? value.slice(0, kind === 'vec2' ? 2 : 3)
+    : (value ?? (kind === 'color' ? '#ffffff' : 0));
   const to = direct && kind === 'number' ? [...from] : [end, end];
   return { input: name, from, to: to as CompositionResponseRange };
 }
@@ -365,7 +501,18 @@ export function mappingProblem(
   if (!compositionResponseMappingSchema.safeParse(mapping).success)
     return mapping.curve ? 'curve' : 'type';
   const [start, end] = mapping.to;
-  if (!isNumeric(start) || !isNumeric(end)) return 'type';
+  const descriptor = resolveStageParameterPath(path, 'composition-input');
+  if (typeof start === 'string' || typeof end === 'string') {
+    // Lights and emission take opaque colors only.
+    const opaque = path.startsWith('light.') || typeof descriptor !== 'string';
+    return opaque && [start, end].some((color) => colorChannels(String(color))[3] !== 255)
+      ? 'alpha'
+      : null;
+  }
+  if (path === 'text.reveal' || /^motion\..*\.playbackRate$/u.test(path)) {
+    const max = path === 'text.reveal' ? 1 : Infinity;
+    return [start, end].flat().every((item) => item >= 0 && item <= max) ? null : 'domain';
+  }
   if (
     path === 'transform.scale' &&
     typeof start !== 'number' &&
@@ -373,7 +520,6 @@ export function mappingProblem(
     start.some((item, index) => item * end[index]! <= 0)
   )
     return 'zero';
-  const descriptor = resolveStageParameterPath(path, 'composition-input');
   if (typeof descriptor !== 'string')
     return [start, end].every((value) => stageParameterAccepts(descriptor, value))
       ? null

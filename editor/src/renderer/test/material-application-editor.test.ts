@@ -203,4 +203,43 @@ describe('MaterialApplicationEditor parameter compatibility', () => {
       ),
     ).toBe(false);
   });
+
+  it('keeps the Property and facet sources of a parameter in its source menu', async () => {
+    previewResource.value = {
+      derivedInterface: { uniforms: { u_heat: { type: 'float', default: 0 } }, samplers: {} },
+      resolved: { parameters: {} },
+    };
+    const application = (source: object) => ({
+      material: { $ref: { collection: 'materials' as const, id: 'panel' } },
+      parameters: { u_heat: { type: 'float' as const, source: source as never } },
+      textures: {},
+    });
+    const onChange = vi.fn();
+    const editor = (source: object) =>
+      createElement(MaterialApplicationEditor, {
+        project: createAuthoringProject(),
+        value: application(source),
+        expectedRole: 'engine-2d',
+        hideMaterialSelector: true,
+        properties: [{ ...property('heat', 'number'), value: 0.75 }, property('lit', 'boolean')],
+        onChange,
+      });
+    const choose = async (group: string, item: string) => {
+      fireEvent.click(screen.getByRole('button', { name: /^u_heat source: / }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: group }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+    };
+    const { rerender } = render(editor({ kind: 'literal', value: 0.5 }));
+    await choose('Bind Property', 'heat');
+    expect(screen.queryByRole('menuitem', { name: 'lit' })).not.toBeInTheDocument();
+    expect(onChange).toHaveBeenLastCalledWith(application({ kind: 'property', property: 'heat' }));
+    await choose('Use Standard Facet', 'camera-zoom');
+    expect(onChange).toHaveBeenLastCalledWith(
+      application({ kind: 'standard-facet', facet: 'camera-zoom' }),
+    );
+    rerender(editor({ kind: 'property', property: 'heat' }));
+    fireEvent.click(screen.getByRole('button', { name: 'u_heat source: Property · heat' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Unbind' }));
+    expect(onChange).toHaveBeenLastCalledWith(application({ kind: 'literal', value: 0.75 }));
+  });
 });

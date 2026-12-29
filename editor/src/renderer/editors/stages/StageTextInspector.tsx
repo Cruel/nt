@@ -5,6 +5,7 @@ import {
   type StageNodeData,
 } from '../../../shared/project-schema/authoring-spatial';
 import { ScrubNumberField } from './inspector/ScrubNumberField';
+import { StageParameterControl } from './inspector/StageParameterControl';
 import {
   Select,
   SelectContent,
@@ -78,7 +79,6 @@ export function StageTextInspector({
     }
     onChange(result.data);
   }
-  const source = text.content.source;
   const messages = Object.values(project.localization.messages)
     .flatMap((message) => (message.kind === 'named' ? [message.key] : []))
     .sort();
@@ -91,88 +91,117 @@ export function StageTextInspector({
   return (
     <div className="space-y-2 text-xs" aria-label={t('stageTextInspector.title')}>
       {!hideHeader && <div className="font-medium">{t('stageTextInspector.title')}</div>}
-      <Choice<TextAttachment['content']['source']['kind']>
-        label={t('stageTextInspector.source')}
-        value={source.kind}
-        disabled={disabled}
-        options={[
-          { value: 'inline', label: t('stageTextInspector.inline') },
-          {
-            value: 'localized',
-            label: t('stageTextInspector.message'),
-            disabled: !messages.length,
-          },
-        ]}
-        onChange={(kind) => {
-          if (kind === source.kind || (kind === 'localized' && !messages.length)) return;
-          change({
-            content: {
-              ...text.content,
-              source:
-                kind === 'inline'
-                  ? { kind: 'inline', text: '' }
-                  : { kind: 'localized', key: messages[0]! },
-            },
-          });
+      <StageParameterControl
+        path="text.content"
+        label={t('stageTextInspector.content')}
+        value={text.content}
+      >
+        {({ value: content, readOnly }) => {
+          const shownSource = content.source;
+          return (
+            <div className="space-y-2">
+              <Choice<TextAttachment['content']['source']['kind']>
+                label={t('stageTextInspector.source')}
+                value={shownSource.kind}
+                disabled={disabled || readOnly}
+                options={[
+                  { value: 'inline', label: t('stageTextInspector.inline') },
+                  {
+                    value: 'localized',
+                    label: t('stageTextInspector.message'),
+                    disabled: !messages.length,
+                  },
+                ]}
+                onChange={(kind) => {
+                  if (kind === shownSource.kind || (kind === 'localized' && !messages.length))
+                    return;
+                  change({
+                    content: {
+                      ...text.content,
+                      source:
+                        kind === 'inline'
+                          ? { kind: 'inline', text: '' }
+                          : { kind: 'localized', key: messages[0]! },
+                    },
+                  });
+                }}
+              />
+              {shownSource.kind === 'localized' ? (
+                <Choice
+                  label={t('stageTextInspector.messageKey')}
+                  value={shownSource.key}
+                  disabled={disabled || readOnly}
+                  options={[
+                    ...(!messages.includes(shownSource.key)
+                      ? [
+                          {
+                            value: shownSource.key,
+                            label: t('stageTextInspector.missing', { id: shownSource.key }),
+                          },
+                        ]
+                      : []),
+                    ...messages.map((key) => ({ value: key, label: key })),
+                  ]}
+                  onChange={(key) =>
+                    change({ content: { ...text.content, source: { kind: 'localized', key } } })
+                  }
+                />
+              ) : (
+                <label className="block space-y-1">
+                  <span className="block text-[11px] text-muted-foreground">
+                    {t('stageTextInspector.content')}
+                  </span>
+                  <textarea
+                    key={JSON.stringify(shownSource)}
+                    rows={3}
+                    disabled={disabled || readOnly}
+                    className="block w-full rounded-md border border-input bg-input/20 px-2 py-1 text-xs outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30"
+                    defaultValue={shownSource.text}
+                    onBlur={(event) => {
+                      const value = event.currentTarget.value;
+                      if (value === shownSource.text) return;
+                      change({
+                        content: { ...text.content, source: { kind: 'inline', text: value } },
+                      });
+                    }}
+                  />
+                </label>
+              )}
+              <Choice<TextAttachment['content']['markup']>
+                label={t('stageTextInspector.markup')}
+                value={content.markup}
+                disabled={disabled || readOnly}
+                options={[
+                  { value: 'plain', label: t('stageTextInspector.plain') },
+                  { value: 'active-text', label: t('stageTextInspector.activeText') },
+                ]}
+                onChange={(markup) => change({ content: { ...text.content, markup } })}
+              />
+            </div>
+          );
         }}
-      />
-      {source.kind === 'localized' ? (
-        <Choice
-          label={t('stageTextInspector.messageKey')}
-          value={source.key}
-          disabled={disabled}
-          options={[
-            ...(!messages.includes(source.key)
-              ? [{ value: source.key, label: t('stageTextInspector.missing', { id: source.key }) }]
-              : []),
-            ...messages.map((key) => ({ value: key, label: key })),
-          ]}
-          onChange={(key) =>
-            change({ content: { ...text.content, source: { kind: 'localized', key } } })
-          }
-        />
-      ) : (
-        <label className="block space-y-1">
-          <span className="block text-[11px] text-muted-foreground">
-            {t('stageTextInspector.content')}
-          </span>
-          <textarea
-            key={JSON.stringify(source)}
-            rows={3}
-            disabled={disabled}
-            className="block w-full rounded-md border border-input bg-input/20 px-2 py-1 text-xs outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30"
-            defaultValue={source.text}
-            onBlur={(event) => {
-              const value = event.currentTarget.value;
-              if (value === source.text) return;
-              change({ content: { ...text.content, source: { kind: 'inline', text: value } } });
-            }}
-          />
-        </label>
-      )}
-      <Choice<TextAttachment['content']['markup']>
-        label={t('stageTextInspector.markup')}
-        value={text.content.markup}
-        disabled={disabled}
-        options={[
-          { value: 'plain', label: t('stageTextInspector.plain') },
-          { value: 'active-text', label: t('stageTextInspector.activeText') },
-        ]}
-        onChange={(markup) => change({ content: { ...text.content, markup } })}
-      />
-      <Choice
+      </StageParameterControl>
+      <StageParameterControl
+        path="text.style"
         label={t('stageTextInspector.style')}
-        value={text.style ?? ''}
-        disabled={disabled}
-        options={[
-          { value: '', label: t('stageTextInspector.projectDefault') },
-          ...(text.style && !styles.includes(text.style)
-            ? [{ value: text.style, label: t('stageTextInspector.missing', { id: text.style }) }]
-            : []),
-          ...styles.map((id) => ({ value: id, label: id })),
-        ]}
-        onChange={(style) => change({ style: style || undefined })}
-      />
+        value={text.style}
+      >
+        {({ value: style, readOnly }) => (
+          <Choice
+            label={t('stageTextInspector.style')}
+            value={style ?? ''}
+            disabled={disabled || readOnly}
+            options={[
+              { value: '', label: t('stageTextInspector.projectDefault') },
+              ...(style && !styles.includes(style)
+                ? [{ value: style, label: t('stageTextInspector.missing', { id: style }) }]
+                : []),
+              ...styles.map((id) => ({ value: id, label: id })),
+            ]}
+            onChange={(next) => change({ style: next || undefined })}
+          />
+        )}
+      </StageParameterControl>
       <div className="grid grid-cols-2 gap-1.5">
         <Choice<NonNullable<TextAttachment['alignment']>>
           label={t('stageTextInspector.alignment')}
@@ -196,22 +225,34 @@ export function StageTextInspector({
         />
       </div>
       <div className="space-y-1.5">
-        {numericFields.map(([field, fallback, min, max, step]) => (
-          <ScrubNumberField
-            key={field}
-            label={t(`stageTextInspector.${field}`)}
-            ariaLabel={t(`stageTextInspector.${field}`)}
-            value={text[field] ?? fallback}
-            min={min}
-            max={max}
-            step={step}
-            disabled={disabled}
-            onReject={() => onError(t('stageTextInspector.invalid'))}
-            onCommit={(value) => {
-              if (value !== (text[field] ?? fallback)) change({ [field]: value });
-            }}
-          />
-        ))}
+        {numericFields.map(([field, fallback, min, max, step]) => {
+          const label = t(`stageTextInspector.${field}`);
+          const input = (value: number, readOnly = false) => (
+            <ScrubNumberField
+              key={field}
+              label={label}
+              ariaLabel={label}
+              value={value}
+              min={min}
+              max={max}
+              step={step}
+              disabled={disabled}
+              readOnly={readOnly}
+              onReject={() => onError(t('stageTextInspector.invalid'))}
+              onCommit={(next) => {
+                if (next !== (text[field] ?? fallback)) change({ [field]: next });
+              }}
+            />
+          );
+          const value = text[field] ?? fallback;
+          return field === 'reveal' ? (
+            <StageParameterControl key={field} path="text.reveal" label={label} value={value}>
+              {(shown) => input(shown.value, shown.readOnly)}
+            </StageParameterControl>
+          ) : (
+            input(value)
+          );
+        })}
       </div>
       <div className="space-y-1">
         <span className="block text-[11px] text-muted-foreground">

@@ -10,6 +10,7 @@ import { liveFields } from './live-fields';
 import { StageSurfaceSourceFields } from './StageSurfaceSourceFields';
 import type { SiblingOutput } from '../stage-room-contexts';
 import { VecField, type Vec3Tuple } from './VecField';
+import { StageParameterControl } from './StageParameterControl';
 
 type MeshData = NonNullable<StageNodeData['mesh']>;
 
@@ -141,40 +142,48 @@ export function StageMeshInspector({
 
       {!hasLayoutSurface && !mesh.output && project ? (
         <div className="space-y-1.5">
-          <label className="block space-y-1">
-            <span className="text-[11px] text-muted-foreground">{t('lighting.material')}</span>
-            <select
-              aria-label={t('lighting.material')}
-              value={mesh.materialApplication?.material?.$ref.id ?? ''}
-              disabled={disabled}
-              onChange={(event) => {
-                const id = event.currentTarget.value;
-                const { materialApplication: _old, ...restMesh } = mesh;
-                if (id) {
-                  const { transparent: _transparent, ...cleanRest } = restMesh;
-                  void live.commit({
-                    ...cleanRest,
-                    materialApplication: mesh.materialApplication
-                      ? {
-                          ...mesh.materialApplication,
-                          material: { $ref: { collection: 'materials', id } },
-                        }
-                      : emptyMaterialApplication(id),
-                  });
-                } else {
-                  void live.commit(restMesh);
-                }
-              }}
-              className="block h-6 w-full rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
-            >
-              <option value="">{t('lighting.inherit')}</option>
-              {engine3dMaterials.map((record) => (
-                <option key={record.id} value={record.id}>
-                  {record.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <StageParameterControl
+            path="materialApplication.material"
+            label={t('lighting.material')}
+            value={mesh.materialApplication?.material}
+          >
+            {({ value, readOnly }) => (
+              <label className="block space-y-1">
+                <span className="text-[11px] text-muted-foreground">{t('lighting.material')}</span>
+                <select
+                  aria-label={t('lighting.material')}
+                  value={value?.$ref.id ?? ''}
+                  disabled={disabled || readOnly}
+                  onChange={(event) => {
+                    const id = event.currentTarget.value;
+                    const { materialApplication: _old, ...restMesh } = mesh;
+                    if (id) {
+                      const { transparent: _transparent, ...cleanRest } = restMesh;
+                      void live.commit({
+                        ...cleanRest,
+                        materialApplication: mesh.materialApplication
+                          ? {
+                              ...mesh.materialApplication,
+                              material: { $ref: { collection: 'materials', id } },
+                            }
+                          : emptyMaterialApplication(id),
+                      });
+                    } else {
+                      void live.commit(restMesh);
+                    }
+                  }}
+                  className="block h-6 w-full rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
+                >
+                  <option value="">{t('lighting.inherit')}</option>
+                  {engine3dMaterials.map((record) => (
+                    <option key={record.id} value={record.id}>
+                      {record.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </StageParameterControl>
           {mesh.materialApplication ? (
             <fieldset disabled={disabled} className="min-w-0">
               <MaterialApplicationEditor
@@ -182,6 +191,7 @@ export function StageMeshInspector({
                 value={mesh.materialApplication}
                 expectedRole="engine-3d"
                 hideMaterialSelector
+                bindingPath="materialApplication"
                 overrideLabel="Mesh override"
                 onChange={(application) => {
                   if (!disabled && application) {

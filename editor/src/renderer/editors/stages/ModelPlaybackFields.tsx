@@ -13,6 +13,7 @@ import type { ModelAttachment, ModelSelector, ModelMorphOption } from './model-o
 import { vrmaClipOptionKey, type VrmaClipOption } from '../assets/useVrmaClips';
 import { LiveSlider } from './inspector/LiveSlider';
 import { ScrubNumberField } from './inspector/ScrubNumberField';
+import { StageParameterControl } from './inspector/StageParameterControl';
 
 type InitialClip = NonNullable<ModelAttachment['clips']>[number];
 export type ModelPlaybackFieldsValue = InitialClip & { fadeMs?: number };
@@ -306,6 +307,8 @@ export function ModelMorphWeightsFields({
   min = -4,
   max = 4,
   expression = false,
+  shownKeys = [],
+  parameterPath,
   onChange,
   onScrub,
   onScrubCancel,
@@ -317,85 +320,106 @@ export function ModelMorphWeightsFields({
   min?: number;
   max?: number;
   expression?: boolean;
+  /** Weights to show without a value of their own, such as bound ones. They cannot be removed. */
+  shownKeys?: readonly string[];
+  /** Address of a weight that Composition Inputs can feed. */
+  parameterPath?: (key: string) => string;
   onChange: (value: Record<string, number>) => unknown;
   onScrub?: (value: Record<string, number>) => void;
   onScrubCancel?: () => void;
 }) {
   const { t } = useTranslation('workspace');
-  if (!options.length && !Object.keys(value).length) return null;
+  if (!options.length && !Object.keys(value).length && !shownKeys.length) return null;
+  const defaultWeight = (key: string) =>
+    Math.min(max, Math.max(min, options.find((option) => option.key === key)?.defaultWeight ?? 0));
+  const rows = [...new Set([...Object.keys(value), ...shownKeys])];
   const title = t(expression ? 'modelInspector.vrmExpressionPresets' : 'stageModel.morphWeights');
   return (
     <div role="group" aria-label={title} className="space-y-1.5 text-xs">
       <div className="text-[11px] font-medium text-muted-foreground">{title}</div>
-      {Object.entries(value).map(([key, weight]) => (
-        <div key={key} className="flex items-center gap-1.5 py-0.5">
-          <div className="min-w-0 flex-1">
-            {live ? (
-              <label className="block space-y-1">
-                <span className="flex items-center justify-between text-[11px]">
-                  <span className="truncate">{key}</span>
-                  <span className="font-mono text-muted-foreground">{weight}</span>
-                </span>
-                <input
-                  aria-label={key}
-                  className="block h-1.5 w-full cursor-pointer accent-primary disabled:cursor-not-allowed disabled:opacity-50"
-                  type="range"
-                  min={min}
-                  max={max}
-                  step={0.01}
-                  disabled={disabled}
-                  value={weight}
-                  onChange={(event) =>
-                    onChange({ ...value, [key]: event.currentTarget.valueAsNumber })
-                  }
-                />
-              </label>
-            ) : onScrub ? (
-              <LiveSlider
-                label={key}
-                value={weight}
+      {rows.map((key) => {
+        const authored = value[key] ?? defaultWeight(key);
+        const field = (weight: number, readOnly: boolean) =>
+          live ? (
+            <label className="block space-y-1">
+              <span className="flex items-center justify-between text-[11px]">
+                <span className="truncate">{key}</span>
+                <span className="font-mono text-muted-foreground">{weight}</span>
+              </span>
+              <input
+                aria-label={key}
+                className="block h-1.5 w-full cursor-pointer accent-primary disabled:cursor-not-allowed disabled:opacity-50"
+                type="range"
                 min={min}
                 max={max}
-                disabled={disabled}
-                onScrub={(next) => onScrub({ ...value, [key]: next })}
-                onScrubCancel={onScrubCancel}
-                onCommit={(next) => onChange({ ...value, [key]: next })}
-              />
-            ) : (
-              <NumberField
-                label={key}
+                step={0.01}
+                disabled={disabled || readOnly}
                 value={weight}
-                min={min}
-                max={max}
-                disabled={disabled}
-                onChange={(next) => onChange({ ...value, [key]: next })}
+                onChange={(event) =>
+                  onChange({ ...value, [key]: event.currentTarget.valueAsNumber })
+                }
               />
-            )}
+            </label>
+          ) : onScrub ? (
+            <LiveSlider
+              label={key}
+              value={weight}
+              min={min}
+              max={max}
+              disabled={disabled || readOnly}
+              onScrub={(next) => onScrub({ ...value, [key]: next })}
+              onScrubCancel={onScrubCancel}
+              onCommit={(next) => onChange({ ...value, [key]: next })}
+            />
+          ) : (
+            <NumberField
+              label={key}
+              value={weight}
+              min={min}
+              max={max}
+              disabled={disabled || readOnly}
+              onChange={(next) => onChange({ ...value, [key]: next })}
+            />
+          );
+        return (
+          <div key={key} className="flex items-center gap-1.5 py-0.5">
+            <div className="min-w-0 flex-1">
+              {parameterPath ? (
+                <StageParameterControl
+                  path={parameterPath(key)}
+                  label={t('stageInspector.parameter.morphWeight', { name: key })}
+                  value={authored}
+                >
+                  {(shown) => field(shown.value, shown.readOnly)}
+                </StageParameterControl>
+              ) : (
+                field(authored, false)
+              )}
+            </div>
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              disabled={disabled || shownKeys.includes(key)}
+              aria-label={t('stageModel.remove') + ' ' + key}
+              onClick={() => {
+                const next = { ...value };
+                delete next[key];
+                onChange(next);
+              }}
+            >
+              <X className="size-3" aria-hidden="true" />
+            </Button>
           </div>
-          <Button
-            type="button"
-            size="icon-xs"
-            variant="ghost"
-            disabled={disabled}
-            aria-label={t('stageModel.remove') + ' ' + key}
-            onClick={() => {
-              const next = { ...value };
-              delete next[key];
-              onChange(next);
-            }}
-          >
-            <X className="size-3" aria-hidden="true" />
-          </Button>
-        </div>
-      ))}
+        );
+      })}
       <ModelActionSelect
         label={t(expression ? 'humanoidModel.addExpression' : 'stageModel.addMorph')}
-        options={options.filter((option) => !Object.hasOwn(value, option.key))}
+        options={options.filter((option) => !rows.includes(option.key))}
         disabled={disabled}
         onChange={(key) => {
-          const option = options.find((item) => item.key === key);
-          if (option)
-            onChange({ ...value, [key]: Math.min(max, Math.max(min, option.defaultWeight)) });
+          if (options.some((item) => item.key === key))
+            onChange({ ...value, [key]: defaultWeight(key) });
         }}
       />
     </div>

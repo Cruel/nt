@@ -47,6 +47,10 @@ export function StageVisualMaskField({
   const coordinates = value?.coordinates ?? visualMaskRules.defaultCoordinates;
   const local = coordinates === 'local';
   const threshold = (value?.coverage ?? visualMaskRules.defaultCoverage) === 'threshold';
+  // Bound settings stay reachable while another coverage ignores them.
+  const thresholdBound = (['cutoff', 'feather'] as const).some(
+    (parameter) => node.bindings?.[`compositing.mask.${parameter}`] !== undefined,
+  );
   // The image and the live output replace each other; every other setting stays.
   const { image: _image, output: _output, ...settings } = value ?? {};
   const patch = (next: Partial<MaskData>) => (value ? onCommit({ ...value, ...next }) : undefined);
@@ -171,7 +175,7 @@ export function StageVisualMaskField({
             visualMaskRules.coverage,
             value.coverage ?? visualMaskRules.defaultCoverage,
           )}
-          {threshold ? (
+          {threshold || thresholdBound ? (
             <div className="grid grid-cols-2 gap-1">
               {number('cutoff')}
               {number('feather')}

@@ -596,14 +596,16 @@
       "onClick": 9
     },
     "stages/CompositionContractPanel.tsx": {
-      "onChange": 16,
-      "onClick": 12,
-      "onValue": 7
+      "onChange": 14,
+      "onClick": 9,
+      "onOpenUse": 1,
+      "onValue": 6
     },
     "stages/CompositionEditor.tsx": {
       "onClick": 1,
       "onCommit": 1,
       "onError": 1,
+      "onOpenUse": 1,
       "onScrub": 1,
       "onScrubCancel": 1,
       "onValue": 1
@@ -769,10 +771,10 @@
       "onValueChange": 1
     },
     "stages/inspector/StageParameterControl.tsx": {
-      "onClick": 12,
+      "onClick": 14,
       "onContextMenu": 1,
       "onKeyDown": 1,
-      "onOpenChange": 1,
+      "onOpenChange": 3,
       "onValue": 1
     },
     "stages/inspector/StageParameterField.tsx": {
@@ -862,8 +864,7 @@
       "onCommit": 1,
       "onScrub": 1,
       "onScrubCancel": 1,
-      "onValue": 1,
-      "onValueChange": 1
+      "onValue": 1
     },
     "stages/ResponseMappingFields.tsx": {
       "onChange": 8,
@@ -899,7 +900,7 @@
       "onChangeInspection": 1,
       "onChangeOrientation": 1,
       "onChangeSnap": 1,
-      "onClick": 12,
+      "onClick": 11,
       "onCommit": 13,
       "onCommitLayering": 1,
       "onCommitPatch": 1,
@@ -1088,6 +1089,12 @@
       "onCommit": 2,
       "onDelete": 2,
       "onValueChange": 3
+    },
+    "stages/inspector/StageAmbientMotionInspector.tsx": {
+      "onChange": 1,
+      "onCheckedChange": 1,
+      "onClick": 2,
+      "onCommit": 1
     }
   }
 }

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import {
+  ambientMotionBindingTarget,
   MAX_AMBIENT_MOTION_ENTRIES,
   type StageNodeData,
 } from '../../../../shared/project-schema/authoring-spatial';
@@ -12,6 +13,8 @@ import {
   removeAmbientEntry,
   type AmbientTrackOption,
 } from '../ambient-motion-editing';
+import { ScrubNumberField } from './ScrubNumberField';
+import { StageParameterControl } from './StageParameterControl';
 
 export function StageAmbientMotionInspector({
   node,
@@ -30,58 +33,101 @@ export function StageAmbientMotionInspector({
     <div className="space-y-2">
       <ul aria-label={t('ambientMotion.entries')} className="space-y-1.5">
         {entries.map((entry) => {
-          const current = entry.track ? ambientTrackKey(entry.track) : '';
           const edit = (next: Partial<typeof entry>) =>
             onPatch({
               motion: entries.map((item) => (item.id === entry.id ? { ...item, ...next } : item)),
             });
           return (
-            <li key={entry.id} className="flex items-center gap-2">
-              <span className="min-w-0 flex-1 truncate font-mono text-[11px]" title={entry.id}>
-                {entry.id}
-              </span>
-              <select
-                aria-label={t('ambientMotion.track', { id: entry.id })}
-                value={current}
-                disabled={disabled}
-                onChange={(event) => {
-                  const next = tracks.find((option) => option.key === event.currentTarget.value);
-                  if (next) edit({ track: next.ref });
+            <li key={entry.id} className="space-y-1">
+              <div className="flex items-end gap-2">
+                <span className="min-w-0 flex-1 truncate font-mono text-[11px]" title={entry.id}>
+                  {entry.id}
+                </span>
+                <StageParameterControl
+                  path={ambientMotionBindingTarget(entry.id, 'enabled')}
+                  label={t('ambientMotion.enabledField', { id: entry.id })}
+                  value={entry.enabled ?? true}
+                  compact
+                >
+                  {({ value, readOnly }) => (
+                    <div className="flex h-6 items-center">
+                      <Switch
+                        aria-label={t('ambientMotion.enabled', { id: entry.id })}
+                        checked={value}
+                        disabled={disabled || readOnly}
+                        onCheckedChange={(enabled) => edit({ enabled })}
+                      />
+                    </div>
+                  )}
+                </StageParameterControl>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="size-6"
+                  aria-label={t('ambientMotion.remove', { id: entry.id })}
+                  disabled={disabled}
+                  onClick={() => onPatch(removeAmbientEntry(node, entry.id))}
+                >
+                  <X className="size-3.5" aria-hidden="true" />
+                </Button>
+              </div>
+              <StageParameterControl
+                path={ambientMotionBindingTarget(entry.id, 'track')}
+                label={t('ambientMotion.trackField', { id: entry.id })}
+                value={entry.track}
+              >
+                {({ value, readOnly }) => {
+                  const current = value ? ambientTrackKey(value) : '';
+                  return (
+                    <select
+                      aria-label={t('ambientMotion.track', { id: entry.id })}
+                      value={current}
+                      disabled={disabled || readOnly}
+                      onChange={(event) => {
+                        const next = tracks.find(
+                          (option) => option.key === event.currentTarget.value,
+                        );
+                        if (next) edit({ track: next.ref });
+                      }}
+                      className="h-6 w-full min-w-0 rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
+                    >
+                      {!tracks.some((option) => option.key === current) && (
+                        <option value={current} disabled>
+                          {current
+                            ? t('ambientMotion.missingTrack', { id: current.slice(7) })
+                            : t('ambientMotion.boundTrack')}
+                        </option>
+                      )}
+                      {tracks.map((option) => (
+                        <option key={option.key} value={option.key}>
+                          {option.ref.kind === 'inline'
+                            ? t('ambientMotion.inlineTrack', { label: option.label })
+                            : option.label}
+                        </option>
+                      ))}
+                    </select>
+                  );
                 }}
-                className="h-6 min-w-0 flex-1 rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
+              </StageParameterControl>
+              <StageParameterControl
+                path={ambientMotionBindingTarget(entry.id, 'playbackRate')}
+                label={t('ambientMotion.playbackRate', { id: entry.id })}
+                value={entry.playbackRate ?? 1}
               >
-                {!tracks.some((option) => option.key === current) && (
-                  <option value={current} disabled>
-                    {current
-                      ? t('ambientMotion.missingTrack', { id: current.slice(7) })
-                      : t('ambientMotion.boundTrack')}
-                  </option>
+                {({ value, readOnly }) => (
+                  <ScrubNumberField
+                    label={t('ambientMotion.playbackRate', { id: entry.id })}
+                    value={value}
+                    min={0.01}
+                    max={64}
+                    step={0.05}
+                    disabled={disabled}
+                    readOnly={readOnly}
+                    onCommit={(playbackRate) => edit({ playbackRate })}
+                  />
                 )}
-                {tracks.map((option) => (
-                  <option key={option.key} value={option.key}>
-                    {option.ref.kind === 'inline'
-                      ? t('ambientMotion.inlineTrack', { label: option.label })
-                      : option.label}
-                  </option>
-                ))}
-              </select>
-              <Switch
-                aria-label={t('ambientMotion.enabled', { id: entry.id })}
-                checked={entry.enabled ?? true}
-                disabled={disabled}
-                onCheckedChange={(enabled) => edit({ enabled })}
-              />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="size-6"
-                aria-label={t('ambientMotion.remove', { id: entry.id })}
-                disabled={disabled}
-                onClick={() => onPatch(removeAmbientEntry(node, entry.id))}
-              >
-                <X className="size-3.5" aria-hidden="true" />
-              </Button>
+              </StageParameterControl>
             </li>
           );
         })}

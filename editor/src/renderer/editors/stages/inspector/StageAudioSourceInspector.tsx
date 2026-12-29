@@ -14,6 +14,7 @@ import { Label } from '@/components/ui/label';
 import { AudioLoopRangeFields } from '../../AudioLoopRangeFields';
 import { SemanticNumberInput } from '../../scene-dialogue-fields';
 import { StageAssetSelect } from './StageAssetSelect';
+import { StageParameterControl } from './StageParameterControl';
 import { StageParameterField } from './StageParameterField';
 
 type AudioSourceData = NonNullable<StageNodeData['audioSource']>;
@@ -96,16 +97,24 @@ export function StageAudioSourceInspector({
   const assetId = source.asset.$ref.id;
   return (
     <div className="space-y-1.5">
-      <StageAssetSelect
+      <StageParameterControl
+        path="audioSource.asset"
         label={t('stageInspector.audioSource.asset')}
-        kind="audio"
-        project={project}
         value={source.asset}
-        disabled={disabled}
-        onChange={(asset) => {
-          if (asset) void patch({ asset });
-        }}
-      />
+      >
+        {({ value, readOnly }) => (
+          <StageAssetSelect
+            label={t('stageInspector.audioSource.asset')}
+            kind="audio"
+            project={project}
+            value={value}
+            disabled={disabled || readOnly}
+            onChange={(asset) => {
+              if (asset) void patch({ asset });
+            }}
+          />
+        )}
+      </StageParameterControl>
       {project && project.assets[assetId]?.data.kind !== 'audio' ? (
         <p role="alert" className="text-xs text-destructive">
           {t('stageInspector.audioSource.missing', { id: assetId })}
@@ -142,17 +151,25 @@ export function StageAudioSourceInspector({
         },
       )}
       {source.playback === 'one-shot' ? null : (
-        <label className="flex items-center justify-between gap-2">
-          <span className="text-[11px] text-muted-foreground">
-            {t('stageInspector.audioSource.playing')}
-          </span>
-          <Switch
-            aria-label={t('stageInspector.audioSource.playing')}
-            checked={source.playing ?? true}
-            disabled={disabled}
-            onCheckedChange={(playing) => void patch({ playing })}
-          />
-        </label>
+        <StageParameterControl
+          path="audioSource.playing"
+          label={t('stageInspector.audioSource.playing')}
+          value={source.playing ?? true}
+        >
+          {({ value, readOnly }) => (
+            <label className="flex h-6 items-center justify-between gap-2">
+              <span className="text-[11px] text-muted-foreground">
+                {t('stageInspector.audioSource.playing')}
+              </span>
+              <Switch
+                aria-label={t('stageInspector.audioSource.playing')}
+                checked={value}
+                disabled={disabled || readOnly}
+                onCheckedChange={(playing) => void patch({ playing })}
+              />
+            </label>
+          )}
+        </StageParameterControl>
       )}
       {source.playback === 'interval' ? (
         <>

@@ -146,8 +146,8 @@ import { useHotspotFocusStore } from '@/components/hotspots/hotspot-focus-store'
 import { captureStageVisualFocus } from '@/components/hotspots/stage-visual-focus-session';
 import type { CompositionValue } from './CompositionInputControl';
 import { MountedInputField, type MountInputSource } from './MountedInputField';
-import { isNumericInput } from './CompositionNumericField';
 import { parameterPatch } from './parameter-control';
+import type { CompositionInputUse } from './composition-contract-editing';
 import {
   StageParameterContext,
   type StageParameterContextValue,
@@ -183,6 +183,7 @@ type CompositionViewportContext = {
     selection: string[] | null,
     onError: (message: string | null) => void,
     readOnlySelection: boolean,
+    onOpenUse: (use: CompositionInputUse) => void,
   ) => ReactNode;
 };
 
@@ -602,6 +603,26 @@ export function StageEditor({
     declaration.scrollIntoView?.({ block: 'nearest' });
     declaration.querySelector('summary')?.focus();
   }, [openInput]);
+  const [reveal, setReveal] = useState<CompositionInputUse | null>(null);
+  const clearReveal = useCallback(() => setReveal(null), []);
+  const openInputUse = (use: CompositionInputUse) => {
+    if (use.target.startsWith('motionTracks.')) {
+      if (timelineCollapsed) toggleTimeline();
+      return;
+    }
+    selectNode(JSON.stringify(use.nodePath));
+    setReveal(use);
+  };
+  useEffect(() => {
+    if (reveal?.target !== 'inputRegion.signal') return;
+    const signal = inspectorRef.current?.querySelector<HTMLElement>('[data-composition-signal]');
+    if (!signal) return;
+    const panel = signal.closest('details');
+    if (panel) panel.open = true;
+    signal.scrollIntoView?.({ block: 'nearest' });
+    signal.querySelector('select')?.focus();
+    clearReveal();
+  }, [reveal, clearReveal]);
   const setMountedInput = async (
     name: string,
     value: MountInputSource | undefined,
@@ -2095,6 +2116,7 @@ export function StageEditor({
                   {hasVisual && (
                     <InspectorSection
                       title={t('stageInspector.attachments.visual')}
+                      parameters={['visual.', 'materialApplication.']}
                       icon={<Image className="size-3.5 text-emerald-500" aria-hidden="true" />}
                       onRemove={
                         nodeReadOnly
@@ -2214,6 +2236,7 @@ export function StageEditor({
                   {node.mesh && (
                     <InspectorSection
                       title={t('stageInspector.attachments.mesh')}
+                      parameters={['materialApplication.']}
                       icon={<Box className="size-3.5 text-indigo-500" aria-hidden="true" />}
                       onRemove={
                         nodeReadOnly
@@ -2274,6 +2297,7 @@ export function StageEditor({
                   {space === 'world-3d' && node.model && project && (
                     <InspectorSection
                       title={t('stageInspector.attachments.model')}
+                      parameters={['model.']}
                       icon={<Cuboid className="size-3.5 text-purple-500" aria-hidden="true" />}
                       onRemove={
                         nodeReadOnly
@@ -2393,6 +2417,7 @@ export function StageEditor({
                   {node.text && project && (
                     <InspectorSection
                       title={t('stageInspector.attachments.text')}
+                      parameters={['text.']}
                       icon={<Type className="size-3.5 text-cyan-500" aria-hidden="true" />}
                       onRemove={
                         nodeReadOnly
@@ -2515,6 +2540,7 @@ export function StageEditor({
                   {space === 'world-3d' && node.light && (
                     <InspectorSection
                       title={t('stageInspector.attachments.light')}
+                      parameters={['light.']}
                       icon={<Sun className="size-3.5 text-amber-400" aria-hidden="true" />}
                       onRemove={
                         nodeReadOnly
@@ -2562,9 +2588,12 @@ export function StageEditor({
                     </InspectorSection>
                   )}
 
-                  {node.compositing && (
+                  {/* A flattened group accepts a blur binding without Compositing of its own. */}
+                  {(node.compositing ||
+                    node.bindings?.['compositing.blurRadius'] !== undefined) && (
                     <InspectorSection
                       title={t('stageInspector.attachments.compositing')}
+                      parameters={['compositing.']}
                       icon={<Blend className="size-3.5 text-rose-400" aria-hidden="true" />}
                       onRemove={
                         nodeReadOnly
@@ -2588,7 +2617,7 @@ export function StageEditor({
                           liveEffectOverlay?.field === 'compositing' &&
                           liveEffectOverlay.compositing
                             ? liveEffectOverlay.compositing
-                            : node.compositing
+                            : (node.compositing ?? {})
                         }
                         surfaces={surfaceIds}
                         siblings={siblings}
@@ -2625,6 +2654,7 @@ export function StageEditor({
                   {node.deformation && (
                     <InspectorSection
                       title={t('stageInspector.attachments.deformation')}
+                      parameters={['deformation.']}
                       icon={<Waves className="size-3.5 text-teal-400" aria-hidden="true" />}
                       onRemove={
                         nodeReadOnly
@@ -2682,6 +2712,7 @@ export function StageEditor({
                   {node.simulationSurface && project && (
                     <InspectorSection
                       title={t('stageInspector.attachments.simulationSurface')}
+                      parameters={['simulationSurface.']}
                       icon={<Waves className="size-3.5 text-teal-400" aria-hidden="true" />}
                       onRemove={
                         nodeReadOnly
@@ -2739,6 +2770,7 @@ export function StageEditor({
                   {node.particleEmitter && project && (
                     <InspectorSection
                       title={t('stageInspector.attachments.particleEmitter')}
+                      parameters={['particleEmitter.']}
                       icon={<Sparkles className="size-3.5 text-amber-400" aria-hidden="true" />}
                       onRemove={
                         nodeReadOnly
@@ -2795,6 +2827,7 @@ export function StageEditor({
                   {node.audioSource && (
                     <InspectorSection
                       title={t('stageInspector.attachments.audioSource')}
+                      parameters={['audioSource.']}
                       icon={<Volume2 className="size-3.5 text-sky-400" aria-hidden="true" />}
                       onRemove={
                         nodeReadOnly
@@ -2930,6 +2963,7 @@ export function StageEditor({
                   {node.composition && (
                     <InspectorSection
                       title={t('stageInspector.attachments.composition')}
+                      parameters={['inputs.']}
                       icon={<Component className="size-3.5 text-violet-500" aria-hidden="true" />}
                       badge={
                         <span className="rounded bg-muted px-1 font-mono text-[10px] text-muted-foreground">
@@ -2966,13 +3000,8 @@ export function StageEditor({
                                     name={name}
                                     declaration={declaration}
                                     source={node.inputs?.[name]}
-                                    allowProperty={!composition}
                                     project={project}
-                                    disabled={
-                                      nodeReadOnly ||
-                                      (!isNumericInput(declaration) &&
-                                        node.bindings?.[`inputs.${name}`] !== undefined)
-                                    }
+                                    disabled={nodeReadOnly}
                                     onScrub={
                                       nodeReadOnly ? undefined : (value) => scrubInput(name, value)
                                     }
@@ -3000,20 +3029,6 @@ export function StageEditor({
                                           })}
                                         </Button>
                                       ))}
-                                    {Object.hasOwn(node.inputs ?? {}, name) &&
-                                      !isNumericInput(declaration) && (
-                                        <Button
-                                          type="button"
-                                          size="xs"
-                                          variant="ghost"
-                                          disabled={nodeReadOnly}
-                                          onClick={() => void setInput(name, undefined)}
-                                        >
-                                          {t('stageInspector.compositionInstance.resetInput', {
-                                            label: declaration.label ?? name,
-                                          })}
-                                        </Button>
-                                      )}
                                   </div>
                                 </div>
                               ),
@@ -3218,6 +3233,7 @@ export function StageEditor({
                   {node.motion && (
                     <InspectorSection
                       title={t('stageInspector.attachments.motion')}
+                      parameters={['motion.']}
                       icon={<Film className="size-3.5 text-emerald-500" aria-hidden="true" />}
                       onRemove={
                         nodeReadOnly
@@ -3281,6 +3297,11 @@ export function StageEditor({
                         selectNode(undefined);
                         setOpenInput({ name });
                       },
+                      reveal:
+                        reveal && JSON.stringify(reveal.nodePath) === JSON.stringify(nodePath)
+                          ? { path: reveal.target }
+                          : null,
+                      onRevealed: clearReveal,
                       onOpenProperty: (id) =>
                         navigateToWorkbenchTarget({ tab: buildVariablesEditorTab(id) }),
                     }
@@ -3305,6 +3326,7 @@ export function StageEditor({
                 : null,
               setError,
               Boolean(selection?.compositionId),
+              openInputUse,
             )}
           </aside>
         </Panel>

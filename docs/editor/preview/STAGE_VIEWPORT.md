@@ -67,9 +67,9 @@ example. The Transform, Compositing, Deformation and Model sections still connec
 
 ### Where a value comes from
 
-`StageParameterControl.tsx` adds the source menu to a numeric or vector field. Pass `parameter` to `VecField`,
-use `StageParameterField`, or wrap another control and give it the `readOnly` and `value` it receives. The path
-is the one that `bindings` uses, such as `transform.position` or `inputs.Wind`.
+`StageParameterControl.tsx` adds the source menu to a field. Every field that a binding can address has one.
+Pass `parameter` to `VecField`, use `StageParameterField`, or wrap another control and give it the `readOnly`
+and `value` it receives. The path is the one that `bindings` uses, such as `transform.position` or `inputs.Wind`.
 
 - `parameter-control.ts` finds the source, evaluates bindings and builds the edit. It repeats the engine's
   Response Mapping, so change both together.
@@ -80,6 +80,15 @@ is the one that `bindings` uses, such as `transform.position` or `inputs.Wind`.
   is never a saved override or a running operation to show.
 - `StageEditor.tsx` provides the context only for Nodes that the open record owns. Without it a field is plain,
   so Nodes inside a mounted Composition stay read-only.
+- The value is always in the shape that the field stores. `parameter-control.ts` converts an input's value to it,
+  such as a Material Parameter override or a Visual. A new kind of target needs a case there.
+- `bindingTargets` decides what can be bound. A test in `composition-editor.test.tsx` fails when one of its
+  targets, or a parameter in the engine contract, has no control.
+- A Material Parameter keeps its Property or standard facet in its own value. `MaterialApplicationEditor` passes
+  these as `own` sources, so the same menu also works outside a Stage.
+- The Composition Contract panel lists the uses of each input. Opening one sets `reveal`: the
+  `InspectorSection` whose `parameters` prefixes match opens, and the field takes focus. Give a new section
+  with bindable fields its prefixes.
 - Dragging a Composition's test input previews at once and saves nothing. Dragging a mount's input previews
   through the transient patch and saves on release.
 

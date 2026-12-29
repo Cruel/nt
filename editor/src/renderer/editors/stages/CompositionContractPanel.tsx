@@ -1,12 +1,7 @@
 import { CompositionSurfaceFields } from './CompositionSurfaceFields';
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useEditorDraftDirty } from '@/workbench/draft-dirty-store';
-import {
-  compositionBindingInput,
-  type CompositionBinding,
-  type CompositionResponseEndpointKind,
-  type CompositionResponseRange,
-} from '../../../shared/project-schema/authoring-composition-contract';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import type {
   CompositionData,
@@ -15,20 +10,19 @@ import type {
 import { CompositionInputControl, type CompositionInput } from './CompositionInputControl';
 import {
   assetKinds,
-  bindingTargets,
   commitCompositionData,
+  compositionInputUses,
   defaultType,
   editContractNode,
   handleEligible,
   initialValue,
   inputKinds,
-  responseMappingTargets,
   typeAssignable,
   validName,
   valueMatches,
+  type CompositionInputUse,
   type InputType,
 } from './composition-contract-editing';
-import { ResponseMappingFields } from './ResponseMappingFields';
 import { spatialChildren } from './spatial-record-editing';
 
 const fieldClass = 'w-full rounded border bg-background px-1 py-1 text-xs';
@@ -245,7 +239,7 @@ function SignalEmissionFields({
   const emission = node.inputRegion?.signal;
   const fields = data.signals?.[emission?.name ?? ''] ?? {};
   return (
-    <div className="space-y-2">
+    <div className="space-y-2" data-composition-signal="">
       <h4 className="text-xs font-medium">Input Region signal</h4>
       <select
         aria-label="Emitted signal"
@@ -324,19 +318,47 @@ function SignalEmissionFields({
   );
 }
 
-function defaultRange(kind: CompositionResponseEndpointKind): CompositionResponseRange {
-  if (kind === 'number') return [0, 1];
-  if (kind === 'vec2')
-    return [
-      [0, 0],
-      [0, 0],
-    ];
-  if (kind === 'vec3')
-    return [
-      [0, 0, 0],
-      [0, 0, 0],
-    ];
-  return ['#000000', '#ffffff'];
+function InputUses({
+  name,
+  uses,
+  onOpenUse,
+}: {
+  name: string;
+  uses: readonly CompositionInputUse[];
+  onOpenUse: (use: CompositionInputUse) => void;
+}) {
+  const { t } = useTranslation('workspace');
+  const title = t('stageInspector.parameter.usedBy.title');
+  return (
+    <div className="text-xs">
+      <div className="text-muted-foreground">{title}</div>
+      {uses.length === 0 ? (
+        <p className="text-muted-foreground">{t('stageInspector.parameter.usedBy.none')}</p>
+      ) : (
+        <ul aria-label={`${title}: ${name}`}>
+          {uses.map((use) => (
+            <li key={JSON.stringify(use)}>
+              <button
+                type="button"
+                className="w-full truncate rounded text-left font-mono text-[11px] hover:underline focus-visible:ring-1 focus-visible:ring-ring"
+                onClick={() => onOpenUse(use)}
+              >
+                {use.target.startsWith('motionTracks.')
+                  ? t('stageInspector.parameter.usedBy.track', { id: use.target.slice(13) })
+                  : t('stageInspector.parameter.usedBy.item', {
+                      node: use.nodePath.join('/'),
+                      field:
+                        use.target === 'inputRegion.signal'
+                          ? t('stageInspector.parameter.usedBy.signal')
+                          : use.target,
+                    })}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 export function CompositionContractPanel({
@@ -346,6 +368,7 @@ export function CompositionContractPanel({
   project,
   selection,
   onError,
+  onOpenUse,
 }: {
   tabId: string;
   id: string;
@@ -353,14 +376,14 @@ export function CompositionContractPanel({
   project: AuthoringProject;
   selection: string[] | null;
   onError: (message: string | null) => void;
+  onOpenUse: (use: CompositionInputUse) => void;
 }) {
+  const { t } = useTranslation('workspace');
   const [draft, setDraft] = useState<{ base: CompositionData; next: CompositionData } | null>(null);
   const [inputName, setInputName] = useState('');
   const [signalName, setSignalName] = useState('');
   const [fieldName, setFieldName] = useState('');
   const [activeSignal, setActiveSignal] = useState('');
-  const [bindingInput, setBindingInput] = useState('');
-  const [bindingTarget, setBindingTarget] = useState('');
   const [busy, setBusy] = useState(false);
   const next = draft?.next ?? data;
   const update = (value: CompositionData) =>
@@ -370,13 +393,7 @@ export function CompositionContractPanel({
     spatialChildren(next.nodes, selection.slice(0, -1))?.find(
       (node) => node.id === selection.at(-1),
     );
-  const selectedInput = next.inputs?.[bindingInput];
-  const directTargets =
-    selected && selectedInput ? bindingTargets(selected, selectedInput, project) : [];
-  const mappedTargets =
-    selected && selectedInput ? responseMappingTargets(selected, selectedInput, project) : [];
-  const targets = [...new Set([...directTargets, ...mappedTargets.map((entry) => entry.target)])];
-  const isNumericInput = selectedInput?.type === 'number' || selectedInput?.type === 'integer';
+  const uses = compositionInputUses(next);
   const updateNode = (edit: (node: StageNodeData) => StageNodeData) => {
     if (selection && selected) update(editContractNode(next, selection, edit));
   };
@@ -402,10 +419,14 @@ export function CompositionContractPanel({
     apply,
     discard: () => setDraft(null),
   });
+  // A Node shows only its signal here, or a draft that still needs an answer.
+  if (selection && !selected?.inputRegion && !draft) return null;
   return (
     <details className="space-y-2 border-b pb-3">
       <summary className="cursor-pointer text-xs font-medium">
-        {selection ? 'Node bindings' : 'Composition Contract'}
+        {selected?.inputRegion
+          ? t('stageInspector.parameter.signalSection')
+          : 'Composition Contract'}
         {draft ? ' · draft' : ''}
       </summary>
       <fieldset disabled={busy} className="space-y-3">
@@ -452,6 +473,7 @@ export function CompositionContractPanel({
                     update({ ...next, inputs: { ...next.inputs, [name]: value } })
                   }
                 />
+                <InputUses name={name} uses={uses.get(name) ?? []} onOpenUse={onOpenUse} />
                 <button
                   type="button"
                   className={buttonClass}
@@ -582,150 +604,15 @@ export function CompositionContractPanel({
             )}
           </>
         )}
-        {selected && (
-          <div className="space-y-2">
-            <h3 className="text-xs font-semibold">Bindings · {selected.id}</h3>
-            {Object.entries(selected.bindings ?? {}).map(([target, rawBinding]) => {
-              const binding = rawBinding as CompositionBinding;
-              const name = compositionBindingInput(binding);
-              const input = next.inputs?.[name];
-              const mappedKind =
-                input &&
-                responseMappingTargets(selected, input, project).find(
-                  (entry) => entry.target === target,
-                )?.kind;
-              const canMap = Boolean(mappedKind);
-              return (
-                <div key={target} className="space-y-1 text-xs">
-                  <div className="flex flex-wrap items-center gap-1">
-                    <span>
-                      {target} ← {name}
-                    </span>
-                    {typeof binding === 'string' && canMap && mappedKind && (
-                      <button
-                        type="button"
-                        className={buttonClass}
-                        onClick={() =>
-                          updateNode((node) => ({
-                            ...node,
-                            bindings: {
-                              ...node.bindings,
-                              [target]: {
-                                input: name,
-                                from: [0, 1],
-                                to: defaultRange(mappedKind),
-                              },
-                            },
-                          }))
-                        }
-                      >
-                        Map range {target}
-                      </button>
-                    )}
-                    {typeof binding !== 'string' &&
-                      input &&
-                      bindingTargets(selected, input, project).includes(target) && (
-                        <button
-                          type="button"
-                          className={buttonClass}
-                          onClick={() =>
-                            updateNode((node) => ({
-                              ...node,
-                              bindings: { ...node.bindings, [target]: name },
-                            }))
-                          }
-                        >
-                          Use direct {target}
-                        </button>
-                      )}
-                    <button
-                      type="button"
-                      className={buttonClass}
-                      onClick={() =>
-                        updateNode((node) => {
-                          const bindings = { ...node.bindings };
-                          delete bindings[target];
-                          return { ...node, bindings };
-                        })
-                      }
-                    >
-                      Remove binding {target}
-                    </button>
-                  </div>
-                  {typeof binding !== 'string' && (
-                    <ResponseMappingFields
-                      target={target}
-                      mapping={binding}
-                      onValue={(updated) =>
-                        updateNode((node) => ({
-                          ...node,
-                          bindings: { ...node.bindings, [target]: updated },
-                        }))
-                      }
-                    />
-                  )}
-                </div>
-              );
-            })}
-            <select
-              aria-label="Binding input"
-              className={fieldClass}
-              value={bindingInput}
-              onChange={(event) => {
-                setBindingInput(event.currentTarget.value);
-                setBindingTarget('');
-              }}
-            >
-              <option value="">Select input</option>
-              {Object.keys(next.inputs ?? {}).map((name) => (
-                <option key={name}>{name}</option>
-              ))}
-            </select>
-            <select
-              aria-label="Binding target"
-              className={fieldClass}
-              value={bindingTarget}
-              onChange={(event) => setBindingTarget(event.currentTarget.value)}
-            >
-              <option value="">Select target</option>
-              {targets.map((target) => (
-                <option key={target}>{target}</option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className={buttonClass}
-              disabled={!targets.includes(bindingTarget)}
-              onClick={() => {
-                const mapped = mappedTargets.find((entry) => entry.target === bindingTarget);
-                const useDirect = directTargets.includes(bindingTarget);
-                const nextBinding: CompositionBinding =
-                  useDirect || !isNumericInput || !mapped
-                    ? bindingInput
-                    : {
-                        input: bindingInput,
-                        from: [0, 1],
-                        to: defaultRange(mapped.kind),
-                      };
-                updateNode((node) => ({
-                  ...node,
-                  bindings: { ...node.bindings, [bindingTarget]: nextBinding },
-                }));
-              }}
-            >
-              Bind input
-            </button>
-            {selected.inputRegion && (
-              <SignalEmissionFields
-                data={next}
-                node={selected}
-                project={project}
-                onValue={(signal) =>
-                  updateNode((node) => ({ ...node, inputRegion: { ...node.inputRegion!, signal } }))
-                }
-              />
-            )}
-          </div>
+        {selected?.inputRegion && (
+          <SignalEmissionFields
+            data={next}
+            node={selected}
+            project={project}
+            onValue={(signal) =>
+              updateNode((node) => ({ ...node, inputRegion: { ...node.inputRegion!, signal } }))
+            }
+          />
         )}
         {draft && (
           <div className="flex gap-2">

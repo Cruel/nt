@@ -25,6 +25,7 @@ import { liveFields, liveMember } from './live-fields';
 import { ScrubNumberField } from './ScrubNumberField';
 import { StageSurfaceSourceFields } from './StageSurfaceSourceFields';
 import type { SiblingOutput } from '../stage-room-contexts';
+import { StageParameterControl } from './StageParameterControl';
 
 type VisualSourceMode = 'image' | 'animation' | 'video' | 'color' | 'output';
 
@@ -214,7 +215,18 @@ export function StageVisualInspector({
       ? project?.animations[node.visual.animation.$ref.id]?.data
       : undefined;
 
+  // The binding replaces the whole source, so its authored parts wait until it is removed.
+  const sourceDisabled = disabled || node.bindings?.['visual.source'] !== undefined;
+  const visualResourceLabel = (visual: NonNullable<StageNodeData['visual']>) =>
+    visual.kind === 'image'
+      ? (project?.assets[visual.image.$ref.id]?.label ?? visual.image.$ref.id)
+      : visual.kind === 'animation'
+        ? (project?.animations[visual.animation.$ref.id]?.label ?? visual.animation.$ref.id)
+        : (project?.assets[visual.video.$ref.id]?.label ?? visual.video.$ref.id);
   const color = live.field('visualColor', '');
+  const tintLabel = t(
+    mode === 'color' ? 'stageInspector.visual.color' : 'stageInspector.visual.tint',
+  );
   const updateSourceUv = (
     next: NonNullable<StageNodeData['sourceUv']>,
   ): Promise<boolean> | undefined => {
@@ -224,35 +236,51 @@ export function StageVisualInspector({
 
   return (
     <div className="space-y-2">
-      <label className="flex items-center justify-between gap-2">
-        <span className="text-[11px] text-muted-foreground">
-          {t('stageInspector.visual.sourceKind')}
-        </span>
-        <select
-          aria-label={t('stageInspector.visual.sourceKind')}
-          value={mode}
-          disabled={disabled}
-          onChange={(event) => handleModeChange(event.currentTarget.value as VisualSourceMode)}
-          className="h-6 rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
-        >
-          <option value="image" disabled={imageAssets.length === 0 && mode !== 'image'}>
-            {t('stageInspector.visual.kindImage')}
-          </option>
-          <option value="animation" disabled={animations.length === 0 && mode !== 'animation'}>
-            {t('stageInspector.visual.kindAnimation')}
-          </option>
-          <option value="video" disabled={videoAssets.length === 0 && mode !== 'video'}>
-            {t('stageInspector.visual.kindVideo')}
-          </option>
-          <option value="color">{t('stageInspector.visual.kindColor')}</option>
-          <option
-            value="output"
-            disabled={surfaces.length + siblings.length === 0 && mode !== 'output'}
-          >
-            {t('stageInspector.visual.kindOutput')}
-          </option>
-        </select>
-      </label>
+      <StageParameterControl
+        path="visual.source"
+        label={t('stageInspector.visual.sourceKind')}
+        value={node.visual}
+      >
+        {({ value: shown, readOnly }) => (
+          <>
+            <label className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-muted-foreground">
+                {t('stageInspector.visual.sourceKind')}
+              </span>
+              <select
+                aria-label={t('stageInspector.visual.sourceKind')}
+                value={shown?.kind ?? mode}
+                disabled={disabled || readOnly}
+                onChange={(event) =>
+                  handleModeChange(event.currentTarget.value as VisualSourceMode)
+                }
+                className="h-6 rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
+              >
+                <option value="image" disabled={imageAssets.length === 0 && mode !== 'image'}>
+                  {t('stageInspector.visual.kindImage')}
+                </option>
+                <option
+                  value="animation"
+                  disabled={animations.length === 0 && mode !== 'animation'}
+                >
+                  {t('stageInspector.visual.kindAnimation')}
+                </option>
+                <option value="video" disabled={videoAssets.length === 0 && mode !== 'video'}>
+                  {t('stageInspector.visual.kindVideo')}
+                </option>
+                <option value="color">{t('stageInspector.visual.kindColor')}</option>
+                <option
+                  value="output"
+                  disabled={surfaces.length + siblings.length === 0 && mode !== 'output'}
+                >
+                  {t('stageInspector.visual.kindOutput')}
+                </option>
+              </select>
+            </label>
+            {readOnly && shown ? <p className="truncate">{visualResourceLabel(shown)}</p> : null}
+          </>
+        )}
+      </StageParameterControl>
 
       {mode === 'output' ? (
         <StageSurfaceSourceFields
@@ -272,7 +300,7 @@ export function StageVisualInspector({
           <select
             aria-label={t('stageInspector.visual.imageAsset')}
             value={node.visual.image.$ref.id}
-            disabled={disabled}
+            disabled={sourceDisabled}
             onChange={(event) => {
               const id = event.currentTarget.value;
               if (!id) return;
@@ -606,7 +634,7 @@ export function StageVisualInspector({
             <select
               aria-label={t('stageInspector.visual.animationAsset')}
               value={node.visual.animation.$ref.id}
-              disabled={disabled}
+              disabled={sourceDisabled}
               onChange={(event) => {
                 const id = event.currentTarget.value;
                 if (!id) return;
@@ -637,7 +665,7 @@ export function StageVisualInspector({
               <select
                 aria-label={t('stageInspector.visual.motion')}
                 value={node.visual.motionId ?? ''}
-                disabled={disabled}
+                disabled={sourceDisabled}
                 onChange={(event) => {
                   if (node.visual?.kind !== 'animation') return;
                   const motionId = event.currentTarget.value || null;
@@ -663,27 +691,27 @@ export function StageVisualInspector({
         </>
       ) : null}
 
-      <div className="space-y-1">
-        <div className="text-[11px] text-muted-foreground">
-          {mode === 'color' ? t('stageInspector.visual.color') : t('stageInspector.visual.tint')}
-        </div>
-        <ColorField
-          ariaLabel={
-            mode === 'color' ? t('stageInspector.visual.color') : t('stageInspector.visual.tint')
-          }
-          disabled={color.disabled}
-          onScrub={color.onScrub}
-          onScrubCancel={color.onScrubCancel}
-          value={node.visualColor ?? null}
-          placeholder={t('stageInspector.visual.noTint')}
-          clearable={Boolean(node.visual || node.materialApplication)}
-          compact
-          onValueChange={(next) => {
-            if (!next && !node.visual && !node.materialApplication) return undefined;
-            return commit({ visualColor: next ?? undefined });
-          }}
-        />
-      </div>
+      <StageParameterControl path="visual.tint" label={tintLabel} value={node.visualColor}>
+        {({ value: shown, readOnly }) => (
+          <div className="space-y-1">
+            <div className="text-[11px] text-muted-foreground">{tintLabel}</div>
+            <ColorField
+              ariaLabel={tintLabel}
+              disabled={color.disabled || readOnly}
+              onScrub={color.onScrub}
+              onScrubCancel={color.onScrubCancel}
+              value={shown ?? null}
+              placeholder={t('stageInspector.visual.noTint')}
+              clearable={Boolean(node.visual || node.materialApplication)}
+              compact
+              onValueChange={(next) => {
+                if (!next && !node.visual && !node.materialApplication) return undefined;
+                return commit({ visualColor: next ?? undefined });
+              }}
+            />
+          </div>
+        )}
+      </StageParameterControl>
 
       <ScrubNumberField
         label={t('stageInspector.visual.opacity')}
@@ -900,37 +928,45 @@ export function StageVisualInspector({
 
       {is2d && project ? (
         <div className="space-y-1.5">
-          <label className="block space-y-1">
-            <span className="text-[11px] text-muted-foreground">
-              {t('stageInspector.visual.material')}
-            </span>
-            <select
-              aria-label={t('stageInspector.visual.material')}
-              value={node.materialApplication?.material.$ref.id ?? ''}
-              disabled={disabled}
-              onChange={(event) => {
-                const id = event.currentTarget.value;
-                void commit({
-                  materialApplication: id
-                    ? node.materialApplication
-                      ? {
-                          ...node.materialApplication,
-                          material: { $ref: { collection: 'materials', id } },
-                        }
-                      : emptyMaterialApplication(id)
-                    : undefined,
-                });
-              }}
-              className="block h-6 w-full rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
-            >
-              <option value="">{t('stageInspector.layering2d.noMaterial')}</option>
-              {engine2dMaterials.map((record) => (
-                <option key={record.id} value={record.id}>
-                  {record.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <StageParameterControl
+            path="materialApplication.material"
+            label={t('stageInspector.visual.material')}
+            value={node.materialApplication?.material}
+          >
+            {({ value, readOnly }) => (
+              <label className="block space-y-1">
+                <span className="text-[11px] text-muted-foreground">
+                  {t('stageInspector.visual.material')}
+                </span>
+                <select
+                  aria-label={t('stageInspector.visual.material')}
+                  value={value?.$ref.id ?? ''}
+                  disabled={disabled || readOnly}
+                  onChange={(event) => {
+                    const id = event.currentTarget.value;
+                    void commit({
+                      materialApplication: id
+                        ? node.materialApplication
+                          ? {
+                              ...node.materialApplication,
+                              material: { $ref: { collection: 'materials', id } },
+                            }
+                          : emptyMaterialApplication(id)
+                        : undefined,
+                    });
+                  }}
+                  className="block h-6 w-full rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
+                >
+                  <option value="">{t('stageInspector.layering2d.noMaterial')}</option>
+                  {engine2dMaterials.map((record) => (
+                    <option key={record.id} value={record.id}>
+                      {record.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </StageParameterControl>
           {node.materialApplication ? (
             <fieldset disabled={disabled} className="min-w-0">
               <MaterialApplicationEditor
@@ -938,6 +974,7 @@ export function StageVisualInspector({
                 value={node.materialApplication}
                 expectedRole="engine-2d"
                 hideMaterialSelector
+                bindingPath="materialApplication"
                 overrideLabel={t('stageInspector.visual.material')}
                 onChange={(application) => {
                   if (!disabled && application) {

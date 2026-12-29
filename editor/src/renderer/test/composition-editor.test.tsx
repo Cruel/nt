@@ -1,9 +1,10 @@
 import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
 import { emptyMaterialApplication } from '../../shared/project-schema/authoring-material-applications';
-import type { StageNodeData } from '../../shared/project-schema/authoring-spatial';
+import type { CompositionData, StageNodeData } from '../../shared/project-schema/authoring-spatial';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+import { stageParameterPaths } from '../../shared/project-schema/stage-node-attachments';
 import { CompositionEditor } from '@/editors/stages/CompositionEditor';
 import { MotionTrackPresetEditor } from '@/editors/stages/MotionTrackTimeline';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
@@ -27,6 +28,7 @@ import { dispatchStageViewportEvent } from '@/preview/stage-viewport-events';
 import { StageViewportTransactionQueue } from '@/preview/stage-viewport-transaction';
 import {
   bindingTargets,
+  responseMappingTargets,
   commitCompositionData,
   handleEligible,
   initialValue,
@@ -105,6 +107,23 @@ const tab = {
     entityId: 'panel',
   },
 };
+
+/** Opens the source menu of a field on the selected Node and lists the inputs that fit it. */
+async function inputChoices(path: string) {
+  const field = document.querySelector(`[data-parameter="${path}"]`)!;
+  fireEvent.click(field.querySelector('[data-parameter-menu]')!);
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Bind Composition Input' }));
+  const items = await waitFor(() => {
+    const menus = screen.getAllByRole('menu');
+    expect(menus.length).toBeGreaterThan(1);
+    return within(menus.at(-1)!).getAllByRole('menuitem');
+  });
+  return items;
+}
+async function bindField(path: string, input: string) {
+  const items = await inputChoices(path);
+  fireEvent.click(items.find((item) => item.textContent === input)!);
+}
 
 describe('basic Composition editor', () => {
   afterEach(() => {
@@ -502,7 +521,7 @@ data:
     expect(exports()).toEqual(expected);
   });
 
-  it('authors a typed input, direct handle, signal and payload in one Composition-owned transaction', async () => {
+  it('authors a typed input, direct handle, signal and payload from the contract and the field', async () => {
     const project = createAuthoringProject();
     project.compositions.panel = {
       id: 'panel',
@@ -554,13 +573,10 @@ data:
     fireEvent.blur(value);
     fireEvent.click(screen.getByRole('button', { name: 'root' }));
     expect(screen.queryByRole('textbox', { name: 'New input name' })).not.toBeInTheDocument();
-    fireEvent.change(screen.getByRole('combobox', { name: 'Binding input' }), {
-      target: { value: 'offset' },
-    });
-    fireEvent.change(screen.getByRole('combobox', { name: 'Binding target' }), {
-      target: { value: 'transform.position' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Bind input' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply contract' }));
+    await waitFor(() => expect(useCommandStore.getState().history.entries).toHaveLength(1));
+    await bindField('transform.position', 'offset');
+    await waitFor(() => expect(useCommandStore.getState().history.entries).toHaveLength(2));
     fireEvent.click(screen.getByRole('button', { name: 'Composition: Panel' }));
     expect(screen.getByRole('checkbox', { name: 'offset viewport handle' })).toBeEnabled();
     fireEvent.click(screen.getByRole('checkbox', { name: 'offset viewport handle' }));
@@ -582,12 +598,12 @@ data:
     fireEvent.change(screen.getByRole('combobox', { name: 'point signal source' }), {
       target: { value: 'offset' },
     });
-    expect(useCommandStore.getState().history.entries).toHaveLength(0);
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
     expect(
       useDraftDirtyStore.getState().entriesByKey[tab.id + ':composition-contract']?.dirty,
     ).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Apply contract' }));
-    await waitFor(() => expect(useCommandStore.getState().history.entries).toHaveLength(1));
+    await waitFor(() => expect(useCommandStore.getState().history.entries).toHaveLength(3));
     const admitted = useProjectStore.getState().admittedProject!;
     expect(admitted.compositions.panel?.data).toMatchObject({
       inputs: { offset: { type: 'vec2', default: [4, 8], viewportHandle: true } },
@@ -609,9 +625,10 @@ data:
         useDraftDirtyStore.getState().entriesByKey[tab.id + ':composition-contract'],
       ).toBeUndefined(),
     );
-    await act(async () => {
-      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
-    });
+    for (let edit = 0; edit < 3; edit += 1)
+      await act(async () => {
+        expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+      });
     expect(useProjectStore.getState().admittedProject?.compositions.panel?.data).toEqual(
       project.compositions.panel.data,
     );
@@ -699,15 +716,11 @@ data:
     fireEvent.change(screen.getByRole('combobox', { name: 'appearance default' }), {
       target: { value: 'normal' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'caption' }));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Binding input' }), {
-      target: { value: 'appearance' },
-    });
-    fireEvent.change(screen.getByRole('combobox', { name: 'Binding target' }), {
-      target: { value: 'text.style' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Bind input' }));
     fireEvent.click(screen.getByRole('button', { name: 'Apply contract' }));
+    await waitFor(() => expect(useCommandStore.getState().history.entries).toHaveLength(1));
+    fireEvent.click(screen.getByRole('button', { name: 'caption' }));
+    await bindField('text.style', 'appearance');
+    await waitFor(() => expect(useCommandStore.getState().history.entries).toHaveLength(2));
     await waitFor(() =>
       expect(
         useProjectStore.getState().admittedProject?.compositions.panel?.data.inputs?.appearance,
@@ -767,19 +780,8 @@ data:
     });
     fireEvent.click(screen.getByText('Composition Contract'));
     fireEvent.click(screen.getByRole('button', { name: 'root' }));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Binding input' }), {
-      target: { value: 'emotion' },
-    });
-    const target = screen.getByRole('combobox', { name: 'Binding target' }) as HTMLSelectElement;
-    expect(Array.from(target.options, (option) => option.value)).toContain(
-      'model.morphWeight.smile',
-    );
-    expect(Array.from(target.options, (option) => option.value)).not.toContain(
-      'model.morphWeight.idle',
-    );
-    fireEvent.change(target, { target: { value: 'model.morphWeight.smile' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Bind input' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Apply contract' }));
+    expect(document.querySelector('[data-parameter="model.morphWeight.idle"]')).toBeNull();
+    await bindField('model.morphWeight.smile', 'emotion');
     const read = () =>
       useProjectStore.getState().admittedProject!.compositions.panel!.data.nodes[0]?.bindings;
     await waitFor(() => expect(read()).toEqual({ 'model.morphWeight.smile': 'emotion' }));
@@ -921,23 +923,10 @@ data:
     });
     fireEvent.click(screen.getByText('Composition Contract'));
     fireEvent.click(screen.getByRole('button', { name: 'root' }));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Binding input' }), {
-      target: { value: 'brightness' },
-    });
-    const target = screen.getByRole('combobox', { name: 'Binding target' }) as HTMLSelectElement;
-    const options = Array.from(target.options, (option) => option.value);
-    expect(options).toEqual(
-      expect.arrayContaining([
-        'light.intensity',
-        'light.range',
-        'light.innerConeAngleDeg',
-        'light.outerConeAngleDeg',
-      ]),
-    );
-    expect(options).not.toContain('light.groundColor');
-    fireEvent.change(target, { target: { value: 'light.intensity' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Bind input' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Apply contract' }));
+    for (const path of ['light.range', 'light.innerConeAngleDeg', 'light.outerConeAngleDeg'])
+      expect(document.querySelector(`[data-parameter="${path}"]`)).toBeTruthy();
+    expect(document.querySelector('[data-parameter="light.groundColor"]')).toBeNull();
+    await bindField('light.intensity', 'brightness');
     const data = () => useProjectStore.getState().admittedProject!.compositions.panel!.data;
     await waitFor(() =>
       expect(data().nodes[0]?.bindings).toEqual({ 'light.intensity': 'brightness' }),
@@ -949,36 +938,14 @@ data:
     expect(data().nodes[0]?.bindings).toBeUndefined();
   });
 
-  it('offers only the Stage parameters that the bound node can carry', async () => {
-    const project = createAuthoringProject();
-    project.compositions.panel = {
-      id: 'panel',
-      label: 'Panel',
-      data: {
-        kind: 'composition',
-        nodes: [{ id: 'root', flatten: true }],
-        inputs: { softness: { type: 'number', default: 0 } },
-      },
-    };
-    admitNativeRendererCommandFixture(project);
-    render(<CompositionEditor tab={tab} />);
-    fireEvent.click(screen.getByText('Composition Contract'));
-    fireEvent.click(screen.getByRole('button', { name: 'root' }));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Binding input' }), {
-      target: { value: 'softness' },
-    });
-    const target = screen.getByRole('combobox', { name: 'Binding target' }) as HTMLSelectElement;
-    const options = Array.from(target.options, (option) => option.value);
-    expect(options).toContain('compositing.blurRadius');
-    expect(options.filter((value) => /^(compositing\.mask|deformation)/.test(value))).toEqual([]);
-    fireEvent.change(target, { target: { value: 'compositing.blurRadius' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Bind input' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Apply contract' }));
-    await waitFor(() =>
-      expect(
-        useProjectStore.getState().admittedProject!.compositions.panel!.data.nodes[0]?.bindings,
-      ).toEqual({ 'compositing.blurRadius': 'softness' }),
+  it('offers only the Stage parameters that the bound node can carry', () => {
+    const targets = bindingTargets(
+      { id: 'root', flatten: true },
+      { type: 'number', default: 0 },
+      createAuthoringProject(),
     );
+    expect(targets).toContain('compositing.blurRadius');
+    expect(targets.filter((path) => /^(compositing\.mask|deformation)/u.test(path))).toEqual([]);
   });
 
   it('binds a color input to emission tint and nothing else', () => {
@@ -1169,50 +1136,6 @@ data:
     expect(screen.getByText('Composition: child (read-only)')).toBeInTheDocument();
   });
 
-  it('creates and edits a Response Mapping binding in the Node bindings panel', async () => {
-    const project = createAuthoringProject();
-    project.compositions.panel = {
-      id: 'panel',
-      label: 'Panel',
-      data: {
-        kind: 'composition',
-        nodes: [{ id: 'cloth' }],
-        inputs: { wind: { type: 'number', default: 0 } },
-      },
-    };
-    admitNativeRendererCommandFixture(project);
-    render(<CompositionEditor tab={tab} />);
-    fireEvent.click(screen.getByRole('button', { name: 'cloth' }));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Binding input' }), {
-      target: { value: 'wind' },
-    });
-    fireEvent.change(screen.getByRole('combobox', { name: 'Binding target' }), {
-      target: { value: 'transform.position' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Bind input' }));
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'transform.position from max' }), {
-      target: { value: '10' },
-    });
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'transform.position to end 0' }), {
-      target: { value: '14' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Apply contract' }));
-    await waitFor(() =>
-      expect(
-        useProjectStore.getState().admittedProject?.compositions.panel?.data.nodes[0]?.bindings?.[
-          'transform.position'
-        ],
-      ).toEqual({
-        input: 'wind',
-        from: [0, 10],
-        to: [
-          [0, 0],
-          [14, 0],
-        ],
-      }),
-    );
-  });
-
   it('maps, edits and unbinds a transform from its own menu', async () => {
     const project = createAuthoringProject();
     project.compositions.panel = {
@@ -1326,5 +1249,234 @@ data:
     fireEvent.click(await screen.findByText('Unbind'));
     await waitFor(() => expect(node().inputs).toEqual({ sway: 0.75 }));
     expect(node().bindings).toBeUndefined();
+  });
+
+  it('has a control for every target that a Composition Input can feed', () => {
+    const project = createAuthoringProject();
+    const asset = (id: string) => ({ $ref: { collection: 'assets' as const, id } });
+    project.assets.hero = {
+      id: 'hero',
+      label: 'Hero',
+      data: {
+        kind: 'model',
+        source: { type: 'project-file', path: 'assets/hero.glb' },
+        aliases: [],
+        imageMetadata: null,
+        modelBindings: [{ kind: 'morph', bindingKey: 'smile', target: { name: 'Smile' } }],
+      },
+    };
+    const kinds = {
+      flag: { type: 'boolean', default: false },
+      count: { type: 'integer', default: 1 },
+      amount: { type: 'number', default: 1 },
+      words: { type: 'string', default: '' },
+      paint: { type: 'color', default: '#ffffff' },
+      pair: { type: 'vec2', default: [1, 1] },
+      triple: { type: 'vec3', default: [1, 1, 1] },
+      image: { type: 'asset', allowedKinds: ['image'], default: asset('art') },
+      sound: { type: 'asset', allowedKinds: ['audio'], default: asset('hum') },
+      clip: { type: 'animation', default: { $ref: { collection: 'animations', id: 'a' } } },
+      surface: { type: 'material', default: { $ref: { collection: 'materials', id: 'm' } } },
+      move: { type: 'motion-track', default: { $ref: { collection: 'motion-tracks', id: 't' } } },
+      style: {
+        type: 'text-style',
+        allowedStyles: ['s'],
+        default: { kind: 'text-style', id: 's' },
+      },
+    } as unknown as NonNullable<CompositionData['inputs']>;
+    project.compositions.child = {
+      id: 'child',
+      label: 'Child',
+      data: { kind: 'composition', nodes: [], inputs: kinds },
+    };
+    const application = {
+      ...emptyMaterialApplication('m'),
+      parameters: Object.fromEntries(
+        (
+          [
+            ['float', 1],
+            ['int', 1],
+            ['bool', true],
+            ['vec2', [1, 1]],
+            ['vec3', [1, 1, 1]],
+            ['color', { r: 1, g: 1, b: 1, a: 1 }],
+          ] as const
+        ).map(([type, value]) => [`p.${type}`, { type, source: { kind: 'literal', value } }]),
+      ),
+      textures: { s_tex: { source: asset('art') } },
+    } as unknown as NonNullable<StageNodeData['materialApplication']>;
+    const deformations = new Set(
+      stageParameterPaths('composition-input').flatMap((path) =>
+        path.startsWith('deformation.') ? [path.split('.')[1]!] : [],
+      ),
+    );
+    const nodes = [
+      {
+        id: 'picture',
+        visual: { kind: 'image', image: asset('art') },
+        materialApplication: application,
+        compositing: { mask: { image: asset('art'), coverage: 'threshold' }, emission: {} },
+        motion: [{ id: 'idle', track: { kind: 'inline', id: 'sway' } }],
+      },
+      {
+        id: 'group',
+        flatten: true,
+        compositing: {},
+        flattenMaterialApplication: application,
+        composition: { $ref: { collection: 'compositions', id: 'child' } },
+      },
+      ...[...deformations].map((kind) => ({
+        id: `bend-${kind.toLowerCase()}`,
+        visualColor: '#ffffff',
+        deformation: { kind, influence: { image: asset('art') }, r: {}, g: {}, b: {}, a: {} },
+      })),
+      {
+        id: 'caption',
+        text: {
+          content: { source: { kind: 'inline', text: 'Hi' }, markup: 'plain' },
+          bounds: { x: 0, y: 0, width: 10, height: 10 },
+        },
+      },
+      { id: 'spot', light: { kind: 'spot' } },
+      { id: 'sky', light: { kind: 'hemisphere' } },
+      {
+        id: 'block',
+        mesh: { primitive: 'cube', size: [1, 1, 1], materialApplication: application },
+      },
+      { id: 'body', model: { asset: asset('hero'), morphWeights: { smile: 0.5 } } },
+      { id: 'radio', audioSource: { asset: asset('hum'), playback: 'loop' } },
+      {
+        id: 'sparks',
+        particleEmitter: { processMaterial: application, drawMaterial: application },
+      },
+      {
+        id: 'pond',
+        simulationSurface: { material: application, resolution: { width: 64, height: 64 } },
+      },
+    ] as unknown as StageNodeData[];
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: { kind: 'composition', nodes, inputs: kinds },
+    };
+    const targets = (node: StageNodeData) =>
+      new Set(
+        Object.values(kinds).flatMap((input) => [
+          ...bindingTargets(node, input, project),
+          ...responseMappingTargets(node, input, project).map(({ target }) => target),
+        ]),
+      );
+    // The fixture itself must reach every parameter in the engine's contract.
+    const reached = new Set(nodes.flatMap((node) => [...targets(node)]));
+    expect(stageParameterPaths('composition-input').filter((path) => !reached.has(path))).toEqual(
+      [],
+    );
+
+    admitNativeRendererCommandFixture(project);
+    Object.defineProperty(window.noveltea, 'nativeProjectInspectModelAsset', {
+      configurable: true,
+      value: vi.fn(async () => ({ ok: false, diagnostics: [] })),
+    });
+    render(<CompositionEditor tab={tab} />);
+    const missing: string[] = [];
+    for (const node of nodes) {
+      fireEvent.change(screen.getByRole('combobox', { name: 'Preview space' }), {
+        target: { value: node.light || node.model ? 'world-3d' : 'canvas-2d' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: node.id }));
+      for (const toggle of document.querySelectorAll(
+        '[data-slot=inspector-section] > div > button[aria-expanded=false]',
+      ))
+        fireEvent.click(toggle);
+      const shown = new Set(
+        [...document.querySelectorAll<HTMLElement>('[data-parameter]')].map(
+          (field) => field.dataset.parameter,
+        ),
+      );
+      for (const target of targets(node))
+        if (!shown.has(target)) missing.push(`${node.id} ${target}`);
+    }
+    expect(missing).toEqual([]);
+  });
+
+  it('lists the uses of an input, opens their fields, and reports a removal', async () => {
+    const project = createAuthoringProject();
+    project.compositions.child = {
+      id: 'child',
+      label: 'Child',
+      data: {
+        kind: 'composition',
+        nodes: [],
+        inputs: { shade: { type: 'material', default: '' } },
+      },
+    } as unknown as (typeof project.compositions)[string];
+    project.materials.ink = {
+      id: 'ink',
+      label: 'Ink',
+      data: { kind: 'material' },
+    } as unknown as (typeof project.materials)[string];
+    const ink = { $ref: { collection: 'materials' as const, id: 'ink' } };
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        inputs: { look: { type: 'material', default: ink } },
+        nodes: [
+          {
+            id: 'group',
+            flatten: true,
+            flattenMaterialApplication: emptyMaterialApplication('ink'),
+            bindings: { 'flattenMaterialApplication.material': 'look' },
+            children: [
+              {
+                id: 'lamp',
+                composition: { $ref: { collection: 'compositions', id: 'child' } },
+                bindings: { 'inputs.shade': 'look' },
+              },
+            ],
+          },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<CompositionEditor tab={tab} />);
+    const open = (name: string) => {
+      fireEvent.click(
+        within(screen.getByRole('list', { name: 'Used by: look' })).getByRole('button', { name }),
+      );
+    };
+    fireEvent.click(screen.getByText('Composition Contract'));
+    fireEvent.click(screen.getByText('look · material'));
+    // This field is in a section that starts closed.
+    open('group · flattenMaterialApplication.material');
+    await waitFor(() =>
+      expect(document.activeElement?.closest('[data-parameter]')).toHaveAttribute(
+        'data-parameter',
+        'flattenMaterialApplication.material',
+      ),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Composition: Panel' }));
+    fireEvent.click(screen.getByText('Composition Contract'));
+    fireEvent.click(screen.getByText('look · material'));
+    open('group/lamp · inputs.shade');
+    await waitFor(() =>
+      expect(document.activeElement?.closest('[data-parameter]')).toHaveAttribute(
+        'data-parameter',
+        'inputs.shade',
+      ),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Composition: Panel' }));
+    fireEvent.click(screen.getByText('Composition Contract'));
+    fireEvent.click(screen.getByText('look · material'));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove look' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply contract' }));
+    expect(
+      await screen.findByText(/Invalid binding 'group\/flattenMaterialApplication.material'/u),
+    ).toBeInTheDocument();
+    expect(
+      useProjectStore.getState().admittedProject!.compositions.panel!.data.inputs,
+    ).toHaveProperty('look');
   });
 });

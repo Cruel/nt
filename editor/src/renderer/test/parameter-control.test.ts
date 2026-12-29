@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 import {
+  authoredParameter,
   evaluateResponseMapping,
   mappingProblem,
   parameterPatch,
@@ -121,5 +122,88 @@ describe('parameter control', () => {
       { kind: 'additive-track', track: 'shake' },
       { kind: 'driver' },
     ]);
+  });
+
+  it('shows and unbinds a value in the shape that each field stores', () => {
+    const ref = (collection: 'assets' | 'animations' | 'motion-tracks', id: string) => ({
+      $ref: { collection, id },
+    });
+    const node = {
+      id: 'n',
+      visual: { kind: 'image', image: ref('assets', 'old') },
+      text: { content: { source: { kind: 'inline', text: '' }, markup: 'active-text' } },
+      mesh: {
+        materialApplication: {
+          parameters: {
+            'u.tint': { type: 'color', source: { kind: 'standard-facet', facet: 'paint-width' } },
+          },
+          textures: {},
+        },
+      },
+      model: { asset: ref('assets', 'hero') },
+      motion: [{ id: 'idle' }, { id: 'other' }],
+    } as unknown as StageNodeData;
+    const cases: [string, unknown, unknown, Partial<Record<string, unknown>>][] = [
+      [
+        'visual.source',
+        ref('animations', 'walk'),
+        {
+          kind: 'animation',
+          animation: ref('animations', 'walk'),
+          motionId: null,
+          playback: null,
+        },
+        {},
+      ],
+      ['text.content', 'Hi', { source: { kind: 'inline', text: 'Hi' }, markup: 'plain' }, {}],
+      ['text.style', { kind: 'text-style', id: 'big' }, 'big', {}],
+      ['visual.tint', '#ff000080', '#ff000080', { visualColor: '#ff000080' }],
+      ['model.morphWeight.a.b', 0.5, 0.5, { model: { morphWeights: { 'a.b': 0.5 } } }],
+      [
+        'motion.idle.track',
+        ref('motion-tracks', 'sway'),
+        { kind: 'record', track: ref('motion-tracks', 'sway') },
+        {
+          motion: [
+            { id: 'idle', track: { kind: 'record', track: ref('motion-tracks', 'sway') } },
+            { id: 'other' },
+          ],
+        },
+      ],
+      [
+        'materialApplication.parameters.u.tint',
+        '#ff0000',
+        { type: 'color', source: { kind: 'literal', value: { r: 1, g: 0, b: 0, a: 1 } } },
+        {},
+      ],
+    ];
+    for (const [path, input, stored, patch] of cases) {
+      const bound = { ...node, bindings: { [path]: 'in' } };
+      const state = parameterState(
+        owner(bound, {
+          composition: {
+            inputs: { in: { type: 'string', default: '' } },
+            testInputs: { in: input as string },
+          },
+        }),
+        path,
+      );
+      expect(state.bound, path).toEqual(stored);
+      const unbound = parameterPatch(bound, path, { value: stored });
+      expect(unbound).toMatchObject(patch);
+      expect(unbound.bindings).toBeUndefined();
+      expect(authoredParameter({ ...bound, ...unbound }, path), path).toEqual(stored);
+    }
+  });
+
+  it('mixes mapped colors and keeps Light colors opaque', () => {
+    const mapping = (end: string) => ({
+      input: 'w',
+      from: [0, 1] as [number, number],
+      to: ['#000000', end] as [string, string],
+    });
+    expect(evaluateResponseMapping(mapping('#ff0080'), 0.5)).toBe('#800040');
+    expect(mappingProblem(owner(sway), 'light.color', mapping('#ff008080'))).toBe('alpha');
+    expect(mappingProblem(owner(sway), 'visual.tint', mapping('#ff008080'))).toBeNull();
   });
 });

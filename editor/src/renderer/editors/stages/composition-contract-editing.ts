@@ -450,10 +450,10 @@ export function bindingTargets(
   if (input.type === 'integer' || input.type === 'number')
     targets.push(...entryTargets('playbackRate'));
   if (input.type === 'motion-track') targets.push(...entryTargets('track'));
-  if (node.visual) {
-    if (input.type === 'color') targets.push('visual.tint');
-    if (image || input.type === 'animation') targets.push('visual.source');
-  }
+  // A plain color or Material also draws a Visual, so it has a tint but no source.
+  if (input.type === 'color' && (node.visual || node.visualColor || node.materialApplication))
+    targets.push('visual.tint');
+  if (node.visual && (image || input.type === 'animation')) targets.push('visual.source');
   if (node.text) {
     if (input.type === 'text-style') targets.push('text.style');
     if (input.type === 'string') targets.push('text.content');
@@ -501,7 +501,9 @@ export function bindingTargets(
       if (!Object.hasOwn(node.inputs ?? {}, name) && typeAssignable(input, declaration))
         targets.push('inputs.' + name);
   for (const prefix of ['materialApplication', 'flattenMaterialApplication'] as const) {
-    const app = node[prefix];
+    const app =
+      node[prefix] ??
+      (prefix === 'materialApplication' ? node.mesh?.materialApplication : undefined);
     if (!app) continue;
     if (input.type === 'material') targets.push(prefix + '.material');
     if (image)
@@ -519,4 +521,41 @@ export function bindingTargets(
     }
   }
   return targets;
+}
+
+export interface CompositionInputUse {
+  nodePath: string[];
+  /** Address of the field. `inputRegion.signal` and `motionTracks.<id>` mean a signal payload. */
+  target: string;
+}
+
+function payloadInputs(signal: unknown): string[] {
+  const parsed = compositionSchemas.emission.safeParse(signal);
+  if (!parsed.success) return [];
+  const sources = Object.values(parsed.data.payload);
+  return [...new Set(sources.flatMap((item) => ('input' in item ? [item.input] : [])))];
+}
+
+/** Every place in the Composition that reads one of its inputs, by input name. */
+export function compositionInputUses(data: CompositionData): Map<string, CompositionInputUse[]> {
+  const uses = new Map<string, CompositionInputUse[]>();
+  const add = (name: string, use: CompositionInputUse) =>
+    uses.set(name, [...(uses.get(name) ?? []), use]);
+  const visit = (nodes: readonly StageNodeData[], parent: readonly string[]) => {
+    for (const node of nodes) {
+      const nodePath = [...parent, node.id];
+      for (const [target, binding] of Object.entries(node.bindings ?? {}))
+        add(compositionBindingInput(binding as CompositionBinding), { nodePath, target });
+      for (const name of payloadInputs(node.inputRegion?.signal))
+        add(name, { nodePath, target: 'inputRegion.signal' });
+      visit(node.children ?? [], nodePath);
+    }
+  };
+  visit(data.nodes, []);
+  for (const track of data.motionTracks ?? [])
+    for (const name of new Set(
+      (track.markers ?? []).flatMap(({ signal }) => payloadInputs(signal)),
+    ))
+      add(name, { nodePath: [], target: `motionTracks.${track.id}` });
+  return uses;
 }

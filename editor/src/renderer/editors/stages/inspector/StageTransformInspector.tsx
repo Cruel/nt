@@ -175,6 +175,7 @@ export function StageTransformInspector({
     <div className="space-y-1">
       <InspectorSection
         title={t('stageInspector.transform.title')}
+        parameters={['transform.']}
         icon={<Move3d className="size-3.5 text-muted-foreground" aria-hidden="true" />}
         defaultOpen
       >
@@ -290,6 +291,7 @@ export function StageTransformInspector({
       {is2d ? (
         <InspectorSection
           title={t('stageInspector.layering2d.title')}
+          parameters={['flattenMaterialApplication.']}
           icon={<Layers className="size-3.5 text-muted-foreground" aria-hidden="true" />}
           defaultOpen={false}
         >
@@ -537,30 +539,40 @@ export function StageTransformInspector({
               ) : null}
               {project ? (
                 <div className="space-y-1">
-                  <label className="block space-y-1">
-                    <span className="text-[11px] text-muted-foreground">
-                      {t('stageInspector.layering2d.flattenMaterial')}
-                    </span>
-                    <select
-                      aria-label={t('stageInspector.layering2d.flattenMaterial')}
-                      value={node.flattenMaterialApplication?.material.$ref.id ?? ''}
-                      disabled={disabled}
-                      onChange={(event) => {
-                        const id = event.currentTarget.value;
-                        void onCommitLayering({
-                          flattenMaterialApplication: id ? emptyMaterialApplication(id) : undefined,
-                        });
-                      }}
-                      className="block h-6 w-full rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
-                    >
-                      <option value="">{t('stageInspector.layering2d.noMaterial')}</option>
-                      {engine2dMaterials.map((record) => (
-                        <option key={record.id} value={record.id}>
-                          {record.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  <StageParameterControl
+                    path="flattenMaterialApplication.material"
+                    label={t('stageInspector.layering2d.flattenMaterial')}
+                    value={node.flattenMaterialApplication?.material}
+                  >
+                    {({ value, readOnly }) => (
+                      <label className="block space-y-1">
+                        <span className="text-[11px] text-muted-foreground">
+                          {t('stageInspector.layering2d.flattenMaterial')}
+                        </span>
+                        <select
+                          aria-label={t('stageInspector.layering2d.flattenMaterial')}
+                          value={value?.$ref.id ?? ''}
+                          disabled={disabled || readOnly}
+                          onChange={(event) => {
+                            const id = event.currentTarget.value;
+                            void onCommitLayering({
+                              flattenMaterialApplication: id
+                                ? emptyMaterialApplication(id)
+                                : undefined,
+                            });
+                          }}
+                          className="block h-6 w-full rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
+                        >
+                          <option value="">{t('stageInspector.layering2d.noMaterial')}</option>
+                          {engine2dMaterials.map((record) => (
+                            <option key={record.id} value={record.id}>
+                              {record.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                  </StageParameterControl>
                   {node.flattenMaterialApplication ? (
                     <fieldset disabled={disabled} className="min-w-0">
                       <MaterialApplicationEditor
@@ -568,6 +580,7 @@ export function StageTransformInspector({
                         value={node.flattenMaterialApplication}
                         expectedRole="engine-2d"
                         hideMaterialSelector
+                        bindingPath="flattenMaterialApplication"
                         overrideLabel={t('stageInspector.layering2d.flattenMaterial')}
                         onChange={(application) => {
                           if (!disabled && application) {

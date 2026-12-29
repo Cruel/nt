@@ -9,7 +9,8 @@ import {
   type StageNodeData,
 } from '../../../../shared/project-schema/authoring-spatial';
 import { liveFields, type LiveField } from './live-fields';
-import { ScrubNumberField } from './ScrubNumberField';
+import { ScrubNumberField, type ScrubNumberFieldProps } from './ScrubNumberField';
+import { StageParameterControl } from './StageParameterControl';
 
 type LightData = NonNullable<StageNodeData['light']>;
 
@@ -22,19 +23,44 @@ export interface StageLightInspectorProps {
 
 const SHADOW_RESOLUTIONS = [512, 1024, 2048] as const;
 
-function LightColorField({ label, field }: { label: string; field: LiveField<string> }) {
-  const { onCommit, ...rest } = field;
+function LightColorField({
+  path,
+  label,
+  field,
+}: {
+  path: string;
+  label: string;
+  field: LiveField<string>;
+}) {
+  const { onCommit, value, disabled, ...rest } = field;
   return (
-    <div className="space-y-1">
-      <div className="text-[11px] text-muted-foreground">{label}</div>
-      <ColorField
-        ariaLabel={label}
-        clearable={false}
-        compact
-        {...rest}
-        onValueChange={(next) => (next ? onCommit(next) : undefined)}
-      />
-    </div>
+    <StageParameterControl path={path} label={label} value={value}>
+      {({ value: shown, readOnly }) => (
+        <div className="space-y-1">
+          <div className="text-[11px] text-muted-foreground">{label}</div>
+          <ColorField
+            ariaLabel={label}
+            clearable={false}
+            compact
+            {...rest}
+            value={shown}
+            disabled={disabled || readOnly}
+            onValueChange={(next) => (next ? onCommit(next) : undefined)}
+          />
+        </div>
+      )}
+    </StageParameterControl>
+  );
+}
+
+function LightNumberField({
+  path,
+  ...props
+}: { path: string; label: string } & ScrubNumberFieldProps) {
+  return (
+    <StageParameterControl path={path} label={props.label} value={props.value}>
+      {(field) => <ScrubNumberField {...props} {...field} />}
+    </StageParameterControl>
   );
 }
 
@@ -102,33 +128,48 @@ export function StageLightInspector({
         </select>
       </label>
 
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] text-muted-foreground">{t('lighting.enabled')}</span>
-        <Switch
-          size="sm"
-          aria-label={t('lighting.enabled')}
-          checked={light.enabled ?? true}
-          disabled={disabled}
-          onCheckedChange={(enabled) => void live.patch({ enabled })}
-        />
-      </div>
+      <StageParameterControl
+        path="light.enabled"
+        label={t('lighting.enabled')}
+        value={light.enabled ?? true}
+      >
+        {({ value, readOnly }) => (
+          <div className="flex h-6 items-center justify-between gap-2">
+            <span className="text-[11px] text-muted-foreground">{t('lighting.enabled')}</span>
+            <Switch
+              size="sm"
+              aria-label={t('lighting.enabled')}
+              checked={value}
+              disabled={disabled || readOnly}
+              onCheckedChange={(enabled) => void live.patch({ enabled })}
+            />
+          </div>
+        )}
+      </StageParameterControl>
 
       {light.kind === 'hemisphere' ? (
         <>
           <LightColorField
+            path="light.skyColor"
             label={t('lighting.skyColor')}
             field={live.field('skyColor', '#ffffff')}
           />
           <LightColorField
+            path="light.groundColor"
             label={t('lighting.groundColor')}
             field={live.field('groundColor', light.skyColor ?? '#ffffff')}
           />
         </>
       ) : (
-        <LightColorField label={t('lighting.color')} field={live.field('color', '#ffffff')} />
+        <LightColorField
+          path="light.color"
+          label={t('lighting.color')}
+          field={live.field('color', '#ffffff')}
+        />
       )}
 
-      <ScrubNumberField
+      <LightNumberField
+        path="light.intensity"
         label={t('lighting.intensity')}
         min={0}
         step={0.05}
@@ -136,7 +177,8 @@ export function StageLightInspector({
       />
 
       {light.kind === 'point' || light.kind === 'spot' ? (
-        <ScrubNumberField
+        <LightNumberField
+          path="light.range"
           label={t('lighting.range')}
           min={light.kind === 'spot' && light.castShadows ? shadowNear + 0.01 : 0.01}
           step={0.25}
@@ -146,7 +188,8 @@ export function StageLightInspector({
 
       {light.kind === 'spot' ? (
         <div className="space-y-1.5">
-          <ScrubNumberField
+          <LightNumberField
+            path="light.innerConeAngleDeg"
             label={t('lighting.innerConeAngleDeg')}
             min={0}
             max={Math.min(89.9, outerCone)}
@@ -155,7 +198,8 @@ export function StageLightInspector({
             suffix="°"
             {...live.field('innerConeAngleDeg', 0)}
           />
-          <ScrubNumberField
+          <LightNumberField
+            path="light.outerConeAngleDeg"
             label={t('lighting.outerConeAngleDeg')}
             min={Math.max(light.castShadows ? 0.1 : 0, innerCone)}
             max={89.9}

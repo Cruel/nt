@@ -61,6 +61,9 @@
     "timeScale": "Escala de tempo"
   },
   "ambientMotion": {
+    "trackField": "Trilha de {{id}}",
+    "enabledField": "{{id}} ativa",
+    "playbackRate": "Velocidade de {{id}}",
     "entries": "Entradas de movimento ambiente",
     "track": "Trilha de movimento de {{id}}",
     "missingTrack": "{{id}} (ausente)",
@@ -1081,6 +1084,16 @@
       "unbind": "Desvincular",
       "bindInput": "Vincular entrada da composição",
       "bindProperty": "Vincular propriedade",
+      "useFacet": "Usar faceta padrão",
+      "signalSection": "Sinal do nó",
+      "morphWeight": "Peso do morph {{name}}",
+      "usedBy": {
+        "title": "Usada por",
+        "none": "Nenhum campo usa esta entrada.",
+        "item": "{{node}} · {{field}}",
+        "signal": "Dados do sinal",
+        "track": "Trilha de movimento {{id}} · Dados do sinal"
+      },
       "addDriver": "Adicionar driver reativo",
       "reset": "Redefinir substituição",
       "source": {
@@ -1089,6 +1102,7 @@
         "input": "Entrada {{name}}",
         "mappedInput": "Entrada {{name}}, mapeada",
         "property": "Propriedade {{name}}",
+        "facet": "Faceta padrão {{name}}",
         "track": "Trilha de movimento {{name}}",
         "additiveTrack": "Trilha de movimento {{name}}, somada",
         "driver": "Driver reativo, somado"
@@ -1125,6 +1139,7 @@
         "problem": {
           "range": "O início do intervalo de entrada deve ser menor que o fim.",
           "domain": "As duas saídas devem estar dentro do intervalo deste campo.",
+          "alpha": "Este campo aceita apenas cores opacas.",
           "zero": "A escala não pode chegar a zero nem cruzá-lo.",
           "type": "As duas saídas devem corresponder ao tipo deste campo.",
           "curve": "Os pontos da curva devem estar em ordem, de 0 a 1."

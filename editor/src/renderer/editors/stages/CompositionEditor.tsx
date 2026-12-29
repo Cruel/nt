@@ -45,7 +45,7 @@ export function CompositionEditor({ tab }: WorkbenchEditorProps) {
         space,
         setSpace,
         testInputs: effectiveTestInputs,
-        inspector: (selection, onError, readOnlySelection) =>
+        inspector: (selection, onError, readOnlySelection, onOpenUse) =>
           readOnlySelection ? null : (
             <div className="mt-4 space-y-3">
               <CompositionContractPanel
@@ -56,6 +56,7 @@ export function CompositionEditor({ tab }: WorkbenchEditorProps) {
                 project={project}
                 selection={selection}
                 onError={onError}
+                onOpenUse={onOpenUse}
               />
               {!selection && <h2 className="text-xs font-medium">Test inputs</h2>}
               {!selection &&

@@ -1,4 +1,12 @@
-import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { Diamond } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -28,12 +36,12 @@ import {
   parameterInputChoices,
   parameterPatch,
   parameterPropertyChoices,
+  parameterResettable,
   parameterState,
   reactiveDriversWith,
   type ParameterInputChoice,
   type ParameterOwner,
   type ParameterSource,
-  type ParameterValue,
 } from '../parameter-control';
 
 export interface StageParameterContextValue {
@@ -42,52 +50,222 @@ export interface StageParameterContextValue {
   onCommit: (patch: Partial<StageNodeData>, label: string) => Promise<boolean>;
   onOpenInput: (name: string) => void;
   onOpenProperty: (id: string) => void;
+  /** A field to open and focus once. Its section opens first, so the field may mount later. */
+  reveal?: { path: string } | null;
+  onRevealed?: () => void;
 }
 
 /** Absent for read-only Nodes, which keeps their fields plain. */
 export const StageParameterContext = createContext<StageParameterContextValue | null>(null);
 
-interface ControlProps<V extends ParameterValue> {
+/** Sources that a value stores in itself, such as the Property or facet of a Material Parameter. */
+export interface ParameterOwnSources {
+  /** Names the current source, unless the value is a literal. */
+  current?: string;
+  /** Replaces the current source with a literal. */
+  onUnbind: () => void;
+  groups: readonly {
+    label: string;
+    items: readonly { id: string; label: string; current: boolean; onSelect: () => void }[];
+  }[];
+}
+
+interface ControlProps<V> {
   /** Address of the field, as bindings store it: `transform.position` or `inputs.Wind`. */
   path: string;
   label: string;
+  /** The value in the shape that the field stores. */
   value: V;
-  /** Components that the field shows, which may be fewer than it stores. */
+  /** Components that a vector field shows, which may be fewer than it stores. */
   components?: number;
+  own?: ParameterOwnSources;
+  /** False for a value that shares this editor but that no binding can address. */
+  bindable?: boolean;
+  /** Leaves the source to the menu's name, for a field in a tight row. */
+  compact?: boolean;
   children: (field: { value: V; readOnly: boolean }) => ReactNode;
 }
 
-/** Shows where a numeric or vector field gets its value, with one menu to change that source. */
-export function StageParameterControl<V extends ParameterValue>(props: ControlProps<V>) {
+/** Shows where a field gets its value, with one menu to change that source. */
+export function StageParameterControl<V>(props: ControlProps<V>) {
   const context = useContext(StageParameterContext);
-  if (!context) return props.children({ value: props.value, readOnly: false });
-  return <ActiveParameterControl {...props} context={context} />;
+  if (context && props.bindable !== false)
+    return <ActiveParameterControl {...props} context={context} />;
+  const { own, value, children } = props;
+  // Without a binding, a value may still choose its own source.
+  return own ? <OwnSourceControl {...props} own={own} /> : children({ value, readOnly: false });
 }
 
-function ActiveParameterControl<V extends ParameterValue>({
+function OwnSourceControl<V>({
   path,
   label,
   value,
-  components = typeof value === 'number' ? 1 : value.length,
+  own,
+  compact,
+  children,
+}: ControlProps<V> & { own: ParameterOwnSources }) {
+  const { t } = useTranslation('workspace');
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const readOnly = own.current !== undefined;
+  return (
+    <SourceMenu
+      root={root}
+      path={path}
+      label={label}
+      text={own.current ?? t('stageInspector.parameter.source.literal')}
+      plain={!readOnly}
+      compact={compact}
+      open={open}
+      onOpenChange={setOpen}
+      field={children({ value, readOnly })}
+    >
+      {readOnly && (
+        <DropdownMenuItem onClick={own.onUnbind}>
+          {t('stageInspector.parameter.unbind')}
+        </DropdownMenuItem>
+      )}
+      <OwnSourceItems own={own} />
+    </SourceMenu>
+  );
+}
+
+function OwnSourceItems({ own }: { own: ParameterOwnSources }) {
+  return own.groups.map(
+    ({ label, items }) =>
+      items.length > 0 && (
+        <DropdownMenuSub key={label}>
+          <DropdownMenuSubTrigger>{label}</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            {items.map((item) => (
+              <DropdownMenuItem key={item.id} disabled={item.current} onClick={item.onSelect}>
+                {item.label}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      ),
+  );
+}
+
+function SourceMenu({
+  root,
+  path,
+  label,
+  text,
+  plain,
+  compact = false,
+  open,
+  onOpenChange,
+  finalFocus,
+  field,
+  footer,
+  children,
+}: {
+  root: RefObject<HTMLDivElement | null>;
+  path: string;
+  label: string;
+  text: string;
+  plain: boolean;
+  compact?: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  finalFocus?: () => HTMLElement | true;
+  field: ReactNode;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation('workspace');
+  return (
+    <div
+      ref={root}
+      data-parameter={path}
+      className="min-w-0 space-y-0.5"
+      onContextMenu={(event) => {
+        // The mapping form keeps the usual text menu.
+        if ((event.target as Element).closest('[data-parameter-mapping]')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onOpenChange(true);
+      }}
+    >
+      <div className="flex items-end gap-0.5">
+        <div data-parameter-field="" className="min-w-0 flex-1">
+          {field}
+        </div>
+        <DropdownMenu open={open} onOpenChange={onOpenChange}>
+          <DropdownMenuTrigger
+            render={
+              <button
+                type="button"
+                data-parameter-menu=""
+                aria-label={t('stageInspector.parameter.menu', { label, source: text })}
+                title={text}
+                className="flex h-6 w-4 shrink-0 items-center justify-center rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+              />
+            }
+          >
+            <Diamond
+              className={cn('size-2.5', !plain && 'fill-current text-primary')}
+              aria-hidden="true"
+            />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-auto min-w-48" finalFocus={finalFocus}>
+            {children}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      {!plain && !compact && (
+        <p data-parameter-source="" className="truncate text-[10px] text-primary" title={text}>
+          {text}
+        </p>
+      )}
+      {footer}
+    </div>
+  );
+}
+
+function ActiveParameterControl<V>({
+  path,
+  label,
+  value,
+  components = Array.isArray(value) ? value.length : 1,
+  own,
+  compact,
   children,
   context,
 }: ControlProps<V> & { context: StageParameterContextValue }) {
   const { t } = useTranslation('workspace');
-  const { owner, tabId, onCommit, onOpenInput, onOpenProperty } = context;
+  const { owner, tabId, onCommit, onOpenInput, onOpenProperty, reveal, onRevealed } = context;
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<CompositionResponseMapping | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const focusAfterClose = useRef<'field' | 'mapping' | null>(null);
 
   const state = parameterState(owner, path);
-  const readOnly = state.binding !== undefined || state.property !== undefined;
-  const shown = readOnly ? ((state.bound ?? value) as V) : value;
+  const bound = state.binding !== undefined || state.property !== undefined;
+  // A binding hides the source that the value stores.
+  const ownSource = state.binding === undefined ? own?.current : undefined;
+  const readOnly = bound || ownSource !== undefined;
+  const shown = bound ? ((state.bound ?? value) as V) : value;
   const inputs = parameterInputChoices(owner, path, components);
   const properties = parameterPropertyChoices(owner, path);
   const drivers = reactiveDriversWith(owner.node, path);
   const boundInput = state.binding && compositionBindingInput(state.binding);
   const mappable = inputs.find((choice) => choice.name === boundInput && choice.mapped);
-  const overridden = !state.binding && authoredParameter(owner.node, path) !== undefined;
+  const overridden =
+    !state.binding &&
+    parameterResettable(owner.node, path) &&
+    authoredParameter(owner.node, path) !== undefined;
+
+  const revealed = reveal?.path === path;
+  useEffect(() => {
+    if (!revealed) return;
+    const menu = root.current?.querySelector<HTMLElement>('[data-parameter-menu]');
+    menu?.scrollIntoView?.({ block: 'nearest' });
+    menu?.focus();
+    onRevealed?.();
+  }, [revealed, onRevealed]);
 
   const describe = (source: ParameterSource): string => {
     switch (source.kind) {
@@ -100,12 +278,14 @@ function ActiveParameterControl<V extends ParameterValue>({
         );
       case 'property':
         return t('stageInspector.parameter.source.property', {
-          name: properties.some((record) => record.id === source.property)
+          name: owner.project.variables[source.property]
             ? owner.project.variables[source.property]!.label
             : t('stageInspector.compositionInstance.invalidPropertySource', {
                 id: source.property,
               }),
         });
+      case 'facet':
+        return t('stageInspector.parameter.source.facet', { name: source.facet });
       case 'track':
         return t('stageInspector.parameter.source.track', { name: source.track });
       case 'additive-track':
@@ -166,195 +346,171 @@ function ActiveParameterControl<V extends ParameterValue>({
   const draftDirect = inputs.some((choice) => choice.name === draft?.input && choice.direct);
 
   return (
-    <div
-      ref={root}
-      data-parameter={path}
-      className="space-y-0.5"
-      onContextMenu={(event) => {
-        // The mapping form keeps the usual text menu.
-        if ((event.target as Element).closest('[data-parameter-mapping]')) return;
-        event.preventDefault();
-        event.stopPropagation();
-        setOpen(true);
+    <SourceMenu
+      root={root}
+      path={path}
+      label={label}
+      text={sourceText}
+      plain={plain}
+      compact={compact}
+      open={open}
+      onOpenChange={setOpen}
+      finalFocus={() => {
+        const target = focusAfterClose.current;
+        focusAfterClose.current = null;
+        if (!target) return true;
+        return (
+          root.current?.querySelector<HTMLElement>(
+            target === 'mapping'
+              ? '[data-parameter-mapping] input'
+              : '[data-parameter-field] :is(input, select, textarea, button, [role=switch])',
+          ) ?? true
+        );
       }}
-    >
-      <div className="flex items-end gap-0.5">
-        <div className="min-w-0 flex-1">{children({ value: shown, readOnly })}</div>
-        <DropdownMenu open={open} onOpenChange={setOpen}>
-          <DropdownMenuTrigger
-            render={
-              <button
-                type="button"
-                aria-label={t('stageInspector.parameter.menu', { label, source: sourceText })}
-                title={sourceText}
-                className="flex h-6 w-4 shrink-0 items-center justify-center rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
-              />
-            }
-          >
-            <Diamond
-              className={cn('size-2.5', !plain && 'fill-current text-primary')}
-              aria-hidden="true"
-            />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="end"
-            className="w-auto min-w-48"
-            finalFocus={() => {
-              const target = focusAfterClose.current;
-              focusAfterClose.current = null;
-              if (!target) return true;
-              return (
-                root.current?.querySelector<HTMLElement>(
-                  target === 'mapping' ? '[data-parameter-mapping] input' : 'input',
-                ) ?? true
-              );
+      field={children({ value: shown, readOnly })}
+      footer={
+        draft && (
+          <div
+            data-parameter-mapping=""
+            role="group"
+            aria-label={t('stageInspector.parameter.mapping.title', { label })}
+            className="space-y-1"
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape') return;
+              event.stopPropagation();
+              setDraft(null);
             }}
           >
-            {!readOnly && (
-              <DropdownMenuItem
-                onClick={() => {
-                  focusAfterClose.current = 'field';
-                }}
-              >
-                {t('stageInspector.parameter.setValue')}
-              </DropdownMenuItem>
+            <ResponseMappingFields target={label} mapping={draft} onValue={setDraft} />
+            {problem && (
+              <p role="alert" className="text-[11px] text-destructive">
+                {t(`stageInspector.parameter.mapping.problem.${problem}`)}
+              </p>
             )}
-            {boundInput !== undefined && (
-              <DropdownMenuItem onClick={() => onOpenInput(boundInput)}>
-                {t('stageInspector.parameter.goToInput', { name: boundInput })}
-              </DropdownMenuItem>
-            )}
-            {mappable && (
-              <DropdownMenuItem onClick={() => editMapping(mappable, state.binding)}>
-                {t('stageInspector.parameter.editMapping')}
-              </DropdownMenuItem>
-            )}
-            {state.property !== undefined && (
-              <DropdownMenuItem onClick={() => onOpenProperty(state.property!)}>
-                {t('stageInspector.parameter.goToProperty')}
-              </DropdownMenuItem>
-            )}
-            {readOnly && (
-              <DropdownMenuItem onClick={() => void commit({ value: shown }, 'unbind')}>
-                {t('stageInspector.parameter.unbind')}
-              </DropdownMenuItem>
-            )}
-            {inputs.length + properties.length > 0 && <DropdownMenuSeparator />}
-            {inputs.length > 0 && (
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger>
-                  {t('stageInspector.parameter.bindInput')}
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent>
-                  {inputs.map((choice) => (
-                    <DropdownMenuItem
-                      key={choice.name}
-                      disabled={choice.name === boundInput}
-                      onClick={() => bindInput(choice)}
-                    >
-                      {choice.label}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-            )}
-            {properties.length > 0 && (
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger>
-                  {t('stageInspector.parameter.bindProperty')}
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent>
-                  {properties.map((record) => (
-                    <DropdownMenuItem
-                      key={record.id}
-                      disabled={record.id === state.property}
-                      onClick={() =>
-                        void commit({ value: { kind: 'property', property: record.id } }, 'bind')
-                      }
-                    >
-                      {record.label}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-            )}
-            {(drivers || overridden) && <DropdownMenuSeparator />}
-            {drivers && (
-              <DropdownMenuItem
-                onClick={() =>
-                  void onCommit(
-                    { reactiveDrivers: drivers },
-                    t('stageInspector.parameter.commands.driver', { label }),
-                  )
-                }
-              >
-                {t('stageInspector.parameter.addDriver')}
-              </DropdownMenuItem>
-            )}
-            {overridden && (
-              <DropdownMenuItem onClick={() => void commit({}, 'reset')}>
-                {t('stageInspector.parameter.reset')}
-              </DropdownMenuItem>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-      {!plain && (
-        <p
-          data-parameter-source=""
-          className="truncate text-[10px] text-primary"
-          title={sourceText}
-        >
-          {sourceText}
-        </p>
-      )}
-      {draft && (
-        <div
-          data-parameter-mapping=""
-          role="group"
-          aria-label={t('stageInspector.parameter.mapping.title', { label })}
-          className="space-y-1"
-          onKeyDown={(event) => {
-            if (event.key !== 'Escape') return;
-            event.stopPropagation();
-            setDraft(null);
-          }}
-        >
-          <ResponseMappingFields target={label} mapping={draft} onValue={setDraft} />
-          {problem && (
-            <p role="alert" className="text-[11px] text-destructive">
-              {t(`stageInspector.parameter.mapping.problem.${problem}`)}
-            </p>
-          )}
-          <div className="flex flex-wrap gap-1">
-            <Button
-              type="button"
-              size="xs"
-              disabled={Boolean(problem)}
-              onClick={() => void applyMapping()}
-            >
-              {t('stageInspector.parameter.mapping.apply')}
-            </Button>
-            <Button type="button" size="xs" variant="ghost" onClick={() => setDraft(null)}>
-              {t('stageInspector.parameter.mapping.cancel')}
-            </Button>
-            {draftDirect && typeof state.binding === 'object' && (
+            <div className="flex flex-wrap gap-1">
               <Button
                 type="button"
                 size="xs"
-                variant="outline"
+                disabled={Boolean(problem)}
+                onClick={() => void applyMapping()}
+              >
+                {t('stageInspector.parameter.mapping.apply')}
+              </Button>
+              <Button type="button" size="xs" variant="ghost" onClick={() => setDraft(null)}>
+                {t('stageInspector.parameter.mapping.cancel')}
+              </Button>
+              {draftDirect && typeof state.binding === 'object' && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() =>
+                    void commit({ binding: draft.input }, 'bind').then((ok) => {
+                      if (ok) setDraft(null);
+                    })
+                  }
+                >
+                  {t('stageInspector.parameter.mapping.remove')}
+                </Button>
+              )}
+            </div>
+          </div>
+        )
+      }
+    >
+      {!readOnly && (
+        <DropdownMenuItem
+          onClick={() => {
+            focusAfterClose.current = 'field';
+          }}
+        >
+          {t('stageInspector.parameter.setValue')}
+        </DropdownMenuItem>
+      )}
+      {boundInput !== undefined && (
+        <DropdownMenuItem onClick={() => onOpenInput(boundInput)}>
+          {t('stageInspector.parameter.goToInput', { name: boundInput })}
+        </DropdownMenuItem>
+      )}
+      {mappable && (
+        <DropdownMenuItem onClick={() => editMapping(mappable, state.binding)}>
+          {t('stageInspector.parameter.editMapping')}
+        </DropdownMenuItem>
+      )}
+      {state.property !== undefined && (
+        <DropdownMenuItem onClick={() => onOpenProperty(state.property!)}>
+          {t('stageInspector.parameter.goToProperty')}
+        </DropdownMenuItem>
+      )}
+      {readOnly && (
+        <DropdownMenuItem
+          onClick={() => (ownSource ? own!.onUnbind() : void commit({ value: shown }, 'unbind'))}
+        >
+          {t('stageInspector.parameter.unbind')}
+        </DropdownMenuItem>
+      )}
+      {inputs.length + properties.length > 0 && <DropdownMenuSeparator />}
+      {inputs.length > 0 && (
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>{t('stageInspector.parameter.bindInput')}</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            {inputs.map((choice) => (
+              <DropdownMenuItem
+                key={choice.name}
+                disabled={choice.name === boundInput}
+                onClick={() => bindInput(choice)}
+              >
+                {choice.label}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      )}
+      {properties.length > 0 && (
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            {t('stageInspector.parameter.bindProperty')}
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            {properties.map((record) => (
+              <DropdownMenuItem
+                key={record.id}
+                disabled={record.id === state.property}
                 onClick={() =>
-                  void commit({ binding: draft.input }, 'bind').then((ok) => {
-                    if (ok) setDraft(null);
-                  })
+                  void commit({ value: { kind: 'property', property: record.id } }, 'bind')
                 }
               >
-                {t('stageInspector.parameter.mapping.remove')}
-              </Button>
-            )}
-          </div>
-        </div>
+                {record.label}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
       )}
-    </div>
+      {own && <OwnSourceItems own={own} />}
+      {(drivers || overridden) && <DropdownMenuSeparator />}
+      {drivers && (
+        <DropdownMenuItem
+          onClick={() =>
+            void onCommit(
+              { reactiveDrivers: drivers },
+              t('stageInspector.parameter.commands.driver', { label }),
+            )
+          }
+        >
+          {t('stageInspector.parameter.addDriver')}
+        </DropdownMenuItem>
+      )}
+      {overridden && (
+        <DropdownMenuItem onClick={() => void commit({}, 'reset')}>
+          {t('stageInspector.parameter.reset')}
+        </DropdownMenuItem>
+      )}
+    </SourceMenu>
   );
+}
+
+/** True while a field below one of these addresses waits to be focused. */
+export function useParameterReveal(prefixes: readonly string[] | undefined): boolean {
+  const path = useContext(StageParameterContext)?.reveal?.path;
+  return !!path && !!prefixes?.some((prefix) => path.startsWith(prefix));
 }

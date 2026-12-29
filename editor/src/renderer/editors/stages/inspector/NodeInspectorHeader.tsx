@@ -26,6 +26,7 @@ import {
   type ExternalRoomReferenceWarning,
 } from '../stage-tree-refactoring';
 import { commitSpatialNodeAnchor } from '../spatial-record-editing';
+import { StageParameterControl } from './StageParameterControl';
 
 export interface NodeInspectorHeaderProps {
   collection: 'stages' | 'compositions';
@@ -208,14 +209,27 @@ export function NodeInspectorHeader({
           }}
           className="h-6 min-w-0 flex-1 px-1.5 font-mono text-xs font-medium"
         />
-        <Switch
-          size="sm"
-          checked={visible}
-          disabled={readOnly}
-          aria-label={t('stageInspector.visible')}
-          title={t('stageInspector.visible')}
-          onCheckedChange={handleToggleVisible}
-        />
+        <div className="shrink-0">
+          <StageParameterControl
+            path="visible"
+            label={t('stageInspector.visible')}
+            value={visible}
+            compact
+          >
+            {(field) => (
+              <div className="flex h-6 items-center">
+                <Switch
+                  size="sm"
+                  checked={field.value}
+                  disabled={readOnly || field.readOnly}
+                  aria-label={t('stageInspector.visible')}
+                  title={t('stageInspector.visible')}
+                  onCheckedChange={handleToggleVisible}
+                />
+              </div>
+            )}
+          </StageParameterControl>
+        </div>
         <button
           type="button"
           disabled={readOnly}

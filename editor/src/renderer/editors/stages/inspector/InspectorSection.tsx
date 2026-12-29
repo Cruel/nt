@@ -1,11 +1,14 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useParameterReveal } from './StageParameterControl';
 
 export interface InspectorSectionProps {
   title: string;
   icon?: ReactNode;
   badge?: ReactNode;
+  /** Address prefixes of the bindable fields inside. Opening one of them opens the section. */
+  parameters?: readonly string[];
   defaultOpen?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -23,6 +26,7 @@ export function InspectorSection({
   title,
   icon,
   badge,
+  parameters,
   defaultOpen = true,
   open,
   onOpenChange,
@@ -37,6 +41,15 @@ export function InspectorSection({
 }: InspectorSectionProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
   const isOpen = open ?? uncontrolledOpen;
+
+  const revealed = useParameterReveal(parameters);
+  const latest = useRef({ controlled: open !== undefined, onOpenChange });
+  latest.current = { controlled: open !== undefined, onOpenChange };
+  useEffect(() => {
+    if (!revealed) return;
+    if (!latest.current.controlled) setUncontrolledOpen(true);
+    latest.current.onOpenChange?.(true);
+  }, [revealed]);
 
   const toggle = () => {
     const next = !isOpen;

@@ -33,6 +33,11 @@ import {
   type ShaderUniformType,
   type ShaderUniformValue,
 } from '../../../shared/project-schema/authoring-shaders';
+import {
+  StageParameterContext,
+  StageParameterControl,
+  type ParameterOwnSources,
+} from '@/editors/stages/inspector/StageParameterControl';
 import { ParameterLutEditor, type ParameterLutEditorProps } from './ParameterLutEditor';
 
 function defaultValue(type: ShaderUniformType): ShaderUniformValue {
@@ -156,6 +161,12 @@ export function materialApplicationParameterOverrideCompatible(
   return !!property && propertyCompatible(type, property);
 }
 
+function textureChoiceKey(override: StageMaterialApplication['textures'][string]) {
+  return 'source' in override
+    ? 'image:' + override.source.$ref.id
+    : 'surface:' + surfaceReferenceKey(override.simulationSurface);
+}
+
 function textureSourceLabel(override: StageMaterialApplication['textures'][string]) {
   return 'source' in override
     ? override.source.$ref.id
@@ -176,6 +187,7 @@ export function MaterialApplicationEditor<
   hideMaterialSelector = false,
   allowClear = true,
   excludeSimulationNode,
+  bindingPath,
 }: {
   project: AuthoringProject;
   value: T | null;
@@ -188,6 +200,8 @@ export function MaterialApplicationEditor<
   hideMaterialSelector?: boolean;
   allowClear?: boolean;
   excludeSimulationNode?: string;
+  /** Set when the inspected Node owns this application, so Composition Inputs can feed it. */
+  bindingPath?: 'materialApplication' | 'flattenMaterialApplication';
 }) {
   // Only bindings already in `value` are kept, so a narrower application stays narrow.
   const onChange = (next: StageMaterialApplication | null) => emitChange(next as T | null);
@@ -205,6 +219,9 @@ export function MaterialApplicationEditor<
     [project.assets],
   );
   const { t } = useTranslation('workspace');
+  const nodeBindings = useContext(StageParameterContext)?.owner.node.bindings;
+  const isBound = (field: string) =>
+    !!bindingPath && nodeBindings?.[`${bindingPath}.${field}`] !== undefined;
   const surfaces = useContext(SimulationSurfaceOptions).filter(
     ({ reference }) => reference.node !== excludeSimulationNode,
   );
@@ -265,6 +282,62 @@ export function MaterialApplicationEditor<
     if (texture) textures[name] = texture;
     else delete textures[name];
     onChange({ ...value, textures });
+  };
+
+  // An override that the Material does not declare now, or whose interface has not loaded.
+  const undeclaredRow = <V,>(
+    field: string,
+    name: string,
+    text: string,
+    value: V,
+    remove: () => void,
+  ) => (
+    <div key={field} className="rounded border border-dashed p-2 text-xs">
+      <StageParameterControl
+        path={`${bindingPath}.${field}`}
+        label={name}
+        value={value}
+        bindable={!!bindingPath}
+      >
+        {() => (
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <span className="font-mono">{name}</span>
+              <span className="ml-2 text-muted-foreground">{text}</span>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={isBound(field)}
+              onClick={remove}
+            >
+              Remove
+            </Button>
+          </div>
+        )}
+      </StageParameterControl>
+    </div>
+  );
+  const parameterRow = (name: string, state: string) => {
+    const override = value!.parameters[name]!;
+    return undeclaredRow(
+      `parameters.${name}`,
+      name,
+      `${state}${override.type} · ${sourceLabel(override)}`,
+      override,
+      () => updateParameter(name, null),
+    );
+  };
+  const textureRow = (name: string, state: string) => {
+    const override = value!.textures[name]!;
+    return undeclaredRow(
+      `textures.${name}`,
+      name,
+      `${state} · ${textureSourceLabel(override)}`,
+      override,
+      () => updateTexture(name, null),
+    );
   };
 
   return (
@@ -336,6 +409,64 @@ export function MaterialApplicationEditor<
               const compatibleProperties = properties.filter((property) =>
                 propertyCompatible(declaration.type, property),
               );
+              const setLiteral = (next: ShaderUniformValue) =>
+                updateParameter(name, {
+                  type: declaration.type,
+                  source: { kind: 'literal', value: next },
+                });
+              const boundProperty =
+                override?.source.kind === 'property' ? override.source.property : undefined;
+              const own: ParameterOwnSources = {
+                current:
+                  override && override.source.kind !== 'literal'
+                    ? sourceLabel(override)
+                    : undefined,
+                onUnbind: () => {
+                  const property = compatibleProperties.find(({ id }) => id === boundProperty);
+                  const shown = shaderUniformValueSchema.safeParse(
+                    property?.value ?? property?.defaultValue,
+                  );
+                  setLiteral(
+                    shown.success && isUniformValueCompatible(declaration.type, shown.data)
+                      ? shown.data
+                      : (effectiveInheritedLiteral ??
+                          materialDefault ??
+                          defaultValue(declaration.type)),
+                  );
+                },
+                groups: [
+                  {
+                    label: t('stageInspector.parameter.bindProperty'),
+                    items: compatibleProperties.map((property) => ({
+                      id: property.id,
+                      label: property.contract.label ?? property.id,
+                      current: property.id === boundProperty,
+                      onSelect: () =>
+                        updateParameter(name, {
+                          type: declaration.type,
+                          source: { kind: 'property', property: property.id },
+                        }),
+                    })),
+                  },
+                  {
+                    label: t('stageInspector.parameter.useFacet'),
+                    items: (declaration.type === 'float' ? materialStandardFacetValues : []).map(
+                      (facet) => ({
+                        id: facet,
+                        label: facet,
+                        current:
+                          override?.source.kind === 'standard-facet' &&
+                          override.source.facet === facet,
+                        onSelect: () =>
+                          updateParameter(name, {
+                            type: declaration.type,
+                            source: { kind: 'standard-facet', facet },
+                          }),
+                      }),
+                    ),
+                  },
+                ],
+              };
               return (
                 <div
                   key={name}
@@ -365,110 +496,41 @@ export function MaterialApplicationEditor<
                       {declaration.binding}
                     </div>
                   ) : active ? (
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <Select
-                        value={override.source.kind}
-                        onValueChange={(kind) => {
-                          if (kind === 'literal')
-                            updateParameter(name, {
-                              type: declaration.type,
-                              source: {
-                                kind: 'literal',
-                                value:
-                                  effectiveInheritedLiteral ??
-                                  materialDefault ??
-                                  defaultValue(declaration.type),
-                              },
-                            });
-                          else if (kind === 'property') {
-                            const property = compatibleProperties[0];
-                            if (property)
-                              updateParameter(name, {
-                                type: declaration.type,
-                                source: { kind: 'property', property: property.id },
-                              });
-                          } else
-                            updateParameter(name, {
-                              type: declaration.type,
-                              source: { kind: 'standard-facet', facet: 'occurrence-time' },
-                            });
-                        }}
-                      >
-                        <SelectItem value="literal">Literal</SelectItem>
-                        <SelectItem value="property" disabled={compatibleProperties.length === 0}>
-                          Property
-                        </SelectItem>
-                        <SelectItem value="standard-facet" disabled={declaration.type !== 'float'}>
-                          Standard facet
-                        </SelectItem>
-                      </Select>
-                      {override.source.kind === 'literal' ? (
-                        isMaterialLutType(declaration.type) ? null : declaration.type === 'bool' ? (
+                    <StageParameterControl
+                      path={`${bindingPath}.parameters.${name}`}
+                      label={declaration.editor?.label ?? name}
+                      value={override}
+                      own={own}
+                      bindable={!!bindingPath}
+                    >
+                      {({ value: { source }, readOnly }) =>
+                        source.kind !== 'literal' ? (
+                          <Input readOnly value={own.current ?? ''} aria-label={name} />
+                        ) : isMaterialLutType(declaration.type) ? null : declaration.type ===
+                          'bool' ? (
                           <Select
-                            value={literal === true ? 'true' : 'false'}
-                            onValueChange={(next) =>
-                              updateParameter(name, {
-                                type: declaration.type,
-                                source: { kind: 'literal', value: next === 'true' },
-                              })
-                            }
+                            value={source.value === true ? 'true' : 'false'}
+                            disabled={readOnly}
+                            onValueChange={(next) => setLiteral(next === 'true')}
                           >
                             <SelectItem value="false">false</SelectItem>
                             <SelectItem value="true">true</SelectItem>
                           </Select>
                         ) : (
                           <Input
-                            value={valueToText(literal)}
+                            value={valueToText(source.value)}
+                            readOnly={readOnly}
                             onChange={(event) => {
                               const parsed = parseValue(
                                 declaration.type,
                                 event.currentTarget.value,
                               );
-                              if (parsed !== null)
-                                updateParameter(name, {
-                                  type: declaration.type,
-                                  source: { kind: 'literal', value: parsed },
-                                });
+                              if (parsed !== null) setLiteral(parsed);
                             }}
                           />
                         )
-                      ) : override.source.kind === 'property' ? (
-                        <Select
-                          value={override.source.property}
-                          onValueChange={(property) =>
-                            updateParameter(name, {
-                              type: declaration.type,
-                              source: { kind: 'property', property: String(property) },
-                            })
-                          }
-                        >
-                          {compatibleProperties.map((property) => (
-                            <SelectItem key={property.id} value={property.id}>
-                              {property.contract.label ?? property.id}
-                            </SelectItem>
-                          ))}
-                        </Select>
-                      ) : (
-                        <Select
-                          value={override.source.facet}
-                          onValueChange={(facet) =>
-                            updateParameter(name, {
-                              type: declaration.type,
-                              source: {
-                                kind: 'standard-facet',
-                                facet: facet as (typeof materialStandardFacetValues)[number],
-                              },
-                            })
-                          }
-                        >
-                          {materialStandardFacetValues.map((facet) => (
-                            <SelectItem key={facet} value={facet}>
-                              {facet}
-                            </SelectItem>
-                          ))}
-                        </Select>
-                      )}
-                    </div>
+                      }
+                    </StageParameterControl>
                   ) : (
                     <div className="self-center truncate text-xs text-muted-foreground">
                       {inheritedActive && inheritedOverride
@@ -482,7 +544,7 @@ export function MaterialApplicationEditor<
                     type="button"
                     size="sm"
                     variant="outline"
-                    disabled={declaration.binding != null}
+                    disabled={declaration.binding != null || isBound(`parameters.${name}`)}
                     onClick={() =>
                       active
                         ? updateParameter(name, null)
@@ -519,29 +581,9 @@ export function MaterialApplicationEditor<
                 </div>
               );
             })}
-            {Object.entries(value.parameters)
-              .filter(([name]) => !activeParameterNames.has(name))
-              .map(([name, override]) => (
-                <div
-                  key={name}
-                  className="flex items-center justify-between gap-2 rounded border border-dashed p-2 text-xs"
-                >
-                  <div className="min-w-0">
-                    <span className="font-mono">{name}</span>
-                    <span className="ml-2 text-muted-foreground">
-                      Dormant · {override.type} · {sourceLabel(override)}
-                    </span>
-                  </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => updateParameter(name, null)}
-                  >
-                    Remove
-                  </Button>
-                </div>
-              ))}
+            {Object.keys(value.parameters)
+              .filter((name) => !activeParameterNames.has(name))
+              .map((name) => parameterRow(name, 'Dormant · '))}
           </div>
 
           <div className="space-y-1">
@@ -551,11 +593,6 @@ export function MaterialApplicationEditor<
               const inheritedOverride = inheritedValue?.textures[name];
               const active = !!override && declaration.binding == null;
               const inheritedActive = !!inheritedOverride && declaration.binding == null;
-              const selected = !override
-                ? undefined
-                : 'source' in override
-                  ? 'image:' + override.source.$ref.id
-                  : 'surface:' + surfaceReferenceKey(override.simulationSurface);
               const surface = override && 'simulationSurface' in override ? override : undefined;
               const surfaceOption =
                 surface &&
@@ -590,45 +627,60 @@ export function MaterialApplicationEditor<
                     </div>
                   ) : active ? (
                     <div className="min-w-0 space-y-1">
-                      <Select
-                        value={selected}
-                        items={[
-                          ...textureChoices.map(({ key, label }) => ({ value: key, label })),
-                          ...(!textureChoices.some(({ key }) => key === selected) && selected
-                            ? [{ value: selected, label: textureSourceLabel(override) }]
-                            : []),
-                        ]}
-                        onValueChange={(key) => {
-                          const choice = textureChoices.find((item) => item.key === key);
-                          if (choice) updateTexture(name, choice.texture);
-                        }}
+                      <StageParameterControl
+                        path={`${bindingPath}.textures.${name}`}
+                        label={name}
+                        value={override}
+                        bindable={!!bindingPath}
                       >
-                        <SelectTrigger aria-label={t('simulationSurface.textureSource', { name })}>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {(['image', 'surface'] as const).map((kind) => {
-                            const choices = textureChoices.filter(({ key }) =>
-                              key.startsWith(kind + ':'),
-                            );
-                            return (
-                              choices.length > 0 && (
-                                <SelectGroup key={kind}>
-                                  <SelectLabel>
-                                    {t(`simulationSurface.textureGroup.${kind}`)}
-                                  </SelectLabel>
-                                  {choices.map(({ key, label }) => (
-                                    <SelectItem value={key} key={key}>
-                                      {label}
-                                    </SelectItem>
-                                  ))}
-                                </SelectGroup>
-                              )
-                            );
-                          })}
-                        </SelectContent>
-                      </Select>
-                      {surface && surfaceOption && (
+                        {({ value: shown, readOnly }) => {
+                          const selected = textureChoiceKey(shown);
+                          return (
+                            <Select
+                              value={selected}
+                              disabled={readOnly}
+                              items={[
+                                ...textureChoices.map(({ key, label }) => ({ value: key, label })),
+                                ...(!textureChoices.some(({ key }) => key === selected)
+                                  ? [{ value: selected, label: textureSourceLabel(shown) }]
+                                  : []),
+                              ]}
+                              onValueChange={(key) => {
+                                const choice = textureChoices.find((item) => item.key === key);
+                                if (choice) updateTexture(name, choice.texture);
+                              }}
+                            >
+                              <SelectTrigger
+                                aria-label={t('simulationSurface.textureSource', { name })}
+                              >
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {(['image', 'surface'] as const).map((kind) => {
+                                  const choices = textureChoices.filter(({ key }) =>
+                                    key.startsWith(kind + ':'),
+                                  );
+                                  return (
+                                    choices.length > 0 && (
+                                      <SelectGroup key={kind}>
+                                        <SelectLabel>
+                                          {t(`simulationSurface.textureGroup.${kind}`)}
+                                        </SelectLabel>
+                                        {choices.map(({ key, label }) => (
+                                          <SelectItem value={key} key={key}>
+                                            {label}
+                                          </SelectItem>
+                                        ))}
+                                      </SelectGroup>
+                                    )
+                                  );
+                                })}
+                              </SelectContent>
+                            </Select>
+                          );
+                        }}
+                      </StageParameterControl>
+                      {surface && surfaceOption && !isBound(`textures.${name}`) && (
                         <div className="grid grid-cols-2 gap-1">
                           <Select
                             value={surface.simulationSurface.attachment ?? 0}
@@ -700,7 +752,9 @@ export function MaterialApplicationEditor<
                     size="sm"
                     variant="outline"
                     disabled={
-                      declaration.binding != null || (!active && textureChoices.length === 0)
+                      declaration.binding != null ||
+                      isBound(`textures.${name}`) ||
+                      (!active && textureChoices.length === 0)
                     }
                     onClick={() =>
                       updateTexture(name, active ? null : (textureChoices[0]?.texture ?? null))
@@ -711,35 +765,19 @@ export function MaterialApplicationEditor<
                 </div>
               );
             })}
-            {Object.entries(value.textures)
-              .filter(([name]) => !activeTextureNames.has(name))
-              .map(([name, override]) => (
-                <div
-                  key={name}
-                  className="flex items-center justify-between gap-2 rounded border border-dashed p-2 text-xs"
-                >
-                  <div className="min-w-0">
-                    <span className="font-mono">{name}</span>
-                    <span className="ml-2 text-muted-foreground">
-                      Dormant texture · {textureSourceLabel(override)}
-                    </span>
-                  </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => updateTexture(name, null)}
-                  >
-                    Remove
-                  </Button>
-                </div>
-              ))}
+            {Object.keys(value.textures)
+              .filter((name) => !activeTextureNames.has(name))
+              .map((name) => textureRow(name, 'Dormant texture'))}
           </div>
         </div>
       ) : value ? (
-        <div className="rounded-md border border-dashed p-2 text-xs text-muted-foreground">
-          The certified Material interface is unavailable. Saved application overrides are
-          preserved.
+        <div className="space-y-1">
+          <div className="rounded-md border border-dashed p-2 text-xs text-muted-foreground">
+            The certified Material interface is unavailable. Saved application overrides are
+            preserved.
+          </div>
+          {bindingPath && Object.keys(value.parameters).map((name) => parameterRow(name, ''))}
+          {bindingPath && Object.keys(value.textures).map((name) => textureRow(name, 'Texture'))}
         </div>
       ) : null}
     </div>

@@ -61,6 +61,9 @@
     "timeScale": "Time scale"
   },
   "ambientMotion": {
+    "trackField": "{{id}} track",
+    "enabledField": "{{id}} enabled",
+    "playbackRate": "{{id}} rate",
     "entries": "Ambient Motion Entries",
     "track": "Motion Track of {{id}}",
     "missingTrack": "{{id}} (missing)",
@@ -1081,6 +1084,16 @@
       "unbind": "Unbind",
       "bindInput": "Bind Composition Input",
       "bindProperty": "Bind Property",
+      "useFacet": "Use Standard Facet",
+      "signalSection": "Node signal",
+      "morphWeight": "Morph weight {{name}}",
+      "usedBy": {
+        "title": "Used by",
+        "none": "No field uses this input.",
+        "item": "{{node}} · {{field}}",
+        "signal": "Signal payload",
+        "track": "Motion Track {{id}} · Signal payload"
+      },
       "addDriver": "Add Reactive Driver",
       "reset": "Reset Override",
       "source": {
@@ -1089,6 +1102,7 @@
         "input": "Input {{name}}",
         "mappedInput": "Input {{name}}, mapped",
         "property": "Property {{name}}",
+        "facet": "Standard facet {{name}}",
         "track": "Motion Track {{name}}",
         "additiveTrack": "Motion Track {{name}}, added",
         "driver": "Reactive Driver, added"
@@ -1125,6 +1139,7 @@
         "problem": {
           "range": "The input range must start below its end.",
           "domain": "Both outputs must be within the range of this field.",
+          "alpha": "This field takes opaque colors only.",
           "zero": "Scale cannot reach or cross zero.",
           "type": "Both outputs must match the type of this field.",
           "curve": "Curve stops must be in order, from 0 to 1."

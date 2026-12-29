@@ -12,6 +12,7 @@ import {
   StageNumberField,
   StageRoleMaterialField,
 } from './StageGpuStateFields';
+import { StageParameterControl } from './StageParameterControl';
 import { StageParameterField } from './StageParameterField';
 import { StagePointerBrushFields } from './StagePointerBrushFields';
 
@@ -37,6 +38,20 @@ export function StageParticleEmitterInspector({
   const { t } = useTranslation('workspace');
   const maxParticles = emitter.maxParticles ?? 1024;
   const common = { scope, disabled };
+  const toggle = (
+    key: 'emitting' | 'oneShot' | 'localSpace',
+    checked: boolean,
+    readOnly = false,
+  ) => (
+    <label className="flex h-6 items-center gap-2 text-xs">
+      <Switch
+        checked={checked}
+        disabled={disabled || readOnly}
+        onCheckedChange={(next) => void onCommit({ ...emitter, [key]: next })}
+      />
+      {t(`particleEmitter.${key}`)}
+    </label>
+  );
   return (
     <fieldset
       data-workbench-anchor="particleEmitter"
@@ -59,22 +74,15 @@ export function StageParticleEmitterInspector({
         disabled={disabled}
         onCommit={(drawMaterial) => onCommit({ ...emitter, drawMaterial })}
       />
-      {(
-        [
-          ['emitting', true],
-          ['oneShot', false],
-          ['localSpace', true],
-        ] as const
-      ).map(([key, fallback]) => (
-        <label key={key} className="flex items-center gap-2 text-xs">
-          <Switch
-            checked={emitter[key] ?? fallback}
-            disabled={disabled}
-            onCheckedChange={(checked) => void onCommit({ ...emitter, [key]: checked })}
-          />
-          {t(`particleEmitter.${key}`)}
-        </label>
-      ))}
+      <StageParameterControl
+        path="particleEmitter.emitting"
+        label={t('particleEmitter.emitting')}
+        value={emitter.emitting ?? true}
+      >
+        {({ value, readOnly }) => toggle('emitting', value, readOnly)}
+      </StageParameterControl>
+      {toggle('oneShot', emitter.oneShot ?? false)}
+      {toggle('localSpace', emitter.localSpace ?? true)}
       <div className="grid grid-cols-2 gap-2">
         <StageNumberField
           {...common}

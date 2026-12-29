@@ -329,24 +329,32 @@ function EmissionFields({
               {t('stageInspector.compositing.emission.limited')}
             </p>
           )}
-          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-            {t('stageInspector.compositing.emission.tint')}
-            <ColorField
-              compact
-              clearable={false}
-              ariaLabel={t('stageInspector.compositing.emission.tint')}
-              value={emission.tint ?? emissionRules.defaultTint}
-              disabled={disabled}
-              onValueChange={(value) => {
-                const tint = value?.slice(0, 7).toLowerCase();
-                void commit(
-                  !tint || tint === emissionRules.defaultTint
-                    ? withoutTint
-                    : { ...withoutTint, tint },
-                );
-              }}
-            />
-          </div>
+          <StageParameterControl
+            path="compositing.emission.tint"
+            label={t('stageInspector.compositing.emission.tint')}
+            value={emission.tint ?? emissionRules.defaultTint}
+          >
+            {({ value: shown, readOnly }) => (
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                {t('stageInspector.compositing.emission.tint')}
+                <ColorField
+                  compact
+                  clearable={false}
+                  ariaLabel={t('stageInspector.compositing.emission.tint')}
+                  value={shown}
+                  disabled={disabled || readOnly}
+                  onValueChange={(value) => {
+                    const tint = value?.slice(0, 7).toLowerCase();
+                    void commit(
+                      !tint || tint === emissionRules.defaultTint
+                        ? withoutTint
+                        : { ...withoutTint, tint },
+                    );
+                  }}
+                />
+              </div>
+            )}
+          </StageParameterControl>
           <StageParameterControl
             path="compositing.emission.strength"
             label={label}
