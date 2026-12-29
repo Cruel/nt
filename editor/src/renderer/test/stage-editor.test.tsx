@@ -1821,6 +1821,7 @@ describe('Stage editor viewport command boundary', () => {
   it('authors timeline keyframes as single Stage-owned commands and undoes them', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'Add track' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Segment tree' }));
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Add keyframe' })).not.toBeDisabled(),
     );
@@ -1864,6 +1865,7 @@ describe('Stage editor viewport command boundary', () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add track' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Segment tree' }));
     const root = () =>
       useProjectStore.getState().admittedProject!.stages.hall!.data.motionTracks?.[0]?.root;
     await waitFor(() => expect(screen.getByLabelText('Property')).toBeEnabled());
@@ -1883,6 +1885,7 @@ describe('Stage editor viewport command boundary', () => {
   it('authors a logical morph Motion Track lane and additive blend through history', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'Add track' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Segment tree' }));
     const read = () =>
       useProjectStore.getState().admittedProject!.stages.hall!.data.motionTracks![0]!;
     await waitFor(() => expect(screen.getByLabelText('Model morph binding or name')).toBeEnabled());
@@ -1912,6 +1915,7 @@ describe('Stage editor viewport command boundary', () => {
   it('commits a pointer retime once, cancels Escape and superseded drafts, and supports redo', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'Add track' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Segment tree' }));
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Add keyframe' })).not.toBeDisabled(),
     );
@@ -1977,6 +1981,7 @@ describe('Stage editor viewport command boundary', () => {
       fireEvent.blur(field);
     };
     fireEvent.click(screen.getByRole('button', { name: 'Add track' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Segment tree' }));
     await enabled();
     fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'stagger' } });
     await waitFor(() => expect(screen.getByLabelText('Ordered targets (JSON)')).not.toBeDisabled());

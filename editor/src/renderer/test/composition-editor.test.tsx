@@ -255,6 +255,7 @@ data:
     admitNativeRendererCommandFixture(project);
     const view = render(<CompositionEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'Bob · read-only' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Segment tree' }));
     expect(screen.getByRole('button', { name: 'Add keyframe' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Open preset' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Open preset' }));
@@ -276,6 +277,7 @@ data:
     const compositionBefore = useProjectStore.getState().admittedProject?.compositions.panel;
     view.unmount();
     render(<MotionTrackPresetEditor tab={presetTab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Segment tree' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add keyframe' }));
     await waitFor(() =>
       expect(

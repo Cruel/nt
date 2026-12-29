@@ -22,21 +22,37 @@ import type { StageNodeData } from '../../../shared/project-schema/authoring-spa
 import { FocusedPreviewPlayhead, type TimelineView } from './FocusedPreviewPlayhead';
 import { uniqueSpatialId } from './spatial-record-editing';
 import {
+  addKeyframeAtTime,
+  applyMultiKeyMove,
   asInlineTrack,
   commitMotionTracks,
+  computeGridStep,
+  copyKeysFromTrack,
   createInlineTrack,
+  deleteSelectedKeys,
   editFrame,
   editSegment,
   easingPresets,
+  extractTrackLanes,
   initialFrameValue,
+  keyRefId,
+  minTrackDuration,
   normalizeTrack,
   nodeTargets,
+  pasteKeys,
   properties,
   requiresReplace,
+  resizeTrackDuration,
+  setKeyEasing,
+  snapTime,
   updateMarker,
+  type CopiedKey,
   type InlineTrack,
+  type KeyframeSegment,
+  type KeyRef,
   type Frame,
   type Marker,
+  type MotionLane,
   type Target,
   type TrackOwner,
 } from './motion-track-editing';
@@ -479,6 +495,7 @@ function SegmentRows({
   duration,
   offset = 0,
   displayTarget,
+  focusedPath,
 }: {
   segment: MotionSegmentData;
   path: number[];
@@ -489,7 +506,12 @@ function SegmentRows({
   duration: number;
   offset?: number;
   displayTarget?: Target;
+  focusedPath?: readonly number[] | null;
 }) {
+  const isFocused =
+    focusedPath != null &&
+    focusedPath.length === path.length &&
+    focusedPath.every((value, index) => value === path[index]);
   const [selectedTime, setSelectedTime] = useState<number | null>(null);
   const { sample } = useContext(TimelineRange);
   const nodes = useContext(TimelineNodes);
@@ -526,7 +548,11 @@ function SegmentRows({
   const frame =
     segment.type === 'keyframes' && selected >= 0 ? segment.frames[selected] : undefined;
   return (
-    <div className="space-y-1" style={{ paddingLeft: path.length ? 12 : 0 }}>
+    <div
+      className={`space-y-1${isFocused ? ' rounded ring-2 ring-primary' : ''}`}
+      data-focused-segment={isFocused ? 'true' : undefined}
+      style={{ paddingLeft: path.length ? 12 : 0 }}
+    >
       <div className="flex flex-wrap items-center gap-2">
         <Choice
           label="Segment"
@@ -913,6 +939,7 @@ function SegmentRows({
               edit={edit}
               duration={duration}
               displayTarget={segment.type === 'stagger' ? segment.targets?.[0] : undefined}
+              focusedPath={focusedPath}
               offset={
                 offset +
                 (segment.type === 'sequence'
@@ -961,6 +988,656 @@ function SegmentRows({
   );
 }
 
+const clipboardRef: { keys: CopiedKey[] } = { keys: [] };
+
+function FlatLanesView({
+  track,
+  nodes,
+  disabled,
+  duration,
+  onUpdate,
+  onOpenSegmentTree,
+}: {
+  track: InlineTrack;
+  nodes: readonly StageNodeData[];
+  disabled: boolean;
+  duration: number;
+  onUpdate: (label: string, change: (track: InlineTrack) => InlineTrack) => void;
+  onOpenSegmentTree: (path: number[]) => void;
+}) {
+  const { start, end, sample } = useContext(TimelineRange);
+  const onError = useContext(TimelineError);
+  const axisEnd = Math.max(1, end, track.durationMs, duration);
+  const span = Math.max(1, axisEnd - start);
+  const stepMs = computeGridStep(span);
+  const thresholdMs = Math.max(1, Math.round(span * 0.02));
+  const lanes = extractTrackLanes(track.root, nodes);
+  const minDuration = minTrackDuration(track);
+
+  const [selected, setSelected] = useState<KeyRef[]>([]);
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [clipboardCount, setClipboardCount] = useState(clipboardRef.keys.length);
+  const [dragDelta, setDragDelta] = useState<number | null>(null);
+  const [durationDraft, setDurationDraft] = useState<number | null>(null);
+  const [durationInput, setDurationInput] = useState(String(track.durationMs));
+  useEffect(() => {
+    setDurationInput(String(track.durationMs));
+  }, [track.durationMs]);
+
+  const moveGesture = useRef<{
+    release: () => void;
+    pointerId: number;
+    startX: number;
+    width: number;
+    anchorTime: number;
+    anchorOffset: number;
+    keys: KeyRef[];
+    candidates: number[];
+    span: number;
+    stepMs: number;
+    thresholdMs: number;
+    snapEnabled: boolean;
+  } | null>(null);
+  const durationGesture = useRef<{
+    release: () => void;
+    pointerId: number;
+    startX: number;
+    width: number;
+    initialDuration: number;
+    minDuration: number;
+    span: number;
+    stepMs: number;
+    thresholdMs: number;
+    snapEnabled: boolean;
+  } | null>(null);
+  const suppressClick = useRef(false);
+
+  const cancelMove = () => {
+    moveGesture.current?.release();
+    moveGesture.current = null;
+    setDragDelta(null);
+  };
+  const cancelDuration = () => {
+    durationGesture.current?.release();
+    durationGesture.current = null;
+    setDurationDraft(null);
+  };
+  useEffect(() => {
+    return () => {
+      moveGesture.current?.release();
+      durationGesture.current?.release();
+    };
+  }, []);
+  useEffect(() => {
+    if (disabled) {
+      moveGesture.current?.release();
+      moveGesture.current = null;
+      setDragDelta(null);
+      durationGesture.current?.release();
+      durationGesture.current = null;
+      setDurationDraft(null);
+    }
+  }, [disabled]);
+
+  const validSelected = selected.filter((ref) =>
+    lanes.some(
+      (lane) =>
+        lane.editable &&
+        lane.segment.type === 'keyframes' &&
+        JSON.stringify(lane.path) === JSON.stringify(ref.path) &&
+        lane.segment.frames.some((frame) => frame.timeMs === ref.timeMs),
+    ),
+  );
+  const selectedIds = new Set(validSelected.map(keyRefId));
+  const singleKey = validSelected.length === 1 ? validSelected[0]! : null;
+  const singleLane = singleKey
+    ? lanes.find((lane) => JSON.stringify(lane.path) === JSON.stringify(singleKey.path))
+    : undefined;
+  const singleFrame =
+    singleKey && singleLane?.segment.type === 'keyframes'
+      ? singleLane.segment.frames.find((frame) => frame.timeMs === singleKey.timeMs)
+      : undefined;
+
+  const pct = (time: number) => `${((time - start) / span) * 100}%`;
+  const gridTicks: number[] = [];
+  for (let t = Math.ceil(start / stepMs) * stepMs; t <= axisEnd; t += stepMs) {
+    gridTicks.push(t);
+  }
+
+  const collectCandidates = (exclude: Set<string>, includePlayhead = true) => {
+    const out: number[] = [];
+    for (const lane of lanes) {
+      if (lane.segment.type !== 'keyframes') continue;
+      for (const frame of lane.segment.frames) {
+        if (exclude.has(keyRefId({ path: lane.path, timeMs: frame.timeMs }))) continue;
+        out.push(lane.startOffsetMs + frame.timeMs);
+      }
+    }
+    if (includePlayhead && sample !== null) out.push(sample);
+    return out;
+  };
+
+  const commitDelete = () => {
+    if (disabled || !validSelected.length) return;
+    const toDelete = validSelected;
+    try {
+      onUpdate('Delete keyframes', (prev) => deleteSelectedKeys(prev, toDelete));
+      setSelected([]);
+    } catch (error) {
+      onError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const commitCopy = () => {
+    if (!validSelected.length) return;
+    clipboardRef.keys = copyKeysFromTrack(track, validSelected);
+    setClipboardCount(clipboardRef.keys.length);
+  };
+
+  const commitPaste = () => {
+    if (disabled || !clipboardRef.keys.length) return;
+    const targetTime = sample !== null ? sample : 0;
+    try {
+      let nextSelected: KeyRef[] = [];
+      onUpdate('Paste keyframes', (prev) => {
+        const result = pasteKeys(prev, clipboardRef.keys, targetTime);
+        nextSelected = result.pasted;
+        return result.track;
+      });
+      if (nextSelected.length) setSelected(nextSelected);
+    } catch (error) {
+      onError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const commitNudge = (delta: number) => {
+    if (disabled || !validSelected.length || delta === 0) return;
+    const moving = validSelected;
+    try {
+      onUpdate('Move keyframes', (prev) => applyMultiKeyMove(prev, moving, delta));
+      setSelected(moving.map((ref) => ({ path: ref.path, timeMs: ref.timeMs + delta })));
+    } catch (error) {
+      onError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const handleContainerKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const tag = (event.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if (event.key === 'Escape') {
+      if (moveGesture.current || durationGesture.current) {
+        cancelMove();
+        cancelDuration();
+      } else {
+        setSelected([]);
+      }
+      event.stopPropagation();
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
+      if (validSelected.length) {
+        event.preventDefault();
+        commitCopy();
+      }
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v') {
+      if (clipboardRef.keys.length) {
+        event.preventDefault();
+        commitPaste();
+      }
+      return;
+    }
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      if (validSelected.length) {
+        event.preventDefault();
+        commitDelete();
+      }
+      return;
+    }
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      if (validSelected.length) {
+        event.preventDefault();
+        const magnitude = event.altKey ? 1 : event.shiftKey ? Math.max(1, stepMs * 2) : stepMs;
+        commitNudge(event.key === 'ArrowLeft' ? -magnitude : magnitude);
+      }
+    }
+  };
+
+  const shownDuration = durationDraft ?? track.durationMs;
+  const easingValue =
+    typeof singleFrame?.easing === 'object' ? 'cubic-bezier' : (singleFrame?.easing ?? 'linear');
+
+  return (
+    <div
+      className="space-y-2 focus:outline-none"
+      tabIndex={-1}
+      aria-label="Motion Track flat lanes"
+      onKeyDown={handleContainerKeyDown}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          className={`${action} aria-pressed:bg-accent`}
+          aria-label="Snap keys"
+          aria-pressed={snapEnabled}
+          onClick={() => setSnapEnabled((prev) => !prev)}
+        >
+          Snap
+        </button>
+        <label className="inline-flex items-center gap-1">
+          <span>Track duration (ms)</span>
+          <input
+            aria-label="Track duration (ms)"
+            type="number"
+            min={minDuration}
+            max={86_400_000}
+            step={1}
+            disabled={disabled}
+            value={durationInput}
+            className={`${control} w-20 tabular-nums`}
+            onChange={(event) => setDurationInput(event.currentTarget.value)}
+            onBlur={() => {
+              const parsed = Number(durationInput);
+              if (parsed === track.durationMs) return;
+              try {
+                onUpdate('Resize Motion Track', (prev) => resizeTrackDuration(prev, parsed));
+              } catch (error) {
+                setDurationInput(String(track.durationMs));
+                onError(error instanceof Error ? error.message : String(error));
+              }
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') event.currentTarget.blur();
+            }}
+          />
+        </label>
+        <button
+          type="button"
+          className={action}
+          aria-label="Copy selected keys"
+          disabled={!validSelected.length}
+          onClick={commitCopy}
+        >
+          Copy
+        </button>
+        <button
+          type="button"
+          className={action}
+          aria-label="Paste keys"
+          disabled={disabled || clipboardCount === 0}
+          onClick={commitPaste}
+        >
+          Paste
+        </button>
+        <button
+          type="button"
+          className={action}
+          aria-label="Delete selected keys"
+          disabled={disabled || !validSelected.length}
+          onClick={commitDelete}
+        >
+          Delete
+        </button>
+        {singleFrame && singleKey && (
+          <label className="inline-flex items-center gap-1">
+            <span>Key easing</span>
+            <select
+              aria-label="Key easing"
+              disabled={disabled}
+              className={control}
+              value={easingValue}
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                if (value === 'cubic-bezier') return;
+                onUpdate('Set keyframe easing', (prev) =>
+                  setKeyEasing(prev, singleKey.path, singleKey.timeMs, value as Frame['easing']),
+                );
+              }}
+            >
+              {easingPresets.map((preset) => (
+                <option key={preset} value={preset}>
+                  {preset}
+                </option>
+              ))}
+              {easingValue === 'cubic-bezier' && (
+                <option value="cubic-bezier" disabled>
+                  cubic-bezier (edit in tree)
+                </option>
+              )}
+            </select>
+          </label>
+        )}
+        {validSelected.length > 0 && (
+          <span className="text-muted-foreground tabular-nums">
+            {validSelected.length === 1
+              ? `${validSelected[0]!.timeMs} ms`
+              : `${validSelected.length} keys selected`}
+          </span>
+        )}
+      </div>
+
+      {/* Ruler & track length handle */}
+      <div className="grid grid-cols-[minmax(140px,1fr)_3fr] items-center gap-3">
+        <span className="text-muted-foreground">Step {stepMs} ms</span>
+        <div className="relative mx-2 h-5 border-b border-border" aria-hidden="false">
+          {gridTicks.map((tick) => (
+            <span
+              key={tick}
+              className="pointer-events-none absolute bottom-0 -translate-x-1/2 border-l border-border/80 pl-1 text-[10px] leading-none text-muted-foreground tabular-nums"
+              style={{ left: pct(tick) }}
+            >
+              {tick}
+            </span>
+          ))}
+          <div
+            className="pointer-events-none absolute inset-y-0 left-0 bg-primary/10"
+            style={{
+              width: `${Math.max(0, Math.min(100, ((shownDuration - start) / span) * 100))}%`,
+            }}
+          />
+          <button
+            type="button"
+            aria-label="Track duration handle"
+            title={`Track length: ${shownDuration} ms (drag to resize)`}
+            disabled={disabled}
+            className="absolute inset-y-0 w-2 -translate-x-1/2 cursor-ew-resize rounded-sm bg-primary/70 hover:bg-primary disabled:cursor-not-allowed disabled:opacity-40"
+            style={{ left: pct(shownDuration) }}
+            onPointerDown={(event) => {
+              if (disabled || event.button !== 0) return;
+              const release = beginTimelineGesture(cancelDuration);
+              if (!release) return;
+              durationGesture.current = {
+                release,
+                pointerId: event.pointerId,
+                startX: event.clientX,
+                width: event.currentTarget.parentElement?.getBoundingClientRect().width ?? 0,
+                initialDuration: track.durationMs,
+                minDuration,
+                span,
+                stepMs,
+                thresholdMs,
+                snapEnabled,
+              };
+              event.currentTarget.setPointerCapture?.(event.pointerId);
+            }}
+            onPointerMove={(event) => {
+              const active = durationGesture.current;
+              if (!active || event.pointerId !== active.pointerId || active.width <= 0) return;
+              const raw =
+                active.initialDuration +
+                ((event.clientX - active.startX) * active.span) / active.width;
+              const snapped = snapTime(raw, {
+                stepMs: active.stepMs,
+                candidates: sample !== null ? [sample] : [],
+                thresholdMs: active.thresholdMs,
+                bypass: !active.snapEnabled || event.altKey,
+              });
+              setDurationDraft(Math.max(active.minDuration, snapped));
+            }}
+            onPointerUp={(event) => {
+              const active = durationGesture.current;
+              if (!active || event.pointerId !== active.pointerId || event.button !== 0) return;
+              const raw =
+                active.width > 0
+                  ? active.initialDuration +
+                    ((event.clientX - active.startX) * active.span) / active.width
+                  : active.initialDuration;
+              const snapped = snapTime(raw, {
+                stepMs: active.stepMs,
+                candidates: sample !== null ? [sample] : [],
+                thresholdMs: active.thresholdMs,
+                bypass: !active.snapEnabled || event.altKey,
+              });
+              const nextDuration = Math.max(active.minDuration, snapped);
+              cancelDuration();
+              if (!disabled && nextDuration !== active.initialDuration) {
+                onUpdate('Resize Motion Track', (prev) => resizeTrackDuration(prev, nextDuration));
+              }
+            }}
+            onPointerCancel={(event) => {
+              if (event.pointerId === durationGesture.current?.pointerId) cancelDuration();
+            }}
+            onLostPointerCapture={(event) => {
+              if (event.pointerId === durationGesture.current?.pointerId) cancelDuration();
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                cancelDuration();
+                event.stopPropagation();
+              }
+            }}
+          />
+        </div>
+      </div>
+
+      {/* Flat lanes */}
+      {lanes.map((lane: MotionLane) => {
+        if (!lane.editable || lane.segment.type !== 'keyframes') {
+          return (
+            <div
+              key={lane.id}
+              className="grid grid-cols-[minmax(140px,1fr)_3fr] items-center gap-3"
+              title={`${lane.label} (${lane.readOnlyReason ?? 'read-only'})`}
+            >
+              <div className="flex min-w-0 items-center gap-1">
+                <span className="truncate text-xs text-muted-foreground">{lane.label}</span>
+              </div>
+              <div className="relative mx-2 flex h-6 items-center gap-2 overflow-hidden rounded bg-muted/40 px-2">
+                <div
+                  className="pointer-events-none absolute inset-y-1 rounded bg-primary/20"
+                  style={{
+                    left: pct(lane.startOffsetMs),
+                    width: `${(lane.segment.durationMs / span) * 100}%`,
+                  }}
+                />
+                <span className="relative z-10 text-[11px] text-muted-foreground">
+                  {lane.readOnlyReason ?? 'Read-only segment'}
+                </span>
+                <button
+                  type="button"
+                  className={`${action} relative z-10 py-0 text-[11px] underline`}
+                  onClick={() => onOpenSegmentTree(lane.treePath)}
+                >
+                  Open in segment tree
+                </button>
+              </div>
+            </div>
+          );
+        }
+        const segment: KeyframeSegment = lane.segment;
+        return (
+          <div
+            key={lane.id}
+            className="grid grid-cols-[minmax(140px,1fr)_3fr] items-center gap-3"
+            data-lane-label={lane.label}
+          >
+            <span className="truncate text-xs" title={lane.label}>
+              {lane.label}
+            </span>
+            <div
+              role="group"
+              aria-label={`Lane ${lane.label}`}
+              className="relative mx-2 h-6 overflow-hidden rounded bg-muted/50"
+              onDoubleClick={(event) => {
+                if (disabled) return;
+                const rect = event.currentTarget.getBoundingClientRect();
+                if (rect.width <= 0) return;
+                const rawTrackTime = start + ((event.clientX - rect.left) / rect.width) * span;
+                const snappedTrackTime = snapTime(rawTrackTime, {
+                  stepMs,
+                  candidates: sample !== null ? [sample] : [],
+                  thresholdMs,
+                  bypass: !snapEnabled || event.altKey,
+                });
+                const localTimeMs = Math.max(0, snappedTrackTime - lane.startOffsetMs);
+                try {
+                  onUpdate('Add keyframe', (prev) =>
+                    addKeyframeAtTime(prev, lane.path, localTimeMs),
+                  );
+                  setSelected([{ path: lane.path, timeMs: localTimeMs }]);
+                } catch (error) {
+                  onError(error instanceof Error ? error.message : String(error));
+                }
+              }}
+            >
+              {gridTicks.map((tick) => (
+                <div
+                  key={tick}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 w-px bg-border/40"
+                  style={{ left: pct(tick) }}
+                />
+              ))}
+              {sample !== null && sample >= start && sample <= axisEnd && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 z-10 w-px bg-foreground"
+                  style={{ left: pct(sample) }}
+                />
+              )}
+              {segment.frames.map((frame) => {
+                const ref: KeyRef = { path: lane.path, timeMs: frame.timeMs };
+                const id = keyRefId(ref);
+                const isSelected = selectedIds.has(id);
+                const displayLocal =
+                  isSelected && dragDelta !== null ? frame.timeMs + dragDelta : frame.timeMs;
+                const displayTrack = lane.startOffsetMs + displayLocal;
+                return (
+                  <button
+                    key={frame.timeMs}
+                    type="button"
+                    aria-label={`${lane.label} keyframe ${frame.timeMs} ms`}
+                    aria-pressed={isSelected}
+                    title={`${lane.label} · ${frame.timeMs} ms (${typeof frame.easing === 'object' ? 'cubic-bezier' : (frame.easing ?? 'linear')})`}
+                    className={`absolute top-1/2 z-20 size-3 -translate-x-1/2 -translate-y-1/2 rotate-45 border focus-visible:ring-2 ${
+                      isSelected
+                        ? 'border-foreground bg-accent-foreground ring-1 ring-primary'
+                        : 'border-background bg-primary'
+                    }`}
+                    style={{ left: pct(displayTrack) }}
+                    onClick={(event) => {
+                      if (suppressClick.current && event.detail !== 0) {
+                        suppressClick.current = false;
+                        return;
+                      }
+                      suppressClick.current = false;
+                      if (event.shiftKey || event.ctrlKey || event.metaKey) {
+                        setSelected((prev) => {
+                          const exists = prev.some((item) => keyRefId(item) === id);
+                          return exists
+                            ? prev.filter((item) => keyRefId(item) !== id)
+                            : [...prev, ref];
+                        });
+                      } else {
+                        setSelected([ref]);
+                      }
+                    }}
+                    onPointerDown={(event) => {
+                      suppressClick.current = false;
+                      if (disabled || event.button !== 0) return;
+                      const multi = event.shiftKey || event.ctrlKey || event.metaKey;
+                      const nextKeys = multi
+                        ? selectedIds.has(id)
+                          ? validSelected
+                          : [...validSelected, ref]
+                        : selectedIds.has(id)
+                          ? validSelected
+                          : [ref];
+                      if (!selectedIds.has(id)) setSelected(nextKeys);
+                      const release = beginTimelineGesture(cancelMove);
+                      if (!release) return;
+                      const nextIds = new Set(nextKeys.map(keyRefId));
+                      moveGesture.current = {
+                        release,
+                        pointerId: event.pointerId,
+                        startX: event.clientX,
+                        width:
+                          event.currentTarget.parentElement?.getBoundingClientRect().width ?? 0,
+                        anchorTime: frame.timeMs,
+                        anchorOffset: lane.startOffsetMs,
+                        keys: nextKeys,
+                        candidates: collectCandidates(nextIds),
+                        span,
+                        stepMs,
+                        thresholdMs,
+                        snapEnabled,
+                      };
+                      event.currentTarget.setPointerCapture?.(event.pointerId);
+                    }}
+                    onPointerMove={(event) => {
+                      const active = moveGesture.current;
+                      if (!active || event.pointerId !== active.pointerId || active.width <= 0)
+                        return;
+                      const rawDelta =
+                        ((event.clientX - active.startX) * active.span) / active.width;
+                      const rawTrackTarget = active.anchorOffset + active.anchorTime + rawDelta;
+                      const snappedTrackTarget = snapTime(rawTrackTarget, {
+                        stepMs: active.stepMs,
+                        candidates: active.candidates,
+                        thresholdMs: active.thresholdMs,
+                        bypass: !active.snapEnabled || event.altKey,
+                      });
+                      const delta = snappedTrackTarget - (active.anchorOffset + active.anchorTime);
+                      setDragDelta(delta);
+                    }}
+                    onPointerUp={(event) => {
+                      const active = moveGesture.current;
+                      if (!active || event.pointerId !== active.pointerId || event.button !== 0)
+                        return;
+                      const rawDelta =
+                        active.width > 0
+                          ? ((event.clientX - active.startX) * active.span) / active.width
+                          : 0;
+                      const rawTrackTarget = active.anchorOffset + active.anchorTime + rawDelta;
+                      const snappedTrackTarget = snapTime(rawTrackTarget, {
+                        stepMs: active.stepMs,
+                        candidates: active.candidates,
+                        thresholdMs: active.thresholdMs,
+                        bypass: !active.snapEnabled || event.altKey,
+                      });
+                      const delta = snappedTrackTarget - (active.anchorOffset + active.anchorTime);
+                      cancelMove();
+                      if (!disabled && delta !== 0) {
+                        suppressClick.current = true;
+                        try {
+                          onUpdate('Move keyframes', (prev) =>
+                            applyMultiKeyMove(prev, active.keys, delta),
+                          );
+                          setSelected(
+                            active.keys.map((item) => ({
+                              path: item.path,
+                              timeMs: item.timeMs + delta,
+                            })),
+                          );
+                        } catch (error) {
+                          onError(error instanceof Error ? error.message : String(error));
+                        }
+                      }
+                    }}
+                    onPointerCancel={(event) => {
+                      if (event.pointerId === moveGesture.current?.pointerId) cancelMove();
+                    }}
+                    onLostPointerCapture={(event) => {
+                      if (event.pointerId === moveGesture.current?.pointerId) cancelMove();
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape') {
+                        cancelMove();
+                        event.stopPropagation();
+                      }
+                    }}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function MotionTrackTimeline({
   owner,
   tracks,
@@ -996,6 +1673,8 @@ export function MotionTrackTimeline({
   const openTab = useWorkbenchStore((state) => state.openTab);
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedPreset, setSelectedPreset] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'lanes' | 'tree'>('lanes');
+  const [focusedSegmentPath, setFocusedSegmentPath] = useState<number[] | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef<Promise<void> | null>(null);
   const preset = owner.collection === 'motion-tracks';
@@ -1165,21 +1844,62 @@ export function MotionTrackTimeline({
               update('Set motion rate', (track) => ({ ...track, playbackRate: parseNumber(value) }))
             }
           />
+          <div
+            className="ml-auto inline-flex items-center gap-1"
+            role="group"
+            aria-label="Timeline view"
+          >
+            <button
+              type="button"
+              className={`${action} aria-pressed:bg-accent`}
+              aria-pressed={viewMode === 'lanes'}
+              onClick={() => {
+                setViewMode('lanes');
+                setFocusedSegmentPath(null);
+              }}
+            >
+              Lanes
+            </button>
+            <button
+              type="button"
+              className={`${action} aria-pressed:bg-accent`}
+              aria-pressed={viewMode === 'tree'}
+              onClick={() => setViewMode('tree')}
+            >
+              Segment tree
+            </button>
+          </div>
         </div>
-        <SegmentRows
-          key={current.id}
-          segment={current.root}
-          path={[]}
-          targets={targets}
-          disabled={disabled}
-          duration={Math.max(duration, current.durationMs)}
-          edit={(path, change) =>
-            update('Edit Motion Track', (track) => ({
-              ...track,
-              root: editSegment(track.root, path, change),
-            }))
-          }
-        />
+        {viewMode === 'lanes' ? (
+          <FlatLanesView
+            key={current.id}
+            track={current}
+            nodes={nodes}
+            disabled={disabled}
+            duration={Math.max(duration, current.durationMs)}
+            onUpdate={update}
+            onOpenSegmentTree={(path) => {
+              setFocusedSegmentPath(path);
+              setViewMode('tree');
+            }}
+          />
+        ) : (
+          <SegmentRows
+            key={current.id}
+            segment={current.root}
+            path={[]}
+            targets={targets}
+            disabled={disabled}
+            duration={Math.max(duration, current.durationMs)}
+            focusedPath={focusedSegmentPath}
+            edit={(path, change) =>
+              update('Edit Motion Track', (track) => ({
+                ...track,
+                root: editSegment(track.root, path, change),
+              }))
+            }
+          />
+        )}
         <div className="grid grid-cols-[minmax(100px,1fr)_3fr] items-center gap-3">
           <span>Markers</span>
           <Lane>

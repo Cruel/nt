@@ -445,3 +445,541 @@ export function asInlineTrack(id: string, data: MotionTrackData): InlineTrack {
   const { kind: _kind, ...fields } = data;
   return { id, ...fields };
 }
+
+export type KeyRef = { path: number[]; timeMs: number };
+export type CopiedKey = {
+  path: number[];
+  relativeTimeMs: number;
+  value: Frame['value'];
+  easing?: Frame['easing'];
+};
+export type MotionLane = {
+  id: string;
+  path: number[];
+  treePath: number[];
+  startOffsetMs: number;
+  label: string;
+  target: Target;
+  editable: boolean;
+  readOnlyReason?: string;
+  segment: KeyframeSegment | Extract<MotionSegmentData, { type: 'oscillate' }>;
+};
+
+export const keyRefId = (ref: KeyRef) => `${JSON.stringify(ref.path)}@${ref.timeMs}`;
+
+function resolveTargetLabel(_nodes: readonly StageNodeData[], target: Target): string {
+  return target === 'self' ? 'self' : target.join(' / ');
+}
+
+function laneFieldLabel(segment: MotionLane['segment']): string {
+  if (segment.type === 'oscillate') {
+    return `${segment.parameter ?? segment.kind} oscillation`;
+  }
+  const suffix = segment.modelMorph
+    ? ` / ${segment.modelMorph}`
+    : segment.modelNode
+      ? ` / ${segment.modelNode}`
+      : '';
+  return `${segment.property}${suffix}${segment.parameter ? ` / ${segment.parameter}` : ''}`;
+}
+
+export function extractTrackLanes(
+  root: MotionSegmentData,
+  nodes: readonly StageNodeData[] = [],
+): MotionLane[] {
+  const lanes: MotionLane[] = [];
+  function walk(
+    segment: MotionSegmentData,
+    path: number[],
+    treePath: number[],
+    offset: number,
+    targetOverride?: Target,
+    readOnlyReason?: string,
+  ) {
+    if ('children' in segment) {
+      if (segment.type === 'stagger' && segment.targets?.length) {
+        const template = segment.children[0];
+        if (!template) return;
+        segment.targets.forEach((target, i) => {
+          walk(
+            template,
+            [...path, 0],
+            path,
+            offset + i * segment.stepMs,
+            target,
+            'Shared stagger template',
+          );
+        });
+        return;
+      }
+      let childOffset = offset;
+      segment.children.forEach((child, i) => {
+        const nextOffset = segment.type === 'stagger' ? offset + i * segment.stepMs : childOffset;
+        walk(
+          child,
+          [...path, i],
+          segment.type === 'stagger' ? path : [...path, i],
+          nextOffset,
+          targetOverride,
+          readOnlyReason ?? (segment.type === 'stagger' ? 'Stagger segment' : undefined),
+        );
+        if (segment.type === 'sequence') childOffset += child.durationMs;
+      });
+      return;
+    }
+    const target = targetOverride ?? segment.target;
+    const reason =
+      readOnlyReason ?? (segment.type === 'oscillate' ? 'Oscillate segment' : undefined);
+    lanes.push({
+      id: `${JSON.stringify(path)}@${offset}:${JSON.stringify(target)}`,
+      path,
+      treePath,
+      startOffsetMs: offset,
+      label: `${resolveTargetLabel(nodes, target)} · ${laneFieldLabel(segment)}`,
+      target,
+      editable: !reason && segment.type === 'keyframes',
+      ...(reason ? { readOnlyReason: reason } : {}),
+      segment,
+    });
+  }
+  walk(root, [], [], 0);
+  return lanes;
+}
+
+function solveCubicBezierY(x: number, x1: number, y1: number, x2: number, y2: number): number {
+  const cx = 3 * x1;
+  const bx = 3 * (x2 - x1) - cx;
+  const ax = 1 - cx - bx;
+  const cy = 3 * y1;
+  const by = 3 * (y2 - y1) - cy;
+  const ay = 1 - cy - by;
+  const sampleX = (t: number) => ((ax * t + bx) * t + cx) * t;
+  const sampleDX = (t: number) => (3 * ax * t + 2 * bx) * t + cx;
+  const sampleY = (t: number) => ((ay * t + by) * t + cy) * t;
+  let t = x;
+  for (let i = 0; i < 8; i += 1) {
+    const err = sampleX(t) - x;
+    if (Math.abs(err) < 1e-6) break;
+    const dx = sampleDX(t);
+    if (Math.abs(dx) < 1e-6) break;
+    t -= err / dx;
+  }
+  t = Math.max(0, Math.min(1, t));
+  return sampleY(t);
+}
+
+function easeOutBounce(x: number): number {
+  const n1 = 7.5625;
+  const d1 = 2.75;
+  if (x < 1 / d1) return n1 * x * x;
+  if (x < 2 / d1) return n1 * (x -= 1.5 / d1) * x + 0.75;
+  if (x < 2.5 / d1) return n1 * (x -= 2.25 / d1) * x + 0.9375;
+  return n1 * (x -= 2.625 / d1) * x + 0.984375;
+}
+
+function evaluatePresetIn(family: string, t: number): number {
+  switch (family) {
+    case 'quadratic':
+      return t * t;
+    case 'cubic':
+      return t * t * t;
+    case 'quartic':
+      return t * t * t * t;
+    case 'quintic':
+      return t * t * t * t * t;
+    case 'sine':
+      return 1 - Math.cos((t * Math.PI) / 2);
+    case 'exponential':
+      return t === 0 ? 0 : 2 ** (10 * t - 10);
+    case 'circular':
+      return 1 - Math.sqrt(Math.max(0, 1 - t * t));
+    case 'back': {
+      const c1 = 1.70158;
+      return (c1 + 1) * t * t * t - c1 * t * t;
+    }
+    case 'bounce':
+      return 1 - easeOutBounce(1 - t);
+    case 'elastic':
+      if (t === 0 || t === 1) return t;
+      return -(2 ** (10 * t - 10)) * Math.sin(((t * 10 - 10.75) * 2 * Math.PI) / 3);
+    default:
+      return t;
+  }
+}
+
+export function evaluateEasing(easing: Frame['easing'] | undefined, u: number): number {
+  const t = Math.max(0, Math.min(1, u));
+  if (!easing || easing === 'linear') return t;
+  if (typeof easing === 'object') {
+    return solveCubicBezierY(t, easing.x1, easing.y1, easing.x2, easing.y2);
+  }
+  const match = /^([a-z]+)-(in-out|in|out)$/.exec(easing);
+  if (!match) return t;
+  const [, family, dir] = match;
+  if (dir === 'in') return evaluatePresetIn(family!, t);
+  if (dir === 'out') return 1 - evaluatePresetIn(family!, 1 - t);
+  return t < 0.5
+    ? evaluatePresetIn(family!, t * 2) / 2
+    : 1 - evaluatePresetIn(family!, 2 - t * 2) / 2;
+}
+
+function parseHexColor(hex: string): [number, number, number] {
+  return [
+    parseInt(hex.slice(1, 3), 16),
+    parseInt(hex.slice(3, 5), 16),
+    parseInt(hex.slice(5, 7), 16),
+  ];
+}
+
+function formatHexColor(r: number, g: number, b: number): string {
+  const byte = (v: number) =>
+    Math.max(0, Math.min(255, Math.round(v)))
+      .toString(16)
+      .padStart(2, '0');
+  return `#${byte(r)}${byte(g)}${byte(b)}`;
+}
+
+function cloneValue(value: Frame['value']): Frame['value'] {
+  if (Array.isArray(value)) return [...value] as Frame['value'];
+  if (typeof value === 'object' && value !== null) return { ...value };
+  return value;
+}
+
+function interpolateValue(a: Frame['value'], b: Frame['value'], t: number): Frame['value'] {
+  if (typeof a === 'boolean') return a;
+  if (typeof a === 'number' && typeof b === 'number') return a + (b - a) * t;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.map((v, i) => v + ((b[i] ?? v) - v) * t) as Frame['value'];
+  }
+  if (typeof a === 'string' && typeof b === 'string' && /^#[0-9a-fA-F]{6}$/.test(a)) {
+    const ca = parseHexColor(a);
+    const cb = parseHexColor(b);
+    return formatHexColor(
+      ca[0] + (cb[0] - ca[0]) * t,
+      ca[1] + (cb[1] - ca[1]) * t,
+      ca[2] + (cb[2] - ca[2]) * t,
+    );
+  }
+  if (typeof a === 'object' && a !== null && typeof b === 'object' && b !== null) {
+    const oa = a as { r: number; g: number; b: number; a: number };
+    const ob = b as { r: number; g: number; b: number; a: number };
+    return {
+      r: oa.r + (ob.r - oa.r) * t,
+      g: oa.g + (ob.g - oa.g) * t,
+      b: oa.b + (ob.b - oa.b) * t,
+      a: oa.a + (ob.a - oa.a) * t,
+    };
+  }
+  return cloneValue(a);
+}
+
+/** Evaluates a keyframe segment using outgoing easing, matching the C++ runtime. */
+export function sampleKeyframeSegment(
+  segment: KeyframeSegment,
+  localTimeMs: number,
+): Frame['value'] {
+  const { frames } = segment;
+  const first = frames[0]!;
+  if (localTimeMs <= first.timeMs) return cloneValue(first.value);
+  const last = frames.at(-1)!;
+  if (localTimeMs >= last.timeMs) return cloneValue(last.value);
+  for (let i = 0; i < frames.length - 1; i += 1) {
+    const a = frames[i]!;
+    const b = frames[i + 1]!;
+    if (localTimeMs <= b.timeMs) {
+      if (typeof a.value === 'boolean') return a.value;
+      const u = (localTimeMs - a.timeMs) / Math.max(1, b.timeMs - a.timeMs);
+      const t = evaluateEasing(a.easing, u);
+      return interpolateValue(a.value, b.value, t);
+    }
+  }
+  return cloneValue(last.value);
+}
+
+const GRID_STEPS = [
+  1, 5, 10, 25, 50, 100, 250, 500, 1000, 2000, 5000, 10_000, 30_000, 60_000, 300_000, 600_000,
+];
+
+export function computeGridStep(spanMs: number): number {
+  const target = Math.max(1, spanMs) / 8;
+  for (const step of GRID_STEPS) {
+    if (step >= target) return step;
+  }
+  return GRID_STEPS.at(-1)!;
+}
+
+export function snapTime(
+  rawMs: number,
+  options: {
+    stepMs: number;
+    candidates: readonly number[];
+    thresholdMs: number;
+    bypass?: boolean;
+    maxTime?: number;
+  },
+): number {
+  const max = options.maxTime ?? MAX_TIME;
+  const clamped = Math.max(0, Math.min(max, Math.round(rawMs)));
+  if (options.bypass) return clamped;
+  let best = clamped;
+  let bestDist = options.thresholdMs + 1;
+  for (const candidate of options.candidates) {
+    const dist = Math.abs(candidate - rawMs);
+    if (dist <= options.thresholdMs && dist < bestDist) {
+      bestDist = dist;
+      best = Math.max(0, Math.min(max, Math.round(candidate)));
+    }
+  }
+  if (bestDist <= options.thresholdMs) return best;
+  const step = Math.max(1, options.stepMs);
+  return Math.max(0, Math.min(max, Math.round(rawMs / step) * step));
+}
+
+export function minTrackDuration(track: InlineTrack): number {
+  let min = 0;
+  for (const marker of track.markers ?? []) min = Math.max(min, marker.timeMs);
+  function walk(segment: MotionSegmentData, offset: number) {
+    if ('children' in segment) {
+      if (segment.type === 'stagger' && segment.targets?.length) {
+        const template = segment.children[0];
+        if (!template) return;
+        segment.targets.forEach((_, i) => walk(template, offset + i * segment.stepMs));
+        return;
+      }
+      let childOffset = offset;
+      segment.children.forEach((child, i) => {
+        walk(child, segment.type === 'stagger' ? offset + i * segment.stepMs : childOffset);
+        if (segment.type === 'sequence') childOffset += child.durationMs;
+      });
+      return;
+    }
+    if (segment.type === 'keyframes') {
+      const last = segment.frames.at(-1);
+      if (last) min = Math.max(min, offset + last.timeMs);
+    } else {
+      min = Math.max(min, offset + segment.durationMs);
+    }
+  }
+  walk(track.root, 0);
+  if (track.loop && track.loop !== 'once') min = Math.max(1, min);
+  return min;
+}
+
+export function resizeTrackDuration(track: InlineTrack, nextDurationMs: number): InlineTrack {
+  if (!Number.isSafeInteger(nextDurationMs) || nextDurationMs < 0 || nextDurationMs > MAX_TIME) {
+    throw new Error('Track duration must be an integer between 0 and 86400000 ms.');
+  }
+  const min = minTrackDuration(track);
+  if (nextDurationMs < min) {
+    throw new Error(`Cannot shorten track below ${min} ms without removing keys or markers.`);
+  }
+  const clampRoot = (segment: MotionSegmentData): MotionSegmentData => {
+    if (!('children' in segment)) {
+      return { ...segment, durationMs: nextDurationMs };
+    }
+    if (segment.type === 'parallel') {
+      return {
+        ...segment,
+        durationMs: nextDurationMs,
+        children: segment.children.map((child) =>
+          child.durationMs > nextDurationMs && child.type === 'keyframes'
+            ? { ...child, durationMs: Math.max(nextDurationMs, child.frames.at(-1)?.timeMs ?? 0) }
+            : child,
+        ),
+      };
+    }
+    return { ...segment, durationMs: nextDurationMs };
+  };
+  return { ...track, durationMs: nextDurationMs, root: clampRoot(track.root) };
+}
+
+function getSegmentAt(root: MotionSegmentData, path: readonly number[]): MotionSegmentData | null {
+  let current: MotionSegmentData = root;
+  for (const index of path) {
+    if (!('children' in current) || !current.children[index]) return null;
+    current = current.children[index]!;
+  }
+  return current;
+}
+
+export function addKeyframeAtTime(
+  track: InlineTrack,
+  path: readonly number[],
+  localTimeMs: number,
+): InlineTrack {
+  const segment = getSegmentAt(track.root, path);
+  if (!segment || segment.type !== 'keyframes') {
+    throw new Error('Cannot add a keyframe to this segment.');
+  }
+  const timeMs = Math.max(0, Math.min(MAX_TIME, Math.round(localTimeMs)));
+  if (segment.frames.some((frame) => frame.timeMs === timeMs)) {
+    throw new Error(`A keyframe already exists at ${timeMs} ms.`);
+  }
+  const value = sampleKeyframeSegment(segment, timeMs);
+  const root = editSegment(track.root, path, (target) =>
+    target.type === 'keyframes' ? editFrame(target, null, { timeMs, value }) : target,
+  );
+  return { ...track, root };
+}
+
+export function setKeyEasing(
+  track: InlineTrack,
+  path: readonly number[],
+  timeMs: number,
+  easing: Frame['easing'],
+): InlineTrack {
+  const root = editSegment(track.root, path, (target) => {
+    if (target.type !== 'keyframes') return target;
+    const index = target.frames.findIndex((frame) => frame.timeMs === timeMs);
+    if (index < 0) throw new Error('Keyframe no longer exists.');
+    const nextFrame: Frame = { ...target.frames[index]! };
+    if (easing === undefined) delete nextFrame.easing;
+    else nextFrame.easing = easing;
+    return editFrame(target, index, nextFrame);
+  });
+  return { ...track, root };
+}
+
+export function applyMultiKeyMove(
+  track: InlineTrack,
+  keys: readonly KeyRef[],
+  deltaMs: number,
+): InlineTrack {
+  const delta = Math.round(deltaMs);
+  if (!keys.length || delta === 0) return track;
+  const byPath = new Map<string, { path: number[]; times: Set<number> }>();
+  for (const key of keys) {
+    const id = JSON.stringify(key.path);
+    const entry = byPath.get(id) ?? { path: key.path, times: new Set<number>() };
+    entry.times.add(key.timeMs);
+    byPath.set(id, entry);
+  }
+  let root = track.root;
+  for (const { path, times } of byPath.values()) {
+    root = editSegment(root, path, (target) => {
+      if (target.type !== 'keyframes') return target;
+      const moved: Frame[] = [];
+      const stayed: Frame[] = [];
+      for (const frame of target.frames) {
+        if (times.has(frame.timeMs)) {
+          const nextTime = frame.timeMs + delta;
+          if (!Number.isSafeInteger(nextTime) || nextTime < 0 || nextTime > MAX_TIME) {
+            throw new Error('Keyframe time is outside the valid range.');
+          }
+          moved.push({ ...frame, timeMs: nextTime });
+        } else {
+          stayed.push(frame);
+        }
+      }
+      if (moved.length !== times.size) throw new Error('Keyframe no longer exists.');
+      const occupied = new Set(stayed.map((frame) => frame.timeMs));
+      for (const frame of moved) {
+        if (occupied.has(frame.timeMs)) {
+          throw new Error(`Keyframe time ${frame.timeMs} ms is already occupied.`);
+        }
+        occupied.add(frame.timeMs);
+      }
+      const frames = [...stayed, ...moved].sort((a, b) => a.timeMs - b.timeMs);
+      return {
+        ...target,
+        frames,
+        durationMs: Math.max(target.durationMs, frames.at(-1)!.timeMs),
+      };
+    });
+  }
+  return { ...track, root };
+}
+
+export function deleteSelectedKeys(track: InlineTrack, keys: readonly KeyRef[]): InlineTrack {
+  if (!keys.length) return track;
+  const byPath = new Map<string, { path: number[]; times: Set<number> }>();
+  for (const key of keys) {
+    const id = JSON.stringify(key.path);
+    const entry = byPath.get(id) ?? { path: key.path, times: new Set<number>() };
+    entry.times.add(key.timeMs);
+    byPath.set(id, entry);
+  }
+  let root = track.root;
+  for (const { path, times } of byPath.values()) {
+    root = editSegment(root, path, (target) => {
+      if (target.type !== 'keyframes') return target;
+      const frames = target.frames.filter((frame) => !times.has(frame.timeMs));
+      if (!frames.length) throw new Error('A keyframe segment must contain at least one keyframe.');
+      return { ...target, frames };
+    });
+  }
+  return { ...track, root };
+}
+
+export function copyKeysFromTrack(track: InlineTrack, keys: readonly KeyRef[]): CopiedKey[] {
+  const raw: { path: number[]; timeMs: number; value: Frame['value']; easing?: Frame['easing'] }[] =
+    [];
+  for (const key of keys) {
+    const segment = getSegmentAt(track.root, key.path);
+    if (!segment || segment.type !== 'keyframes') continue;
+    const frame = segment.frames.find((candidate) => candidate.timeMs === key.timeMs);
+    if (!frame) continue;
+    raw.push({
+      path: [...key.path],
+      timeMs: frame.timeMs,
+      value: cloneValue(frame.value),
+      ...(frame.easing !== undefined ? { easing: frame.easing } : {}),
+    });
+  }
+  if (!raw.length) return [];
+  const origin = Math.min(...raw.map((item) => item.timeMs));
+  return raw.map((item) => ({
+    path: item.path,
+    relativeTimeMs: item.timeMs - origin,
+    value: item.value,
+    ...(item.easing !== undefined ? { easing: item.easing } : {}),
+  }));
+}
+
+export function pasteKeys(
+  track: InlineTrack,
+  copied: readonly CopiedKey[],
+  pasteTimeMs: number,
+): { track: InlineTrack; pasted: KeyRef[] } {
+  if (!copied.length) return { track, pasted: [] };
+  const base = Math.max(0, Math.round(pasteTimeMs));
+  const byPath = new Map<string, { path: number[]; items: CopiedKey[] }>();
+  for (const item of copied) {
+    const id = JSON.stringify(item.path);
+    const entry = byPath.get(id) ?? { path: item.path, items: [] };
+    entry.items.push(item);
+    byPath.set(id, entry);
+  }
+  let root = track.root;
+  const pasted: KeyRef[] = [];
+  for (const { path, items } of byPath.values()) {
+    root = editSegment(root, path, (target) => {
+      if (target.type !== 'keyframes') return target;
+      const occupied = new Set(target.frames.map((frame) => frame.timeMs));
+      const added: Frame[] = [];
+      for (const item of items) {
+        const timeMs = base + item.relativeTimeMs;
+        if (!Number.isSafeInteger(timeMs) || timeMs < 0 || timeMs > MAX_TIME) {
+          throw new Error('Pasted keyframe time is outside the valid range.');
+        }
+        if (occupied.has(timeMs)) {
+          throw new Error(`Cannot paste onto occupied time ${timeMs} ms.`);
+        }
+        occupied.add(timeMs);
+        added.push({
+          timeMs,
+          value: cloneValue(item.value),
+          ...(item.easing !== undefined ? { easing: item.easing } : {}),
+        });
+        pasted.push({ path: [...path], timeMs });
+      }
+      const frames = [...target.frames, ...added].sort((a, b) => a.timeMs - b.timeMs);
+      return {
+        ...target,
+        frames,
+        durationMs: Math.max(target.durationMs, frames.at(-1)!.timeMs),
+      };
+    });
+  }
+  return { track: { ...track, root }, pasted };
+}
