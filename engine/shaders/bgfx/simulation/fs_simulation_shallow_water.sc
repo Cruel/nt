@@ -42,7 +42,7 @@ void main()
         impulse += 0.025 * (1.0 - step(u_rainRate.x * dt, random));
     }
     float nextHeight = openWater * (state.x + velocity + courant * courant * laplacian + impulse);
-    vec2 gradient = vec2(dFdx(nextHeight), dFdy(nextHeight)) *
-                    sign(vec2(dFdx(uv.x), dFdy(uv.y)));
+    // Screen-space derivatives may cover a pixel or a 2x2 block, so devices would disagree on the slope.
+    vec2 gradient = 0.5 * vec2(right - left, up - down);
     gl_FragData[0] = vec4(nextHeight, openWater * state.x, openWater * gradient);
 }

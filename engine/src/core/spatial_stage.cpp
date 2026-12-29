@@ -1185,7 +1185,13 @@ StageInputRouteTable build_input_routes(std::span<const ExpandedNode> nodes,
         for (auto& [name, input] : inputs) {
             if (!input.source)
                 continue;
-            auto& outer = table.at(input.source->first).at(input.source->second);
+            const auto mount = table.find(input.source->first);
+            if (mount == table.end())
+                continue;
+            const auto found = mount->second.find(input.source->second);
+            if (found == mount->second.end())
+                continue;
+            auto& outer = found->second;
             if (!input.rate_binding.empty())
                 outer.rate_binding = input.rate_binding;
             if (!input.opaque_binding.empty() && outer.kind == CompositionInputKind::Color)

@@ -62,7 +62,8 @@ single physical `vec4` each, including parameters exposed as logical floats or v
 compiler certifies the interface for GLSL 330, ESSL 300, and Metal.
 
 - `simulation-shallow-water` stores height, previous height, and the two height gradients in
-  attachment 0. Wave speed is in texels per second and damping is per second. The optional
+  attachment 0. The gradients come from the neighbouring texels, so they lag the height by one step.
+  Wave speed is in texels per second and damping is per second. The optional
   linear `s_boundaryMask` uses red as water openness, with white for open water and black for
   reflective shorelines. Intermediate values damp the boundary. Rain rate controls the
   per-texel rate of small drops. One seed gives the same drops on every device.

@@ -1837,10 +1837,13 @@ SessionState::set_stage_node_motion(const CompiledProject& project, StageNodeKey
     if (!within_ambient_motion_limit(authored, next))
         return Result<void, Diagnostics>::failure(feature_error(
             "motion.entry_limit", "A Stage Node plays at most 8 Ambient Motion Entries"));
-    for (const auto& [id, motion] : next)
-        if (current == m_stage_motion.end() || !current->second.contains(id) ||
-            current->second.at(id) != motion)
-            erase_phase(id);
+    for (const auto& [id, motion] : next) {
+        if (current != m_stage_motion.end())
+            if (const auto previous = current->second.find(id);
+                previous != current->second.end() && previous->second == motion)
+                continue;
+        erase_phase(id);
+    }
     m_stage_motion.insert_or_assign(std::move(key), std::move(next));
     return Result<void, Diagnostics>::success();
 }
