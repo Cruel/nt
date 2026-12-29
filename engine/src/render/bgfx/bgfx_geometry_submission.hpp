@@ -206,6 +206,8 @@ public:
         m_direct_grid_next_budget = std::move(grids);
     }
     void renew_direct_canvas_reservation();
+    // After silent frames, which consume the storage admitted for the picture that follows them.
+    void restore_direct_canvas_reservation();
     void reset_direct_canvas();
 
 private:
@@ -280,6 +282,12 @@ private:
     std::size_t m_direct_canvas_next_budget = 0;
     std::size_t m_direct_text_next_budget = 0;
     std::vector<GridSize> m_direct_grid_next_budget;
+    // The picture admitted since the last frame, which is still to be drawn.
+    struct {
+        std::size_t quads = 0;
+        std::size_t text_quads = 0;
+        std::vector<GridSize> grids;
+    } m_direct_admitted;
     bool m_reserved_grids = false;
     uint16_t m_quad_program = UINT16_MAX;
     uint16_t m_model_program = UINT16_MAX;

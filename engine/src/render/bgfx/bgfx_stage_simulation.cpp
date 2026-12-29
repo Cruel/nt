@@ -301,8 +301,7 @@ StageSurfaceExecutor::prewarm_simulations(std::span<const SimulationStepRequest>
         if (pool.views.views())
             submit_chunk();
         pool.resolve(decision);
-        // Silent frames consumed the transient storage reserved for the next real frame.
-        m_geometry.renew_direct_canvas_reservation();
+        m_geometry.restore_direct_canvas_reservation();
     };
     for (const auto& request : requests) {
         if (!request.substeps || !request.target->storage.format)

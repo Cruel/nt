@@ -1670,6 +1670,7 @@ void GeometrySubmission::reset_direct_canvas()
     m_direct_canvas_next_budget = 0;
     m_direct_text_next_budget = 0;
     m_direct_grid_next_budget.clear();
+    m_direct_admitted = {};
     m_render_host->direct_grids.reset();
     m_render_host->direct_canvas.reset();
     m_render_host->direct_stage_text.reset();
@@ -1956,11 +1957,7 @@ GeometrySubmission::admit_direct_canvas(std::span<const QuadBatch* const> batche
         return Result::failure(
             {{.code = "stage.transient_capacity",
               .message = "Direct Canvas full-reveal Text reservation unavailable"}});
-    // Simulation prewarm may submit silent frames before this picture is drawn. The renewed
-    // reservation must cover it, not only the picture before it.
-    m_direct_canvas_next_budget = std::max(m_direct_canvas_next_budget, canvas_quads);
-    m_direct_text_next_budget = std::max(m_direct_text_next_budget, text_quads);
-    cover_grids(m_direct_grid_next_budget, grids);
+    m_direct_admitted = {canvas_quads, text_quads, std::move(grids)};
     return Result::success();
 }
 
@@ -1990,13 +1987,22 @@ void GeometrySubmission::rewind_direct_canvas(const DirectCanvasMark& mark) noex
 
 void GeometrySubmission::renew_direct_canvas_reservation()
 {
-    if (m_direct_canvas_next_budget &&
-        !m_render_host->direct_canvas.reserve(m_direct_canvas_next_budget, quad_vertex_layout()))
+    m_direct_admitted = {};
+    restore_direct_canvas_reservation();
+}
+
+void GeometrySubmission::restore_direct_canvas_reservation()
+{
+    const auto quads = std::max(m_direct_canvas_next_budget, m_direct_admitted.quads);
+    const auto text_quads = std::max(m_direct_text_next_budget, m_direct_admitted.text_quads);
+    auto grids = m_direct_grid_next_budget;
+    cover_grids(grids, m_direct_admitted.grids);
+    if (quads && !m_render_host->direct_canvas.reserve(quads, quad_vertex_layout()))
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Committed direct Canvas reservation lost");
-    if (!m_render_host->direct_grids.reserve(m_direct_grid_next_budget, quad_vertex_layout()))
+    if (!m_render_host->direct_grids.reserve(grids, quad_vertex_layout()))
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Committed Canvas grid reservation lost");
-    if (m_direct_text_next_budget && !m_render_host->direct_stage_text.reserve(
-                                         m_direct_text_next_budget, active_text_vertex_layout()))
+    if (text_quads &&
+        !m_render_host->direct_stage_text.reserve(text_quads, active_text_vertex_layout()))
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Committed direct Stage Text reservation lost");
 }
 
