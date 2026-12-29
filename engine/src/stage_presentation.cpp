@@ -3084,9 +3084,12 @@ bool StagePresentationBackend::begin_continuous_capture(std::chrono::microsecond
 {
     if (!m_fixed_sample || !set_focused_preview_sample_time(std::nullopt))
         return false;
+    const auto frame = m_frames.find(*m_revision);
+    if (frame == m_frames.end())
+        return false;
     set_focused_model_live(true);
     reset_model_springs();
-    for (auto& [_, playback] : m_frames.at(*m_revision)->focused_model_playbacks)
+    for (auto& [_, playback] : frame->second->focused_model_playbacks)
         playback.gameplay_start = playback.ambient_start = clip_start;
     return true;
 }

@@ -2578,12 +2578,12 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                 return reject();
             std::optional<core::StageMountSlotId> slot;
             if (names == 2) {
-                auto id = parse_id<core::StageMountSlotId>(args.get<std::string>(first));
+                auto id = parse_id<core::StageMountSlotId>(args[first].as<std::string>());
                 if (!id)
                     return mutation(view, Result::failure(id.error()));
                 slot = *id.value_if();
             }
-            const auto path = args.get<std::string>(first + names - 1);
+            const auto path = args[first + names - 1].as<std::string>();
             const sol::object inputs = args[first + names];
             const sol::object options =
                 count == names + 2 ? sol::object(args[first + names + 1]) : nil(view);

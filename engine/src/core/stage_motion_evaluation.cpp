@@ -99,13 +99,25 @@ private:
         return found == inputs->second.end() ? nullptr : &found->second;
     }
 
+    const StageInputRoutes* routes(std::size_t node, const std::string& name) const
+    {
+        const auto mount = m_stage.input_routes.find(node);
+        if (mount == m_stage.input_routes.end())
+            return nullptr;
+        const auto found = mount->second.find(name);
+        return found == mount->second.end() ? nullptr : &found->second;
+    }
+
     bool animated_source(const StageInputRoutes& input) const
     {
         for (const auto* source = &input.source; *source;) {
             const auto& [node, name] = **source;
             if (motion(node, name))
                 return true;
-            source = &m_stage.input_routes.at(node).at(name).source;
+            const auto* outer = routes(node, name);
+            if (!outer)
+                return false;
+            source = &outer->source;
         }
         return false;
     }
@@ -124,11 +136,10 @@ private:
                     continue;
                 routed = input_motion_value(*mapped);
             }
-            if (route.property == MotionProperty::CompositionInput)
-                propagate(route.node, route.parameter,
-                          m_stage.input_routes.at(route.node).at(route.parameter), routed);
-            else
+            if (route.property != MotionProperty::CompositionInput)
                 write(route, routed);
+            else if (const auto* inner = routes(route.node, route.parameter))
+                propagate(route.node, route.parameter, *inner, routed);
         }
     }
 

@@ -111,8 +111,9 @@ prepare_composition_input_change(const core::SpatialDefinitions& spatial,
             (!change.reset_all && !change.set.contains(name) && !change.clear.contains(name)))
             continue;
         auto& eased = prepared.easing.inputs[name];
-        if (change.set.contains(name))
-            eased.to = node->composition_inputs.at(name);
+        if (const auto value = node->composition_inputs.find(name);
+            change.set.contains(name) && value != node->composition_inputs.end())
+            eased.to = value->second;
     }
     return Result::success(std::move(prepared));
 }

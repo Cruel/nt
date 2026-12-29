@@ -3804,10 +3804,11 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                 if (const auto found = saved.find(node->key); found != saved.end())
                                     next = found->second;
                                 for (const auto& [name, motion] : writes)
-                                    next.insert_or_assign(
-                                        name, core::input_composition_value(
-                                                  motion.apply(core::input_motion_value(
-                                                      node->composition_inputs.at(name)))));
+                                    if (const auto base = node->composition_inputs.find(name);
+                                        base != node->composition_inputs.end())
+                                        next.insert_or_assign(
+                                            name, core::input_composition_value(motion.apply(
+                                                      core::input_motion_value(base->second))));
                                 auto committed = m_state.set_stage_composition_inputs(
                                     m_project, node->key, std::move(next));
                                 if (!committed) {
