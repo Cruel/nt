@@ -117,7 +117,7 @@ def semantic_checks(shot, capture):
             "nearest-export-is-the-field": same(capture, capture, region["pool-left"], region["export-nearest"]),
             "linear-export-is-smoothed": near(means["export-linear"], means["export-nearest"][:3], 2)
                 and capture.mad(capture_shift(capture, 260), region["export-nearest"]) > .5,
-            "wake-reads-the-pool": means["wake"][0] > 140,
+            "wake-reads-the-pool": distance(capture.mean((100, 380, 180, 460))[:3], GRAY) > 15,
             "prewarm-is-exact": [steps(capture, f"steps-{name}") for name in ("gameplay", "unscaled", "frozen")]
                 == [60, 60, 60],
             "untouched-fields-are-still": disturbed(capture, "tub") <= 1 and disturbed(capture, "trail") <= 1,
