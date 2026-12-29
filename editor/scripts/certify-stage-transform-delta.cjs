@@ -40,6 +40,8 @@ app.setPath('userData', userData);
 app.commandLine.appendSwitch('use-gl', 'angle');
 app.commandLine.appendSwitch('use-angle', 'swiftshader');
 app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+// Software rendering on a busy machine outlasts the GPU watchdog, which then kills the process and loses the context.
+app.commandLine.appendSwitch('disable-gpu-watchdog');
 const sha = (value) => 'sha256:' + createHash('sha256').update(value).digest('hex');
 const address = { compositionInstances: [], terminal: ['sprite'] };
 const makeDocument = (space) => {

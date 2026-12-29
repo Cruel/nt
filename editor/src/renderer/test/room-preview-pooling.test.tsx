@@ -347,7 +347,7 @@ it('keeps the Scene Tree usable and reports a slow inline Stage video preview un
   expect(screen.queryByText('Preparing preview…')).not.toBeInTheDocument();
 });
 
-it('omits the video preparation hint when the video layer is hidden and keeps post-load refresh status out of the viewport', async () => {
+it('omits the video preparation hint when the video layer is hidden and shows post-load refresh status above the resident preview', async () => {
   const project = structuredClone(useProjectStore.getState().admittedProject!);
   project.assets.clip = {
     id: 'clip',
@@ -454,7 +454,8 @@ it('omits the video preparation hint when the video layer is hidden and keeps po
   expect(status).toHaveTextContent('Preparing preview…');
   expect(screen.queryByText(/Videos can take/)).not.toBeInTheDocument();
   const pane = view.container.querySelector('[data-preview-pane-id="main"]');
-  expect(pane?.parentElement?.querySelector('[role="status"]')).toBeNull();
+  expect(pane).toBeInTheDocument();
+  expect(pane?.contains(status)).toBe(false);
   rejectSecond(
     new Error(
       'Prepared video Animation frame is not resident: project:/clip.webm (scope=focused-preview focused-published=[a,b,c])',
