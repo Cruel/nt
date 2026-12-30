@@ -1,6 +1,7 @@
 #pragma once
 
 // Shared private worker protocol. No graphics or Project-authoring dependencies.
+#include <algorithm>
 #include "native_cli_render_transport.hpp"
 #include "native_cli_render_json.hpp"
 
@@ -108,7 +109,12 @@ inline Json run_worker(const fs::path& worker, const fs::path& staging, Json req
                        const Deadline& deadline, Json& warnings)
 {
     for (int attempt = 0; attempt < 2; ++attempt) {
-        request["timeoutMs"] = deadline.remaining();
+        const auto remaining = deadline.remaining();
+        // The worker caps render-frame and render-status requests at 600 s; review permits up to
+        // capture_max_timeout_ms per avatar, so clamp non-capture requests to the worker limit.
+        request["timeoutMs"] = request["operation"] == "capture-frames"
+                                   ? remaining
+                                   : std::min<std::uint64_t>(remaining, 600'000);
         const auto request_path = staging / "request.json";
         const auto response_path = staging / "response.json";
         write_json(request_path, request);

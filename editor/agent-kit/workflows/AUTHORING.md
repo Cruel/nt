@@ -71,6 +71,13 @@ transactions, external tooling, or execution. Key commands:
   `render material <id>` (`--shape cube|plane`, `--prewarm <0..240>` steps), `render stage|room|composition|animation|layout|text-style`.
   Humanoid overrides on `render model|character|stage`: `--vrma <asset-id>[:<clip>]`,
   `--gaze-target <none|camera|world:x,y,z|node:path|anchor:id>`, and `--target-node <path>` (stage only).
+- **Continuous Capture & Avatar Review:** `noveltea capture model <asset-or-path> --output-dir <folder>`
+  records evenly timed PNGs, `capture.json`, optional `poses.jsonl` (`--dump-pose`), and optional VP9
+  `capture.webm` (`--video`); local `.vrm`/`.vrma` files work without a Project. `noveltea review
+  <avatar.vrm|asset-id>...` runs `humanoid-review` (five stills, expression sheet, 4 s camera-orbit
+  turntable, five shipped movements with hips horizontal lock, optional `--motion`, offline `index.html`,
+  and side-by-side comparison page for multiple avatars). Without `--output-dir`, `review` writes to a
+  temporary folder and reports its path.
 - **Tests & spatial verification:** `noveltea test run [<id>] --verify-spatial --json`.
 - **Packaging & export:** `package export`, `platform export`.
 

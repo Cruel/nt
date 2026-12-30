@@ -687,7 +687,18 @@ def main():
                 # 1. Local VRM with missing expressions, no --output-dir (JSON).
                 payload = run_cli(
                     cli,
-                    ["review", vrm_path, "--width", 160, "--height", 160, "--backend", "software"],
+                    [
+                        "review",
+                        vrm_path,
+                        "--width",
+                        160,
+                        "--height",
+                        160,
+                        "--backend",
+                        "software",
+                        "--timeout-ms",
+                        1200000,
+                    ],
                     cwd=empty,
                 )
                 assert list(empty.iterdir()) == [], "Review must not create files in cwd"

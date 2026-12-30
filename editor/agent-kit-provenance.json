@@ -46,7 +46,7 @@
         },
         {
           "input": "tools/editor_tool/native_cli_help.txt",
-          "sha256": "315a1289157153232f18ebd08dc52cdbb3a4a911cbb0782a8a025f5c617a9c11"
+          "sha256": "9da640d7aac30583d258b7c495a59e6d5bf9f2e61084b675f1a0068ffe648f8b"
         }
       ]
     },
@@ -142,7 +142,7 @@
         },
         {
           "input": "tools/editor_tool/native_cli_help.txt",
-          "sha256": "315a1289157153232f18ebd08dc52cdbb3a4a911cbb0782a8a025f5c617a9c11"
+          "sha256": "9da640d7aac30583d258b7c495a59e6d5bf9f2e61084b675f1a0068ffe648f8b"
         }
       ]
     },
@@ -860,7 +860,7 @@
         },
         {
           "input": "tools/editor_tool/native_cli_help.txt",
-          "sha256": "315a1289157153232f18ebd08dc52cdbb3a4a911cbb0782a8a025f5c617a9c11"
+          "sha256": "9da640d7aac30583d258b7c495a59e6d5bf9f2e61084b675f1a0068ffe648f8b"
         }
       ]
     }
