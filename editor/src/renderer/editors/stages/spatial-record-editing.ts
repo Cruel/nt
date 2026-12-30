@@ -13,6 +13,7 @@ export {
   inferStageNodeEditorContext,
 } from '../../../shared/project-schema/stage-node-attachments';
 import { defaultProjectFieldCommand, projectEdits } from '@/commands/project-editing';
+import type { CommandExecutionResult, CommandRequest } from '@/commands/command-types';
 import { nativeFieldJsonPatches } from '@/commands/native-field-json-patches';
 import { useCommandStore } from '@/commands/command-store';
 import type { CanvasDropRecord } from '../../../shared/preview-protocol';
@@ -21,6 +22,17 @@ import { buildJsonPointer } from '@/project/json-pointer';
 import { jsonValuesEqual, toJsonValue, type JsonValue } from '@/project/json-value';
 import { spatialEditOwner, spatialEditSaveUnit } from '@/project/spatial-edit-owner';
 import type { MotionTrackData } from '../../../shared/project-schema/authoring-motion-tracks';
+import { emptyMaterialApplication } from '../../../shared/project-schema/authoring-material-applications';
+import {
+  defaultMaterialData,
+  materialRole,
+} from '../../../shared/project-schema/authoring-materials';
+import {
+  materialPresets,
+  type MaterialPresetId,
+} from '../../../shared/project-schema/authoring-material-presets';
+import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
+import type { ShaderRole } from '../../../shared/project-schema/authoring-shaders';
 import {
   normalizeInlineStage,
   type InlineStageData,
@@ -704,6 +716,107 @@ export function commitSpatialNodeTransform(
   );
 }
 
+function buildSpatialNodeFieldsPatchCommand(
+  owner: NonNullable<ReturnType<typeof spatialEditOwner>>,
+  nodePath: readonly string[],
+  patch: Partial<StageNodeData>,
+  label: string,
+): CommandRequest {
+  if (
+    Object.hasOwn(patch, 'camera') &&
+    patch.camera === undefined &&
+    owner.record.data.kind === 'stage' &&
+    isOutputCameraAncestor(owner.record.data, nodePath)
+  ) {
+    throw new Error('Camera used by an output cannot be removed.');
+  }
+  const { node, pathParts } = locateSpatialNodePointer(owner, nodePath);
+  const candidate: Record<string, unknown> = { ...node };
+  const patches: NodePatchOp[] = [];
+  for (const [key, value] of Object.entries(patch)) {
+    const current = (node as Record<string, unknown>)[key];
+    const pointer = buildJsonPointer([...pathParts, key]);
+    if (value === undefined) {
+      delete candidate[key];
+      if (current !== undefined) {
+        patches.push({ op: 'remove', path: pointer });
+      }
+    } else {
+      const serialized = toJsonValue(JSON.parse(JSON.stringify(value)));
+      candidate[key] = serialized;
+      if (current === undefined) {
+        patches.push({ op: 'add', path: pointer, value: serialized });
+      } else if (!jsonValuesEqual(toJsonValue(current), serialized)) {
+        patches.push(...nativeFieldJsonPatches(toJsonValue(current), serialized, pointer));
+      }
+    }
+  }
+  if (
+    node.deformation !== undefined &&
+    !Object.hasOwn(patch, 'deformation') &&
+    attachmentTargetMissing('deformation', candidate)
+  ) {
+    delete candidate.deformation;
+    patches.push({ op: 'remove', path: buildJsonPointer([...pathParts, 'deformation']) });
+  }
+  // Output effects have no meaning without a drawable or flattened target, so they leave with it.
+  // A child clip needs no target and stays.
+  if (
+    node.compositing !== undefined &&
+    !Object.hasOwn(patch, 'compositing') &&
+    attachmentTargetMissing('compositing', candidate)
+  ) {
+    const path = buildJsonPointer([...pathParts, 'compositing']);
+    const { clip } = node.compositing;
+    if (clip) {
+      candidate.compositing = { clip };
+      patches.push({ op: 'replace', path, value: { clip } });
+    } else {
+      delete candidate.compositing;
+      patches.push({ op: 'remove', path });
+    }
+  } else if (!Object.hasOwn(patch, 'compositing') && blurViolation(candidate)) {
+    // Artwork keeps its other output effects when its group is no longer flattened.
+    const { blurRadius: _blur, ...rest } = node.compositing!;
+    candidate.compositing = rest;
+    patches.push({
+      op: 'remove',
+      path: buildJsonPointer([...pathParts, 'compositing', 'blurRadius']),
+    });
+  }
+  if (!patches.length) {
+    return {
+      type: 'project.applyPatch' as const,
+      label,
+      payload: [],
+      originSaveUnitId: owner.saveUnitId,
+      persistencePolicy: 'manual-save' as const,
+    };
+  }
+  const space = owner.record.data.kind === 'stage' ? owner.record.data.space : undefined;
+  if (billboardViolation(space, candidate)) throw new Error('Billboard requires World3D.');
+  const invalid = attachmentViolations(space, candidate);
+  if (invalid.length) throw new Error('Invalid Stage Node attachment: ' + invalid.join(', '));
+  if (patch.gridMesh === undefined && withoutOrphanedGridMesh(space, candidate) !== candidate) {
+    delete candidate.gridMesh;
+    patches.push({ op: 'remove', path: buildJsonPointer([...pathParts, 'gridMesh']) });
+    // Nothing is left to deform, for example after a plane became a box.
+    if (candidate.deformation !== undefined && !Object.hasOwn(patch, 'deformation')) {
+      delete candidate.deformation;
+      patches.push({ op: 'remove', path: buildJsonPointer([...pathParts, 'deformation']) });
+    }
+  }
+  const gridMesh = gridMeshViolation(space, candidate);
+  if (gridMesh) throw new Error(gridMesh);
+  return {
+    type: 'project.applyPatch' as const,
+    label,
+    payload: patches,
+    originSaveUnitId: owner.saveUnitId,
+    persistencePolicy: 'manual-save' as const,
+  };
+}
+
 /** Atomically patch one or more authored fields on a single Stage Node with
  * attachment-registry validation (supports paired add/remove such as
  * layoutSurface + plane mesh). */
@@ -721,99 +834,7 @@ export function commitSpatialNodeFieldsPatch(
       const owner = spatialEditOwner(project, collection, id);
       if (latest.projectInstanceId !== projectId || !owner || !nodePath.length)
         throw new Error('Spatial record owner no longer exists.');
-      if (
-        Object.hasOwn(patch, 'camera') &&
-        patch.camera === undefined &&
-        owner.record.data.kind === 'stage' &&
-        isOutputCameraAncestor(owner.record.data, nodePath)
-      ) {
-        throw new Error('Camera used by an output cannot be removed.');
-      }
-      const { node, pathParts } = locateSpatialNodePointer(owner, nodePath);
-      const candidate: Record<string, unknown> = { ...node };
-      const patches: NodePatchOp[] = [];
-      for (const [key, value] of Object.entries(patch)) {
-        const current = (node as Record<string, unknown>)[key];
-        const pointer = buildJsonPointer([...pathParts, key]);
-        if (value === undefined) {
-          delete candidate[key];
-          if (current !== undefined) {
-            patches.push({ op: 'remove', path: pointer });
-          }
-        } else {
-          const serialized = toJsonValue(JSON.parse(JSON.stringify(value)));
-          candidate[key] = serialized;
-          if (current === undefined) {
-            patches.push({ op: 'add', path: pointer, value: serialized });
-          } else if (!jsonValuesEqual(toJsonValue(current), serialized)) {
-            patches.push(...nativeFieldJsonPatches(toJsonValue(current), serialized, pointer));
-          }
-        }
-      }
-      if (
-        node.deformation !== undefined &&
-        !Object.hasOwn(patch, 'deformation') &&
-        attachmentTargetMissing('deformation', candidate)
-      ) {
-        delete candidate.deformation;
-        patches.push({ op: 'remove', path: buildJsonPointer([...pathParts, 'deformation']) });
-      }
-      // Output effects have no meaning without a drawable or flattened target, so they leave with it.
-      // A child clip needs no target and stays.
-      if (
-        node.compositing !== undefined &&
-        !Object.hasOwn(patch, 'compositing') &&
-        attachmentTargetMissing('compositing', candidate)
-      ) {
-        const path = buildJsonPointer([...pathParts, 'compositing']);
-        const { clip } = node.compositing;
-        if (clip) {
-          candidate.compositing = { clip };
-          patches.push({ op: 'replace', path, value: { clip } });
-        } else {
-          delete candidate.compositing;
-          patches.push({ op: 'remove', path });
-        }
-      } else if (!Object.hasOwn(patch, 'compositing') && blurViolation(candidate)) {
-        // Artwork keeps its other output effects when its group is no longer flattened.
-        const { blurRadius: _blur, ...rest } = node.compositing!;
-        candidate.compositing = rest;
-        patches.push({
-          op: 'remove',
-          path: buildJsonPointer([...pathParts, 'compositing', 'blurRadius']),
-        });
-      }
-      if (!patches.length) {
-        return {
-          type: 'project.applyPatch' as const,
-          label,
-          payload: [],
-          originSaveUnitId: owner.saveUnitId,
-          persistencePolicy: 'manual-save' as const,
-        };
-      }
-      const space = owner.record.data.kind === 'stage' ? owner.record.data.space : undefined;
-      if (billboardViolation(space, candidate)) throw new Error('Billboard requires World3D.');
-      const invalid = attachmentViolations(space, candidate);
-      if (invalid.length) throw new Error('Invalid Stage Node attachment: ' + invalid.join(', '));
-      if (patch.gridMesh === undefined && withoutOrphanedGridMesh(space, candidate) !== candidate) {
-        delete candidate.gridMesh;
-        patches.push({ op: 'remove', path: buildJsonPointer([...pathParts, 'gridMesh']) });
-        // Nothing is left to deform, for example after a plane became a box.
-        if (candidate.deformation !== undefined && !Object.hasOwn(patch, 'deformation')) {
-          delete candidate.deformation;
-          patches.push({ op: 'remove', path: buildJsonPointer([...pathParts, 'deformation']) });
-        }
-      }
-      const gridMesh = gridMeshViolation(space, candidate);
-      if (gridMesh) throw new Error(gridMesh);
-      return {
-        type: 'project.applyPatch' as const,
-        label,
-        payload: patches,
-        originSaveUnitId: owner.saveUnitId,
-        persistencePolicy: 'manual-save' as const,
-      };
+      return buildSpatialNodeFieldsPatchCommand(owner, nodePath, patch, label);
     }),
   );
 }
@@ -879,6 +900,99 @@ export function commitNodeMotion(
       },
       request(),
     ],
+  );
+}
+
+export const SIMULATION_STARTER_PRESETS = [
+  'simulation-shallow-water',
+  'simulation-trail-fade',
+] as const;
+
+export type SimulationStarterPresetId = (typeof SIMULATION_STARTER_PRESETS)[number];
+
+export type GpuAttachmentSpec =
+  | { kind: 'simulationSurface'; preset: SimulationStarterPresetId }
+  | { kind: 'particleEmitter' };
+
+function firstMaterialIdForRole(project: AuthoringProject, role: ShaderRole): string | undefined {
+  return Object.values(project.materials)
+    .filter((material) => materialRole(project, material.id) === role)
+    .sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id))[0]?.id;
+}
+
+/** Atomically creates any missing starter Material records and attaches a Simulation Surface
+ * or Particle Emitter to a Stage Node in one undoable batch. */
+export function commitSpatialNodeGpuAttachment(
+  collection: 'stages' | 'compositions',
+  id: string,
+  nodePath: readonly string[],
+  spec: GpuAttachmentSpec,
+  label: string,
+): Promise<CommandExecutionResult> {
+  const initial = useProjectStore.getState();
+  const initialOwner = spatialEditOwner(initial.admittedProject, collection, id);
+  if (!initialOwner || !nodePath.length) {
+    return Promise.resolve({
+      ok: false,
+      projectChanged: false,
+      diagnostics: [{ severity: 'error', message: 'Spatial record owner no longer exists.' }],
+    });
+  }
+  return projectEdits.batch(
+    {
+      label,
+      originSaveUnitId: initialOwner.saveUnitId,
+      persistencePolicy: 'manual-save',
+    },
+    () => {
+      const latest = useProjectStore.getState();
+      const project = latest.admittedProject;
+      const owner = spatialEditOwner(project, collection, id);
+      if (!project || !owner || latest.projectInstanceId !== initial.projectInstanceId)
+        throw new Error('Spatial record owner no longer exists.');
+      const existingIds = Object.keys(project.materials);
+      const commands: CommandRequest[] = [];
+      const ensureMaterial = (role: ShaderRole, preset: MaterialPresetId): string => {
+        const existing = firstMaterialIdForRole(project, role);
+        if (existing) return existing;
+        const entityId = uniqueSpatialId(preset, existingIds);
+        existingIds.push(entityId);
+        const presetLabel = materialPresets[preset].label;
+        commands.push({
+          type: 'entity.createRecord' as const,
+          label: `Create ${presetLabel} Material`,
+          payload: {
+            collection: 'materials' as const,
+            entityId,
+            label: presetLabel,
+            data: defaultMaterialData(presetLabel, preset),
+          },
+          originSaveUnitId: owner.saveUnitId,
+          persistencePolicy: 'manual-save' as const,
+        });
+        return entityId;
+      };
+      const patch: Partial<StageNodeData> =
+        spec.kind === 'simulationSurface'
+          ? {
+              simulationSurface: {
+                material: emptyMaterialApplication(ensureMaterial('simulation', spec.preset)),
+                resolution: { width: 256, height: 256 },
+              },
+            }
+          : {
+              particleEmitter: {
+                processMaterial: emptyMaterialApplication(
+                  ensureMaterial('particle-process', 'particle-process-standard'),
+                ),
+                drawMaterial: emptyMaterialApplication(
+                  ensureMaterial('particle-draw', 'particle-draw-standard'),
+                ),
+              },
+            };
+      commands.push(buildSpatialNodeFieldsPatchCommand(owner, nodePath, patch, label));
+      return commands;
+    },
   );
 }
 

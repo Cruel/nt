@@ -36,6 +36,7 @@ import { SearchInput } from '@/components/ui/search-input';
 import { Separator } from '@/components/ui/separator';
 import { emptyMaterialApplication } from '../../../../shared/project-schema/authoring-material-applications';
 import { materialRole } from '../../../../shared/project-schema/authoring-materials';
+import { materialPresets } from '../../../../shared/project-schema/authoring-material-presets';
 import type { AuthoringProject } from '../../../../shared/project-schema/authoring-project';
 import type { StageNodeData } from '../../../../shared/project-schema/authoring-spatial';
 import {
@@ -45,7 +46,9 @@ import {
 import {
   attachmentAutoPairRequirements,
   availableStageNodeAttachments,
+  SIMULATION_STARTER_PRESETS,
   uniqueSpatialId,
+  type GpuAttachmentSpec,
 } from '../spatial-record-editing';
 import { stageNodeGridMeshRules } from '../../../../shared/project-schema/stage-node-attachment-registry.generated';
 import { canvasSubtreeBounds } from '../canvas-subtree-bounds';
@@ -119,6 +122,7 @@ export interface AddAttachmentPopoverProps {
   project: AuthoringProject | null | undefined;
   disabled: boolean;
   onAddPatch: (patch: Partial<StageNodeData>, label: string) => Promise<boolean>;
+  onAddGpuAttachment: (spec: GpuAttachmentSpec, label: string) => Promise<boolean>;
 }
 
 type RecordPickerAttachment = {
@@ -138,12 +142,14 @@ export function AddAttachmentPopover({
   project,
   disabled,
   onAddPatch,
+  onAddGpuAttachment,
 }: AddAttachmentPopoverProps) {
   const { t } = useTranslation('workspace');
   const [open, setOpen] = useState(false);
   const [recordPicker, setRecordPicker] = useState<RecordPickerAttachment | null>(null);
   const [customPicker, setCustomPicker] = useState<CustomPickerKind | null>(null);
   const [customQuery, setCustomQuery] = useState('');
+  const [simulationStarterOpen, setSimulationStarterOpen] = useState(false);
 
   const available = useMemo(() => availableStageNodeAttachments(space, node), [space, node]);
   const [firstSimulationMaterial, firstProcessMaterial, firstDrawMaterial] = useMemo(
@@ -344,6 +350,17 @@ export function AddAttachmentPopover({
       setCustomPicker(id);
       return;
     }
+    if (id === 'simulationSurface' && !firstSimulationMaterial) {
+      setSimulationStarterOpen(true);
+      return;
+    }
+    if (id === 'particleEmitter' && !(firstProcessMaterial && firstDrawMaterial)) {
+      void onAddGpuAttachment(
+        { kind: 'particleEmitter' },
+        t('stageInspector.commands.addAttachment', { name: t(ATTACHMENT_LABEL_KEY[id]) }),
+      );
+      return;
+    }
     const patch = buildSelfContainedPatch(id);
     if (!patch) return;
     void onAddPatch(
@@ -394,16 +411,13 @@ export function AddAttachmentPopover({
     const unavailableReason =
       id === 'audioSource' && !firstAudioAsset
         ? t('stageInspector.audioSource.noAssets')
-        : id === 'simulationSurface' && !firstSimulationMaterial
-          ? t('simulationSurface.noMaterials')
-          : id === 'particleEmitter' && !(firstProcessMaterial && firstDrawMaterial)
-            ? t('particleEmitter.noMaterials')
-            : undefined;
+        : undefined;
+    const requiresProject = (id === 'simulationSurface' || id === 'particleEmitter') && !project;
     return (
       <button
         key={id}
         type="button"
-        disabled={Boolean(unavailableReason)}
+        disabled={Boolean(unavailableReason) || requiresProject}
         title={unavailableReason}
         onClick={() => handleSelectAttachment(id)}
         className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
@@ -490,6 +504,40 @@ export function AddAttachmentPopover({
         }}
         onPick={handleRecordPick}
       />
+
+      <Dialog open={simulationStarterOpen} onOpenChange={setSimulationStarterOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>{t('simulationSurface.starterPicker.title')}</DialogTitle>
+            <DialogDescription>
+              {t('simulationSurface.starterPicker.description')}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-0.5">
+            {SIMULATION_STARTER_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => {
+                  setSimulationStarterOpen(false);
+                  void onAddGpuAttachment(
+                    { kind: 'simulationSurface', preset },
+                    t('stageInspector.commands.addAttachment', {
+                      name: t(ATTACHMENT_LABEL_KEY.simulationSurface),
+                    }),
+                  );
+                }}
+                className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs hover:bg-accent hover:text-accent-foreground"
+              >
+                <span className="truncate font-medium">{materialPresets[preset].label}</span>
+                <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                  {preset}
+                </span>
+              </button>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={Boolean(customPicker)}

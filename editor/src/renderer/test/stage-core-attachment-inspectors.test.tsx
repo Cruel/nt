@@ -367,6 +367,133 @@ describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
     expect(emitter()).toBeUndefined();
   });
 
+  it('auto-creates a chosen starter Material when attaching Simulation Surface without existing simulation Materials', async () => {
+    const project = createAuthoringProject();
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        continuity: 'room-local',
+        nodes: [{ id: 'pond' }],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'pond' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Attachment' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Simulation Surface' }));
+    expect(await screen.findByRole('button', { name: /Shallow Water/ })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: /Trail Fade/ }));
+    const current = () => useProjectStore.getState().admittedProject!;
+    await waitFor(() =>
+      expect(
+        current().stages.hall?.data.nodes[0]?.simulationSurface?.material.material.$ref.id,
+      ).toBe('simulation-trail-fade'),
+    );
+    expect(current().materials['simulation-trail-fade']?.data.base).toEqual({
+      kind: 'preset',
+      preset: 'simulation-trail-fade',
+    });
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(current().stages.hall?.data.nodes[0]?.simulationSurface).toBeUndefined();
+    expect(current().materials['simulation-trail-fade']).toBeUndefined();
+    await act(async () => {
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    });
+    expect(current().stages.hall?.data.nodes[0]?.simulationSurface?.material.material.$ref.id).toBe(
+      'simulation-trail-fade',
+    );
+    expect(current().materials['simulation-trail-fade']).toBeDefined();
+  });
+
+  it('auto-creates only missing starter Materials when attaching Particle Emitter in one undoable batch', async () => {
+    const project = createAuthoringProject();
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        continuity: 'room-local',
+        nodes: [{ id: 'flame' }, { id: 'sparks' }],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    const current = () => useProjectStore.getState().admittedProject!;
+
+    // 1. Both roles missing: creates both standard particle Materials and attaches atomically.
+    fireEvent.click(screen.getByRole('button', { name: 'flame' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Attachment' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Particle Emitter' }));
+    await waitFor(() =>
+      expect(current().stages.hall?.data.nodes[0]?.particleEmitter).toMatchObject({
+        processMaterial: {
+          material: { $ref: { collection: 'materials', id: 'particle-process-standard' } },
+        },
+        drawMaterial: {
+          material: { $ref: { collection: 'materials', id: 'particle-draw-standard' } },
+        },
+      }),
+    );
+    expect(current().materials['particle-process-standard']?.data.base).toEqual({
+      kind: 'preset',
+      preset: 'particle-process-standard',
+    });
+    expect(current().materials['particle-draw-standard']?.data.base).toEqual({
+      kind: 'preset',
+      preset: 'particle-draw-standard',
+    });
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(current().stages.hall?.data.nodes[0]?.particleEmitter).toBeUndefined();
+    expect(current().materials['particle-process-standard']).toBeUndefined();
+    expect(current().materials['particle-draw-standard']).toBeUndefined();
+    await act(async () => {
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    });
+    expect(current().stages.hall?.data.nodes[0]?.particleEmitter).toBeDefined();
+
+    // 2. Only one role missing: reuses the existing Material and creates only the missing one.
+    cleanup();
+    const partial = createAuthoringProject();
+    partial.materials['custom-process'] = {
+      id: 'custom-process',
+      label: 'Custom Process',
+      data: defaultMaterialData('Custom Process', 'particle-process-standard'),
+    };
+    partial.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        continuity: 'room-local',
+        nodes: [{ id: 'sparks' }],
+      },
+    };
+    admitNativeRendererCommandFixture(partial);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sparks' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Attachment' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Particle Emitter' }));
+    await waitFor(() =>
+      expect(current().stages.hall?.data.nodes[0]?.particleEmitter).toMatchObject({
+        processMaterial: { material: { $ref: { collection: 'materials', id: 'custom-process' } } },
+        drawMaterial: {
+          material: { $ref: { collection: 'materials', id: 'particle-draw-standard' } },
+        },
+      }),
+    );
+    expect(current().materials['particle-process-standard']).toBeUndefined();
+    expect(current().materials['particle-draw-standard']).toBeDefined();
+  });
+
   it('edits Visual properties, launches Edit Regions, and live-scrubs visualOpacity with single Undo commit and Escape cancel', async () => {
     const flushRaf = stubRaf();
     admitNativeRendererCommandFixture(createBaseProject('canvas-2d'));

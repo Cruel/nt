@@ -603,12 +603,8 @@ describe('Progressive-disclosure Stage Node Inspector (#861)', () => {
     expect(within(menu).getByText('Advanced')).toBeInTheDocument();
     expect(within(menu).queryByRole('button', { name: 'Canvas Layout' })).not.toBeInTheDocument();
     expect(within(menu).queryByRole('button', { name: 'Flatten' })).not.toBeInTheDocument();
-    // This Project has no audio Asset or simulation/particle Materials, so those entries explain why they are disabled.
-    const disabledButtons = new Set([
-      within(menu).getByRole('button', { name: /Audio Source/ }),
-      within(menu).getByRole('button', { name: /Simulation Surface/ }),
-      within(menu).getByRole('button', { name: /Particle Emitter/ }),
-    ]);
+    // Only Audio Source stays disabled without an audio Asset; GPU attachments create starter Materials on demand.
+    const disabledButtons = new Set([within(menu).getByRole('button', { name: /Audio Source/ })]);
     for (const btn of within(menu).getAllByRole('button'))
       if (disabledButtons.has(btn)) expect(btn).toBeDisabled();
       else expect(btn).toBeEnabled();

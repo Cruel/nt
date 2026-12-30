@@ -79,13 +79,15 @@
     "maxParticles": "⟦Max particles⟧",
     "burstCount": "⟦Particles per burst⟧",
     "rate": "⟦Particles per second⟧",
-    "noMaterials": "⟦Create a Particle Process and a Particle Draw Material first.⟧",
     "rateScale": "⟦Rate scale⟧",
     "speedScale": "⟦Speed scale⟧"
   },
   "simulationSurface": {
     "material": "⟦Simulation Material⟧",
-    "noMaterials": "⟦Create a Simulation Material first.⟧",
+    "starterPicker": {
+      "title": "⟦Choose Simulation Preset⟧",
+      "description": "⟦No Simulation Material exists yet. Pick a starter preset to create one and attach it.⟧"
+    },
     "edit": "⟦Edit Simulation Surface⟧",
     "width": "⟦Texture width⟧",
     "height": "⟦Texture height⟧",

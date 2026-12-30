@@ -97,6 +97,7 @@ import {
   commitSpatialNodes,
   commitSpatialNodeField,
   commitSpatialNodeFieldsPatch,
+  commitSpatialNodeGpuAttachment,
   commitSpatialNodeTransform,
   commitSpatialController,
   commitSpatialReactiveDrivers,
@@ -104,6 +105,7 @@ import {
   isActiveViewportCamera,
   isOutputCameraAncestor,
   locateSpatialNodePointer,
+  type GpuAttachmentSpec,
 } from './spatial-record-editing';
 import { InspectorSection } from './inspector/InspectorSection';
 import { NodeInspectorHeader } from './inspector/NodeInspectorHeader';
@@ -2070,6 +2072,31 @@ export function StageEditor({
                 ]);
               };
 
+              const applyGpuAttachment = async (
+                spec: GpuAttachmentSpec,
+                label: string,
+              ): Promise<boolean> => {
+                if (nodeReadOnly) return false;
+                try {
+                  const result = await commitSpatialNodeGpuAttachment(
+                    collection,
+                    stageId,
+                    nodePath,
+                    spec,
+                    label,
+                  );
+                  if (!result.ok) {
+                    setError(result.diagnostics[0]?.message ?? t('stageAttachments.rejected'));
+                    return false;
+                  }
+                  setError(null);
+                  return true;
+                } catch (reason: unknown) {
+                  setError(reason instanceof Error ? reason.message : String(reason));
+                  return false;
+                }
+              };
+
               const removeAttachment = (patch: Partial<StageNodeData>, nameKey: string) => {
                 void applyNodePatch(
                   patch,
@@ -3348,6 +3375,7 @@ export function StageEditor({
                         project={project}
                         disabled={!edit}
                         onAddPatch={applyNodePatch}
+                        onAddGpuAttachment={applyGpuAttachment}
                       />
                     </div>
                   )}

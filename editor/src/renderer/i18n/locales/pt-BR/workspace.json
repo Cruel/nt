@@ -79,13 +79,15 @@
     "maxParticles": "Máximo de partículas",
     "burstCount": "Partículas por rajada",
     "rate": "Partículas por segundo",
-    "noMaterials": "Crie primeiro um material de processamento e um de desenho de partículas.",
     "rateScale": "Escala da taxa",
     "speedScale": "Escala da velocidade"
   },
   "simulationSurface": {
     "material": "Material de simulação",
-    "noMaterials": "Crie um material de simulação primeiro.",
+    "starterPicker": {
+      "title": "Escolher predefinição de simulação",
+      "description": "Ainda não existe um material de simulação. Escolha uma predefinição inicial para criar e anexar."
+    },
     "edit": "Editar superfície de simulação",
     "width": "Largura da textura",
     "height": "Altura da textura",
