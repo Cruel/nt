@@ -651,13 +651,14 @@ int owner_process(const Json& context, std::uint64_t worker_id,
                                             Json::object({{"ownerWorkerId", worker_id}}));
             if (json_access::value_or(permit, "ok", false) &&
                 json_access::value_or(permit, "allowed", false)) {
+                const auto pre_maintenance = observe();
                 // Native disk validation owns the only persistent Project
                 // semantic session. Its maintenance action is a no-op for
                 // nonowners until the next nonblocking OS lease attempt.
                 const auto maintenance = native_call(
                     noveltea_tooling_native_disk_project_validation_json,
                     Json::object({{"projectRoot", canonical_root}, {"action", "maintenance"}}));
-                if (json_access::value_or(maintenance, "ok", false) &&
+                if (pre_maintenance && json_access::value_or(maintenance, "ok", false) &&
                     json_access::value_or(maintenance, "ready", false) &&
                     (!last_idle_publication_generation ||
                      *last_idle_publication_generation != generation ||
@@ -665,10 +666,14 @@ int owner_process(const Json& context, std::uint64_t worker_id,
                     // Maintenance has already validated and persisted the quiet saved
                     // generation. Reuse the normal public CLI pipeline to include
                     // compiler, font, entrypoint, locations, and exit-code semantics.
+                    // Never publish a newer generation that arrived after maintenance
+                    // cleared the quiet window.
                     const auto before = observe();
-                    if (before && (!last_idle_publication_generation ||
-                                   *last_idle_publication_generation != generation ||
-                                   last_idle_publication_watcher_epoch != last_watcher_epoch)) {
+                    if (before && before->at("manifest") == pre_maintenance->at("manifest") &&
+                        before->at("watcherEpoch") == pre_maintenance->at("watcherEpoch") &&
+                        (!last_idle_publication_generation ||
+                         *last_idle_publication_generation != generation ||
+                         last_idle_publication_watcher_epoch != last_watcher_epoch)) {
                         const auto external_before =
                             tooling::daemon::bundled_validation_inputs_revision();
                         std::optional<Json> captured;
