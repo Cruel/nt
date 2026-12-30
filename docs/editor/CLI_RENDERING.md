@@ -186,8 +186,26 @@ captured frame in order:
 
 ## Avatar Review
 
-`noveltea review <avatar.vrm|asset-id> [--output-dir <folder>] [--motion <file.vrma>]... [--keep-frames]`
+`noveltea review <avatar.vrm|asset-id>... [--output-dir <folder>] [--motion <file.vrma>]... [--keep-frames]`
 produces an offline Avatar Review using the built-in `humanoid-review` Review Preset.
+
+- **Batch reviews.** Passing several avatars runs them one at a time with the same preset, `--motion`
+  clips (pinned once at the start so every avatar gets identical bytes), and settings. Each avatar goes
+  in its own subfolder named after the file or Asset ID. Matching folder names (case-insensitively) are
+  refused with exit 2 before any work starts. If one avatar fails (invalid file, missing Asset ID
+  Project, or render/timeout failure), the remaining avatars still run, and the command exits with the
+  first failure's exit code and names the failed avatar(s). Interrupting a batch stops immediately,
+  leaves no child processes behind, keeps earlier completed results, and exits with 130.
+- **Comparison page.** A batch writes a top-level `index.html` using the same embedded offline template.
+  It lets you pick any still, expression sheet, turntable or movement and compare every avatar side by
+  side (with synchronized Play / Pause / Restart controls for video items), shows failed and interrupted
+  avatars clearly, lists skipped items and warnings per avatar, and links to each subfolder's full
+  `index.html`.
+- **JSON output.** For a single avatar, `review` keeps the single-avatar fields (`output`, `avatarDir`,
+  `manifest`, `page`, etc.). For a batch, `review` sets `mode: "batch"` with counts, `interrupted`,
+  top-level `output` and `page`, and an `avatars` array listing each avatar's `id`, `folder`,
+  `avatarDir`, `success`, `exitCode`, `status` (`ok`, `failed` or `interrupted`), `diagnostics`, and
+  (when successful) its full output paths and counts.
 
 - **Stills.** Five fixed views (`front`, `back`, `left`, `right`, `three-quarter`) with consistent
   lighting, rest-pose framing and resolution (`--width` and `--height`, default 1280×720, up to
@@ -221,9 +239,10 @@ produces an offline Avatar Review using the built-in `humanoid-review` Review Pr
   (`tools/editor_tool/native_cli_review_page.html`) and embeds the same data as `review.json`. It uses
   relative links, a small inline script, no framework and no network requests. Avatar names, metadata
   and motion filenames are always inserted as plain text. `index.html` carries no compatibility promise.
-- **Output folder.** Results are written to a subfolder named after the avatar. When `--output-dir` is
+- **Output folder.** Results are written to a subfolder named after each avatar. When `--output-dir` is
   given, the parent must exist and the folder follows the same replacement rules as `capture`, recognizing
-  NovelTea's own `review.json`. When `--output-dir` is omitted, `review` creates a new, uniquely named
+  NovelTea's own `review.json` (or an earlier batch folder containing NovelTea's top-level `index.html`
+  and recognized avatar subfolders). When `--output-dir` is omitted, `review` creates a new, uniquely named
   folder in the system temporary directory, leaves the completed review there and reports its path in
   both text and JSON output. The system may delete temporary reviews automatically, and some sandboxed
   browsers cannot open files stored in the system temporary directory.

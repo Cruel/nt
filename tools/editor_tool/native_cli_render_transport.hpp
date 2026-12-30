@@ -101,6 +101,8 @@ struct Deadline {
             fail(6, "render.timeout", "Render deadline expired.");
     }
     bool cancelled() const { return interrupted || Clock::now() >= end; }
+    bool was_interrupted() const { return interrupted != 0; }
+    void reset(std::uint64_t ms) { end = Clock::now() + std::chrono::milliseconds(ms); }
     std::uint64_t remaining() const
     {
         check();

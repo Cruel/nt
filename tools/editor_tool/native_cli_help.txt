@@ -115,7 +115,7 @@ Commands:
                folder that is not empty. Without --vrma, --duration-ms is required.
                An argument with a path separator, or ending in .vrm or .vrma, is a local file: a .vrm
                avatar or a .vrma movement. Local files need no Project. Anything else is an Asset ID.
-  review <avatar.vrm|asset-id> [--output-dir <folder>]
+  review <avatar.vrm|asset-id>... [--output-dir <folder>]
                [--motion <file.vrma>]... [--keep-frames]
                [--width <1..1920>] [--height <1..1920>]
                [--backend <auto|hardware|software>] [--timeout-ms <N>]
@@ -128,7 +128,10 @@ Commands:
                in frame; drag from forward travel is not shown. Repeat --motion to add VRMA clips.
                Videos are VP9 WebM by default; PNG frames are kept only with --keep-frames.
                --timeout-ms applies per avatar.
-               Results go in a subfolder named after the avatar.
+               Results go in a subfolder named after each avatar. With multiple avatars, matching
+               folder names are refused before work starts; avatars run one at a time with the same
+               preset and settings; a top-level index.html compares them side by side; and one
+               failed avatar does not stop the others before the command exits with an error.
                Without --output-dir, writes to a new temporary folder and reports its path.
                With --output-dir, replaces an earlier NovelTea review and refuses other folders.
                Local .vrm files need no Project. Anything else is a Model Asset ID.

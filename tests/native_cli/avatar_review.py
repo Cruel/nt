@@ -9,8 +9,10 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 
 from focused_render import decode_png
 from procedural_vrm_fixtures import (
@@ -436,9 +438,230 @@ def verify_worker_invariants(cli, vrm_path, travel_vrma, tmp):
     assert len(set(orbit_hashes)) > 1, orbit_hashes
 
 
+def verify_batch_review(cli, vrm_path, travel_vrma, tmp, empty, expected_skipped):
+    # 1. Collision refusal before any work or output dir creation.
+    dir_a = tmp / "dir-a"
+    dir_b = tmp / "dir-b"
+    dir_a.mkdir()
+    dir_b.mkdir()
+    same_a = dir_a / "twin.vrm"
+    same_b = dir_b / "twin.vrm"
+    upper_a = dir_a / "Twin.vrm"
+    shutil.copyfile(vrm_path, same_a)
+    shutil.copyfile(vrm_path, same_b)
+    shutil.copyfile(vrm_path, upper_a)
+
+    no_create = tmp / "should-not-exist"
+    dup1 = run_cli(cli, ["review", same_a, same_b, "--output-dir", no_create], cwd=empty, code=2)
+    assert "twin" in dup1["diagnostics"][-1]["message"], dup1
+    assert not no_create.exists(), "Collision check must run before creating output folder"
+
+    dup2 = run_cli(cli, ["review", same_a, upper_a, "--output-dir", no_create], cwd=empty, code=2)
+    assert "twin" in dup2["diagnostics"][-1]["message"].lower(), dup2
+    assert not no_create.exists()
+
+    dup3 = run_cli(cli, ["review", same_a, "twin", "--output-dir", no_create], cwd=empty, code=2)
+    assert "twin" in dup3["diagnostics"][-1]["message"].lower(), dup3
+    assert not no_create.exists()
+
+    run_cli(cli, ["review", "--output-dir", no_create], cwd=empty, code=2)
+    assert not no_create.exists()
+
+    # 2. Mixed batch without --output-dir: valid avatar with skipped expressions, valid reference
+    #    avatar with HTML-special name, invalid avatar, and shared --motion.
+    alpha_vrm = tmp / "alpha.vrm"
+    shutil.copyfile(vrm_path, alpha_vrm)
+
+    beta_doc, beta_data = reference_avatar()
+    beta_doc["extensions"]["VRMC_vrm"]["meta"]["name"] = "Beta <Reference>"
+    beta_vrm = tmp / "beta.vrm"
+    beta_vrm.write_bytes(glb(beta_doc, bytearray(beta_data)))
+
+    broken_vrm = tmp / "broken-batch.vrm"
+    broken_vrm.write_bytes(b"corrupt vrm data")
+
+    # Unrelated folder with a plain index.html is refused before any avatar runs.
+    unrelated_html = tmp / "unrelated-html"
+    unrelated_html.mkdir()
+    (unrelated_html / "index.html").write_text("<html><body>someone else</body></html>")
+    run_cli(
+        cli,
+        ["review", alpha_vrm, beta_vrm, "--output-dir", unrelated_html],
+        cwd=empty,
+        code=5,
+    )
+    assert (unrelated_html / "index.html").read_text() == "<html><body>someone else</body></html>"
+
+    temp_batch_root = None
+    try:
+        batch_res = run_cli(
+            cli,
+            [
+                "review",
+                alpha_vrm,
+                broken_vrm,
+                beta_vrm,
+                "--motion",
+                travel_vrma,
+                "--width",
+                160,
+                "--height",
+                160,
+                "--backend",
+                "software",
+            ],
+            cwd=empty,
+            code=4,
+        )
+        assert "broken-batch.vrm" in batch_res["diagnostics"][-1]["message"], batch_res
+        batch_info = batch_res["review"]
+        assert batch_info["mode"] == "batch"
+        assert batch_info["temporary"] is True
+        assert batch_info["interrupted"] is False
+        assert batch_info["avatarCount"] == 3
+        assert batch_info["succeededCount"] == 2
+        assert batch_info["failedCount"] == 1
+        batch_out = Path(batch_info["output"])
+        temp_batch_root = batch_out
+        assert Path(batch_info["page"]) == batch_out / "index.html"
+
+        by_folder = {entry["folder"]: entry for entry in batch_info["avatars"]}
+        assert set(by_folder.keys()) == {"alpha", "broken-batch", "beta"}
+        assert by_folder["alpha"]["success"] is True and by_folder["alpha"]["status"] == "ok"
+        assert by_folder["alpha"]["exitCode"] == 0
+        assert Path(by_folder["alpha"]["avatarDir"]) == batch_out / "alpha"
+        assert by_folder["beta"]["success"] is True and by_folder["beta"]["status"] == "ok"
+        assert by_folder["beta"]["exitCode"] == 0
+        assert Path(by_folder["beta"]["avatarDir"]) == batch_out / "beta"
+        assert by_folder["broken-batch"]["success"] is False
+        assert by_folder["broken-batch"]["status"] == "failed"
+        assert by_folder["broken-batch"]["exitCode"] == 4
+        assert Path(by_folder["broken-batch"]["avatarDir"]) == batch_out / "broken-batch"
+
+        verify_review_folder(
+            batch_out / "alpha",
+            width=160,
+            height=160,
+            expected_skipped=expected_skipped,
+            expected_custom_count=1,
+        )
+        verify_review_folder(
+            batch_out / "beta",
+            width=160,
+            height=160,
+            expected_custom_count=1,
+        )
+        assert not (batch_out / "broken-batch").exists()
+
+        index_html = (batch_out / "index.html").read_text(encoding="utf-8")
+        assert "<!--noveltea-batch-review-->" in index_html
+        assert "Beta <Reference>" not in index_html
+        embedded = extract_embedded_json(index_html)
+        assert embedded["kind"] == "batch"
+        assert embedded["interrupted"] is False
+        embedded_by_folder = {a["folder"]: a for a in embedded["avatars"]}
+        assert embedded_by_folder["alpha"]["status"] == "ok"
+        assert len(embedded_by_folder["alpha"]["review"]["skipped"]) == len(expected_skipped)
+        assert embedded_by_folder["beta"]["status"] == "ok"
+        assert embedded_by_folder["beta"]["displayName"] == "Beta <Reference>"
+        assert embedded_by_folder["broken-batch"]["status"] == "failed"
+        assert "broken-batch.vrm" in embedded_by_folder["broken-batch"]["error"]["message"]
+
+        # 3. Re-running into an existing batch folder recognizes the top-level index.html.
+        rerun = run_cli(
+            cli,
+            [
+                "review",
+                alpha_vrm,
+                broken_vrm,
+                "--output-dir",
+                batch_out,
+                "--width",
+                160,
+                "--height",
+                160,
+                "--backend",
+                "software",
+            ],
+            cwd=empty,
+            code=4,
+        )
+        assert rerun["review"]["temporary"] is False
+        assert rerun["review"]["succeededCount"] == 1
+        assert rerun["review"]["failedCount"] == 1
+    finally:
+        if temp_batch_root is not None:
+            shutil.rmtree(temp_batch_root, ignore_errors=True)
+
+    # 4. Interrupting a batch keeps earlier completed results and leaves no processes behind.
+    if os.name == "posix":
+        int_out = tmp / "interrupted-batch"
+        env = {**os.environ, "NOVELTEA_NO_DAEMON": "1", **ffmpeg_env(cli)}
+        proc = subprocess.Popen(
+            [
+                str(cli),
+                "--json",
+                "review",
+                str(alpha_vrm),
+                str(beta_vrm),
+                "--output-dir",
+                str(int_out),
+                "--width",
+                "160",
+                "--height",
+                "160",
+                "--backend",
+                "software",
+            ],
+            cwd=str(empty),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        alpha_manifest = int_out / "alpha" / "review.json"
+        deadline = time.monotonic() + 180
+        while time.monotonic() < deadline:
+            if alpha_manifest.is_file() and proc.poll() is None:
+                # Give beta a moment to launch its worker so we interrupt an active second avatar.
+                time.sleep(0.5)
+                os.kill(proc.pid, signal.SIGTERM)
+                break
+            if proc.poll() is not None:
+                break
+            time.sleep(0.1)
+        stdout, stderr = proc.communicate(timeout=60)
+        assert proc.returncode == 130, (proc.returncode, stdout, stderr)
+        assert not stderr, stderr
+        payload = json.loads(stdout)
+        assert payload["success"] is False and payload["exitCode"] == 130, payload
+        assert payload["review"]["interrupted"] is True, payload
+        assert payload["review"]["succeededCount"] == 1, payload
+        verify_review_folder(
+            int_out / "alpha",
+            width=160,
+            height=160,
+            expected_skipped=expected_skipped,
+        )
+        int_html = (int_out / "index.html").read_text(encoding="utf-8")
+        int_data = extract_embedded_json(int_html)
+        assert int_data["interrupted"] is True
+        int_by_folder = {a["folder"]: a for a in int_data["avatars"]}
+        assert int_by_folder["alpha"]["status"] == "ok"
+        assert int_by_folder["beta"]["status"] == "interrupted"
+        # Confirm no child processes from the batch's process group survive.
+        try:
+            os.killpg(proc.pid, 0)
+            raise AssertionError("Batch process group still has live processes after SIGTERM")
+        except ProcessLookupError:
+            pass
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cli", type=Path, required=True)
+    parser.add_argument("--suite", choices=["all", "single", "batch"], default="all")
     args = parser.parse_args()
     cli = args.cli.resolve()
 
@@ -459,268 +682,274 @@ def main():
 
         created_temps = []
         try:
-            # 1. Local VRM with missing expressions, no --output-dir (JSON).
-            payload = run_cli(
-                cli,
-                ["review", vrm_path, "--width", 160, "--height", 160, "--backend", "software"],
-                cwd=empty,
-            )
-            assert list(empty.iterdir()) == [], "Review must not create files in cwd"
-            assert vrm_path.read_bytes() == vrm_bytes, "Review must not modify input avatar"
-            review_info = payload["review"]
-            assert review_info["temporary"] is True
-            assert review_info["keepFrames"] is False
-            out_root = Path(review_info["output"])
-            created_temps.append(out_root)
-            avatar_dir = Path(review_info["avatarDir"])
-            assert avatar_dir == out_root / "sample"
             expected_skipped = {name for name, _ in EXPECTED_EXPRESSIONS if name != "happy"}
-            manifest, _ = verify_review_folder(
-                avatar_dir, width=160, height=160, expected_skipped=expected_skipped
-            )
-            assert manifest["avatar"]["file"] == "sample.vrm"
-            assert manifest["summary"]["name"] == "Procedural Avatar"
-            assert manifest["summary"]["counts"]["springs"] == 1
-            check_webm(
-                avatar_dir / "turntable.webm",
-                width=manifest["turntable"]["width"],
-                height=manifest["turntable"]["height"],
-                fps=30,
-                frame_count=120,
-            )
+            if args.suite in ("all", "single"):
+                # 1. Local VRM with missing expressions, no --output-dir (JSON).
+                payload = run_cli(
+                    cli,
+                    ["review", vrm_path, "--width", 160, "--height", 160, "--backend", "software"],
+                    cwd=empty,
+                )
+                assert list(empty.iterdir()) == [], "Review must not create files in cwd"
+                assert vrm_path.read_bytes() == vrm_bytes, "Review must not modify input avatar"
+                review_info = payload["review"]
+                assert review_info["temporary"] is True
+                assert review_info["keepFrames"] is False
+                out_root = Path(review_info["output"])
+                created_temps.append(out_root)
+                avatar_dir = Path(review_info["avatarDir"])
+                assert avatar_dir == out_root / "sample"
+                manifest, _ = verify_review_folder(
+                    avatar_dir, width=160, height=160, expected_skipped=expected_skipped
+                )
+                assert manifest["avatar"]["file"] == "sample.vrm"
+                assert manifest["summary"]["name"] == "Procedural Avatar"
+                assert manifest["summary"]["counts"]["springs"] == 1
+                check_webm(
+                    avatar_dir / "turntable.webm",
+                    width=manifest["turntable"]["width"],
+                    height=manifest["turntable"]["height"],
+                    fps=30,
+                    frame_count=120,
+                )
 
-            # 2. --output-dir, --keep-frames, repeatable --motion, and atomic replacement.
-            out_dir = tmp / "reviews"
-            first = run_cli(
-                cli,
-                [
-                    "review",
-                    vrm_path,
-                    "--output-dir",
-                    out_dir,
-                    "--motion",
-                    travel_vrma,
-                    "--motion",
-                    second_vrma,
-                    "--keep-frames",
-                    "--width",
-                    160,
-                    "--height",
-                    160,
-                    "--backend",
-                    "software",
-                ],
-                cwd=empty,
-            )
-            assert first["review"]["temporary"] is False
-            assert first["review"]["keepFrames"] is True
-            m_first, _ = verify_review_folder(
-                out_dir / "sample",
-                width=160,
-                height=160,
-                expected_skipped=expected_skipped,
-                expected_custom_count=2,
-                keep_frames=True,
-            )
-            assert [m["id"] for m in m_first["movements"][5:]] == [
-                "custom-travel",
-                "custom-extra-motion",
-            ]
-            # Re-running without --keep-frames replaces the folder and drops frames/.
-            second = run_cli(
-                cli,
-                [
-                    "review",
-                    vrm_path,
-                    "--output-dir",
-                    out_dir,
-                    "--width",
-                    160,
-                    "--height",
-                    160,
-                    "--backend",
-                    "software",
-                ],
-                cwd=empty,
-            )
-            assert second["success"] is True
-            verify_review_folder(
-                out_dir / "sample",
-                width=160,
-                height=160,
-                expected_skipped=expected_skipped,
-                keep_frames=False,
-            )
-
-            # Protection rules.
-            unrelated_root = tmp / "unrelated"
-            unrelated_root.mkdir()
-            (unrelated_root / "keep.txt").write_text("do not delete")
-            run_cli(cli, ["review", vrm_path, "--output-dir", unrelated_root], code=5)
-            assert (unrelated_root / "keep.txt").read_text() == "do not delete"
-
-            unrelated_sub = tmp / "unrelated-sub"
-            (unrelated_sub / "sample").mkdir(parents=True)
-            (unrelated_sub / "sample" / "keep.txt").write_text("keep")
-            run_cli(cli, ["review", vrm_path, "--output-dir", unrelated_sub], code=5)
-            assert (unrelated_sub / "sample" / "keep.txt").read_text() == "keep"
-
-            bad_marker = tmp / "bad-marker"
-            (bad_marker / "sample").mkdir(parents=True)
-            (bad_marker / "sample" / "review.json").write_text(
-                json.dumps({"schema": "other.format", "version": 1})
-            )
-            run_cli(cli, ["review", vrm_path, "--output-dir", bad_marker], code=5)
-            run_cli(cli, ["review", vrm_path, "--output-dir", tmp / "missing" / "out"], code=5)
-
-            # 3. Avatar without springs succeeds and lists missing springs as skipped.
-            ns_doc, ns_data = avatar()
-            ns_doc["extensions"].pop("VRMC_springBone", None)
-            if "extensionsUsed" in ns_doc:
-                ns_doc["extensionsUsed"] = [
-                    e for e in ns_doc["extensionsUsed"] if e != "VRMC_springBone"
+                # 2. --output-dir, --keep-frames, repeatable --motion, and atomic replacement.
+                out_dir = tmp / "reviews"
+                first = run_cli(
+                    cli,
+                    [
+                        "review",
+                        vrm_path,
+                        "--output-dir",
+                        out_dir,
+                        "--motion",
+                        travel_vrma,
+                        "--motion",
+                        second_vrma,
+                        "--keep-frames",
+                        "--width",
+                        160,
+                        "--height",
+                        160,
+                        "--backend",
+                        "software",
+                    ],
+                    cwd=empty,
+                )
+                assert first["review"]["temporary"] is False
+                assert first["review"]["keepFrames"] is True
+                m_first, _ = verify_review_folder(
+                    out_dir / "sample",
+                    width=160,
+                    height=160,
+                    expected_skipped=expected_skipped,
+                    expected_custom_count=2,
+                    keep_frames=True,
+                )
+                assert [m["id"] for m in m_first["movements"][5:]] == [
+                    "custom-travel",
+                    "custom-extra-motion",
                 ]
-            no_springs_vrm = tmp / "no-springs.vrm"
-            no_springs_vrm.write_bytes(glb(ns_doc, bytearray(ns_data)))
-            ns_out = tmp / "no-springs-out"
-            ns_res = run_cli(
-                cli,
-                [
-                    "review",
-                    no_springs_vrm,
-                    "--output-dir",
-                    ns_out,
-                    "--width",
-                    160,
-                    "--height",
-                    160,
-                    "--backend",
-                    "software",
-                ],
-                cwd=empty,
-            )
-            ns_manifest, _ = verify_review_folder(
-                Path(ns_res["review"]["avatarDir"]),
-                width=160,
-                height=160,
-                expected_skipped=expected_skipped,
-                expected_springs_skipped=True,
-            )
-            assert ns_manifest["summary"]["counts"]["springs"] == 0
+                # Re-running without --keep-frames replaces the folder and drops frames/.
+                second = run_cli(
+                    cli,
+                    [
+                        "review",
+                        vrm_path,
+                        "--output-dir",
+                        out_dir,
+                        "--width",
+                        160,
+                        "--height",
+                        160,
+                        "--backend",
+                        "software",
+                    ],
+                    cwd=empty,
+                )
+                assert second["success"] is True
+                verify_review_folder(
+                    out_dir / "sample",
+                    width=160,
+                    height=160,
+                    expected_skipped=expected_skipped,
+                    keep_frames=False,
+                )
 
-            # 4. Hostile avatar metadata, filename, and --motion filename appear as plain text.
-            hdoc, hdata = reference_avatar()
-            hostile_name = "</script><script>window.__xss=1</script>"
-            hdoc["extensions"]["VRMC_vrm"]["meta"].update(
-                {
-                    "name": hostile_name,
-                    "authors": ["<b>evil</b>", "a & b"],
-                    "copyrightInformation": "<svg onload=alert(1)>",
-                    "licenseUrl": "javascript:alert(1)",
-                }
-            )
-            hostile_vrm = tmp / "<img src=x onerror=alert(1)>.vrm"
-            hostile_vrm.write_bytes(glb(hdoc, bytearray(hdata)))
-            hostile_motion = tmp / "<img src=x onerror=alert(2)>.vrma"
-            shutil.copyfile(travel_vrma, hostile_motion)
-            hostile_out = tmp / "hostile-out"
-            hostile_res = run_cli(
-                cli,
-                [
-                    "review",
-                    hostile_vrm,
-                    "--motion",
-                    hostile_motion,
-                    "--output-dir",
-                    hostile_out,
-                    "--width",
-                    160,
-                    "--height",
-                    160,
-                    "--backend",
-                    "software",
-                ],
-                cwd=empty,
-            )
-            h_dir = Path(hostile_res["review"]["avatarDir"])
-            h_manifest, h_html = verify_review_folder(
-                h_dir, width=160, height=160, expected_custom_count=1
-            )
-            assert h_manifest["summary"]["name"] == hostile_name
-            assert h_manifest["avatar"]["file"] == hostile_vrm.name
-            assert "</script><script>window.__xss=1</script>" not in h_html
-            assert "<svg onload=alert(1)>" not in h_html
-            assert "<img src=x onerror=alert(1)>" not in h_html
-            assert "<img src=x onerror=alert(2)>" not in h_html
-            assert "\\u003c/script\\u003e\\u003cscript\\u003e" in h_html
+                # Protection rules.
+                unrelated_root = tmp / "unrelated"
+                unrelated_root.mkdir()
+                (unrelated_root / "keep.txt").write_text("do not delete")
+                run_cli(cli, ["review", vrm_path, "--output-dir", unrelated_root], code=5)
+                assert (unrelated_root / "keep.txt").read_text() == "do not delete"
 
-            # 5. Invalid avatar, invalid --motion, missing files, usage errors, Asset ID without Project.
-            invalid_vrm = tmp / "broken.vrm"
-            invalid_vrm.write_bytes(b"not a vrm")
-            bad_res = run_cli(cli, ["review", invalid_vrm, "--backend", "software"], code=4)
-            assert "broken.vrm" in bad_res["diagnostics"][-1]["message"], bad_res
+                unrelated_sub = tmp / "unrelated-sub"
+                (unrelated_sub / "sample").mkdir(parents=True)
+                (unrelated_sub / "sample" / "keep.txt").write_text("keep")
+                run_cli(cli, ["review", vrm_path, "--output-dir", unrelated_sub], code=5)
+                assert (unrelated_sub / "sample" / "keep.txt").read_text() == "keep"
 
-            neg_doc, neg_data = negative_avatar("legacy")
-            neg_vrm = tmp / "incomplete.vrm"
-            neg_vrm.write_bytes(glb(neg_doc, bytearray(neg_data)))
-            neg_res = run_cli(cli, ["review", neg_vrm, "--backend", "software"], code=4)
-            assert "incomplete.vrm" in neg_res["diagnostics"][-1]["message"], neg_res
+                bad_marker = tmp / "bad-marker"
+                (bad_marker / "sample").mkdir(parents=True)
+                (bad_marker / "sample" / "review.json").write_text(
+                    json.dumps({"schema": "other.format", "version": 1})
+                )
+                run_cli(cli, ["review", vrm_path, "--output-dir", bad_marker], code=5)
+                run_cli(cli, ["review", vrm_path, "--output-dir", tmp / "missing" / "out"], code=5)
 
-            missing_res = run_cli(cli, ["review", tmp / "nope.vrm"], code=4)
-            assert "nope.vrm" in missing_res["diagnostics"][-1]["message"], missing_res
+                # 3. Avatar without springs succeeds and lists missing springs as skipped.
+                ns_doc, ns_data = avatar()
+                ns_doc["extensions"].pop("VRMC_springBone", None)
+                if "extensionsUsed" in ns_doc:
+                    ns_doc["extensionsUsed"] = [
+                        e for e in ns_doc["extensionsUsed"] if e != "VRMC_springBone"
+                    ]
+                no_springs_vrm = tmp / "no-springs.vrm"
+                no_springs_vrm.write_bytes(glb(ns_doc, bytearray(ns_data)))
+                ns_out = tmp / "no-springs-out"
+                ns_res = run_cli(
+                    cli,
+                    [
+                        "review",
+                        no_springs_vrm,
+                        "--output-dir",
+                        ns_out,
+                        "--width",
+                        160,
+                        "--height",
+                        160,
+                        "--backend",
+                        "software",
+                    ],
+                    cwd=empty,
+                )
+                ns_manifest, _ = verify_review_folder(
+                    Path(ns_res["review"]["avatarDir"]),
+                    width=160,
+                    height=160,
+                    expected_skipped=expected_skipped,
+                    expected_springs_skipped=True,
+                )
+                assert ns_manifest["summary"]["counts"]["springs"] == 0
 
-            bad_motion = tmp / "corrupt.vrma"
-            bad_motion.write_bytes(b"not a vrma")
-            bm_res = run_cli(
-                cli, ["review", vrm_path, "--motion", bad_motion, "--backend", "software"], code=4
-            )
-            assert "corrupt.vrma" in bm_res["diagnostics"][-1]["message"], bm_res
+                # 4. Hostile avatar metadata, filename, and --motion filename appear as plain text.
+                hdoc, hdata = reference_avatar()
+                hostile_name = "</script><script>window.__xss=1</script>"
+                hdoc["extensions"]["VRMC_vrm"]["meta"].update(
+                    {
+                        "name": hostile_name,
+                        "authors": ["<b>evil</b>", "a & b"],
+                        "copyrightInformation": "<svg onload=alert(1)>",
+                        "licenseUrl": "javascript:alert(1)",
+                    }
+                )
+                hostile_vrm = tmp / "<img src=x onerror=alert(1)>.vrm"
+                hostile_vrm.write_bytes(glb(hdoc, bytearray(hdata)))
+                hostile_motion = tmp / "<img src=x onerror=alert(2)>.vrma"
+                shutil.copyfile(travel_vrma, hostile_motion)
+                hostile_out = tmp / "hostile-out"
+                hostile_res = run_cli(
+                    cli,
+                    [
+                        "review",
+                        hostile_vrm,
+                        "--motion",
+                        hostile_motion,
+                        "--output-dir",
+                        hostile_out,
+                        "--width",
+                        160,
+                        "--height",
+                        160,
+                        "--backend",
+                        "software",
+                    ],
+                    cwd=empty,
+                )
+                h_dir = Path(hostile_res["review"]["avatarDir"])
+                h_manifest, h_html = verify_review_folder(
+                    h_dir, width=160, height=160, expected_custom_count=1
+                )
+                assert h_manifest["summary"]["name"] == hostile_name
+                assert h_manifest["avatar"]["file"] == hostile_vrm.name
+                assert "</script><script>window.__xss=1</script>" not in h_html
+                assert "<svg onload=alert(1)>" not in h_html
+                assert "<img src=x onerror=alert(1)>" not in h_html
+                assert "<img src=x onerror=alert(2)>" not in h_html
+                assert "\\u003c/script\\u003e\\u003cscript\\u003e" in h_html
 
-            mm_res = run_cli(
-                cli,
-                ["review", vrm_path, "--motion", tmp / "missing-clip.vrma", "--backend", "software"],
-                code=4,
-            )
-            assert "missing-clip.vrma" in mm_res["diagnostics"][-1]["message"], mm_res
+                # 5. Invalid avatar, invalid --motion, missing files, usage errors, Asset ID without Project.
+                invalid_vrm = tmp / "broken.vrm"
+                invalid_vrm.write_bytes(b"not a vrm")
+                bad_res = run_cli(cli, ["review", invalid_vrm, "--backend", "software"], code=4)
+                assert "broken.vrm" in bad_res["diagnostics"][-1]["message"], bad_res
 
-            run_cli(cli, ["review", vrm_path, "--motion", tmp / "wrong.glb"], code=2)
-            run_cli(cli, ["review", tmp / "model.glb"], code=2)
-            run_cli(cli, ["review", tmp / "clip.vrma"], code=2)
-            run_cli(cli, ["review", vrm_path, vrm_path], code=2)
-            run_cli(cli, ["review", vrm_path, "--unknown"], code=2)
-            run_cli(cli, ["review", "avatar"], cwd=empty, code=3)
+                neg_doc, neg_data = negative_avatar("legacy")
+                neg_vrm = tmp / "incomplete.vrm"
+                neg_vrm.write_bytes(glb(neg_doc, bytearray(neg_data)))
+                neg_res = run_cli(cli, ["review", neg_vrm, "--backend", "software"], code=4)
+                assert "incomplete.vrm" in neg_res["diagnostics"][-1]["message"], neg_res
 
-            # 6. Project Asset ID review.
-            project = tmp / "project"
-            shutil.copytree(SOURCE, project)
-            generate(project / "assets/models", reference=True)
-            proj_out = tmp / "proj-out"
-            proj_res = run_cli(
-                cli,
-                [
-                    "--project",
-                    project,
-                    "review",
-                    "avatar",
-                    "--output-dir",
-                    proj_out,
-                    "--width",
-                    160,
-                    "--height",
-                    160,
-                    "--backend",
-                    "software",
-                ],
-            )
-            p_manifest, _ = verify_review_folder(
-                Path(proj_res["review"]["avatarDir"]), width=160, height=160
-            )
-            assert p_manifest["avatar"]["assetId"] == "avatar"
-            assert not (project / ".noveltea/saves").exists()
+                missing_res = run_cli(cli, ["review", tmp / "nope.vrm"], code=4)
+                assert "nope.vrm" in missing_res["diagnostics"][-1]["message"], missing_res
 
-            # 7. Exact simulation invariants: capture keeps travel, review locks hips XZ,
-            #    and turntable leaves every spring/node pose identical to a still camera.
-            verify_worker_invariants(cli, vrm_path, travel_vrma, tmp)
+                bad_motion = tmp / "corrupt.vrma"
+                bad_motion.write_bytes(b"not a vrma")
+                bm_res = run_cli(
+                    cli, ["review", vrm_path, "--motion", bad_motion, "--backend", "software"], code=4
+                )
+                assert "corrupt.vrma" in bm_res["diagnostics"][-1]["message"], bm_res
+
+                mm_res = run_cli(
+                    cli,
+                    ["review", vrm_path, "--motion", tmp / "missing-clip.vrma", "--backend", "software"],
+                    code=4,
+                )
+                assert "missing-clip.vrma" in mm_res["diagnostics"][-1]["message"], mm_res
+
+                run_cli(cli, ["review", vrm_path, "--motion", tmp / "wrong.glb"], code=2)
+                run_cli(cli, ["review", tmp / "model.glb"], code=2)
+                run_cli(cli, ["review", tmp / "clip.vrma"], code=2)
+                run_cli(cli, ["review", vrm_path, vrm_path], code=2)
+                run_cli(cli, ["review", vrm_path, "--unknown"], code=2)
+                run_cli(cli, ["review", "avatar"], cwd=empty, code=3)
+
+                # 6. Project Asset ID review.
+                project = tmp / "project"
+                shutil.copytree(SOURCE, project)
+                generate(project / "assets/models", reference=True)
+                proj_out = tmp / "proj-out"
+                proj_res = run_cli(
+                    cli,
+                    [
+                        "--project",
+                        project,
+                        "review",
+                        "avatar",
+                        "--output-dir",
+                        proj_out,
+                        "--width",
+                        160,
+                        "--height",
+                        160,
+                        "--backend",
+                        "software",
+                    ],
+                )
+                p_manifest, _ = verify_review_folder(
+                    Path(proj_res["review"]["avatarDir"]), width=160, height=160
+                )
+                assert p_manifest["avatar"]["assetId"] == "avatar"
+                assert not (project / ".noveltea/saves").exists()
+
+                # 7. Exact simulation invariants: capture keeps travel, review locks hips XZ,
+                #    and turntable leaves every spring/node pose identical to a still camera.
+                verify_worker_invariants(cli, vrm_path, travel_vrma, tmp)
+
+            if args.suite in ("all", "batch"):
+                # Batch review: collision refusal, partial failure, comparison page, re-run,
+                # temp output, and SIGTERM interruption cleanup.
+                verify_batch_review(cli, vrm_path, travel_vrma, tmp, empty, expected_skipped)
         finally:
             for folder in created_temps:
                 shutil.rmtree(folder, ignore_errors=True)

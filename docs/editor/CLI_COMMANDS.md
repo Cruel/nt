@@ -6,6 +6,7 @@ narrows it, as in `noveltea platform template --help`.
 
 Rendering (`render`, `capture` and `review`) has [its own reference](CLI_RENDERING.md), and so does [narrative](NARRATIVE_CLI.md).
 `capture model` and `review` are the only Project commands that also work without one, on [local `.vrm` and `.vrma` files](CLI_RENDERING.md#local-files).
+`review` accepts one or more avatars; in a batch it writes each avatar to its own subfolder, adds a side-by-side top-level `index.html`, continues past individual avatar failures, and lists every avatar's result and folder in `--json` output.
 
 ## Finding the Project
 

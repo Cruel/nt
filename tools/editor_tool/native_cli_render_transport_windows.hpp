@@ -72,6 +72,8 @@ struct Deadline {
     {
         return interrupted || console_interrupted.load() || Clock::now() >= end;
     }
+    bool was_interrupted() const { return interrupted != 0 || console_interrupted.load(); }
+    void reset(std::uint64_t ms) { end = Clock::now() + std::chrono::milliseconds(ms); }
     void check() const
     {
         if (interrupted || console_interrupted.load())

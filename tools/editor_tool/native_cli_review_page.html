@@ -298,7 +298,9 @@
   }
   .skip-table tr:last-child td { border-bottom: 0; }
   .skip-table th { color: var(--muted); font-weight: 500; font-size: 12px; }
-  .skip-table td { word-break: break-word; }
+  .skip-table td { overflow-wrap: break-word; }
+  .skip-table th:nth-child(2), .skip-table td:nth-child(2) { white-space: nowrap; }
+  .skip-table th:nth-child(3), .skip-table td:nth-child(3) { min-width: 110px; }
   .muted { color: var(--muted); }
   footer {
     margin-top: 36px;
@@ -362,6 +364,179 @@
     color: #ffb8b8;
     border-radius: var(--radius);
     padding: 14px 16px;
+  }
+  .error-banner {
+    background: #2e1b1b;
+    border: 1px solid #8c3a3a;
+    color: #ffc5c5;
+    border-radius: var(--radius);
+    padding: 12px 16px;
+    margin-bottom: 20px;
+  }
+  .error-banner h3 {
+    margin: 0 0 6px;
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .error-banner ul { margin: 0; padding-left: 18px; }
+  .error-banner li { word-break: break-word; }
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+  }
+  .status-pill.ok { border-color: rgba(94, 194, 135, 0.45); color: var(--ok); background: rgba(94, 194, 135, 0.08); }
+  .status-pill.failed { border-color: rgba(255, 117, 117, 0.5); color: #ff9c9c; background: rgba(255, 90, 90, 0.12); }
+  .status-pill.interrupted { border-color: rgba(243, 210, 133, 0.5); color: var(--warn-text); background: rgba(243, 210, 133, 0.1); }
+  .avatar-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 12px;
+  }
+  .avatar-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .avatar-card.failed { border-color: #7d3636; background: #22181a; }
+  .avatar-card.interrupted { border-color: var(--warn-border); background: #221e16; }
+  .avatar-card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .avatar-card-title { font-weight: 650; font-size: 14px; word-break: break-word; }
+  .avatar-card-sub { color: var(--muted); font-size: 12px; word-break: break-word; }
+  .avatar-card-stats { color: var(--muted); font-size: 12px; display: flex; flex-wrap: wrap; gap: 6px 12px; }
+  .avatar-card-stats strong { color: var(--text); font-weight: 600; }
+  .avatar-card-err { color: #ffb8b8; font-size: 12px; word-break: break-word; }
+  .avatar-card-link { color: var(--accent); text-decoration: none; font-size: 12px; font-weight: 500; align-self: flex-start; }
+  .avatar-card-link:hover { text-decoration: underline; }
+  .selector-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 14px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+  }
+  .selector-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .selector-label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    min-width: 92px;
+    font-weight: 600;
+  }
+  .item-tab {
+    background: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 5px 11px;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .item-tab:hover { border-color: #4b556b; }
+  .item-tab[aria-pressed="true"] {
+    background: rgba(110, 168, 254, 0.16);
+    border-color: var(--accent);
+    color: #dbeaff;
+    font-weight: 600;
+  }
+  .sync-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .sync-bar button {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 5px 11px;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .sync-bar button:hover { border-color: var(--accent); }
+  .compare-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 14px;
+    align-items: stretch;
+  }
+  .compare-grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .compare-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  @media (max-width: 900px) {
+    .compare-grid.cols-2, .compare-grid.cols-3 { grid-template-columns: 1fr; }
+  }
+  .compare-head {
+    padding: 10px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .compare-head a { color: var(--accent); text-decoration: none; font-size: 12px; white-space: nowrap; }
+  .compare-head a:hover { text-decoration: underline; }
+  .compare-title { font-weight: 600; font-size: 13px; word-break: break-word; }
+  .compare-placeholder {
+    flex: 1;
+    min-height: 220px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 24px 18px;
+    gap: 8px;
+    background: #141215;
+    color: var(--muted);
+  }
+  .compare-placeholder.failed { background: #1e1315; color: #ffb8b8; }
+  .compare-placeholder.interrupted { background: #1e1b13; color: var(--warn-text); }
+  .compare-placeholder strong { font-size: 13px; }
+  .compare-placeholder p { margin: 0; font-size: 12px; max-width: 34ch; word-break: break-word; }
+  .skip-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+  .skip-chip {
+    font-size: 11px;
+    padding: 1px 7px;
+    border-radius: 5px;
+    border: 1px dashed var(--border);
+    background: var(--skip-bg);
+    color: var(--skip-text);
+  }
+  .compare-foot {
+    padding: 8px 12px 10px;
+    border-top: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--muted);
+    word-break: break-word;
   }
 </style>
 </head>
@@ -455,6 +630,399 @@
     if (ev.key === "ArrowLeft") showLightbox(lbIndex - 1);
     else if (ev.key === "ArrowRight") showLightbox(lbIndex + 1);
   });
+
+  function relPath(folder, file) {
+    return encodeURIComponent(folder) + "/" + encodeURIComponent(file);
+  }
+
+  function renderBatch(batch) {
+    var avatars = Array.isArray(batch.avatars) ? batch.avatars : [];
+    var okCount = avatars.filter(function (a) { return a.status === "ok"; }).length;
+    var failCount = avatars.filter(function (a) { return a.status === "failed"; }).length;
+    var intCount = avatars.filter(function (a) { return a.status === "interrupted"; }).length;
+    document.title = "Avatar Review Comparison (" + avatars.length + " avatars)";
+
+    var chips = [
+      el("span", { className: "chip" }, [document.createTextNode("Avatars "), el("strong", { text: String(avatars.length) })]),
+      el("span", { className: "chip" }, [document.createTextNode("OK "), el("strong", { text: String(okCount) })]),
+      el("span", { className: "chip" }, [document.createTextNode("Size "), el("strong", { text: batch.width + "\u00d7" + batch.height })])
+    ];
+    if (failCount) chips.push(el("span", { className: "chip" }, [document.createTextNode("Failed "), el("strong", { text: String(failCount) })]));
+    if (intCount) chips.push(el("span", { className: "chip" }, [document.createTextNode("Interrupted "), el("strong", { text: String(intCount) })]));
+
+    app.appendChild(el("header", null, [
+      el("div", null, [
+        el("div", { className: "eyebrow", text: "NovelTea Avatar Review \u00b7 Comparison \u00b7 " + (batch.preset || "humanoid-review") }),
+        el("h1", { text: "Side-by-side Avatar Review" }),
+        el("div", { className: "subtitle", text: avatars.length + " avatars compared offline with shared preset and settings" })
+      ]),
+      el("div", { className: "chips" }, chips)
+    ]));
+
+    if (batch.interrupted) {
+      app.appendChild(el("div", { className: "banner" }, [
+        el("h3", { text: "Batch Interrupted" }),
+        el("p", { style: "margin:0", text: "This review stopped before finishing every avatar. Earlier completed results are preserved below." })
+      ]));
+    }
+
+    var failedAvatars = avatars.filter(function (a) { return a.status === "failed"; });
+    if (failedAvatars.length) {
+      var errList = el("ul");
+      failedAvatars.forEach(function (a) {
+        var err = a.error || {};
+        errList.appendChild(el("li", { text: (a.source || a.id) + " (exit " + a.exitCode + "): " + (err.message || "Review failed.") }));
+      });
+      app.appendChild(el("div", { className: "error-banner" }, [
+        el("h3", { text: "Failed Avatars (" + failedAvatars.length + ")" }),
+        errList
+      ]));
+    }
+
+    // Avatar overview cards.
+    var strip = el("div", { className: "avatar-strip" });
+    avatars.forEach(function (a) {
+      var label = a.displayName || a.source || a.id;
+      var statusClass = a.status === "ok" ? "ok" : (a.status === "interrupted" ? "interrupted" : "failed");
+      var statusText = a.status === "ok" ? "OK" : (a.status === "interrupted" ? "Interrupted" : "Failed");
+      var cardChildren = [
+        el("div", { className: "avatar-card-head" }, [
+          el("div", null, [
+            el("div", { className: "avatar-card-title", text: label }),
+            el("div", { className: "avatar-card-sub", text: a.source || a.id })
+          ]),
+          el("span", { className: "status-pill " + statusClass, text: statusText })
+        ])
+      ];
+      if (a.status === "ok" && a.review) {
+        var r = a.review;
+        var counts = (r.summary && r.summary.counts) || {};
+        var skipped = Array.isArray(r.skipped) ? r.skipped : [];
+        var warnings = Array.isArray(r.warnings) ? r.warnings : [];
+        var exprItems = (r.expressionSheet && Array.isArray(r.expressionSheet.items)) ? r.expressionSheet.items : [];
+        var exprOk = exprItems.filter(function (x) { return x.status === "rendered"; }).length;
+        cardChildren.push(el("div", { className: "avatar-card-stats" }, [
+          el("span", null, [document.createTextNode("Bones "), el("strong", { text: counts.humanoidBones !== undefined && counts.humanoidBones !== null ? String(counts.humanoidBones) : "-" })]),
+          el("span", null, [document.createTextNode("Expressions "), el("strong", { text: exprOk + "/" + exprItems.length })]),
+          el("span", null, [document.createTextNode("Springs "), el("strong", { text: counts.springs !== undefined && counts.springs !== null ? String(counts.springs) : "-" })]),
+          el("span", null, [document.createTextNode("Skipped "), el("strong", { text: String(skipped.length) })]),
+          warnings.length ? el("span", null, [document.createTextNode("Warnings "), el("strong", { text: String(warnings.length) })]) : null
+        ]));
+        cardChildren.push(el("a", {
+          className: "avatar-card-link",
+          href: relPath(a.folder, "index.html"),
+          text: "Open full review \u2192"
+        }));
+      } else {
+        var errMsg = (a.error && a.error.message) ? a.error.message : "Avatar review did not complete.";
+        cardChildren.push(el("div", { className: "avatar-card-err", text: errMsg }));
+      }
+      strip.appendChild(el("article", { className: "avatar-card " + (a.status === "ok" ? "" : statusClass) }, cardChildren));
+    });
+    app.appendChild(el("section", null, [
+      el("h2", null, [document.createTextNode("Avatars "), el("span", { className: "count", text: okCount + "/" + avatars.length + " succeeded" })]),
+      strip
+    ]));
+
+    // Build union of comparison items across succeeded avatars.
+    var groups = [
+      { id: "stills", label: "Stills", items: [] },
+      { id: "expressions", label: "Expressions", items: [] },
+      { id: "turntable", label: "Turntable", items: [] },
+      { id: "movements", label: "Movements", items: [] }
+    ];
+    var seenStills = {};
+    var seenMovements = {};
+    var hasSheet = false;
+    var hasTurntable = false;
+    avatars.forEach(function (a) {
+      if (a.status !== "ok" || !a.review) return;
+      var r = a.review;
+      (Array.isArray(r.stills) ? r.stills : []).forEach(function (s) {
+        if (seenStills[s.view]) return;
+        seenStills[s.view] = true;
+        groups[0].items.push({ key: "still:" + s.view, kind: "still", id: s.view, label: s.label || s.view });
+      });
+      if (r.expressionSheet && r.expressionSheet.file && !hasSheet) {
+        hasSheet = true;
+        groups[1].items.push({ key: "expressions", kind: "expressions", id: "expressions", label: "Expression Sheet" });
+      }
+      if (r.turntable && r.turntable.file && !hasTurntable) {
+        hasTurntable = true;
+        groups[2].items.push({ key: "turntable", kind: "turntable", id: "turntable", label: "Turntable (360\u00b0)" });
+      }
+      (Array.isArray(r.movements) ? r.movements : []).forEach(function (m) {
+        if (seenMovements[m.id]) return;
+        seenMovements[m.id] = true;
+        groups[3].items.push({
+          key: "movement:" + m.id,
+          kind: "movement",
+          id: m.id,
+          label: m.label || m.id,
+          source: m.source || "built-in"
+        });
+      });
+    });
+
+    var allItems = [];
+    groups.forEach(function (g) { g.items.forEach(function (item) { allItems.push(item); }); });
+
+    var compareSection = el("section");
+    var compareHeading = el("h2", null, [document.createTextNode("Side-by-Side Comparison")]);
+    compareSection.appendChild(compareHeading);
+
+    if (allItems.length) {
+      var selectorWrap = el("div", { className: "selector-wrap" });
+      var tabButtons = {};
+      var stage = el("div");
+      var activeKey = allItems[0].key;
+
+      function renderItem(item) {
+        activeKey = item.key;
+        Object.keys(tabButtons).forEach(function (k) {
+          tabButtons[k].setAttribute("aria-pressed", k === activeKey ? "true" : "false");
+        });
+        while (stage.firstChild) stage.removeChild(stage.firstChild);
+        gallery = [];
+
+        var isVideo = item.kind === "turntable" || item.kind === "movement";
+        var videos = [];
+        if (isVideo) {
+          var syncBar = el("div", { className: "sync-bar" });
+          var btnPlay = el("button", { type: "button", text: "Play all" });
+          var btnPause = el("button", { type: "button", text: "Pause all" });
+          var btnRestart = el("button", { type: "button", text: "Restart all" });
+          btnPlay.addEventListener("click", function () {
+            videos.forEach(function (v) { v.play().catch(function () {}); });
+          });
+          btnPause.addEventListener("click", function () {
+            videos.forEach(function (v) { v.pause(); });
+          });
+          btnRestart.addEventListener("click", function () {
+            videos.forEach(function (v) { v.currentTime = 0; v.play().catch(function () {}); });
+          });
+          syncBar.appendChild(btnPlay);
+          syncBar.appendChild(btnPause);
+          syncBar.appendChild(btnRestart);
+          syncBar.appendChild(el("span", { className: "muted", style: "font-size:12px", text: item.label }));
+          stage.appendChild(syncBar);
+        }
+
+        var gridClass = "compare-grid";
+        if (avatars.length === 2) gridClass += " cols-2";
+        else if (avatars.length === 3) gridClass += " cols-3";
+        var grid = el("div", { className: gridClass });
+
+        avatars.forEach(function (a) {
+          var label = a.displayName || a.source || a.id;
+          var headRight = a.status === "ok"
+            ? el("a", { href: relPath(a.folder, "index.html"), text: "Full review" })
+            : el("span", { className: "status-pill " + (a.status === "interrupted" ? "interrupted" : "failed"), text: a.status === "interrupted" ? "Interrupted" : "Failed" });
+          var colChildren = [
+            el("div", { className: "compare-head" }, [
+              el("span", { className: "compare-title", text: label }),
+              headRight
+            ])
+          ];
+
+          if (a.status !== "ok" || !a.review) {
+            var pClass = "compare-placeholder " + (a.status === "interrupted" ? "interrupted" : "failed");
+            var errMsg = (a.error && a.error.message) ? a.error.message : "Avatar did not complete.";
+            colChildren.push(el("div", { className: pClass }, [
+              el("strong", { text: a.status === "interrupted" ? "Interrupted" : "Failed (exit " + a.exitCode + ")" }),
+              el("p", { text: errMsg })
+            ]));
+            grid.appendChild(el("article", { className: "card" }, colChildren));
+            return;
+          }
+
+          var r = a.review;
+          var skippedList = Array.isArray(r.skipped) ? r.skipped : [];
+          var springsSkipped = skippedList.some(function (s) { return s.kind === "springs"; });
+          var footNodes = [];
+
+          if (item.kind === "still") {
+            var still = (Array.isArray(r.stills) ? r.stills : []).find(function (s) { return s.view === item.id; });
+            if (still) {
+              var src = relPath(a.folder, still.file);
+              var idx = gallery.length;
+              gallery.push({ title: label + " \u2014 " + (still.label || still.view), file: src });
+              var btn = el("button", { type: "button", className: "img-btn", "aria-label": "Inspect " + label + " " + (still.label || still.view) }, [
+                el("img", { src: src, alt: label + " " + (still.label || still.view) + " view" })
+              ]);
+              btn.addEventListener("click", function () { showLightbox(idx); });
+              colChildren.push(btn);
+              footNodes.push(el("div", { text: still.width + "\u00d7" + still.height + " \u00b7 " + (still.label || still.view) }));
+            } else {
+              colChildren.push(el("div", { className: "compare-placeholder" }, [el("strong", { text: "Missing still" })]));
+            }
+          } else if (item.kind === "expressions") {
+            var sheet = r.expressionSheet;
+            if (sheet && sheet.file) {
+              var sSrc = relPath(a.folder, sheet.file);
+              var sIdx = gallery.length;
+              gallery.push({ title: label + " \u2014 Expression Sheet", file: sSrc });
+              var sBtn = el("button", { type: "button", className: "img-btn", "aria-label": "Inspect " + label + " expression sheet" }, [
+                el("img", { src: sSrc, alt: label + " expression sheet" })
+              ]);
+              sBtn.addEventListener("click", function () { showLightbox(sIdx); });
+              colChildren.push(sBtn);
+              var items = Array.isArray(sheet.items) ? sheet.items : [];
+              var skippedExprs = items.filter(function (x) { return x.status !== "rendered"; });
+              footNodes.push(el("div", { text: (items.length - skippedExprs.length) + "/" + items.length + " expressions present" }));
+              if (skippedExprs.length) {
+                var chipWrap = el("div", { className: "skip-chips" });
+                skippedExprs.forEach(function (x) {
+                  chipWrap.appendChild(el("span", { className: "skip-chip", title: x.reason || "skipped", text: x.name + " (skipped)" }));
+                });
+                footNodes.push(chipWrap);
+              }
+            } else {
+              colChildren.push(el("div", { className: "compare-placeholder" }, [el("strong", { text: "No expression sheet" })]));
+            }
+          } else if (item.kind === "turntable") {
+            var tt = r.turntable;
+            if (tt && tt.file) {
+              var ttVideo = el("video", {
+                src: relPath(a.folder, tt.file),
+                controls: "",
+                loop: "",
+                muted: "",
+                playsinline: "",
+                preload: "metadata",
+                "aria-label": label + " turntable video"
+              });
+              videos.push(ttVideo);
+              colChildren.push(ttVideo);
+              footNodes.push(el("div", { text: ((tt.durationMs || 0) / 1000).toFixed(1) + " s \u00b7 " + tt.fps + " fps \u00b7 springs: " + (tt.springs || "none") }));
+              if (springsSkipped) {
+                footNodes.push(el("div", { className: "skip-chips" }, [
+                  el("span", { className: "skip-chip", text: "no spring bones (skipped)" })
+                ]));
+              }
+            } else {
+              colChildren.push(el("div", { className: "compare-placeholder" }, [el("strong", { text: "No turntable" })]));
+            }
+          } else if (item.kind === "movement") {
+            var mov = (Array.isArray(r.movements) ? r.movements : []).find(function (m) { return m.id === item.id; });
+            if (mov && mov.file) {
+              var mv = el("video", {
+                src: relPath(a.folder, mov.file),
+                controls: "",
+                loop: "",
+                muted: "",
+                playsinline: "",
+                preload: "metadata",
+                "aria-label": label + " " + (mov.label || mov.id) + " video"
+              });
+              videos.push(mv);
+              colChildren.push(mv);
+              footNodes.push(el("div", { text: ((mov.durationMs || 0) / 1000).toFixed(1) + " s \u00b7 " + mov.fps + " fps \u00b7 " + (mov.loop ? "loop" : "once") + " \u00b7 springs: " + (mov.springs || "none") }));
+              if (springsSkipped) {
+                footNodes.push(el("div", { className: "skip-chips" }, [
+                  el("span", { className: "skip-chip", text: "no spring bones (skipped)" })
+                ]));
+              }
+            } else {
+              colChildren.push(el("div", { className: "compare-placeholder" }, [el("strong", { text: "Missing movement" })]));
+            }
+          }
+
+          if (footNodes.length) {
+            colChildren.push(el("div", { className: "compare-foot" }, footNodes));
+          }
+          grid.appendChild(el("article", { className: "card" }, colChildren));
+        });
+
+        stage.appendChild(grid);
+      }
+
+      groups.forEach(function (g) {
+        if (!g.items.length) return;
+        var row = el("div", { className: "selector-group" }, [
+          el("span", { className: "selector-label", text: g.label })
+        ]);
+        g.items.forEach(function (item) {
+          var btn = el("button", { type: "button", className: "item-tab", "aria-pressed": "false", text: item.label });
+          if (item.source === "custom") {
+            btn.appendChild(el("span", { className: "badge custom", text: "custom" }));
+          }
+          btn.addEventListener("click", function () { renderItem(item); });
+          tabButtons[item.key] = btn;
+          row.appendChild(btn);
+        });
+        selectorWrap.appendChild(row);
+      });
+
+      compareSection.appendChild(selectorWrap);
+      if (Array.isArray(batch.notes) && batch.notes.length) {
+        compareSection.appendChild(el("p", { className: "section-note", text: batch.notes.join(" ") }));
+      }
+      compareSection.appendChild(stage);
+      renderItem(allItems[0]);
+    } else {
+      compareSection.appendChild(el("p", { className: "muted", text: "No avatars completed, so there are no stills or movements to compare." }));
+    }
+    app.appendChild(compareSection);
+
+    // Consolidated skipped items & warnings table across the batch.
+    var issueRows = [];
+    avatars.forEach(function (a) {
+      var label = a.displayName || a.source || a.id;
+      if (a.status === "failed") {
+        var e = a.error || {};
+        issueRows.push([label, "error", "exit " + a.exitCode, e.message || "Review failed."]);
+      } else if (a.status === "interrupted") {
+        issueRows.push([label, "interrupted", "-", (a.error && a.error.message) || "Interrupted."]);
+      } else if (a.review) {
+        (Array.isArray(a.review.warnings) ? a.review.warnings : []).forEach(function (w) {
+          issueRows.push([label, "warning", w.code || "-", w.message || ""]);
+        });
+        (Array.isArray(a.review.skipped) ? a.review.skipped : []).forEach(function (s) {
+          issueRows.push([label, "skipped (" + (s.kind || "-") + ")", s.name || "-", s.reason || ""]);
+        });
+      }
+    });
+    if (issueRows.length) {
+      var tbl = el("table", { className: "skip-table" }, [
+        el("thead", null, [el("tr", null, [
+          el("th", { text: "Avatar" }),
+          el("th", { text: "Status" }),
+          el("th", { text: "Item" }),
+          el("th", { text: "Details" })
+        ])])
+      ]);
+      var tbody = el("tbody");
+      issueRows.forEach(function (r) {
+        tbody.appendChild(el("tr", null, [
+          el("td", { text: r[0] }),
+          el("td", { text: r[1] }),
+          el("td", { text: r[2] }),
+          el("td", { className: "muted", text: r[3] })
+        ]));
+      });
+      tbl.appendChild(tbody);
+      app.appendChild(el("section", null, [
+        el("h2", null, [document.createTextNode("Errors, Warnings & Skipped Items "), el("span", { className: "count", text: String(issueRows.length) })]),
+        tbl
+      ]));
+    } else {
+      app.appendChild(el("section", null, [
+        el("h2", null, [document.createTextNode("Errors, Warnings & Skipped Items "), el("span", { className: "count", text: "0" })]),
+        el("p", { className: "muted", text: "All avatars completed with no warnings or skipped items." })
+      ]));
+    }
+
+    app.appendChild(el("footer", null, [
+      el("span", { text: "Generated offline by NovelTea (batch comparison \u00b7 " + (batch.preset || "humanoid-review") + ")" }),
+      el("span", { text: "Each avatar subfolder holds its own review.json and index.html." })
+    ]));
+  }
+
+  if (review && review.kind === "batch") {
+    renderBatch(review);
+    return;
+  }
 
   var renderer = review.renderer || {};
   var header = el("header", null, [

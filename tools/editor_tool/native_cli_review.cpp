@@ -136,6 +136,14 @@ struct LocalMotion {
     std::string digest;
 };
 
+struct AvatarTarget {
+    std::string argument;
+    std::optional<LocalAvatar> file;
+    std::string subfolder;
+
+    bool local() const { return file.has_value(); }
+};
+
 struct ReviewOptions {
     std::string avatar_arg;
     std::optional<LocalAvatar> avatar_file;
@@ -150,6 +158,33 @@ struct ReviewOptions {
 
     bool local() const { return avatar_file.has_value(); }
     std::string avatar_id() const { return local() ? std::string(local_avatar_id) : avatar_arg; }
+};
+
+struct ReviewBatchOptions {
+    std::vector<AvatarTarget> avatars;
+    std::vector<LocalMotion> motion_files;
+    std::optional<fs::path> output_dir;
+    std::uint32_t width = default_review_width;
+    std::uint32_t height = default_review_height;
+    std::string backend = "auto";
+    std::uint64_t timeout_ms = 600'000;
+    bool keep_frames = false;
+
+    ReviewOptions for_avatar(const AvatarTarget& target, fs::path workspace) const
+    {
+        ReviewOptions single;
+        single.avatar_arg = target.argument;
+        single.avatar_file = target.file;
+        single.motion_files = motion_files;
+        single.output_dir = output_dir;
+        single.width = width;
+        single.height = height;
+        single.backend = backend;
+        single.timeout_ms = timeout_ms;
+        single.keep_frames = keep_frames;
+        single.workspace = std::move(workspace);
+        return single;
+    }
 };
 
 [[noreturn]] void usage(std::string message) { fail(2, "CLI_USAGE", std::move(message)); }
@@ -192,6 +227,24 @@ std::string sanitize_subfolder_name(std::string_view raw)
     return out;
 }
 
+std::string fold_folder_key(std::string_view name)
+{
+    std::string folded;
+    folded.reserve(name.size());
+    for (const char ch : name)
+        folded.push_back(ch >= 'A' && ch <= 'Z' ? char(ch - 'A' + 'a') : ch);
+    return folded;
+}
+
+std::string target_subfolder_name(const AvatarTarget& target)
+{
+    if (target.file) {
+        const auto stem = path_text(native_path_from_utf8(target.file->argument).stem());
+        return sanitize_subfolder_name(stem);
+    }
+    return sanitize_subfolder_name(target.argument);
+}
+
 std::string avatar_subfolder_name(const ReviewOptions& options)
 {
     if (options.avatar_file) {
@@ -199,6 +252,13 @@ std::string avatar_subfolder_name(const ReviewOptions& options)
         return sanitize_subfolder_name(stem);
     }
     return sanitize_subfolder_name(options.avatar_arg);
+}
+
+std::string target_display_source(const AvatarTarget& target)
+{
+    if (target.file)
+        return path_text(native_path_from_utf8(target.file->argument).filename());
+    return target.argument;
 }
 
 std::string avatar_display_source(const ReviewOptions& options)
@@ -242,27 +302,40 @@ std::string sanitize_motion_id(std::string_view raw)
     return out.empty() ? "motion" : out;
 }
 
-ReviewOptions parse_review_options(const std::vector<std::string>& args)
+ReviewBatchOptions parse_review_options(const std::vector<std::string>& args)
 {
-    if (args.size() < 2 || args[0] != "review" || args[1].empty() || args[1].starts_with("--"))
-        usage("Expected review <avatar.vrm|asset-id> [--output-dir <folder>].");
-    ReviewOptions result;
-    result.avatar_arg = args[1];
-    if (is_path_argument(args[1])) {
-        if (!has_extension(args[1], ".vrm"))
-            usage("Unsupported local file: " + args[1] + ". Expected a .vrm file.");
-        result.avatar_file = LocalAvatar{args[1], {}};
-    } else if (!core::AssetId::create(args[1])) {
-        usage("Expected a .vrm file path or a valid Model Asset ID.");
-    }
+    if (args.size() < 2 || args[0] != "review")
+        usage("Expected review <avatar.vrm|asset-id>... [--output-dir <folder>].");
+    ReviewBatchOptions result;
     std::set<std::string> seen;
     std::set<std::string> used_motion_ids{"turntable"};
     for (const auto& builtin : review_builtin_motions)
         used_motion_ids.insert(std::string(builtin.id));
-    for (std::size_t index = 2; index < args.size();) {
-        const auto& flag = args[index++];
-        if (!flag.starts_with("--"))
-            usage("Reviewing several avatars at once is not yet supported.");
+    std::map<std::string, std::string> used_folders;
+    for (std::size_t index = 1; index < args.size();) {
+        const auto& token = args[index++];
+        if (!token.starts_with("--")) {
+            if (token.empty())
+                usage("Expected a .vrm file path or a valid Model Asset ID.");
+            AvatarTarget target;
+            target.argument = token;
+            if (is_path_argument(token)) {
+                if (!has_extension(token, ".vrm"))
+                    usage("Unsupported local file: " + token + ". Expected a .vrm file.");
+                target.file = LocalAvatar{token, {}};
+            } else if (!core::AssetId::create(token)) {
+                usage("Expected a .vrm file path or a valid Model Asset ID.");
+            }
+            target.subfolder = target_subfolder_name(target);
+            const auto key = fold_folder_key(target.subfolder);
+            const auto [it, inserted] = used_folders.emplace(key, token);
+            if (!inserted)
+                usage("Duplicate avatar output folder name '" + target.subfolder + "' for '" +
+                      it->second + "' and '" + token + "'.");
+            result.avatars.push_back(std::move(target));
+            continue;
+        }
+        const auto& flag = token;
         if (flag != "--motion" && !seen.insert(flag).second)
             usage("Repeated review option: " + flag);
         if (flag == "--keep-frames") {
@@ -306,6 +379,8 @@ ReviewOptions parse_review_options(const std::vector<std::string>& args)
         else
             usage("Unknown review option: " + flag);
     }
+    if (result.avatars.empty())
+        usage("Expected review <avatar.vrm|asset-id>... [--output-dir <folder>].");
     return result;
 }
 
@@ -331,7 +406,17 @@ std::string read_local_file(const std::string& argument, int code)
     return bytes;
 }
 
-void copy_local_inputs(ReviewOptions& options)
+void pin_local_motions(std::vector<LocalMotion>& motions, const fs::path& workspace)
+{
+    for (std::size_t i = 0; i < motions.size(); ++i) {
+        auto& motion = motions[i];
+        const auto bytes = read_local_file(motion.argument, 4);
+        motion.digest = digest_bytes(bytes);
+        write_private(workspace / ("motion-" + std::to_string(i) + ".vrma"), bytes);
+    }
+}
+
+void copy_local_inputs(ReviewOptions& options, const fs::path* pinned_motion_dir = nullptr)
 {
     if (options.avatar_file) {
         const auto bytes = read_local_file(options.avatar_file->argument, 4);
@@ -340,9 +425,18 @@ void copy_local_inputs(ReviewOptions& options)
     }
     for (std::size_t i = 0; i < options.motion_files.size(); ++i) {
         auto& motion = options.motion_files[i];
-        const auto bytes = read_local_file(motion.argument, 4);
-        motion.digest = digest_bytes(bytes);
-        write_private(options.workspace / ("motion-" + std::to_string(i) + ".vrma"), bytes);
+        const auto name = "motion-" + std::to_string(i) + ".vrma";
+        if (pinned_motion_dir) {
+            std::error_code error;
+            fs::copy_file(*pinned_motion_dir / name, options.workspace / name,
+                          fs::copy_options::overwrite_existing, error);
+            if (error)
+                fail(5, "review.local_file", motion.argument + ": cannot stage motion file.");
+        } else {
+            const auto bytes = read_local_file(motion.argument, 4);
+            motion.digest = digest_bytes(bytes);
+            write_private(options.workspace / name, bytes);
+        }
     }
 }
 
@@ -371,7 +465,7 @@ bool paths_equal_or_inside(const fs::path& container, const fs::path& target)
     return true;
 }
 
-void reject_protected_path(const fs::path& candidate, const ReviewOptions& options,
+void reject_protected_path(const fs::path& candidate, const ReviewBatchOptions& options,
                            const fs::path& project_root)
 {
     const auto reject_source = [&](const std::string& arg, const char* label) {
@@ -381,8 +475,10 @@ void reject_protected_path(const fs::path& candidate, const ReviewOptions& optio
             fail(5, "render.destination",
                  std::string("Output folder cannot contain or replace the ") + label + ".");
     };
-    if (options.avatar_file)
-        reject_source(options.avatar_file->argument, "avatar");
+    for (const auto& avatar : options.avatars) {
+        if (avatar.file)
+            reject_source(avatar.file->argument, "avatar");
+    }
     for (const auto& motion : options.motion_files)
         reject_source(motion.argument, "motion file");
     if (!project_root.empty()) {
@@ -402,6 +498,20 @@ void reject_protected_path(const fs::path& candidate, const ReviewOptions& optio
     }
 }
 
+constexpr std::string_view batch_index_marker = "<!--noveltea-batch-review-->";
+
+bool is_recognized_batch_index(const fs::path& file)
+{
+    std::ifstream input(file, std::ios::binary);
+    if (!input)
+        return false;
+    std::string prefix(64 * 1024, '\0');
+    input.read(prefix.data(), static_cast<std::streamsize>(prefix.size()));
+    const auto read_count = static_cast<std::size_t>(input.gcount());
+    prefix.resize(read_count);
+    return prefix.find(batch_index_marker) != std::string::npos;
+}
+
 bool is_recognized_review_dir(const fs::path& dir)
 {
     const auto marker = review_folder_marker();
@@ -414,13 +524,21 @@ bool is_recognized_review_dir(const fs::path& dir)
             return false;
         }
     }
-    bool saw_entry = false;
+    bool saw_review_subdir = false;
+    bool saw_batch_index = false;
     for (const auto& entry : fs::directory_iterator(dir, error)) {
         if (error)
             return false;
-        saw_entry = true;
         const auto status = fs::symlink_status(entry.path(), error);
-        if (error || !fs::is_directory(status))
+        if (error)
+            return false;
+        if (fs::is_regular_file(status) && entry.path().filename() == "index.html") {
+            if (!is_recognized_batch_index(entry.path()))
+                return false;
+            saw_batch_index = true;
+            continue;
+        }
+        if (!fs::is_directory(status))
             return false;
         const auto nested = entry.path() / marker.file;
         const auto nested_status = fs::symlink_status(nested, error);
@@ -432,8 +550,9 @@ bool is_recognized_review_dir(const fs::path& dir)
         } catch (const Failure&) {
             return false;
         }
+        saw_review_subdir = true;
     }
-    return !error && saw_entry;
+    return !error && (saw_review_subdir || saw_batch_index);
 }
 
 struct ReviewOutputRoot {
@@ -451,7 +570,7 @@ struct ReviewOutputRoot {
     }
 };
 
-ReviewOutputRoot prepare_output_root(const ReviewOptions& options, const fs::path& project_root)
+ReviewOutputRoot prepare_output_root(const ReviewBatchOptions& options, const fs::path& project_root)
 {
     ReviewOutputRoot root;
     if (!options.output_dir) {
@@ -1015,7 +1134,7 @@ std::string escape_json_for_script_tag(std::string_view json)
     return out;
 }
 
-std::string build_review_html(const Json& review_json)
+std::string build_review_html(const Json& review_json, bool batch = false)
 {
     auto html = inflate_review_template();
     const auto pos = html.find(data_placeholder);
@@ -1023,10 +1142,51 @@ std::string build_review_html(const Json& review_json)
         fail(70, "review.template", "Review page template is missing its data slot.");
     std::string dumped;
     review_json.dump(dumped);
-    const std::string tag = "<script id=\"noveltea-review-data\" type=\"application/json\">" +
-                            escape_json_for_script_tag(dumped) + "</script>";
+    std::string tag;
+    if (batch)
+        tag.append(batch_index_marker);
+    tag += "<script id=\"noveltea-review-data\" type=\"application/json\">" +
+           escape_json_for_script_tag(dumped) + "</script>";
     html.replace(pos, data_placeholder.size(), tag);
     return html;
+}
+
+void write_batch_index_atomic(const fs::path& output_root, const Json& batch_page_data)
+{
+    const auto html = build_review_html(batch_page_data, true);
+    const auto temp_name = ".noveltea-review-index-" +
+                           std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+                           ".tmp";
+#if defined(_WIN32)
+    const auto temp_path = output_root / temp_name;
+    const auto final_path = output_root / "index.html";
+    std::error_code ignored;
+    fs::remove(temp_path, ignored);
+    write_private(temp_path, html);
+    if (!MoveFileExW(temp_path.c_str(), final_path.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        fs::remove(temp_path, ignored);
+        fail(5, "render.destination", "Cannot publish comparison index.html.");
+    }
+#else
+    const auto directory = open_parent(output_root);
+    Fd output(openat(directory.value, temp_name.c_str(),
+                     O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644));
+    if (!output)
+        fail(5, "render.destination", "Cannot create temporary comparison index.html.");
+    try {
+        write_all(output.value, html, 5);
+        if (fsync(output.value) != 0)
+            fail(5, "render.destination", "Cannot flush comparison index.html.");
+    } catch (...) {
+        (void)unlinkat(directory.value, temp_name.c_str(), 0);
+        throw;
+    }
+    if (renameat(directory.value, temp_name.c_str(), directory.value, "index.html") != 0) {
+        (void)unlinkat(directory.value, temp_name.c_str(), 0);
+        fail(5, "render.destination", "Cannot publish comparison index.html.");
+    }
+#endif
 }
 
 // --- Preparation helpers ---
@@ -1822,58 +1982,58 @@ int run_native_review_preparation(const fs::path& input)
 #endif
 }
 
-NativeRenderResult run_native_review(const std::vector<std::string>& command,
-                                     const std::string& selected_project,
-                                     const fs::path& project_root)
-{
-    (void)selected_project;
-    Json envelope =
-        Json::object({{"success", false}, {"exitCode", 6}, {"diagnostics", Json::array()}});
+#if defined(__linux__) || defined(_WIN32) || defined(__APPLE__)
+struct SingleAvatarOutcome {
+    int exit_code = 6;
+    bool success = false;
+    Json diagnostics = Json::array();
+    Json review_entry = Json::null();
+    std::optional<Json> review_json;
     std::string message;
+    std::string display_name;
+};
+
+SingleAvatarOutcome run_single_avatar_review(ReviewOptions options, const fs::path& project_root,
+                                             const fs::path& output_root, bool temporary_root,
+                                             const fs::path& worker, Deadline& deadline,
+                                             const fs::path* pinned_motion_dir)
+{
+    SingleAvatarOutcome outcome;
+    outcome.display_name = avatar_display_source(options);
     try {
-        auto options = parse_review_options(command);
-#if !defined(__linux__) && !defined(_WIN32) && !defined(__APPLE__)
-        fail(6, "render.unsupported_platform",
-             "Avatar review is supported on Linux, Windows and macOS only.");
-#else
-        Deadline deadline(options.timeout_ms);
-        establish_supervision();
         if (!options.local() && project_root.empty())
             fail(3, "render.workspace",
                  "Asset ID '" + options.avatar_arg +
                      "' needs a Project, and none was found. Use --project, or give the path of a "
                      ".vrm file, such as ./avatar.vrm.");
-        const auto worker = worker_path();
-        if (!worker)
-            fail(6, "render.worker_unavailable", "Private engine worker is unavailable.");
 
-        auto output_root = prepare_output_root(options, project_root);
         const auto subfolder = avatar_subfolder_name(options);
-        const auto avatar_dir = output_root.path / native_path_from_utf8(subfolder);
+        const auto avatar_dir = output_root / native_path_from_utf8(subfolder);
         DirectoryDestination destination(avatar_dir, review_folder_marker());
 
         PrivateRoot staging;
         PrivateRoot workspace;
         options.workspace = workspace.path;
-        copy_local_inputs(options);
+        copy_local_inputs(options, pinned_motion_dir);
         const auto canonical_project =
             !options.local() && !project_root.empty() ? fs::canonical(project_root) : fs::path{};
 
         auto plan = run_review_preparation(options, canonical_project, staging.path, deadline);
         if (plan.at("exitCode") != 0) {
-            envelope["exitCode"] = plan.at("exitCode");
-            envelope["diagnostics"] = plan.at("diagnostics");
-            return {json_access::dump(envelope),
-                    envelope["diagnostics"].empty()
-                        ? "Review preparation failed."
-                        : envelope["diagnostics"][envelope["diagnostics"].size() - 1]
-                              .at("message")
-                              .as<std::string>()};
+            outcome.exit_code = plan.at("exitCode").as<int>();
+            outcome.diagnostics = plan.at("diagnostics");
+            outcome.message =
+                outcome.diagnostics.empty()
+                    ? "Review preparation failed."
+                    : outcome.diagnostics[outcome.diagnostics.size() - 1]
+                          .at("message")
+                          .as<std::string>();
+            return outcome;
         }
 
         Json warnings = Json::array();
         for (const auto& item : plan.at("diagnostics").array_range()) {
-            envelope["diagnostics"].push_back(item);
+            outcome.diagnostics.push_back(item);
             if (item.at("severity") == "warning")
                 warnings.push_back(Json::object({{"code", item.at("code")},
                                                  {"message", item.at("message")}}));
@@ -1885,10 +2045,10 @@ NativeRenderResult run_native_review(const std::vector<std::string>& command,
             fs::remove(staging.path / "response.json", ignored);
             fs::remove(staging.path / "frame.png", ignored);
             const auto response =
-                run_worker(*worker, staging.path, shot_request, deadline, envelope["diagnostics"]);
+                run_worker(worker, staging.path, shot_request, deadline, outcome.diagnostics);
             if (response.at("ok") != true) {
                 for (const auto& item : response.at("diagnostics").array_range())
-                    envelope["diagnostics"].push_back(item);
+                    outcome.diagnostics.push_back(item);
                 const auto code = response.at("exitCode").as<int>();
                 const auto reason =
                     response.at("diagnostics").empty()
@@ -1966,9 +2126,10 @@ NativeRenderResult run_native_review(const std::vector<std::string>& command,
         }
 
         const auto& summary = plan.at("summary");
-        const auto sheet_title =
-            !summary.at("name").as<std::string>().empty() ? summary.at("name").as<std::string>()
-                                                          : avatar_display_source(options);
+        const auto sheet_title = !summary.at("name").as<std::string>().empty()
+                                     ? summary.at("name").as<std::string>()
+                                     : avatar_display_source(options);
+        outcome.display_name = sheet_title;
         const auto sheet = compose_expression_sheet(sheet_title, tiles);
         charge_bytes(sheet.png_bytes.size());
         destination.add("expressions.png", sheet.png_bytes);
@@ -1983,10 +2144,10 @@ NativeRenderResult run_native_review(const std::vector<std::string>& command,
             const auto w = item.at("width").as<std::uint32_t>();
             const auto h = item.at("height").as<std::uint32_t>();
             const auto response =
-                run_worker(*worker, cap_dir, item.at("request"), deadline, envelope["diagnostics"]);
+                run_worker(worker, cap_dir, item.at("request"), deadline, outcome.diagnostics);
             if (response.at("ok") != true) {
                 for (const auto& diag : response.at("diagnostics").array_range())
-                    envelope["diagnostics"].push_back(diag);
+                    outcome.diagnostics.push_back(diag);
                 const auto code = response.at("exitCode").as<int>();
                 const auto reason =
                     response.at("diagnostics").empty()
@@ -2116,10 +2277,9 @@ NativeRenderResult run_native_review(const std::vector<std::string>& command,
         }
 
         destination.publish(deadline);
-        output_root.keep = true;
 
         if (!destination.leftover.empty())
-            envelope["diagnostics"].push_back(
+            outcome.diagnostics.push_back(
                 diagnostic("review.leftover",
                            "The earlier review was replaced but could not be deleted: " +
                                path_text(destination.leftover),
@@ -2128,10 +2288,10 @@ NativeRenderResult run_native_review(const std::vector<std::string>& command,
         Json still_paths = Json::array();
         for (const auto& still : stills_json.array_range())
             still_paths.push_back(path_text(destination.path / still.at("file").as<std::string>()));
-        envelope["review"] = Json::object(
+        outcome.review_entry = Json::object(
             {{"preset", "humanoid-review"},
              {"id", options.avatar_arg},
-             {"output", path_text(output_root.path)},
+             {"output", path_text(output_root)},
              {"avatarDir", path_text(destination.path)},
              {"manifest", path_text(destination.path / "review.json")},
              {"page", path_text(destination.path / "index.html")},
@@ -2142,22 +2302,262 @@ NativeRenderResult run_native_review(const std::vector<std::string>& command,
              {"stills", std::move(still_paths)},
              {"skippedCount", skipped.size()},
              {"warningCount", warnings.size()},
-             {"temporary", output_root.temporary},
+             {"temporary", temporary_root},
              {"renderer", renderer}});
-        envelope["exitCode"] = 0;
-        envelope["success"] = true;
-        message = "Reviewed " + avatar_display_source(options) + " (" +
-                  std::to_string(stills_json.size()) + " stills, " +
-                  std::to_string(review_expressions.size() -
-                                 std::count_if(sheet_items.array_range().begin(),
-                                               sheet_items.array_range().end(),
-                                               [](const Json& i) {
-                                                   return i.at("status") != "rendered";
-                                               })) +
-                  "/" + std::to_string(review_expressions.size()) + " expressions, turntable, " +
-                  std::to_string(movements_json.size()) + " movements, " +
-                  std::to_string(skipped.size()) + " skipped) in " + path_text(destination.path) +
-                  "\nPage: " + path_text(destination.path / "index.html");
+        outcome.review_json = review;
+        outcome.exit_code = 0;
+        outcome.success = true;
+        const auto expr_present =
+            review_expressions.size() -
+            std::count_if(sheet_items.array_range().begin(), sheet_items.array_range().end(),
+                          [](const Json& i) { return i.at("status") != "rendered"; });
+        outcome.message = "Reviewed " + avatar_display_source(options) + " (" +
+                          std::to_string(stills_json.size()) + " stills, " +
+                          std::to_string(expr_present) + "/" +
+                          std::to_string(review_expressions.size()) + " expressions, turntable, " +
+                          std::to_string(movements_json.size()) + " movements, " +
+                          std::to_string(skipped.size()) + " skipped) in " +
+                          path_text(destination.path) +
+                          "\nPage: " + path_text(destination.path / "index.html");
+    } catch (const Failure& error) {
+        outcome.exit_code = error.code;
+        outcome.diagnostics.push_back(diagnostic(error.category, error.what()));
+        outcome.message = error.what();
+    } catch (const std::exception& error) {
+        outcome.exit_code = 70;
+        outcome.diagnostics.push_back(diagnostic("review.internal", error.what()));
+        outcome.message = error.what();
+    }
+    return outcome;
+}
+#endif
+
+NativeRenderResult run_native_review(const std::vector<std::string>& command,
+                                     const std::string& selected_project,
+                                     const fs::path& project_root)
+{
+    (void)selected_project;
+    Json envelope =
+        Json::object({{"success", false}, {"exitCode", 6}, {"diagnostics", Json::array()}});
+    std::string message;
+    try {
+        auto options = parse_review_options(command);
+#if !defined(__linux__) && !defined(_WIN32) && !defined(__APPLE__)
+        fail(6, "render.unsupported_platform",
+             "Avatar review is supported on Linux, Windows and macOS only.");
+#else
+        Deadline deadline(options.timeout_ms);
+        establish_supervision();
+        const auto worker = worker_path();
+        if (!worker)
+            fail(6, "render.worker_unavailable", "Private engine worker is unavailable.");
+
+        auto output_root = prepare_output_root(options, project_root);
+
+        if (options.avatars.size() == 1) {
+            const auto& target = options.avatars.front();
+            auto single = run_single_avatar_review(options.for_avatar(target, {}), project_root,
+                                                   output_root.path, output_root.temporary, *worker,
+                                                   deadline, nullptr);
+            envelope["exitCode"] = single.exit_code;
+            envelope["success"] = single.success;
+            envelope["diagnostics"] = std::move(single.diagnostics);
+            if (single.success) {
+                output_root.keep = true;
+                envelope["review"] = std::move(single.review_entry);
+            }
+            return {json_access::dump(envelope), std::move(single.message)};
+        }
+
+        // Batch mode: pin shared --motion files once so every avatar uses identical clip bytes.
+        PrivateRoot motion_workspace;
+        if (!options.motion_files.empty())
+            pin_local_motions(options.motion_files, motion_workspace.path);
+
+        Json batch_page_avatars = Json::array();
+        Json batch_json_avatars = Json::array();
+        std::vector<std::string> failed_names;
+        std::size_t succeeded_count = 0;
+        std::size_t failed_count = 0;
+        int first_error_code = 0;
+        bool was_interrupted = false;
+
+        auto make_batch_page = [&](bool interrupted_flag) {
+            return Json::object({{"kind", "batch"},
+                                 {"preset", "humanoid-review"},
+                                 {"width", options.width},
+                                 {"height", options.height},
+                                 {"requestedBackend", options.backend},
+                                 {"keepFrames", options.keep_frames},
+                                 {"interrupted", interrupted_flag},
+                                 {"notes", Json::array({std::string(hips_lock_note)})},
+                                 {"avatars", batch_page_avatars}});
+        };
+
+        auto append_interrupted_entry = [&](const AvatarTarget& target) {
+            const auto avatar_dir = output_root.path / native_path_from_utf8(target.subfolder);
+            const auto source = target_display_source(target);
+            const auto error_msg =
+                target.argument + ": review interrupted before this avatar completed.";
+            batch_page_avatars.push_back(
+                Json::object({{"id", target.argument},
+                              {"folder", target.subfolder},
+                              {"source", source},
+                              {"displayName", source},
+                              {"status", "interrupted"},
+                              {"exitCode", 130},
+                              {"error", Json::object({{"code", "render.interrupted"},
+                                                      {"message", error_msg}})}}));
+            batch_json_avatars.push_back(
+                Json::object({{"id", target.argument},
+                              {"folder", target.subfolder},
+                              {"avatarDir", path_text(avatar_dir)},
+                              {"success", false},
+                              {"exitCode", 130},
+                              {"status", "interrupted"},
+                              {"diagnostics",
+                               Json::array({diagnostic("render.interrupted", error_msg)})}}));
+        };
+
+        std::vector<std::string> summary_lines;
+        for (std::size_t i = 0; i < options.avatars.size(); ++i) {
+            const auto& target = options.avatars[i];
+            if (deadline.was_interrupted()) {
+                was_interrupted = true;
+                for (std::size_t rest = i; rest < options.avatars.size(); ++rest)
+                    append_interrupted_entry(options.avatars[rest]);
+                break;
+            }
+            deadline.reset(options.timeout_ms);
+            const auto avatar_dir = output_root.path / native_path_from_utf8(target.subfolder);
+            const auto source = target_display_source(target);
+            auto single = run_single_avatar_review(
+                options.for_avatar(target, {}), project_root, output_root.path,
+                output_root.temporary, *worker, deadline,
+                options.motion_files.empty() ? nullptr : &motion_workspace.path);
+            if (single.exit_code == 130 || deadline.was_interrupted()) {
+                was_interrupted = true;
+                for (const auto& item : single.diagnostics.array_range())
+                    envelope["diagnostics"].push_back(item);
+                append_interrupted_entry(target);
+                for (std::size_t rest = i + 1; rest < options.avatars.size(); ++rest)
+                    append_interrupted_entry(options.avatars[rest]);
+                break;
+            }
+            for (const auto& item : single.diagnostics.array_range())
+                envelope["diagnostics"].push_back(item);
+            if (single.success) {
+                ++succeeded_count;
+                batch_page_avatars.push_back(Json::object({{"id", target.argument},
+                                                           {"folder", target.subfolder},
+                                                           {"source", source},
+                                                           {"displayName", single.display_name},
+                                                           {"status", "ok"},
+                                                           {"exitCode", 0},
+                                                           {"review", *single.review_json}}));
+                Json json_entry = single.review_entry;
+                json_entry["folder"] = target.subfolder;
+                json_entry["success"] = true;
+                json_entry["exitCode"] = 0;
+                json_entry["status"] = "ok";
+                json_entry["diagnostics"] = single.diagnostics;
+                batch_json_avatars.push_back(std::move(json_entry));
+                summary_lines.push_back("  [ok] " + source + " -> " + path_text(avatar_dir) +
+                                        " (" + std::to_string(single.review_entry.at("skippedCount").as<std::size_t>()) +
+                                        " skipped)");
+            } else {
+                ++failed_count;
+                if (first_error_code == 0)
+                    first_error_code = single.exit_code;
+                failed_names.push_back(target.argument);
+                const auto err_code =
+                    single.diagnostics.empty()
+                        ? std::string("review.failed")
+                        : single.diagnostics[single.diagnostics.size() - 1]
+                              .at("code")
+                              .as<std::string>();
+                batch_page_avatars.push_back(
+                    Json::object({{"id", target.argument},
+                                  {"folder", target.subfolder},
+                                  {"source", source},
+                                  {"displayName", source},
+                                  {"status", "failed"},
+                                  {"exitCode", single.exit_code},
+                                  {"error", Json::object({{"code", err_code},
+                                                          {"message", single.message}})}}));
+                batch_json_avatars.push_back(
+                    Json::object({{"id", target.argument},
+                                  {"folder", target.subfolder},
+                                  {"avatarDir", path_text(avatar_dir)},
+                                  {"success", false},
+                                  {"exitCode", single.exit_code},
+                                  {"status", "failed"},
+                                  {"diagnostics", single.diagnostics}}));
+                summary_lines.push_back("  [failed] " + source + " (exit " +
+                                        std::to_string(single.exit_code) + "): " + single.message);
+            }
+            // Keep top-level index.html up to date after every completed avatar so an
+            // interruption later in the batch preserves earlier results and their page.
+            write_batch_index_atomic(output_root.path, make_batch_page(false));
+            output_root.keep = true;
+        }
+
+        if (was_interrupted && (succeeded_count > 0 || failed_count > 0)) {
+            write_batch_index_atomic(output_root.path, make_batch_page(true));
+            output_root.keep = true;
+        }
+
+        const auto index_path = output_root.path / "index.html";
+        envelope["review"] = Json::object(
+            {{"preset", "humanoid-review"},
+             {"mode", "batch"},
+             {"output", path_text(output_root.path)},
+             {"page", path_text(index_path)},
+             {"temporary", output_root.temporary},
+             {"keepFrames", options.keep_frames},
+             {"interrupted", was_interrupted},
+             {"avatarCount", options.avatars.size()},
+             {"succeededCount", succeeded_count},
+             {"failedCount", failed_count},
+             {"avatars", std::move(batch_json_avatars)}});
+
+        if (was_interrupted) {
+            envelope["exitCode"] = 130;
+            envelope["success"] = false;
+            const auto note = "Batch review interrupted after " +
+                              std::to_string(succeeded_count) + " succeeded and " +
+                              std::to_string(failed_count) + " failed out of " +
+                              std::to_string(options.avatars.size()) + " avatars.";
+            envelope["diagnostics"].push_back(diagnostic("render.interrupted", note));
+            message = note;
+        } else if (failed_count > 0) {
+            std::string joined;
+            for (std::size_t i = 0; i < failed_names.size(); ++i) {
+                if (i > 0)
+                    joined += ", ";
+                joined += failed_names[i];
+            }
+            envelope["exitCode"] = first_error_code;
+            envelope["success"] = false;
+            const auto summary_error = "Batch review failed for: " + joined + ".";
+            envelope["diagnostics"].push_back(diagnostic("review.batch_failed", summary_error));
+            message = "Reviewed " + std::to_string(succeeded_count) + "/" +
+                      std::to_string(options.avatars.size()) + " avatars (" +
+                      std::to_string(failed_count) + " failed) in " +
+                      path_text(output_root.path);
+            for (const auto& line : summary_lines)
+                message += "\n" + line;
+            message += "\nComparison page: " + path_text(index_path) + "\n" + summary_error;
+        } else {
+            envelope["exitCode"] = 0;
+            envelope["success"] = true;
+            message = "Reviewed " + std::to_string(succeeded_count) + "/" +
+                      std::to_string(options.avatars.size()) + " avatars in " +
+                      path_text(output_root.path);
+            for (const auto& line : summary_lines)
+                message += "\n" + line;
+            message += "\nComparison page: " + path_text(index_path);
+        }
 #endif
     } catch (const Failure& error) {
         envelope["exitCode"] = error.code;

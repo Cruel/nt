@@ -528,8 +528,13 @@ if(BUILD_TESTING)
                 LABELS "presentation;model;vrm")
             add_test(NAME native_cli_render_avatar_review
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/avatar_review.py"
-                    --cli "$<TARGET_FILE:noveltea-native-cli>")
+                    --cli "$<TARGET_FILE:noveltea-native-cli>" --suite single)
             set_tests_properties(native_cli_render_avatar_review PROPERTIES TIMEOUT 300
+                LABELS "presentation;model;vrm")
+            add_test(NAME native_cli_render_avatar_review_batch
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/avatar_review.py"
+                    --cli "$<TARGET_FILE:noveltea-native-cli>" --suite batch)
+            set_tests_properties(native_cli_render_avatar_review_batch PROPERTIES TIMEOUT 300
                 LABELS "presentation;model;vrm")
         endif()
         add_test(NAME native_cli_phase5b_static_render
