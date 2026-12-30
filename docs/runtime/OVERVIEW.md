@@ -157,3 +157,4 @@ Build and run what you touched, as described in [Build and Verify](../build/BUIL
   feature, and rejected legacy behavior
 - [Package export](PACKAGE_EXPORT.md): the package a game loads from
 - [Developer debugging](DEVELOPER_DEBUGGING.md): console, trace, snapshots
+- [Interactive gameplay roadmap](plans/INTERACTIVE_GAMEPLAY_ROADMAP.md): active camera, spatial controller, speech/lip-sync, and 3D interaction plans
