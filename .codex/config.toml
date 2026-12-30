@@ -1,6 +1,7 @@
 #approval_policy = "never"
 model = "gpt-6.2-sol"
 model_reasoning_effort = "medium"
+review_model = "gpt-6.3-astra"
 sandbox_mode = "danger-full-access"
 
 [agents]
