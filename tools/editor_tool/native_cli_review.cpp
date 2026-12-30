@@ -1,0 +1,1642 @@
+#include "native_cli_review.hpp"
+#include "native_authoring_shared.hpp"
+#include "native_cli_capture_contract.hpp"
+#include "native_cli_paths.hpp"
+#include "native_cli_render_protocol.hpp"
+#include "native_compiled_project.hpp"
+#include "native_focused_preview_preparation.hpp"
+#include "native_review_page_generated.hpp"
+#include "tooling_native_project_create.hpp"
+
+#include <noveltea/core/json_access.hpp>
+#include <noveltea/core/player_bootstrap.hpp>
+#include <noveltea/core/prepared_model.hpp>
+
+#include <bimg/decode.h>
+#include <bx/allocator.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include <miniz/miniz.h>
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <limits>
+#include <map>
+#include <memory>
+#include <optional>
+#include <random>
+#include <set>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace noveltea::cli {
+namespace {
+using Json = jsoncons::json;
+namespace json_access = core::json_access;
+namespace fs = std::filesystem;
+using namespace render_transport;
+
+constexpr std::string_view local_avatar_id = "noveltea-local-avatar";
+constexpr std::size_t png_limit = 80 * 1024 * 1024;
+constexpr std::uint32_t default_review_width = 1280;
+constexpr std::uint32_t default_review_height = 720;
+constexpr std::uint32_t expression_tile_size = 224;
+constexpr std::string_view data_placeholder = "<!--NOVELTEA_REVIEW_DATA-->";
+
+struct ReviewStillSpec {
+    std::string_view view;
+    std::string_view label;
+    std::string_view file;
+};
+
+constexpr std::array<ReviewStillSpec, 5> review_stills{{
+    {"front", "Front", "still-front.png"},
+    {"back", "Back", "still-back.png"},
+    {"left", "Left", "still-left.png"},
+    {"right", "Right", "still-right.png"},
+    {"three-quarter", "Three-quarter", "still-three-quarter.png"},
+}};
+
+struct ReviewExpressionSpec {
+    std::string_view name;
+    std::string_view group;
+};
+
+constexpr std::array<ReviewExpressionSpec, 14> review_expressions{{
+    {"neutral", "neutral"},
+    {"happy", "emotions"},
+    {"angry", "emotions"},
+    {"sad", "emotions"},
+    {"relaxed", "emotions"},
+    {"surprised", "emotions"},
+    {"aa", "vowels"},
+    {"ih", "vowels"},
+    {"ou", "vowels"},
+    {"ee", "vowels"},
+    {"oh", "vowels"},
+    {"blink", "blinks"},
+    {"blinkLeft", "blinks"},
+    {"blinkRight", "blinks"},
+}};
+
+struct ReviewExpressionGroupSpec {
+    std::string_view id;
+    std::string_view title;
+};
+
+constexpr std::array<ReviewExpressionGroupSpec, 4> review_expression_groups{{
+    {"neutral", "NEUTRAL"},
+    {"emotions", "EMOTIONS"},
+    {"vowels", "VOWELS"},
+    {"blinks", "BLINKS"},
+}};
+
+struct LocalAvatar {
+    std::string argument;
+    std::string digest;
+};
+
+struct ReviewOptions {
+    std::string avatar_arg;
+    std::optional<LocalAvatar> avatar_file;
+    std::optional<fs::path> output_dir;
+    std::uint32_t width = default_review_width;
+    std::uint32_t height = default_review_height;
+    std::string backend = "auto";
+    std::uint64_t timeout_ms = 600'000;
+    fs::path workspace;
+
+    bool local() const { return avatar_file.has_value(); }
+    std::string avatar_id() const { return local() ? std::string(local_avatar_id) : avatar_arg; }
+};
+
+[[noreturn]] void usage(std::string message) { fail(2, "CLI_USAGE", std::move(message)); }
+
+bool has_extension(std::string_view value, std::string_view extension)
+{
+    return value.size() >= extension.size() &&
+           std::ranges::equal(
+               value.substr(value.size() - extension.size()), extension, {},
+               [](char c) { return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c; });
+}
+
+bool is_path_argument(std::string_view value)
+{
+#if defined(_WIN32)
+    const bool separator = value.find_first_of("/\\") != value.npos;
+#else
+    const bool separator = value.find('/') != value.npos;
+#endif
+    return separator || has_extension(value, ".vrm") || has_extension(value, ".vrma");
+}
+
+std::string sanitize_subfolder_name(std::string_view raw)
+{
+    std::string out;
+    out.reserve(raw.size());
+    for (const char ch : raw) {
+        const auto uc = static_cast<unsigned char>(ch);
+        if (uc < 0x20 || uc == 0x7f || ch == '<' || ch == '>' || ch == ':' || ch == '"' ||
+            ch == '/' || ch == '\\' || ch == '|' || ch == '?' || ch == '*') {
+            out.push_back('_');
+        } else {
+            out.push_back(ch);
+        }
+    }
+    while (!out.empty() && (out.back() == ' ' || out.back() == '.'))
+        out.pop_back();
+    if (out.empty() || out == "." || out == "..")
+        return "avatar";
+    return out;
+}
+
+std::string avatar_subfolder_name(const ReviewOptions& options)
+{
+    if (options.avatar_file) {
+        const auto stem = path_text(native_path_from_utf8(options.avatar_file->argument).stem());
+        return sanitize_subfolder_name(stem);
+    }
+    return sanitize_subfolder_name(options.avatar_arg);
+}
+
+std::string avatar_display_source(const ReviewOptions& options)
+{
+    if (options.avatar_file)
+        return path_text(native_path_from_utf8(options.avatar_file->argument).filename());
+    return options.avatar_arg;
+}
+
+std::string digest_bytes(std::string_view bytes)
+{
+    return "sha256:" + core::sha256_hex(std::as_bytes(std::span(bytes.data(), bytes.size())));
+}
+
+ReviewOptions parse_review_options(const std::vector<std::string>& args)
+{
+    if (args.size() < 2 || args[0] != "review" || args[1].empty() || args[1].starts_with("--"))
+        usage("Expected review <avatar.vrm|asset-id> [--output-dir <folder>].");
+    ReviewOptions result;
+    result.avatar_arg = args[1];
+    if (is_path_argument(args[1])) {
+        if (!has_extension(args[1], ".vrm"))
+            usage("Unsupported local file: " + args[1] + ". Expected a .vrm file.");
+        result.avatar_file = LocalAvatar{args[1], {}};
+    } else if (!core::AssetId::create(args[1])) {
+        usage("Expected a .vrm file path or a valid Model Asset ID.");
+    }
+    std::set<std::string> seen;
+    for (std::size_t index = 2; index < args.size();) {
+        const auto& flag = args[index++];
+        if (!flag.starts_with("--"))
+            usage("Reviewing several avatars at once is not yet supported.");
+        if (!seen.insert(flag).second)
+            usage("Repeated review option: " + flag);
+        if (index == args.size() || args[index].empty() || args[index].starts_with("--"))
+            usage("Unknown or missing-value review option: " + flag);
+        const auto& value = args[index++];
+        const auto number = [&](std::uint64_t minimum, std::uint64_t maximum) {
+            std::uint64_t n = 0;
+            const auto end = value.data() + value.size();
+            const auto parsed = std::from_chars(value.data(), end, n);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || n < minimum || n > maximum)
+                usage("Expected " + flag + " from " + std::to_string(minimum) + " to " +
+                      std::to_string(maximum) + ".");
+            return n;
+        };
+        if (flag == "--output-dir")
+            result.output_dir = native_path_from_utf8(value);
+        else if (flag == "--width")
+            result.width = static_cast<std::uint32_t>(number(1, capture_max_extent));
+        else if (flag == "--height")
+            result.height = static_cast<std::uint32_t>(number(1, capture_max_extent));
+        else if (flag == "--backend") {
+            if (value != "auto" && value != "hardware" && value != "software")
+                usage("Expected --backend auto|hardware|software.");
+            result.backend = value;
+        } else if (flag == "--timeout-ms")
+            result.timeout_ms = number(1, capture_max_timeout_ms);
+        else
+            usage("Unknown review option: " + flag);
+    }
+    return result;
+}
+
+#if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
+
+std::string read_local_avatar(const LocalAvatar& file, int code)
+{
+    const auto path = native_path_from_utf8(file.argument);
+    std::error_code error;
+    if (!fs::is_regular_file(fs::symlink_status(path, error)) || error)
+        fail(code, "review.local_file", file.argument + ": file not found or not a regular file.");
+    constexpr std::uint64_t max_model_bytes = 512ULL * 1024 * 1024;
+    const auto size = fs::file_size(path, error);
+    if (error || size > max_model_bytes)
+        fail(code, "review.local_file", file.argument + ": file cannot be read or exceeds 512 MiB.");
+    std::ifstream input(path, std::ios::binary);
+    if (!input)
+        fail(code, "review.local_file", file.argument + ": cannot open file.");
+    std::string bytes(static_cast<std::size_t>(size), '\0');
+    input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    if (!input || input.get() != std::char_traits<char>::eof())
+        fail(code, "review.local_file", file.argument + ": file changed while being read.");
+    return bytes;
+}
+
+void copy_local_avatar(ReviewOptions& options)
+{
+    if (!options.avatar_file)
+        return;
+    const auto bytes = read_local_avatar(*options.avatar_file, 4);
+    options.avatar_file->digest = digest_bytes(bytes);
+    write_private(options.workspace / "avatar.vrm", bytes);
+}
+
+void verify_local_avatar(const ReviewOptions& options)
+{
+    if (!options.avatar_file)
+        return;
+    if (digest_bytes(read_local_avatar(*options.avatar_file, 5)) != options.avatar_file->digest)
+        fail(5, "render.source_drift", options.avatar_file->argument + ": changed during review.");
+}
+
+bool paths_equal_or_inside(const fs::path& container, const fs::path& target)
+{
+    const auto normalized_container = container.lexically_normal();
+    const auto normalized_target = target.lexically_normal();
+    auto cit = normalized_container.begin();
+    auto tit = normalized_target.begin();
+    for (; cit != normalized_container.end(); ++cit, ++tit) {
+        if (tit == normalized_target.end() || *cit != *tit)
+            return false;
+    }
+    return true;
+}
+
+void reject_protected_path(const fs::path& candidate, const ReviewOptions& options,
+                           const fs::path& project_root)
+{
+    if (options.avatar_file) {
+        std::error_code error;
+        const auto source = fs::weakly_canonical(native_path_from_utf8(options.avatar_file->argument),
+                                                 error);
+        if (!error && (candidate == source || paths_equal_or_inside(candidate, source)))
+            fail(5, "render.destination", "Output folder cannot contain or replace the avatar.");
+    }
+    if (!project_root.empty()) {
+        std::error_code error;
+        const auto root = fs::canonical(project_root, error);
+        if (!error && paths_equal_or_inside(candidate, root))
+            fail(5, "render.destination", "Output folder cannot contain a Project.");
+        if (!error && paths_equal_or_inside(root, candidate)) {
+            const auto rel = candidate.lexically_relative(root);
+            const auto first = rel.empty() ? std::string{} : path_text(*rel.begin());
+            if (first.empty() || first == "records" || first == "assets" || first == "i18n" ||
+                first == "project.yaml" || first == "editor.yaml" || first == "traits.yaml" ||
+                first == "typography.yaml" || first == ".noveltea")
+                fail(5, "render.destination",
+                     "Output folder cannot write into Project authored sources or caches.");
+        }
+    }
+}
+
+bool is_recognized_review_dir(const fs::path& dir)
+{
+    const auto marker = review_folder_marker();
+    std::error_code error;
+    const auto file = dir / marker.file;
+    if (fs::is_regular_file(fs::symlink_status(file, error)) && !error) {
+        try {
+            return marker.accepts(read_bounded(file, folder_marker_limit, 5));
+        } catch (const Failure&) {
+            return false;
+        }
+    }
+    bool saw_entry = false;
+    for (const auto& entry : fs::directory_iterator(dir, error)) {
+        if (error)
+            return false;
+        saw_entry = true;
+        const auto status = fs::symlink_status(entry.path(), error);
+        if (error || !fs::is_directory(status))
+            return false;
+        const auto nested = entry.path() / marker.file;
+        const auto nested_status = fs::symlink_status(nested, error);
+        if (error || !fs::is_regular_file(nested_status))
+            return false;
+        try {
+            if (!marker.accepts(read_bounded(nested, folder_marker_limit, 5)))
+                return false;
+        } catch (const Failure&) {
+            return false;
+        }
+    }
+    return !error && saw_entry;
+}
+
+struct ReviewOutputRoot {
+    fs::path path;
+    bool temporary = false;
+    bool created_by_us = false;
+    bool keep = false;
+
+    ~ReviewOutputRoot()
+    {
+        if (!keep && created_by_us && !path.empty()) {
+            std::error_code ignored;
+            fs::remove_all(path, ignored);
+        }
+    }
+};
+
+ReviewOutputRoot prepare_output_root(const ReviewOptions& options, const fs::path& project_root)
+{
+    ReviewOutputRoot root;
+    if (!options.output_dir) {
+        std::error_code error;
+        const auto base = fs::canonical(fs::temp_directory_path(error), error);
+        if (error)
+            fail(5, "render.destination", "Cannot resolve system temporary directory.");
+        std::random_device random;
+        for (int attempt = 0; attempt < 32; ++attempt) {
+            const auto candidate =
+                base / ("noveltea-review-" + std::to_string(random()) + "-" +
+                        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            if (fs::create_directory(candidate, error) && !error) {
+                root.path = candidate;
+                root.temporary = true;
+                root.created_by_us = true;
+                return root;
+            }
+            error.clear();
+        }
+        fail(5, "render.destination", "Cannot create unique temporary review directory.");
+    }
+    auto requested = fs::absolute(*options.output_dir);
+    if (!requested.has_filename())
+        requested = requested.parent_path();
+    const auto parent = requested.parent_path();
+    if (parent.empty() || requested.filename().empty() || requested.filename() == "." ||
+        requested.filename() == "..")
+        fail(5, "render.destination", "Output folder needs a valid path and existing parent.");
+    std::error_code error;
+    const auto parent_status = fs::symlink_status(parent, error);
+    if (error || !fs::is_directory(parent_status))
+        fail(5, "render.destination", "Output parent directory must exist and not be a symlink.");
+    const auto resolved_parent = fs::canonical(parent, error);
+    if (error)
+        fail(5, "render.destination", "Cannot resolve output parent directory.");
+    const auto resolved = resolved_parent / requested.filename();
+    reject_protected_path(resolved, options, project_root);
+    const auto status = fs::symlink_status(resolved, error);
+    if (!error && status.type() != fs::file_type::not_found) {
+        if (!fs::is_directory(status))
+            fail(5, "render.destination", "Output folder is a file or symbolic link.");
+        const bool empty = fs::is_empty(resolved, error);
+        if (error || (!empty && !is_recognized_review_dir(resolved)))
+            fail(5, "render.destination",
+                 "Output folder must be missing, empty or an earlier NovelTea review.");
+        root.path = resolved;
+        return root;
+    }
+    if (error && error != std::errc::no_such_file_or_directory)
+        fail(5, "render.destination", "Cannot inspect output folder.");
+    error.clear();
+    if (!fs::create_directory(resolved, error) || error)
+        fail(5, "render.destination", "Cannot create output folder.");
+    root.path = resolved;
+    root.created_by_us = true;
+    return root;
+}
+
+void verify_png(std::string_view bytes, std::uint32_t width, std::uint32_t height)
+{
+    const auto invalid = [] { fail(70, "render.invalid_png", "Worker returned an invalid PNG."); };
+    if (!bytes.starts_with("\x89PNG\r\n\x1a\n"))
+        invalid();
+    const auto u32 = [&](std::size_t offset) {
+        if (offset > bytes.size() || bytes.size() - offset < 4)
+            invalid();
+        std::uint32_t n = 0;
+        for (std::size_t i = 0; i < 4; ++i)
+            n = (n << 8) | static_cast<unsigned char>(bytes[offset + i]);
+        return n;
+    };
+    std::string compressed;
+    bool header = false, end = false, after_idat = false;
+    std::size_t offset = 8;
+    while (offset < bytes.size()) {
+        const auto size = u32(offset);
+        if (bytes.size() - offset < 12 || size > bytes.size() - offset - 12)
+            invalid();
+        const auto kind = bytes.substr(offset + 4, 4);
+        const auto payload = bytes.substr(offset + 8, size);
+        if (mz_crc32(0, reinterpret_cast<const unsigned char*>(bytes.data() + offset + 4),
+                     static_cast<std::size_t>(size) + 4) != u32(offset + 8 + size))
+            invalid();
+        if (kind == "IHDR") {
+            if (header || offset != 8 || size != 13 || u32(offset + 8) != width ||
+                u32(offset + 12) != height ||
+                payload.substr(8) != std::string_view("\x08\x06\0\0\0", 5))
+                invalid();
+            header = true;
+        } else if (!header)
+            invalid();
+        else if (kind == "IDAT") {
+            if (after_idat)
+                invalid();
+            compressed.append(payload);
+        } else if (kind == "IEND") {
+            if (size != 0 || offset + 12 != bytes.size())
+                invalid();
+            end = true;
+            break;
+        } else {
+            if ((static_cast<unsigned char>(kind[0]) & 32) == 0)
+                invalid();
+            if (!compressed.empty())
+                after_idat = true;
+        }
+        offset += static_cast<std::size_t>(size) + 12;
+    }
+    if (!header || !end || compressed.empty())
+        invalid();
+    const auto stride = static_cast<std::size_t>(width) * 4 + 1;
+    const auto expected = stride * height;
+    std::vector<unsigned char> raw(expected + 1);
+    mz_stream stream{};
+    stream.next_in = reinterpret_cast<const unsigned char*>(compressed.data());
+    stream.avail_in = static_cast<unsigned int>(compressed.size());
+    stream.next_out = raw.data();
+    stream.avail_out = static_cast<unsigned int>(raw.size());
+    if (mz_inflateInit(&stream) != MZ_OK)
+        invalid();
+    const auto inflate = mz_inflate(&stream, MZ_FINISH);
+    const bool complete =
+        inflate == MZ_STREAM_END && stream.avail_in == 0 && stream.total_out == expected;
+    (void)mz_inflateEnd(&stream);
+    if (!complete)
+        invalid();
+    for (std::uint32_t y = 0; y < height; ++y)
+        if (raw[y * stride] > 4)
+            invalid();
+}
+
+// --- Expression sheet compositor (bimg + FreeType, LiberationSans.ttf) ---
+
+struct FtLibraryCloser {
+    void operator()(FT_LibraryRec_* lib) const
+    {
+        if (lib)
+            FT_Done_FreeType(lib);
+    }
+};
+
+struct FtFaceCloser {
+    void operator()(FT_FaceRec_* face) const
+    {
+        if (face)
+            FT_Done_Face(face);
+    }
+};
+
+struct RgbaColor {
+    std::uint8_t r, g, b, a;
+};
+
+class Canvas {
+public:
+    std::uint32_t width;
+    std::uint32_t height;
+    std::vector<std::uint8_t> pixels;
+
+    Canvas(std::uint32_t w, std::uint32_t h, RgbaColor bg)
+        : width(w), height(h), pixels(static_cast<std::size_t>(w) * h * 4u)
+    {
+        for (std::uint32_t i = 0; i < w * h; ++i) {
+            pixels[i * 4u + 0] = bg.r;
+            pixels[i * 4u + 1] = bg.g;
+            pixels[i * 4u + 2] = bg.b;
+            pixels[i * 4u + 3] = bg.a;
+        }
+    }
+
+    void blend_pixel(std::int32_t x, std::int32_t y, RgbaColor c, float alpha_scale = 1.0f)
+    {
+        if (x < 0 || y < 0 || x >= static_cast<std::int32_t>(width) ||
+            y >= static_cast<std::int32_t>(height))
+            return;
+        const float sa = (static_cast<float>(c.a) / 255.0f) * alpha_scale;
+        if (sa <= 0.0f)
+            return;
+        auto* dst = &pixels[(static_cast<std::size_t>(y) * width + static_cast<std::size_t>(x)) * 4u];
+        const float inv = 1.0f - sa;
+        dst[0] = static_cast<std::uint8_t>(std::clamp(c.r * sa + dst[0] * inv, 0.0f, 255.0f));
+        dst[1] = static_cast<std::uint8_t>(std::clamp(c.g * sa + dst[1] * inv, 0.0f, 255.0f));
+        dst[2] = static_cast<std::uint8_t>(std::clamp(c.b * sa + dst[2] * inv, 0.0f, 255.0f));
+        dst[3] = 255;
+    }
+
+    void fill_rect(std::int32_t x, std::int32_t y, std::int32_t w, std::int32_t h, RgbaColor c)
+    {
+        for (std::int32_t py = y; py < y + h; ++py)
+            for (std::int32_t px = x; px < x + w; ++px)
+                blend_pixel(px, py, c);
+    }
+
+    void stroke_rect(std::int32_t x, std::int32_t y, std::int32_t w, std::int32_t h, RgbaColor c)
+    {
+        fill_rect(x, y, w, 1, c);
+        fill_rect(x, y + h - 1, w, 1, c);
+        fill_rect(x, y, 1, h, c);
+        fill_rect(x + w - 1, y, 1, h, c);
+    }
+
+    void blit_rgba(std::int32_t dx, std::int32_t dy, const std::uint8_t* src, std::uint32_t sw,
+                   std::uint32_t sh)
+    {
+        for (std::uint32_t sy = 0; sy < sh; ++sy) {
+            for (std::uint32_t sx = 0; sx < sw; ++sx) {
+                const auto* p = &src[(static_cast<std::size_t>(sy) * sw + sx) * 4u];
+                blend_pixel(dx + static_cast<std::int32_t>(sx), dy + static_cast<std::int32_t>(sy),
+                            {p[0], p[1], p[2], p[3]});
+            }
+        }
+    }
+};
+
+std::uint32_t next_utf8(std::string_view& text)
+{
+    if (text.empty())
+        return 0;
+    const auto b0 = static_cast<unsigned char>(text[0]);
+    if (b0 < 0x80) {
+        text.remove_prefix(1);
+        return b0;
+    }
+    if ((b0 & 0xE0) == 0xC0 && text.size() >= 2) {
+        const auto cp = ((b0 & 0x1Fu) << 6) | (static_cast<unsigned char>(text[1]) & 0x3Fu);
+        text.remove_prefix(2);
+        return cp;
+    }
+    if ((b0 & 0xF0) == 0xE0 && text.size() >= 3) {
+        const auto cp = ((b0 & 0x0Fu) << 12) |
+                        ((static_cast<unsigned char>(text[1]) & 0x3Fu) << 6) |
+                        (static_cast<unsigned char>(text[2]) & 0x3Fu);
+        text.remove_prefix(3);
+        return cp;
+    }
+    if ((b0 & 0xF8) == 0xF0 && text.size() >= 4) {
+        const auto cp = ((b0 & 0x07u) << 18) |
+                        ((static_cast<unsigned char>(text[1]) & 0x3Fu) << 12) |
+                        ((static_cast<unsigned char>(text[2]) & 0x3Fu) << 6) |
+                        (static_cast<unsigned char>(text[3]) & 0x3Fu);
+        text.remove_prefix(4);
+        return cp;
+    }
+    text.remove_prefix(1);
+    return '?';
+}
+
+std::string sanitize_single_line(std::string_view text, std::size_t max_chars)
+{
+    std::string out;
+    out.reserve(std::min(text.size(), max_chars * 4));
+    std::size_t count = 0;
+    std::string_view rest = text;
+    while (!rest.empty() && count < max_chars) {
+        const auto cp = next_utf8(rest);
+        if (cp < 0x20 || cp == 0x7f) {
+            out.push_back(' ');
+        } else if (cp < 0x80) {
+            out.push_back(static_cast<char>(cp));
+        } else if (cp < 0x800) {
+            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else if (cp < 0x10000) {
+            out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else {
+            out.push_back('?');
+        }
+        ++count;
+    }
+    if (!rest.empty())
+        out += "...";
+    return out;
+}
+
+class SheetFont {
+public:
+    SheetFont()
+    {
+        const auto font_path =
+            executable_path().parent_path() / "assets/system/fonts/LiberationSans.ttf";
+        std::ifstream input(font_path, std::ios::binary | std::ios::ate);
+        if (!input)
+            fail(6, "review.font_unavailable",
+                 "System font is unavailable for the expression sheet: " + path_text(font_path));
+        const auto length = input.tellg();
+        if (length <= 0 || length > 32 * 1024 * 1024)
+            fail(6, "review.font_unavailable", "System font file is invalid.");
+        bytes_.resize(static_cast<std::size_t>(length));
+        input.seekg(0);
+        input.read(reinterpret_cast<char*>(bytes_.data()), length);
+        if (!input)
+            fail(6, "review.font_unavailable", "Failed to read system font file.");
+        FT_Library raw_lib = nullptr;
+        if (FT_Init_FreeType(&raw_lib) != 0)
+            fail(6, "review.font_unavailable", "FreeType initialization failed.");
+        lib_.reset(raw_lib);
+        FT_Face raw_face = nullptr;
+        if (FT_New_Memory_Face(lib_.get(), bytes_.data(), static_cast<FT_Long>(bytes_.size()), 0,
+                               &raw_face) != 0 ||
+            !raw_face)
+            fail(6, "review.font_unavailable", "FreeType could not parse LiberationSans.ttf.");
+        face_.reset(raw_face);
+        FT_Select_Charmap(face_.get(), FT_ENCODING_UNICODE);
+    }
+
+    std::int32_t measure(std::string_view text, unsigned int px_height)
+    {
+        FT_Set_Pixel_Sizes(face_.get(), 0, px_height);
+        std::int32_t width = 0;
+        while (!text.empty()) {
+            const auto cp = next_utf8(text);
+            if (FT_Load_Char(face_.get(), cp, FT_LOAD_DEFAULT) == 0)
+                width += static_cast<std::int32_t>(face_->glyph->advance.x >> 6);
+        }
+        return width;
+    }
+
+    void draw(Canvas& canvas, std::int32_t x, std::int32_t baseline_y, std::string_view text,
+              unsigned int px_height, RgbaColor color, std::int32_t max_width = 0)
+    {
+        FT_Set_Pixel_Sizes(face_.get(), 0, px_height);
+        std::int32_t pen_x = x;
+        const std::int32_t limit = max_width > 0 ? x + max_width : static_cast<std::int32_t>(canvas.width);
+        while (!text.empty()) {
+            const auto cp = next_utf8(text);
+            if (FT_Load_Char(face_.get(), cp, FT_LOAD_RENDER) != 0)
+                continue;
+            const auto& g = face_->glyph;
+            const auto advance = static_cast<std::int32_t>(g->advance.x >> 6);
+            if (pen_x + advance > limit)
+                break;
+            const auto& bmp = g->bitmap;
+            const std::int32_t gx = pen_x + g->bitmap_left;
+            const std::int32_t gy = baseline_y - g->bitmap_top;
+            for (unsigned int row = 0; row < bmp.rows; ++row) {
+                for (unsigned int col = 0; col < bmp.width; ++col) {
+                    const auto a = bmp.buffer[row * static_cast<unsigned int>(bmp.pitch) + col];
+                    if (a > 0)
+                        canvas.blend_pixel(gx + static_cast<std::int32_t>(col),
+                                           gy + static_cast<std::int32_t>(row), color,
+                                           static_cast<float>(a) / 255.0f);
+                }
+            }
+            pen_x += advance;
+        }
+    }
+
+private:
+    std::vector<FT_Byte> bytes_;
+    std::unique_ptr<FT_LibraryRec_, FtLibraryCloser> lib_;
+    std::unique_ptr<FT_FaceRec_, FtFaceCloser> face_;
+};
+
+struct DecodedPng {
+    bx::DefaultAllocator allocator;
+    bimg::ImageContainer* container = nullptr;
+    bimg::ImageMip mip{};
+    ~DecodedPng()
+    {
+        if (container)
+            bimg::imageFree(container);
+    }
+};
+
+struct RenderedTile {
+    std::string name;
+    std::string group;
+    bool rendered = false;
+    std::string png_bytes;
+};
+
+struct SheetOutput {
+    std::string png_bytes;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+};
+
+std::string encode_rgba_png(const std::uint8_t* pixels, std::uint32_t width, std::uint32_t height)
+{
+    const std::size_t stride = static_cast<std::size_t>(width) * 4u;
+    std::vector<unsigned char> scanlines((stride + 1u) * height);
+    for (std::uint32_t y = 0; y < height; ++y) {
+        const std::size_t row = static_cast<std::size_t>(y) * (stride + 1u);
+        scanlines[row] = 0; // filter type None
+        std::copy_n(pixels + static_cast<std::size_t>(y) * stride, stride, &scanlines[row + 1u]);
+    }
+    mz_ulong bound = mz_compressBound(static_cast<mz_ulong>(scanlines.size()));
+    std::vector<unsigned char> compressed(bound);
+    if (mz_compress2(compressed.data(), &bound, scanlines.data(),
+                     static_cast<mz_ulong>(scanlines.size()), MZ_BEST_COMPRESSION) != MZ_OK)
+        fail(70, "review.sheet_encode", "Failed to compress expression sheet PNG.");
+    compressed.resize(bound);
+
+    std::string out;
+    out.reserve(compressed.size() + 64u);
+    out.append("\x89PNG\r\n\x1a\n", 8);
+    auto put_u32 = [&](std::uint32_t v) {
+        out.push_back(static_cast<char>((v >> 24) & 0xffu));
+        out.push_back(static_cast<char>((v >> 16) & 0xffu));
+        out.push_back(static_cast<char>((v >> 8) & 0xffu));
+        out.push_back(static_cast<char>(v & 0xffu));
+    };
+    auto put_chunk = [&](std::string_view type, std::string_view payload) {
+        put_u32(static_cast<std::uint32_t>(payload.size()));
+        const std::size_t crc_start = out.size();
+        out.append(type);
+        out.append(payload);
+        const auto crc = static_cast<std::uint32_t>(
+            mz_crc32(0, reinterpret_cast<const unsigned char*>(out.data() + crc_start),
+                     out.size() - crc_start));
+        put_u32(crc);
+    };
+    std::string ihdr;
+    ihdr.reserve(13);
+    auto ihdr_u32 = [&](std::uint32_t v) {
+        ihdr.push_back(static_cast<char>((v >> 24) & 0xffu));
+        ihdr.push_back(static_cast<char>((v >> 16) & 0xffu));
+        ihdr.push_back(static_cast<char>((v >> 8) & 0xffu));
+        ihdr.push_back(static_cast<char>(v & 0xffu));
+    };
+    ihdr_u32(width);
+    ihdr_u32(height);
+    ihdr.append("\x08\x06\x00\x00\x00", 5);
+    put_chunk("IHDR", ihdr);
+    put_chunk("IDAT", std::string_view(reinterpret_cast<const char*>(compressed.data()),
+                                       compressed.size()));
+    put_chunk("IEND", {});
+    return out;
+}
+
+SheetOutput compose_expression_sheet(const std::string& title,
+                                     const std::vector<RenderedTile>& tiles)
+{
+    constexpr std::int32_t cols = 5;
+    constexpr std::int32_t tile_w = static_cast<std::int32_t>(expression_tile_size);
+    std::int32_t tile_h = 0;
+    std::vector<std::unique_ptr<DecodedPng>> decoded_tiles(tiles.size());
+    for (std::size_t i = 0; i < tiles.size(); ++i) {
+        if (!tiles[i].rendered)
+            continue;
+        auto decoded = std::make_unique<DecodedPng>();
+        decoded->container = bimg::imageParse(
+            &decoded->allocator, tiles[i].png_bytes.data(),
+            static_cast<std::uint32_t>(tiles[i].png_bytes.size()), bimg::TextureFormat::RGBA8);
+        if (!decoded->container ||
+            !bimg::imageGetRawData(*decoded->container, 0, 0, decoded->container->m_data,
+                                   decoded->container->m_size, decoded->mip) ||
+            decoded->mip.m_format != bimg::TextureFormat::RGBA8 || decoded->mip.m_width == 0 ||
+            decoded->mip.m_height == 0 || decoded->mip.m_width > expression_tile_size ||
+            decoded->mip.m_height > expression_tile_size)
+            fail(70, "review.sheet_decode",
+                 "Cannot decode rendered expression tile: " + tiles[i].name);
+        tile_h = std::max(tile_h, static_cast<std::int32_t>(decoded->mip.m_height));
+        decoded_tiles[i] = std::move(decoded);
+    }
+    if (tile_h == 0)
+        tile_h = 126;
+
+    constexpr std::int32_t gap = 14;
+    constexpr std::int32_t pad = 24;
+    constexpr std::int32_t header_h = 64;
+    constexpr std::int32_t group_title_h = 26;
+    constexpr std::int32_t label_h = 28;
+    constexpr std::int32_t group_gap = 18;
+    const std::int32_t row_h = group_title_h + tile_h + label_h;
+    const std::int32_t width = pad * 2 + cols * tile_w + (cols - 1) * gap;
+    const std::int32_t height =
+        pad * 2 + header_h + static_cast<std::int32_t>(review_expression_groups.size()) * row_h +
+        (static_cast<std::int32_t>(review_expression_groups.size()) - 1) * group_gap;
+
+    Canvas canvas(static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height),
+                  {0x12, 0x14, 0x18, 0xff});
+    SheetFont font;
+
+    const auto safe_title = sanitize_single_line(title.empty() ? "Avatar" : title, 80);
+    font.draw(canvas, pad, pad + 26, safe_title, 24, {0xe8, 0xec, 0xf2, 0xff}, width - pad * 2);
+    font.draw(canvas, pad, pad + 48, "Expression Sheet  \xc2\xb7  humanoid-review", 14,
+              {0x9a, 0xa3, 0xb2, 0xff}, width - pad * 2);
+    canvas.fill_rect(pad, pad + header_h - 10, width - pad * 2, 1, {0x2e, 0x33, 0x40, 0xff});
+
+    std::int32_t y = pad + header_h;
+    for (const auto& group : review_expression_groups) {
+        font.draw(canvas, pad, y + 17, group.title, 13, {0x6e, 0xa8, 0xfe, 0xff});
+        const std::int32_t tile_y = y + group_title_h;
+        std::int32_t col = 0;
+        for (std::size_t i = 0; i < tiles.size(); ++i) {
+            const auto& item = tiles[i];
+            if (item.group != group.id)
+                continue;
+            const std::int32_t tile_x = pad + col * (tile_w + gap);
+            if (item.rendered) {
+                canvas.fill_rect(tile_x, tile_y, tile_w, tile_h, {0x1c, 0x20, 0x28, 0xff});
+                const auto& mip = decoded_tiles[i]->mip;
+                const std::int32_t offset_x = (tile_w - static_cast<std::int32_t>(mip.m_width)) / 2;
+                const std::int32_t offset_y = (tile_h - static_cast<std::int32_t>(mip.m_height)) / 2;
+                canvas.blit_rgba(tile_x + offset_x, tile_y + offset_y,
+                                 static_cast<const std::uint8_t*>(mip.m_data), mip.m_width,
+                                 mip.m_height);
+                canvas.stroke_rect(tile_x, tile_y, tile_w, tile_h, {0x38, 0x40, 0x52, 0xff});
+                font.draw(canvas, tile_x + 4, tile_y + tile_h + 19, item.name, 14,
+                          {0xe8, 0xec, 0xf2, 0xff}, tile_w - 8);
+            } else {
+                canvas.fill_rect(tile_x, tile_y, tile_w, tile_h, {0x17, 0x1a, 0x20, 0xff});
+                canvas.stroke_rect(tile_x, tile_y, tile_w, tile_h, {0x26, 0x2a, 0x35, 0xff});
+                const std::string_view skipped_lbl = "SKIPPED";
+                const auto sw = font.measure(skipped_lbl, 13);
+                font.draw(canvas, tile_x + (tile_w - sw) / 2, tile_y + tile_h / 2 + 5, skipped_lbl,
+                          13, {0x6c, 0x74, 0x85, 0xff});
+                const auto label = item.name + " (skipped)";
+                font.draw(canvas, tile_x + 4, tile_y + tile_h + 19, label, 13,
+                          {0x8b, 0x94, 0xa5, 0xff}, tile_w - 8);
+            }
+            ++col;
+        }
+        y += row_h + group_gap;
+    }
+
+    auto png = encode_rgba_png(canvas.pixels.data(), static_cast<std::uint32_t>(width),
+                               static_cast<std::uint32_t>(height));
+    return {std::move(png), static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)};
+}
+
+// --- Offline HTML page builder ---
+
+std::string inflate_review_template()
+{
+    std::string html(native_review_page_uncompressed_size, '\0');
+    mz_ulong size = static_cast<mz_ulong>(html.size());
+    const auto rc = mz_uncompress(reinterpret_cast<unsigned char*>(html.data()), &size,
+                                  native_review_page_deflated.data(),
+                                  static_cast<mz_ulong>(native_review_page_deflated.size()));
+    if (rc != MZ_OK || size != html.size())
+        fail(70, "review.template", "Embedded review page template cannot be decompressed.");
+    return html;
+}
+
+std::string escape_json_for_script_tag(std::string_view json)
+{
+    std::string out;
+    out.reserve(json.size() + 32);
+    for (std::size_t i = 0; i < json.size(); ++i) {
+        const auto ch = static_cast<unsigned char>(json[i]);
+        if (ch == '<')
+            out += "\\u003c";
+        else if (ch == '>')
+            out += "\\u003e";
+        else if (ch == '&')
+            out += "\\u0026";
+        else if (ch == 0xE2 && i + 2 < json.size() && static_cast<unsigned char>(json[i + 1]) == 0x80 &&
+                 (static_cast<unsigned char>(json[i + 2]) == 0xA8 ||
+                  static_cast<unsigned char>(json[i + 2]) == 0xA9)) {
+            out += static_cast<unsigned char>(json[i + 2]) == 0xA8 ? "\\u2028" : "\\u2029";
+            i += 2;
+        } else {
+            out.push_back(static_cast<char>(ch));
+        }
+    }
+    return out;
+}
+
+std::string build_review_html(const Json& review_json)
+{
+    auto html = inflate_review_template();
+    const auto pos = html.find(data_placeholder);
+    if (pos == std::string::npos)
+        fail(70, "review.template", "Review page template is missing its data slot.");
+    std::string dumped;
+    review_json.dump(dumped);
+    const std::string tag = "<script id=\"noveltea-review-data\" type=\"application/json\">" +
+                            escape_json_for_script_tag(dumped) + "</script>";
+    html.replace(pos, data_placeholder.size(), tag);
+    return html;
+}
+
+// --- Preparation helpers ---
+
+Json avatar_summary_json(const core::PreparedModel& model)
+{
+    Json authors = Json::array();
+    Json meta_name = "", meta_version = "", copyright = "", contact = "", license_url = "";
+    Json avatar_permission = "", commercial_usage = "", credit_notation = "", modification = "";
+    bool allow_redistribution = false;
+    Json look_at_type = Json::null();
+    std::size_t humanoid_bones = 0;
+    Json expression_names = Json::array();
+    if (model.vrm) {
+        const auto& m = model.vrm->meta;
+        meta_name = m.name;
+        meta_version = m.version;
+        for (const auto& a : m.authors)
+            authors.push_back(a);
+        copyright = m.copyright_information;
+        contact = m.contact_information;
+        license_url = m.license_url;
+        avatar_permission = m.avatar_permission;
+        commercial_usage = m.commercial_usage;
+        credit_notation = m.credit_notation;
+        modification = m.modification;
+        allow_redistribution = m.allow_redistribution;
+        humanoid_bones = model.vrm->humanoid.bones.size();
+        if (model.vrm->look_at)
+            look_at_type = model.vrm->look_at->type == core::ModelLookAtType::Bone ? "bone"
+                                                                                   : "expression";
+        for (const auto& [name, expr] : model.vrm->expressions) {
+            (void)expr;
+            expression_names.push_back(name);
+        }
+    }
+    std::size_t springs = 0, spring_joints = 0, spring_colliders = 0;
+    if (model.spring_bones) {
+        springs = model.spring_bones->springs.size();
+        for (const auto& s : model.spring_bones->springs)
+            spring_joints += s.joints.size();
+        spring_colliders = model.spring_bones->colliders.size();
+    }
+    Json bounds_json = Json::null();
+    const auto scene_index = model.default_scene.value_or(0);
+    if (scene_index < model.scenes.size()) {
+        const auto pose = core::evaluate_static_model_pose(
+            model, core::prepared_model_geometry_bounds(model),
+            {scene_index, std::nullopt, false, {}}, core::identity_matrix);
+        if (pose && pose.value().world_bounds) {
+            const auto& b = *pose.value().world_bounds;
+            bounds_json = Json::object(
+                {{"min", Json::array({b.min[0], b.min[1], b.min[2]})},
+                 {"max", Json::array({b.max[0], b.max[1], b.max[2]})},
+                 {"size", Json::array({b.max[0] - b.min[0], b.max[1] - b.min[1],
+                                       b.max[2] - b.min[2]})}});
+        }
+    }
+    return Json::object(
+        {{"name", meta_name},
+         {"version", meta_version},
+         {"authors", std::move(authors)},
+         {"copyright", copyright},
+         {"contact", contact},
+         {"licenseUrl", license_url},
+         {"avatarPermission", avatar_permission},
+         {"commercialUsage", commercial_usage},
+         {"creditNotation", credit_notation},
+         {"modification", modification},
+         {"allowRedistribution", allow_redistribution},
+         {"bounds", std::move(bounds_json)},
+         {"counts",
+          Json::object({{"nodes", model.nodes.size()},
+                        {"meshes", model.meshes.size()},
+                        {"materials", model.materials.size()},
+                        {"textures", model.images.size()},
+                        {"skins", model.skins.size()},
+                        {"humanoidBones", humanoid_bones},
+                        {"expressions", expression_names.size()},
+                        {"springs", springs},
+                        {"springJoints", spring_joints},
+                        {"springColliders", spring_colliders},
+                        {"constraints", model.constraints.size()}})},
+         {"lookAtType", look_at_type},
+         {"expressions", std::move(expression_names)}});
+}
+
+std::optional<FocusedStageOptions::CaptureCamera>
+compute_head_camera(const core::PreparedModel& model)
+{
+    if (!model.vrm)
+        return std::nullopt;
+    const auto head_it = model.vrm->humanoid.bones.find("head");
+    if (head_it == model.vrm->humanoid.bones.end())
+        return std::nullopt;
+    const auto scene_index = model.default_scene.value_or(0);
+    if (scene_index >= model.scenes.size())
+        return std::nullopt;
+    const auto pose = core::evaluate_static_model_pose(
+        model, core::prepared_model_geometry_bounds(model),
+        {scene_index, std::nullopt, false, {}}, core::identity_matrix);
+    if (!pose || !pose.value().world_bounds)
+        return std::nullopt;
+    const auto& bounds = *pose.value().world_bounds;
+    const double total_h = double(bounds.max[1]) - double(bounds.min[1]);
+    if (total_h <= 0.05)
+        return std::nullopt;
+    const auto head_node = head_it->second.node;
+    const auto node_it = std::ranges::find_if(
+        pose.value().nodes, [&](const auto& entry) { return entry.node == head_node; });
+    if (node_it == pose.value().nodes.end())
+        return std::nullopt;
+    const float hx = node_it->world[12];
+    const float hy = node_it->world[13];
+    const float hz = node_it->world[14];
+    const double head_span = double(bounds.max[1]) - double(hy);
+    // Use close-up portrait framing only for ordinary humanoid head proportions.
+    if (head_span < 0.08 * total_h || head_span > 0.35 * total_h || head_span < 0.08)
+        return std::nullopt;
+    FocusedStageOptions::CaptureCamera cam;
+    const float target_y = hy + static_cast<float>(head_span * 0.45);
+    const float distance = static_cast<float>(std::max(head_span * 2.2, 0.42));
+    cam.target = {hx, target_y, hz};
+    cam.position = std::array<float, 3>{hx, target_y, hz + distance};
+    cam.vertical_fov = 35.0f;
+    return cam;
+}
+
+core::PreparedModel load_local_avatar_model(const ReviewOptions& options, const fs::path& root,
+                                            std::string& source_revision)
+{
+    const auto relative = "assets/" + std::string(local_avatar_id) + ".vrm";
+    fs::create_directories(root / "assets");
+    fs::create_directories(root / "records/assets");
+    fs::rename(options.workspace / "avatar.vrm", root / relative);
+    const Json data =
+        Json::object({{"kind", "model"},
+                      {"source", Json::object({{"type", "project-file"}, {"path", relative}})},
+                      {"mimeType", "model/gltf-binary"},
+                      {"extension", ".vrm"},
+                      {"imageMetadata", nullptr}});
+    write_private(root / "records/assets" / (std::string(local_avatar_id) + ".yaml"),
+                  json_access::dump(Json::object({{"id", local_avatar_id},
+                                                  {"label", options.avatar_file->argument},
+                                                  {"data", data}})) +
+                      "\n");
+    try {
+        const auto revision = read_pinned_source_revision_if_present(root, relative);
+        if (!revision)
+            fail(6, "review.private_project", "The private avatar copy is unreadable.");
+        source_revision = *revision;
+        const auto cache = root / ".noveltea/cache/prepared-models";
+        const auto prepared = prepare_pinned_model_asset(
+            data, root, Json::object({{relative, *revision}}),
+            "/assets/" + std::string(local_avatar_id) + "/data", &cache, false);
+        if (!prepared.model.vrm || prepared.model.animation_only)
+            fail(4, "review.local_file",
+                 options.avatar_file->argument + ": It is not a VRM 1.0 avatar.");
+        return prepared.model;
+    } catch (const NativeCompileDiagnostic& error) {
+        const std::string text = error.what(), marker = "(" + error.code + "): ";
+        const auto at = text.find(marker);
+        fail(4, error.code,
+             options.avatar_file->argument + ": " +
+                 (at == text.npos ? text : text.substr(at + marker.size())));
+    } catch (const Failure& error) {
+        fail(4, error.category, error.what());
+    } catch (const std::exception& error) {
+        fail(4, "review.local_file", options.avatar_file->argument + ": " + error.what());
+    }
+}
+
+core::PreparedModel load_project_avatar_model(
+    const ReviewOptions& options, const fs::path& root,
+    const authoring::ProjectSession::FocusedWorkingPreparation& snapshot,
+    std::string& source_revision)
+{
+    const auto parsed = json_access::parse(snapshot.project_json);
+    if (!parsed || !parsed->is_object() || !parsed->contains("assets") ||
+        !parsed->at("assets").contains(options.avatar_arg))
+        fail(4, "review.asset", "Model Asset not found: " + options.avatar_arg);
+    const auto& asset = parsed->at("assets").at(options.avatar_arg);
+    if (!asset.is_object() || !asset.contains("data") ||
+        json_access::value_or(asset.at("data"), "kind", std::string{}) != "model")
+        fail(4, "review.asset", "Asset '" + options.avatar_arg + "' is not a Model Asset.");
+    const auto& data = asset.at("data");
+    const auto rel =
+        data.contains("source") ? json_access::value_or(data.at("source"), "path", std::string{})
+                                : std::string{};
+    if (rel.empty() || !snapshot.source_revisions.contains(rel))
+        fail(4, "review.asset", "Model Asset source is missing: " + options.avatar_arg);
+    source_revision = snapshot.source_revisions.at(rel);
+    Json rev_map = Json::object();
+    for (const auto& [k, v] : snapshot.source_revisions)
+        rev_map[k] = v;
+    const auto cache = root / ".noveltea/cache/prepared-models";
+    try {
+        const auto prepared = prepare_pinned_model_asset(
+            data, root, rev_map, "/assets/" + options.avatar_arg + "/data", &cache, false);
+        if (!prepared.model.vrm || prepared.model.animation_only)
+            fail(4, "review.asset",
+                 "Model Asset '" + options.avatar_arg + "' is not a VRM 1.0 avatar.");
+        return prepared.model;
+    } catch (const NativeCompileDiagnostic& error) {
+        fail(4, error.code, error.what());
+    }
+}
+
+Json make_frame_request(const ReviewOptions& options, const PreparedFocusedStage& value,
+                        const fs::path& resource_root, std::string_view request_id)
+{
+    return Json::object({{"schema", "noveltea.engine-render-request"},
+                         {"version", 1},
+                         {"operation", "render-frame"},
+                         {"requestId", request_id},
+                         {"backend", options.backend},
+                         {"timeoutMs", options.timeout_ms},
+                         {"sourceRevision", value.source_revision},
+                         {"subject", "stage"},
+                         {"id", value.request_wire.at("recordId")},
+                         {"locale", value.locale},
+                         {"timeMs", 0},
+                         {"width", value.width},
+                         {"height", value.height},
+                         {"document", value.request_wire},
+                         {"resourceRoot", path_text(resource_root)}});
+}
+
+int prepare_review_body(const ReviewOptions& options, const fs::path& project_root,
+                        const fs::path& staging)
+{
+    Json result = Json::object({{"exitCode", 4}, {"diagnostics", Json::array()}});
+    try {
+        fs::path source_root;
+        authoring::ProjectSession::FocusedWorkingPreparation snapshot;
+        std::string avatar_source_rev;
+        core::PreparedModel model;
+
+        if (options.local()) {
+            source_root = options.workspace / "project";
+            const auto created = native_project_create(
+                Json::object({{"projectRoot", path_text(source_root)}, {"name", "Local review"}}));
+            if (!json_access::value_or(created, "ok", false))
+                fail(6, "review.private_project",
+                     "Cannot create private Project: " +
+                         json_access::value_or(created, "error", std::string{}));
+            model = load_local_avatar_model(options, source_root, avatar_source_rev);
+        } else {
+            source_root = project_root;
+        }
+
+        std::string error;
+        auto session = authoring::ProjectSession::open_editor(source_root, error);
+        if (!session)
+            fail(3, "render.workspace", error);
+        snapshot = session->prepare_focused_working(session->working_revision(), "model",
+                                                    options.avatar_id(), "", {}, false, "");
+        if (!snapshot.accepted) {
+            result["diagnostics"].push_back(diagnostic("render.admission", snapshot.error));
+            for (const auto& item : snapshot.diagnostics)
+                if (item.severity == "error") {
+                    auto entry = diagnostic(item.code, item.message);
+                    entry["path"] = item.path;
+                    result["diagnostics"].push_back(std::move(entry));
+                }
+            write_json(staging / "review-plan.json", result, control_limit);
+            return 0;
+        }
+        if (!options.local())
+            model = load_project_avatar_model(options, source_root, snapshot, avatar_source_rev);
+
+        const auto summary = avatar_summary_json(model);
+        const auto head_cam = compute_head_camera(model);
+        const auto resource_root = staging / "resources";
+        const auto tmp_shot = staging / "tmp-shot";
+        std::size_t shot_index = 0;
+
+        auto prepare_shot = [&](const FocusedStageOptions& stage_opts) -> PreparedFocusedStage {
+            const bool first = (shot_index++ == 0);
+            const auto& root = first ? staging : tmp_shot;
+            if (!first) {
+                std::error_code ignored;
+                fs::remove_all(tmp_shot, ignored);
+                fs::create_directory(tmp_shot);
+            }
+            auto prepared = prepare_focused_stage(snapshot, source_root, root, stage_opts);
+            for (const auto& item : prepared.diagnostics)
+                result["diagnostics"].push_back(diagnostic(
+                    item.code, item.message,
+                    item.severity == core::ErrorSeverity::Warning ? "warning" : "error"));
+            if (!prepared.prepared)
+                fail(prepared.exit_code, "review.prepare", "Failed to prepare review shot.");
+            if (!first) {
+                std::error_code ignored;
+                fs::remove_all(tmp_shot, ignored);
+            }
+            return std::move(*prepared.prepared);
+        };
+
+        Json stills = Json::array();
+        for (const auto& spec : review_stills) {
+            FocusedStageOptions stage_opts;
+            stage_opts.subject = "model";
+            stage_opts.id = options.avatar_id();
+            stage_opts.request_id = path_text(staging.filename());
+#if defined(__APPLE__)
+            stage_opts.shader_variant = "metal";
+#endif
+            stage_opts.width = options.width;
+            stage_opts.height = options.height;
+            stage_opts.spring_bone_preview = "neutral";
+            FocusedStageOptions::CaptureCamera cam;
+            cam.view = std::string(spec.view);
+            cam.margin = 0.0f;
+            stage_opts.capture_camera = cam;
+
+            const auto prepared = prepare_shot(stage_opts);
+            stills.push_back(Json::object(
+                {{"view", std::string(spec.view)},
+                 {"label", std::string(spec.label)},
+                 {"file", std::string(spec.file)},
+                 {"width", prepared.width},
+                 {"height", prepared.height},
+                 {"camera", prepared.model_sample.at("camera")},
+                 {"request",
+                  make_frame_request(options, prepared, resource_root, stage_opts.request_id)}}));
+        }
+
+        Json expressions = Json::array();
+        for (const auto& spec : review_expressions) {
+            const bool present = model.vrm && model.vrm->expressions.contains(spec.name);
+            if (!present) {
+                expressions.push_back(Json::object(
+                    {{"name", std::string(spec.name)},
+                     {"group", std::string(spec.group)},
+                     {"status", "skipped"},
+                     {"reason", "Expression '" + std::string(spec.name) +
+                                    "' is not defined in the avatar."}}));
+                continue;
+            }
+            FocusedStageOptions stage_opts;
+            stage_opts.subject = "model";
+            stage_opts.id = options.avatar_id();
+            stage_opts.request_id = path_text(staging.filename());
+#if defined(__APPLE__)
+            stage_opts.shader_variant = "metal";
+#endif
+            stage_opts.width = expression_tile_size;
+            stage_opts.height = expression_tile_size;
+            stage_opts.spring_bone_preview = "neutral";
+            if (head_cam) {
+                stage_opts.capture_camera = *head_cam;
+            } else {
+                FocusedStageOptions::CaptureCamera cam;
+                cam.view = "front";
+                cam.margin = 0.0f;
+                stage_opts.capture_camera = cam;
+            }
+            stage_opts.expression_weights = Json::object({{std::string(spec.name), 1.0}});
+
+            const auto prepared = prepare_shot(stage_opts);
+            expressions.push_back(Json::object(
+                {{"name", std::string(spec.name)},
+                 {"group", std::string(spec.group)},
+                 {"status", "rendered"},
+                 {"width", prepared.width},
+                 {"height", prepared.height},
+                 {"request",
+                  make_frame_request(options, prepared, resource_root, stage_opts.request_id)}}));
+        }
+
+        Json proof_revisions = Json::object();
+        if (!options.local()) {
+            for (const auto& [path, revision] : snapshot.source_revisions)
+                proof_revisions[path] = revision;
+        }
+        result["exitCode"] = 0;
+        result["avatarSourceRevision"] = avatar_source_rev;
+        result["summary"] = summary;
+        result["stills"] = std::move(stills);
+        result["expressions"] = std::move(expressions);
+        result["proof"] = proof_revisions;
+    } catch (const Failure& error) {
+        result["exitCode"] = error.code;
+        result["diagnostics"].push_back(diagnostic(error.category, error.what()));
+    } catch (const std::exception& error) {
+        result["exitCode"] = 70;
+        result["diagnostics"].push_back(diagnostic("review.internal", error.what()));
+    }
+    write_json(staging / "review-plan.json", result, control_limit);
+    return 0;
+}
+
+Json run_review_preparation(const ReviewOptions& options, const fs::path& project_root,
+                            const fs::path& staging, const Deadline& deadline)
+{
+    PrivateRoot control;
+    const auto input = control.path / "control.json";
+    write_json(
+        input,
+        Json::object(
+            {{"root", path_text(project_root)},
+             {"staging", path_text(staging)},
+             {"workspace", options.local() ? Json(path_text(options.workspace)) : Json(nullptr)},
+             {"avatarArg", options.avatar_arg},
+             {"avatarDigest", options.avatar_file ? Json(options.avatar_file->digest) : Json(nullptr)},
+             {"width", options.width},
+             {"height", options.height},
+             {"backend", options.backend},
+             {"timeoutMs", options.timeout_ms}}),
+        control_limit);
+    const auto process = supervise(deadline, executable_path(), {"__review-preparation", input});
+    if (process.status != 0)
+        fail(6, "render.preparation_process",
+             "Review preparation process failed (status " + std::to_string(process.status) + ").");
+    return read_json(staging / "review-plan.json", control_limit);
+}
+
+#endif // POSIX/Windows
+
+} // namespace
+
+int run_native_review_preparation(const fs::path& input)
+{
+#if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
+    try {
+        const auto temp = fs::canonical(fs::temp_directory_path());
+        const auto private_directory = [&](const fs::path& directory) {
+            std::error_code error;
+            return directory.is_absolute() && fs::canonical(directory, error) == directory &&
+                   !error && directory.parent_path() == temp &&
+                   path_text(directory.filename()).starts_with("noveltea-render-") &&
+                   !native_path_is_link(directory);
+        };
+        if (input.filename() != "control.json" || !private_directory(input.parent_path()))
+            return 2;
+        const auto request = read_json(input, control_limit);
+        if (!exact_keys(request, {"root", "staging", "workspace", "avatarArg", "avatarDigest",
+                                  "width", "height", "backend", "timeoutMs"}))
+            return 2;
+        const auto root = native_path_from_utf8(request.at("root").as<std::string>());
+        const auto staging = native_path_from_utf8(request.at("staging").as<std::string>());
+        if (!private_directory(staging) || staging == input.parent_path())
+            return 2;
+        ReviewOptions options;
+        options.avatar_arg = request.at("avatarArg").as<std::string>();
+        if (request.at("workspace").is_string()) {
+            options.workspace = native_path_from_utf8(request.at("workspace").as<std::string>());
+            if (!private_directory(options.workspace) || options.workspace == staging ||
+                options.workspace == input.parent_path())
+                return 2;
+            options.avatar_file =
+                LocalAvatar{options.avatar_arg, request.at("avatarDigest").as<std::string>()};
+        }
+        options.width = request.at("width").as<std::uint32_t>();
+        options.height = request.at("height").as<std::uint32_t>();
+        options.backend = request.at("backend").as<std::string>();
+        options.timeout_ms = request.at("timeoutMs").as<std::uint64_t>();
+#if defined(_WIN32)
+        for (const auto* name : {L"TMP", L"TEMP", L"TMPDIR"})
+            if (_wputenv_s(name, input.parent_path().c_str()) != 0 ||
+                !SetEnvironmentVariableW(name, input.parent_path().c_str()))
+                return 1;
+#else
+        if (setenv("TMPDIR", input.parent_path().c_str(), 1) != 0)
+            return 1;
+#endif
+        return prepare_review_body(options, root, staging);
+    } catch (const std::exception&) {
+        return 1;
+    }
+#else
+    (void)input;
+    return 2;
+#endif
+}
+
+NativeRenderResult run_native_review(const std::vector<std::string>& command,
+                                     const std::string& selected_project,
+                                     const fs::path& project_root)
+{
+    (void)selected_project;
+    Json envelope =
+        Json::object({{"success", false}, {"exitCode", 6}, {"diagnostics", Json::array()}});
+    std::string message;
+    try {
+        auto options = parse_review_options(command);
+#if !defined(__linux__) && !defined(_WIN32) && !defined(__APPLE__)
+        fail(6, "render.unsupported_platform",
+             "Avatar review is supported on Linux, Windows and macOS only.");
+#else
+        Deadline deadline(options.timeout_ms);
+        establish_supervision();
+        if (!options.local() && project_root.empty())
+            fail(3, "render.workspace",
+                 "Asset ID '" + options.avatar_arg +
+                     "' needs a Project, and none was found. Use --project, or give the path of a "
+                     ".vrm file, such as ./avatar.vrm.");
+        const auto worker = worker_path();
+        if (!worker)
+            fail(6, "render.worker_unavailable", "Private engine worker is unavailable.");
+
+        auto output_root = prepare_output_root(options, project_root);
+        const auto subfolder = avatar_subfolder_name(options);
+        const auto avatar_dir = output_root.path / native_path_from_utf8(subfolder);
+        DirectoryDestination destination(avatar_dir, review_folder_marker());
+
+        PrivateRoot staging;
+        std::optional<PrivateRoot> workspace;
+        if (options.local()) {
+            options.workspace = workspace.emplace().path;
+            copy_local_avatar(options);
+        }
+        const auto canonical_project =
+            !options.local() && !project_root.empty() ? fs::canonical(project_root) : fs::path{};
+
+        auto plan = run_review_preparation(options, canonical_project, staging.path, deadline);
+        if (plan.at("exitCode") != 0) {
+            envelope["exitCode"] = plan.at("exitCode");
+            envelope["diagnostics"] = plan.at("diagnostics");
+            return {json_access::dump(envelope),
+                    envelope["diagnostics"].empty()
+                        ? "Review preparation failed."
+                        : envelope["diagnostics"][envelope["diagnostics"].size() - 1]
+                              .at("message")
+                              .as<std::string>()};
+        }
+
+        Json warnings = Json::array();
+        for (const auto& item : plan.at("diagnostics").array_range()) {
+            envelope["diagnostics"].push_back(item);
+            if (item.at("severity") == "warning")
+                warnings.push_back(Json::object({{"code", item.at("code")},
+                                                 {"message", item.at("message")}}));
+        }
+
+        auto render_shot = [&](const Json& shot_request) -> std::pair<std::string, Json> {
+            std::error_code ignored;
+            fs::remove(staging.path / "request.json", ignored);
+            fs::remove(staging.path / "response.json", ignored);
+            fs::remove(staging.path / "frame.png", ignored);
+            const auto response =
+                run_worker(*worker, staging.path, shot_request, deadline, envelope["diagnostics"]);
+            if (response.at("ok") != true) {
+                for (const auto& item : response.at("diagnostics").array_range())
+                    envelope["diagnostics"].push_back(item);
+                const auto code = response.at("exitCode").as<int>();
+                const auto reason =
+                    response.at("diagnostics").empty()
+                        ? std::string("Rendering failed.")
+                        : response.at("diagnostics")[response.at("diagnostics").size() - 1]
+                              .at("message")
+                              .as<std::string>();
+                fail(code, "review.render_failed", reason);
+            }
+            const auto png = read_bounded(staging.path / "frame.png", png_limit, 70);
+            const auto sha = digest_bytes(png);
+            if (Json(sha) != response.at("pngSha256"))
+                fail(70, "render.invalid_png", "Worker PNG digest mismatch.");
+            const auto w = shot_request.at("width").as<std::uint32_t>();
+            const auto h = shot_request.at("height").as<std::uint32_t>();
+            verify_png(png, w, h);
+            return {png, response.at("renderer")};
+        };
+
+        Json renderer = Json::null();
+        Json stills_json = Json::array();
+        for (const auto& still : plan.at("stills").array_range()) {
+            auto [png, used_renderer] = render_shot(still.at("request"));
+            renderer = std::move(used_renderer);
+            const auto file = still.at("file").as<std::string>();
+            destination.add(file, png);
+            stills_json.push_back(Json::object({{"view", still.at("view")},
+                                                {"label", still.at("label")},
+                                                {"file", file},
+                                                {"width", still.at("width")},
+                                                {"height", still.at("height")},
+                                                {"sha256", digest_bytes(png)},
+                                                {"camera", still.at("camera")}}));
+        }
+
+        std::vector<RenderedTile> tiles;
+        Json sheet_items = Json::array();
+        Json skipped = Json::array();
+        for (const auto& expr : plan.at("expressions").array_range()) {
+            const auto name = expr.at("name").as<std::string>();
+            const auto group = expr.at("group").as<std::string>();
+            if (expr.at("status") != "rendered") {
+                const auto reason = expr.at("reason").as<std::string>();
+                tiles.push_back({name, group, false, {}});
+                sheet_items.push_back(Json::object({{"name", name},
+                                                    {"group", group},
+                                                    {"status", "skipped"},
+                                                    {"reason", reason}}));
+                skipped.push_back(Json::object({{"kind", "expression"},
+                                                {"name", name},
+                                                {"reason", reason}}));
+                continue;
+            }
+            auto [png, used_renderer] = render_shot(expr.at("request"));
+            renderer = std::move(used_renderer);
+            tiles.push_back({name, group, true, std::move(png)});
+            sheet_items.push_back(Json::object({{"name", name},
+                                                {"group", group},
+                                                {"status", "rendered"}}));
+        }
+
+        const auto& summary = plan.at("summary");
+        const auto sheet_title =
+            !summary.at("name").as<std::string>().empty() ? summary.at("name").as<std::string>()
+                                                          : avatar_display_source(options);
+        const auto sheet = compose_expression_sheet(sheet_title, tiles);
+        destination.add("expressions.png", sheet.png_bytes);
+
+        Json avatar_entry =
+            options.local()
+                ? Json::object({{"file", avatar_display_source(options)},
+                                {"sourceRevision", plan.at("avatarSourceRevision")}})
+                : Json::object({{"assetId", options.avatar_arg},
+                                {"sourceRevision", plan.at("avatarSourceRevision")}});
+        const Json review = Json::object(
+            {{"schema", "noveltea.avatar-review"},
+             {"version", 1},
+             {"preset", "humanoid-review"},
+             {"avatar", std::move(avatar_entry)},
+             {"summary", summary},
+             {"width", options.width},
+             {"height", options.height},
+             {"requestedBackend", options.backend},
+             {"renderer", renderer},
+             {"stills", stills_json},
+             {"expressionSheet", Json::object({{"file", "expressions.png"},
+                                               {"width", sheet.width},
+                                               {"height", sheet.height},
+                                               {"sha256", digest_bytes(sheet.png_bytes)},
+                                               {"items", sheet_items}})},
+             {"warnings", warnings},
+             {"skipped", skipped}});
+
+        std::string review_text;
+        review.dump(review_text, jsoncons::indenting::indent);
+        review_text += '\n';
+        destination.add("review.json", review_text);
+
+        const auto html = build_review_html(review);
+        destination.add("index.html", html);
+
+        verify_local_avatar(options);
+        if (!options.local()) {
+            std::map<std::string, std::string> expected;
+            for (const auto& [k, v] : plan.at("proof").object_range())
+                expected.emplace(k, v.as<std::string>());
+            if (!verify_focused_source_revision_map(expected, canonical_project,
+                                                    [&] { return deadline.cancelled(); }))
+                fail(5, "render.source_drift", "Project sources changed during review.");
+        }
+
+        destination.publish(deadline);
+        output_root.keep = true;
+
+        if (!destination.leftover.empty())
+            envelope["diagnostics"].push_back(
+                diagnostic("review.leftover",
+                           "The earlier review was replaced but could not be deleted: " +
+                               path_text(destination.leftover),
+                           "warning"));
+
+        Json still_paths = Json::array();
+        for (const auto& still : stills_json.array_range())
+            still_paths.push_back(path_text(destination.path / still.at("file").as<std::string>()));
+        envelope["review"] = Json::object(
+            {{"preset", "humanoid-review"},
+             {"id", options.avatar_arg},
+             {"output", path_text(output_root.path)},
+             {"avatarDir", path_text(destination.path)},
+             {"manifest", path_text(destination.path / "review.json")},
+             {"page", path_text(destination.path / "index.html")},
+             {"expressionSheet", path_text(destination.path / "expressions.png")},
+             {"stills", std::move(still_paths)},
+             {"skippedCount", skipped.size()},
+             {"warningCount", warnings.size()},
+             {"temporary", output_root.temporary},
+             {"renderer", renderer}});
+        envelope["exitCode"] = 0;
+        envelope["success"] = true;
+        message = "Reviewed " + avatar_display_source(options) + " (" +
+                  std::to_string(stills_json.size()) + " stills, " +
+                  std::to_string(review_expressions.size() - skipped.size()) + "/" +
+                  std::to_string(review_expressions.size()) + " expressions, " +
+                  std::to_string(skipped.size()) + " skipped) in " + path_text(destination.path) +
+                  "\nPage: " + path_text(destination.path / "index.html");
+#endif
+    } catch (const Failure& error) {
+        envelope["exitCode"] = error.code;
+        envelope["diagnostics"].push_back(diagnostic(error.category, error.what()));
+        message = error.what();
+    } catch (const std::exception& error) {
+        envelope["exitCode"] = 70;
+        envelope["diagnostics"].push_back(diagnostic("review.internal", error.what()));
+        message = error.what();
+    }
+    return {json_access::dump(envelope), std::move(message)};
+}
+
+} // namespace noveltea::cli

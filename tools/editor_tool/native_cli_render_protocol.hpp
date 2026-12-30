@@ -52,6 +52,17 @@ inline FolderMarker capture_folder_marker()
             }};
 }
 
+// The file that marks a folder as an earlier Avatar Review, which a new review may replace.
+inline FolderMarker review_folder_marker()
+{
+    return {"review.json", [](std::string_view bytes) {
+                const auto manifest = decode_unique_object(bytes);
+                return manifest && manifest->contains("schema") && manifest->contains("version") &&
+                       manifest->at("schema") == "noveltea.avatar-review" &&
+                       manifest->at("version") == 1;
+            }};
+}
+
 inline bool exact_keys(const Json& value, std::initializer_list<const char*> keys)
 {
     return value.is_object() && value.size() == keys.size() &&

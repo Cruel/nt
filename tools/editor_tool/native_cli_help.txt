@@ -115,6 +115,16 @@ Commands:
                folder that is not empty. Without --vrma, --duration-ms is required.
                An argument with a path separator, or ending in .vrm or .vrma, is a local file: a .vrm
                avatar or a .vrma movement. Local files need no Project. Anything else is an Asset ID.
+  review <avatar.vrm|asset-id> [--output-dir <folder>]
+               [--width <1..1920>] [--height <1..1920>]
+               [--backend <auto|hardware|software>] [--timeout-ms <N>]
+               Produces an offline Avatar Review using the built-in humanoid-review preset:
+               five stills (front, back, left, right, three-quarter), a labelled expression sheet
+               (neutral, emotions, vowels, blinks), summary, warnings, skipped items, review.json,
+               and index.html. Results go in a subfolder named after the avatar.
+               Without --output-dir, writes to a new temporary folder and reports its path.
+               With --output-dir, replaces an earlier NovelTea review and refuses other folders.
+               Local .vrm files need no Project. Anything else is a Model Asset ID.
   daemon status
   daemon stop
   test run [<test-id>] [--verify-spatial]

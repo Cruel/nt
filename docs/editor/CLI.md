@@ -31,8 +31,8 @@ Does not own:
 The editor runs the same program for exports and native tools. It never shares the daemon's open Project; the
 two meet through files on disk.
 
-A second program, `noveltea-engine-worker`, contains the engine. It draws `render` and `capture` frames and
-runs UI Tests.
+A second program, `noveltea-engine-worker`, contains the engine. It draws `render`, `capture` and `review`
+frames and runs UI Tests.
 
 ## Main files
 
@@ -48,7 +48,7 @@ In `tools/editor_tool/`:
 - `native_cli_working_view.hpp`: `validate --working`
 - `native_working_validation_worker.cpp`: checks unsaved editor changes for the editor
 - `headless_presentation_runtime.cpp`: Stage and movie playheads for both [Test runners](../engine/TEST.md#playback)
-- `native_cli_render*`, `native_cli_capture_contract.hpp`, `engine_worker_render.cpp`: `render`, `capture`
+- `native_cli_render*`, `native_cli_review*`, `native_cli_capture_contract.hpp`, `engine_worker_render.cpp`: `render`, `capture`, `review`
 - `native_cli_platform*.cpp`: Player templates and platform export
 - `native_cli_comfyui*.cpp`, `native_cli_agent.cpp`, `native_cli_media.cpp`: those commands
 - `shader_compiler.cpp`, `font_coverage_tool.cpp`, `tooling_runtime_cache.cpp`: shared tools

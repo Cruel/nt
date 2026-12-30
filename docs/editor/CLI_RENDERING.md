@@ -184,6 +184,36 @@ captured frame in order:
    after accounting for Blender's imported bone axes. The dump uses metres and xyzw
    quaternions. Different solvers may move differently even with matching inputs.
 
+## Avatar Review
+
+`noveltea review <avatar.vrm|asset-id> [--output-dir <folder>]` produces an offline Avatar Review using
+the built-in `humanoid-review` Review Preset.
+
+- **Stills.** Five fixed views (`front`, `back`, `left`, `right`, `three-quarter`) with consistent
+  lighting, rest-pose framing and resolution (`--width` and `--height`, default 1280×720, up to
+  1920×1920).
+- **Expression sheet.** `expressions.png` arranges the 14 standard VRM 1.0 preset expressions in four
+  labelled rows: neutral (`neutral`), emotions (`happy`, `angry`, `sad`, `relaxed`, `surprised`), vowels
+  (`aa`, `ih`, `ou`, `ee`, `oh`) and blinks (`blink`, `blinkLeft`, `blinkRight`). Missing expressions are
+  drawn as skipped placeholders and listed in `skipped` with a reason; the review still succeeds.
+- **Avatar summary, warnings and skipped items.** `review.json` carries `schema: "noveltea.avatar-review"`
+  and `version: 1`, with avatar identity/hash, metadata, rest bounds, node/mesh/material/texture/skin,
+  humanoid bone, expression, spring and constraint counts, stills, expression sheet status, warnings and
+  skipped items.
+- **Offline page.** `index.html` is inflated from the template compressed into the CLI at build time
+  (`tools/editor_tool/native_cli_review_page.html`) and embeds the same data as `review.json`. It uses
+  relative links, a small inline script, no framework and no network requests. Avatar names and metadata
+  are always inserted as plain text. `index.html` carries no compatibility promise.
+- **Output folder.** Results are written to a subfolder named after the avatar. When `--output-dir` is
+  given, the parent must exist and the folder follows the same replacement rules as `capture`, recognizing
+  NovelTea's own `review.json`. When `--output-dir` is omitted, `review` creates a new, uniquely named
+  folder in the system temporary directory, leaves the completed review there and reports its path in
+  both text and JSON output. The system may delete temporary reviews automatically, and some sandboxed
+  browsers cannot open files stored in the system temporary directory.
+- **Local files.** A `.vrm` path runs from any directory without a Project, creates no Project files or
+  saves, and re-checks the input digest before publishing. An invalid avatar or failed render exits with
+  an error.
+
 ## What may run
 
 Only static initialization runs: Layout Lua, embedded RML scripts, load events, pure Conditions and Room

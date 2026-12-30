@@ -264,6 +264,17 @@ add_custom_command(OUTPUT "${_native_agent_kit_header}"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/editor"
     COMMENT "Embedding generated Agent Kit documentation in native CLI"
     VERBATIM)
+set(_native_review_page_header "${CMAKE_CURRENT_BINARY_DIR}/native_review_page_generated.hpp")
+add_custom_command(OUTPUT "${_native_review_page_header}"
+    COMMAND "${NOVELTEA_NATIVE_NODE_EXECUTABLE}"
+        "${CMAKE_SOURCE_DIR}/editor/scripts/generate-native-review-page.mjs"
+        "${CMAKE_CURRENT_SOURCE_DIR}/native_cli_review_page.html"
+        "${_native_review_page_header}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/editor/scripts/generate-native-review-page.mjs"
+        "${CMAKE_CURRENT_SOURCE_DIR}/native_cli_review_page.html"
+    COMMENT "Embedding compressed Avatar Review HTML template in native CLI"
+    VERBATIM)
 file(GLOB _native_comfyui_workflows CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/editor/assets/comfyui/workflows/*.json")
 set(_native_comfyui_header "${CMAKE_CURRENT_BINARY_DIR}/native_comfyui_workflows_generated.hpp")
@@ -324,11 +335,13 @@ add_executable(noveltea-native-cli EXCLUDE_FROM_ALL
     native_cli.cpp native_cli_daemon.cpp native_cli_agent.cpp native_cli_media.cpp native_cli_comfyui.cpp
     native_working_validation_worker.cpp native_working_runtime_artifacts.cpp
     native_cli_render.cpp
+    native_cli_review.cpp
     native_cli_narrative_coverage.cpp
     native_cli_narrative_report.cpp
     native_cli_platform.cpp
     native_cli_comfyui_http.cpp
     "${_native_comfyui_header}"
+    "${_native_review_page_header}"
     "${_native_agent_kit_header}" native_cli_test_catalog.cpp)
 set_target_properties(noveltea-native-cli PROPERTIES
     OUTPUT_NAME noveltea
@@ -339,7 +352,20 @@ target_include_directories(noveltea-native-cli PRIVATE "${CMAKE_SOURCE_DIR}/tool
 target_include_directories(noveltea-native-cli PRIVATE "${CMAKE_BINARY_DIR}/tools/project_authoring")
 target_link_libraries(noveltea-native-cli PRIVATE noveltea_tooling_native noveltea_native_project_compiler
     noveltea_focused_preview_preparation noveltea_cli_platform_stage
-    noveltea_jsoncons miniz::miniz noveltea_cli_windows_pe noveltea_narrative FastFloat::fast_float)
+    noveltea_jsoncons miniz::miniz noveltea_cli_windows_pe noveltea_narrative FastFloat::fast_float
+    noveltea_text_freetype)
+if(TARGET bgfx::bimg)
+    target_link_libraries(noveltea-native-cli PRIVATE bgfx::bimg)
+elseif(TARGET bimg::bimg)
+    target_link_libraries(noveltea-native-cli PRIVATE bimg::bimg)
+elseif(TARGET bimg)
+    target_link_libraries(noveltea-native-cli PRIVATE bimg)
+endif()
+if(TARGET bgfx::bimg_decode)
+    target_link_libraries(noveltea-native-cli PRIVATE bgfx::bimg_decode)
+elseif(TARGET bimg_decode)
+    target_link_libraries(noveltea-native-cli PRIVATE bimg_decode)
+endif()
 add_executable(noveltea-focused-preparation-certify EXCLUDE_FROM_ALL
     "${CMAKE_SOURCE_DIR}/tests/tooling/focused_preview_preparation_tests.cpp")
 target_link_libraries(noveltea-focused-preparation-certify PRIVATE
@@ -499,6 +525,11 @@ if(BUILD_TESTING)
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/model_capture.py"
                     --cli "$<TARGET_FILE:noveltea-native-cli>")
             set_tests_properties(native_cli_render_model_capture PROPERTIES TIMEOUT 300
+                LABELS "presentation;model;vrm")
+            add_test(NAME native_cli_render_avatar_review
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/avatar_review.py"
+                    --cli "$<TARGET_FILE:noveltea-native-cli>")
+            set_tests_properties(native_cli_render_avatar_review PROPERTIES TIMEOUT 300
                 LABELS "presentation;model;vrm")
         endif()
         add_test(NAME native_cli_phase5b_static_render

@@ -10,6 +10,7 @@
 #include "native_cli_comfyui.hpp"
 #include "native_cli_media.hpp"
 #include "native_cli_render.hpp"
+#include "native_cli_review.hpp"
 #include "native_cli_platform.hpp"
 #include "native_cli_test_catalog.hpp"
 #include "native_cli_working_view.hpp"
@@ -3094,6 +3095,11 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
                                                   : std::filesystem::path{});
         return emit(json_access::parse_ordered(result.envelope).value(), args.json, result.message);
     }
+    if (args.command.front() == "review") {
+        const auto result =
+            run_native_review(args.command, args.project, project_root(args.project));
+        return emit(json_access::parse_ordered(result.envelope).value(), args.json, result.message);
+    }
     const char* disabled_daemon = std::getenv("NOVELTEA_NO_DAEMON");
     if (!args.no_daemon && !(disabled_daemon && std::string_view(disabled_daemon) == "1")) {
         const auto& family = args.command[0];
@@ -4723,13 +4729,19 @@ int main(int argc, char** argv)
             return args.size() == 2 ? noveltea::cli::run_native_render_preparation(
                                           noveltea::cli::native_path_from_utf8(args[1]))
                                     : 2;
-        // Render is always direct, even when a resident daemon is available.
-        if (std::ranges::any_of(
-                args, [](const auto& arg) { return arg == "render" || arg == "capture"; })) {
+        if (!args.empty() && args[0] == "__review-preparation")
+            return args.size() == 2 ? noveltea::cli::run_native_review_preparation(
+                                          noveltea::cli::native_path_from_utf8(args[1]))
+                                    : 2;
+        // Render, capture and review are always direct, even when a resident daemon is available.
+        if (std::ranges::any_of(args, [](const auto& arg) {
+                return arg == "render" || arg == "capture" || arg == "review";
+            })) {
             try {
                 const auto parsed = noveltea::cli::parse(args);
                 if (!parsed.command.empty() &&
-                    (parsed.command.front() == "render" || parsed.command.front() == "capture"))
+                    (parsed.command.front() == "render" || parsed.command.front() == "capture" ||
+                     parsed.command.front() == "review"))
                     return noveltea::cli::run(args);
             } catch (const std::invalid_argument&) {
                 return noveltea::cli::run(args);

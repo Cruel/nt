@@ -1,0 +1,606 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
+<title>NovelTea Avatar Review</title>
+<style>
+  :root {
+    --bg: #121418;
+    --surface: #1a1d24;
+    --surface-2: #222630;
+    --border: #2e3340;
+    --text: #e8ecf2;
+    --muted: #9aa3b2;
+    --accent: #6ea8fe;
+    --warn-bg: #2e2616;
+    --warn-border: #8a6d2b;
+    --warn-text: #f3d285;
+    --ok: #5ec287;
+    --skip-bg: #20232b;
+    --skip-text: #8b94a5;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Liberation Sans", sans-serif;
+  }
+  body { min-height: 100vh; }
+  .wrap {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 24px 28px 48px;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    padding-bottom: 18px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 22px;
+  }
+  .eyebrow {
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 4px;
+    font-weight: 600;
+  }
+  h1 {
+    margin: 0;
+    font-size: 26px;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    word-break: break-word;
+  }
+  .subtitle {
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 13px;
+    word-break: break-word;
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .chip {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .chip strong { color: var(--text); font-weight: 600; }
+  section { margin-bottom: 28px; }
+  h2 {
+    font-size: 15px;
+    font-weight: 650;
+    margin: 0 0 12px;
+    letter-spacing: -0.01em;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  h2 .count {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 1px 8px;
+  }
+  .banner {
+    background: var(--warn-bg);
+    border: 1px solid var(--warn-border);
+    color: var(--warn-text);
+    border-radius: var(--radius);
+    padding: 12px 16px;
+    margin-bottom: 20px;
+  }
+  .banner h3 {
+    margin: 0 0 6px;
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .banner ul { margin: 0; padding-left: 18px; }
+  .banner li { word-break: break-word; }
+  .stills-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 14px;
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .card button.img-btn {
+    border: 0;
+    padding: 0;
+    margin: 0;
+    background: #0d0f13;
+    cursor: zoom-in;
+    display: block;
+    width: 100%;
+    text-align: left;
+  }
+  .card button.img-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .card img {
+    display: block;
+    width: 100%;
+    height: auto;
+    background: #0d0f13;
+  }
+  .card-meta {
+    padding: 10px 12px;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    border-top: 1px solid var(--border);
+  }
+  .card-title { font-weight: 600; font-size: 13px; }
+  .card-sub { color: var(--muted); font-size: 12px; }
+  .sheet-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .sheet-card button.img-btn {
+    border: 0;
+    padding: 0;
+    background: #0d0f13;
+    width: 100%;
+    cursor: zoom-in;
+    display: block;
+  }
+  .sheet-card img {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    height: auto;
+  }
+  .expr-groups {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 12px;
+    margin-top: 14px;
+  }
+  .expr-group {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px;
+  }
+  .expr-group h3 {
+    margin: 0 0 8px;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+  }
+  .pill-list { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pill {
+    font-size: 12px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  .pill.rendered { border-color: rgba(94, 194, 135, 0.4); color: var(--ok); }
+  .pill.skipped { background: var(--skip-bg); color: var(--skip-text); border-style: dashed; }
+  .stats-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .stat {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 10px 12px;
+  }
+  .stat-val { font-size: 20px; font-weight: 650; line-height: 1.2; }
+  .stat-lbl { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; margin-top: 2px; }
+  table.meta {
+    width: 100%;
+    border-collapse: collapse;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  table.meta th, table.meta td {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+    font-size: 13px;
+  }
+  table.meta tr:last-child th, table.meta tr:last-child td { border-bottom: 0; }
+  table.meta th { width: 210px; color: var(--muted); font-weight: 500; }
+  table.meta td { word-break: break-word; }
+  table.meta a { color: var(--accent); text-decoration: none; }
+  table.meta a:hover { text-decoration: underline; }
+  .two-col {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+    gap: 16px;
+  }
+  .skip-table {
+    width: 100%;
+    border-collapse: collapse;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .skip-table th, .skip-table td {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    font-size: 13px;
+  }
+  .skip-table tr:last-child td { border-bottom: 0; }
+  .skip-table th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  .skip-table td { word-break: break-word; }
+  .muted { color: var(--muted); }
+  footer {
+    margin-top: 36px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  footer a { color: var(--accent); text-decoration: none; }
+  dialog.lightbox {
+    border: 1px solid var(--border);
+    background: #0b0d11;
+    color: var(--text);
+    border-radius: var(--radius);
+    padding: 0;
+    max-width: min(96vw, 1400px);
+    max-height: 94vh;
+  }
+  dialog.lightbox::backdrop { background: rgba(0, 0, 0, 0.8); }
+  .lb-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .lb-actions { display: flex; gap: 6px; }
+  .lb-actions button {
+    background: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 10px;
+    cursor: pointer;
+    font: inherit;
+    font-size: 12px;
+  }
+  .lb-body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 10px;
+    max-height: calc(94vh - 52px);
+    overflow: auto;
+  }
+  .lb-body img {
+    max-width: 100%;
+    max-height: calc(94vh - 76px);
+    height: auto;
+    display: block;
+  }
+  .error-box {
+    background: #351b1b;
+    border: 1px solid #8c3a3a;
+    color: #ffb8b8;
+    border-radius: var(--radius);
+    padding: 14px 16px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap" id="app">
+  <noscript><p class="error-box">Enable JavaScript to view the embedded Avatar Review data. Raw data is available in <a href="review.json">review.json</a>.</p></noscript>
+</div>
+<dialog class="lightbox" id="lightbox">
+  <div class="lb-head">
+    <strong id="lb-title"></strong>
+    <div class="lb-actions">
+      <button type="button" id="lb-prev">Prev</button>
+      <button type="button" id="lb-next">Next</button>
+      <button type="button" id="lb-close">Close</button>
+    </div>
+  </div>
+  <div class="lb-body"><img id="lb-img" alt=""></div>
+</dialog>
+<!--NOVELTEA_REVIEW_DATA-->
+<script>
+(function () {
+  "use strict";
+  function el(tag, props, children) {
+    var node = document.createElement(tag);
+    if (props) {
+      Object.keys(props).forEach(function (k) {
+        if (k === "text") node.textContent = String(props[k]);
+        else if (k === "className") node.className = props[k];
+        else node.setAttribute(k, props[k]);
+      });
+    }
+    if (children) {
+      children.forEach(function (c) {
+        if (c === null || c === undefined) return;
+        node.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
+      });
+    }
+    return node;
+  }
+  function fmtNum(n) {
+    return typeof n === "number" && isFinite(n) ? n.toFixed(3) : "-";
+  }
+  function safeUrl(value) {
+    if (typeof value !== "string") return null;
+    try {
+      var u = new URL(value);
+      return (u.protocol === "https:" || u.protocol === "http:") ? u.href : null;
+    } catch (_) {
+      return null;
+    }
+  }
+  var app = document.getElementById("app");
+  var dataNode = document.getElementById("noveltea-review-data");
+  var review;
+  try {
+    if (!dataNode) throw new Error("Missing embedded review data.");
+    review = JSON.parse(dataNode.textContent);
+  } catch (err) {
+    app.appendChild(el("div", { className: "error-box", text: "Failed to read embedded review data: " + (err && err.message ? err.message : String(err)) }));
+    return;
+  }
+
+  var summary = review.summary || {};
+  var avatar = review.avatar || {};
+  var sourceLabel = avatar.file || avatar.assetId || "avatar";
+  var displayName = (typeof summary.name === "string" && summary.name.length > 0) ? summary.name : sourceLabel;
+  document.title = "Avatar Review \u2014 " + displayName;
+
+  var gallery = [];
+  var lightbox = document.getElementById("lightbox");
+  var lbImg = document.getElementById("lb-img");
+  var lbTitle = document.getElementById("lb-title");
+  var lbPrev = document.getElementById("lb-prev");
+  var lbNext = document.getElementById("lb-next");
+  var lbIndex = 0;
+
+  function showLightbox(idx) {
+    if (!gallery.length) return;
+    lbIndex = (idx + gallery.length) % gallery.length;
+    var item = gallery[lbIndex];
+    lbTitle.textContent = item.title;
+    lbImg.src = item.file;
+    lbImg.alt = item.title;
+    if (!lightbox.open && typeof lightbox.showModal === "function") lightbox.showModal();
+  }
+  lbPrev.addEventListener("click", function () { showLightbox(lbIndex - 1); });
+  lbNext.addEventListener("click", function () { showLightbox(lbIndex + 1); });
+  document.getElementById("lb-close").addEventListener("click", function () { lightbox.close(); });
+  lightbox.addEventListener("click", function (ev) { if (ev.target === lightbox) lightbox.close(); });
+  lightbox.addEventListener("keydown", function (ev) {
+    if (ev.key === "ArrowLeft") showLightbox(lbIndex - 1);
+    else if (ev.key === "ArrowRight") showLightbox(lbIndex + 1);
+  });
+
+  var renderer = review.renderer || {};
+  var header = el("header", null, [
+    el("div", null, [
+      el("div", { className: "eyebrow", text: "NovelTea Avatar Review \u00b7 " + (review.preset || "humanoid-review") }),
+      el("h1", { text: displayName }),
+      el("div", { className: "subtitle", text: sourceLabel + (summary.version ? " \u00b7 v" + summary.version : "") })
+    ]),
+    el("div", { className: "chips" }, [
+      el("span", { className: "chip" }, [document.createTextNode("Size "), el("strong", { text: review.width + "\u00d7" + review.height })]),
+      el("span", { className: "chip" }, [document.createTextNode("Backend "), el("strong", { text: (renderer.backend || "-") + " (" + (renderer.acceleration || "-") + ")" })]),
+      el("span", { className: "chip" }, [document.createTextNode("Device "), el("strong", { text: renderer.device || "-" })])
+    ])
+  ]);
+  app.appendChild(header);
+
+  var warnings = Array.isArray(review.warnings) ? review.warnings : [];
+  if (warnings.length) {
+    var wList = el("ul");
+    warnings.forEach(function (w) {
+      wList.appendChild(el("li", { text: (w.code ? "[" + w.code + "] " : "") + (w.message || "") }));
+    });
+    app.appendChild(el("div", { className: "banner" }, [
+      el("h3", { text: "Warnings (" + warnings.length + ")" }),
+      wList
+    ]));
+  }
+
+  var stills = Array.isArray(review.stills) ? review.stills : [];
+  var stillsGrid = el("div", { className: "stills-grid" });
+  stills.forEach(function (s) {
+    var idx = gallery.length;
+    gallery.push({ title: s.label + " (" + s.view + ")", file: s.file });
+    var btn = el("button", { type: "button", className: "img-btn", "aria-label": "Inspect " + s.label }, [
+      el("img", { src: s.file, alt: s.label + " view", loading: "eager" })
+    ]);
+    btn.addEventListener("click", function () { showLightbox(idx); });
+    stillsGrid.appendChild(el("article", { className: "card" }, [
+      btn,
+      el("div", { className: "card-meta" }, [
+        el("span", { className: "card-title", text: s.label }),
+        el("span", { className: "card-sub", text: s.width + "\u00d7" + s.height })
+      ])
+    ]));
+  });
+  app.appendChild(el("section", null, [
+    el("h2", null, [document.createTextNode("Stills "), el("span", { className: "count", text: String(stills.length) })]),
+    stillsGrid
+  ]));
+
+  var sheet = review.expressionSheet;
+  if (sheet) {
+    var items = Array.isArray(sheet.items) ? sheet.items : [];
+    var renderedCount = items.filter(function (i) { return i.status === "rendered"; }).length;
+    var exprSection = el("section", null, [
+      el("h2", null, [document.createTextNode("Expression Sheet "), el("span", { className: "count", text: renderedCount + "/" + items.length + " present" })])
+    ]);
+    if (sheet.file) {
+      var sIdx = gallery.length;
+      gallery.push({ title: "Expression Sheet", file: sheet.file });
+      var sBtn = el("button", { type: "button", className: "img-btn", "aria-label": "Inspect expression sheet" }, [
+        el("img", { src: sheet.file, alt: "Labelled expression sheet" })
+      ]);
+      sBtn.addEventListener("click", function () { showLightbox(sIdx); });
+      exprSection.appendChild(el("div", { className: "sheet-card" }, [sBtn]));
+    }
+    var groupOrder = [
+      { id: "neutral", label: "Neutral" },
+      { id: "emotions", label: "Emotions" },
+      { id: "vowels", label: "Vowels" },
+      { id: "blinks", label: "Blinks" }
+    ];
+    var groupsWrap = el("div", { className: "expr-groups" });
+    groupOrder.forEach(function (g) {
+      var pills = el("div", { className: "pill-list" });
+      items.filter(function (i) { return i.group === g.id; }).forEach(function (i) {
+        pills.appendChild(el("span", {
+          className: "pill " + (i.status === "rendered" ? "rendered" : "skipped"),
+          title: i.reason || i.status,
+          text: i.name + (i.status === "rendered" ? "" : " (skipped)")
+        }));
+      });
+      groupsWrap.appendChild(el("div", { className: "expr-group" }, [
+        el("h3", { text: g.label }),
+        pills
+      ]));
+    });
+    exprSection.appendChild(groupsWrap);
+    app.appendChild(exprSection);
+  }
+
+  var counts = summary.counts || {};
+  var statDefs = [
+    ["Humanoid bones", counts.humanoidBones],
+    ["Expressions", counts.expressions],
+    ["Springs", counts.springs],
+    ["Spring joints", counts.springJoints],
+    ["Colliders", counts.springColliders],
+    ["Constraints", counts.constraints],
+    ["Nodes", counts.nodes],
+    ["Meshes", counts.meshes],
+    ["Materials", counts.materials],
+    ["Textures", counts.textures],
+    ["Skins", counts.skins]
+  ];
+  var statsGrid = el("div", { className: "stats-grid" });
+  statDefs.forEach(function (pair) {
+    statsGrid.appendChild(el("div", { className: "stat" }, [
+      el("div", { className: "stat-val", text: pair[1] === undefined || pair[1] === null ? "-" : String(pair[1]) }),
+      el("div", { className: "stat-lbl", text: pair[0] })
+    ]));
+  });
+
+  function row(label, valueNode) {
+    return el("tr", null, [
+      el("th", { text: label }),
+      el("td", null, [typeof valueNode === "string" ? document.createTextNode(valueNode) : valueNode])
+    ]);
+  }
+  var bounds = summary.bounds || {};
+  var boundsText = Array.isArray(bounds.size)
+    ? fmtNum(bounds.size[0]) + " \u00d7 " + fmtNum(bounds.size[1]) + " \u00d7 " + fmtNum(bounds.size[2]) + " m"
+    : "-";
+  var metaTable = el("table", { className: "meta" });
+  metaTable.appendChild(row("Name", summary.name || "-"));
+  metaTable.appendChild(row("Version", summary.version || "-"));
+  metaTable.appendChild(row("Authors", Array.isArray(summary.authors) && summary.authors.length ? summary.authors.join(", ") : "-"));
+  metaTable.appendChild(row("Source", sourceLabel));
+  metaTable.appendChild(row("Source hash", avatar.sourceRevision || "-"));
+  metaTable.appendChild(row("Dimensions (W\u00d7H\u00d7D)", boundsText));
+  metaTable.appendChild(row("LookAt", summary.lookAtType || "none"));
+  metaTable.appendChild(row("Copyright", summary.copyright || "-"));
+  metaTable.appendChild(row("Contact", summary.contact || "-"));
+  var safeLicense = safeUrl(summary.licenseUrl);
+  metaTable.appendChild(row("License URL", safeLicense ? el("a", { href: safeLicense, rel: "noopener noreferrer", text: summary.licenseUrl }) : (summary.licenseUrl || "-")));
+  metaTable.appendChild(row("Permissions", [
+    "avatar: " + (summary.avatarPermission || "-"),
+    "commercial: " + (summary.commercialUsage || "-"),
+    "credit: " + (summary.creditNotation || "-"),
+    "modification: " + (summary.modification || "-"),
+    "redistribution: " + (summary.allowRedistribution ? "allowed" : "disallowed")
+  ].join(" \u00b7 ")));
+
+  var skipped = Array.isArray(review.skipped) ? review.skipped : [];
+  var rightCol;
+  if (skipped.length) {
+    var skipTable = el("table", { className: "skip-table" }, [
+      el("thead", null, [el("tr", null, [el("th", { text: "Kind" }), el("th", { text: "Item" }), el("th", { text: "Reason" })])])
+    ]);
+    var tbody = el("tbody");
+    skipped.forEach(function (item) {
+      tbody.appendChild(el("tr", null, [
+        el("td", { text: item.kind || "-" }),
+        el("td", { text: item.name || "-" }),
+        el("td", { className: "muted", text: item.reason || "-" })
+      ]));
+    });
+    skipTable.appendChild(tbody);
+    rightCol = el("div", null, [
+      el("h2", null, [document.createTextNode("Skipped Items "), el("span", { className: "count", text: String(skipped.length) })]),
+      skipTable
+    ]);
+  } else {
+    rightCol = el("div", null, [
+      el("h2", null, [document.createTextNode("Skipped Items "), el("span", { className: "count", text: "0" })]),
+      el("p", { className: "muted", text: "No items were skipped." })
+    ]);
+  }
+
+  app.appendChild(el("section", null, [
+    el("h2", { text: "Avatar Summary" }),
+    statsGrid,
+    el("div", { className: "two-col" }, [metaTable, rightCol])
+  ]));
+
+  app.appendChild(el("footer", null, [
+    el("span", { text: "Generated offline by NovelTea (" + (review.schema || "noveltea.avatar-review") + " v" + (review.version || 1) + ")" }),
+    el("span", null, [document.createTextNode("Data: "), el("a", { href: "review.json", text: "review.json" })])
+  ]));
+}());
+</script>
+</body>
+</html>

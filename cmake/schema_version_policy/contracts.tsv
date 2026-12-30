@@ -21,6 +21,7 @@ engine-render-request	1	development	editor+engine	tools/editor_tool/native_cli_r
 engine-render-response	1	development	editor+engine	tools/editor_tool/engine_worker_render.cpp	tools/editor_tool/native_cli_render_protocol.hpp,tools/editor_tool/native_cli_render.cpp,tests/native_cli/focused_render.py
 capture-manifest	1	development	editor	tools/editor_tool/native_cli_render.cpp	tests/native_cli/model_capture.py
 capture-pose	1	development	editor+engine	tools/editor_tool/engine_worker_render.cpp,tools/editor_tool/native_cli_render.cpp	tests/native_cli/model_capture.py
+avatar-review	1	development	editor	tools/editor_tool/native_cli_review.cpp	tools/editor_tool/native_cli_review_page.html,tests/native_cli/avatar_review.py
 prepared-media-cache	1	development	editor	tools/project_authoring/native_runtime_media.hpp,tools/project_authoring/native_runtime_media.cpp,tools/project_authoring/native_runtime_media_cache.cpp	tools/project_authoring/native_runtime_media.cpp,tools/project_authoring/native_runtime_media_cache.cpp
 daemon-protocol	1	development	editor	tools/editor_tool/tooling_daemon_broker.cpp	tools/editor_tool/native_cli_daemon.cpp,tools/editor_tool/tooling_daemon_broker.cpp
 working-validation-protocol	1	development	editor	editor/src/shared/working-validation-worker-contract.ts,tools/project_authoring/room_session.cpp,tools/editor_tool/native_working_validation_worker.cpp	editor/src/shared/working-validation-worker-contract.ts,tools/editor_tool/native_working_validation_worker.cpp,editor/scripts/certify-working-validation-worker.mjs
