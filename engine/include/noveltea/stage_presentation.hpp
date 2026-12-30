@@ -336,6 +336,7 @@ struct RealizedStageFrame {
     };
     std::map<core::StageOccurrenceId, ModelDampingState> model_damping = {};
     bool focused_model_sample_clips = false;
+    bool lock_focused_hips_horizontal = false;
     bool neutral_model_springs = false;
     StageMotionNodeSamples ambient_samples = {};
     StageMotionNodeSamples pending_ambient_samples = {};
@@ -501,7 +502,11 @@ public:
     void set_focused_model_live(bool live);
     // Turns a fixed focused sample into a continuous one. Clips hold their first
     // pose until clip_start, while springs already follow the caller's clock.
-    [[nodiscard]] bool begin_continuous_capture(std::chrono::microseconds clip_start);
+    [[nodiscard]] bool begin_continuous_capture(std::chrono::microseconds clip_start,
+                                                bool lock_hips_horizontal = false);
+    // Orbits the focused World camera around target in world Y without moving
+    // the avatar or its springs.
+    [[nodiscard]] bool set_continuous_capture_orbit(std::optional<Vec3> target, double yaw_radians);
     struct CapturedModelNodePose {
         std::uint32_t index = 0;
         std::string name;
@@ -716,6 +721,12 @@ private:
     bool m_focused_model_live = false;
     bool m_live_spring_preview = false;
     bool m_focused_live_mode = false;
+    struct ContinuousCaptureOrbit {
+        Vec3 target{};
+        double yaw_radians = 0.0;
+    };
+    std::optional<ContinuousCaptureOrbit> m_capture_orbit;
+    std::map<std::size_t, core::Mat4> m_capture_orbit_base_cameras;
     std::optional<core::FocusedModelPreviewFadePolicy> m_model_preview_fades;
     std::optional<FocusedCharacterAudition> m_character_audition;
     bool m_character_audition_live = false;

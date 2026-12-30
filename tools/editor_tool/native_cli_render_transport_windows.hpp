@@ -630,16 +630,48 @@ struct DirectoryDestination {
     {
         add_stream(file, [&](const auto& write) { write(bytes); });
     }
+    void ensure_staged()
+    {
+        if (!temporary.empty())
+            return;
+        OwnerSecurity security(true);
+        auto candidate = path.parent_path() / (L".noveltea-render-" + nonce());
+        if (!CreateDirectoryW(candidate.c_str(), &security.attributes))
+            fail(5, "render.destination", "Cannot create exclusive sibling output.");
+        temporary = std::move(candidate);
+    }
+    void add_in_subdir(const std::vector<std::string>& dirs, const std::string& file,
+                       std::string_view bytes)
+    {
+        ensure_staged();
+        fs::path dir = temporary;
+        for (const auto& segment : dirs) {
+            if (segment.empty() || segment == "." || segment == ".." ||
+                segment.find_first_of("/\\") != std::string::npos)
+                fail(5, "render.destination", "Invalid output subdirectory name.");
+            dir /= native_path_from_utf8(segment);
+            OwnerSecurity security(true);
+            if (!CreateDirectoryW(dir.c_str(), &security.attributes) &&
+                GetLastError() != ERROR_ALREADY_EXISTS)
+                fail(5, "render.destination", "Cannot create output subdirectory.");
+            const DWORD attrs = GetFileAttributesW(dir.c_str());
+            if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY) ||
+                (attrs & FILE_ATTRIBUTE_REPARSE_POINT))
+                fail(5, "render.destination", "Invalid output subdirectory.");
+        }
+        Handle output(CreateFileW((dir / native_path_from_utf8(file)).c_str(), GENERIC_WRITE, 0,
+                                  nullptr, CREATE_NEW,
+                                  FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+        if (!output)
+            fail(5, "render.destination", "Cannot create output file.");
+        write_all(output.value, bytes, 5);
+        if (!FlushFileBuffers(output.value))
+            fail(5, "render.destination", "Cannot flush output file.");
+    }
     template <class Produce>
     void add_stream(const std::string& file, Produce produce)
     {
-        if (temporary.empty()) {
-            OwnerSecurity security(true);
-            auto candidate = path.parent_path() / (L".noveltea-render-" + nonce());
-            if (!CreateDirectoryW(candidate.c_str(), &security.attributes))
-                fail(5, "render.destination", "Cannot create exclusive sibling output.");
-            temporary = std::move(candidate);
-        }
+        ensure_staged();
         Handle output(CreateFileW((temporary / file).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
                                   FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
         if (!output)

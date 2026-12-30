@@ -143,11 +143,45 @@
     outline: 2px solid var(--accent);
     outline-offset: -2px;
   }
-  .card img {
+  .card img, .card video {
     display: block;
     width: 100%;
     height: auto;
     background: #0d0f13;
+  }
+  .video-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+    gap: 14px;
+  }
+  .turntable-card {
+    max-width: 720px;
+  }
+  .section-note {
+    margin: -6px 0 12px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .badge {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding: 1px 6px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--muted);
+    margin-left: 6px;
+  }
+  .badge.custom {
+    border-color: rgba(110, 168, 254, 0.45);
+    color: var(--accent);
+  }
+  .card-foot {
+    padding: 0 12px 10px;
+    color: var(--muted);
+    font-size: 12px;
+    word-break: break-word;
   }
   .card-meta {
     padding: 10px 12px;
@@ -470,6 +504,86 @@
     el("h2", null, [document.createTextNode("Stills "), el("span", { className: "count", text: String(stills.length) })]),
     stillsGrid
   ]));
+
+  var turntable = review.turntable;
+  if (turntable && turntable.file) {
+    var ttVideo = el("video", {
+      src: turntable.file,
+      controls: "",
+      loop: "",
+      muted: "",
+      playsinline: "",
+      preload: "metadata",
+      "aria-label": "4 second turntable video"
+    });
+    var ttMeta = [
+      (turntable.durationMs / 1000).toFixed(1) + " s",
+      turntable.fps + " fps",
+      turntable.frameCount + " frames",
+      "springs: " + (turntable.springs || "none")
+    ].join(" \u00b7 ");
+    app.appendChild(el("section", null, [
+      el("h2", null, [document.createTextNode("Turntable "), el("span", { className: "count", text: "360\u00b0" })]),
+      el("p", { className: "section-note", text: "The camera orbits around the avatar so its springs are not disturbed by turning." }),
+      el("article", { className: "card turntable-card" }, [
+        ttVideo,
+        el("div", { className: "card-meta" }, [
+          el("span", { className: "card-title", text: "Turntable" }),
+          el("span", { className: "card-sub", text: ttMeta })
+        ]),
+        turntable.framesDir
+          ? el("div", { className: "card-foot", text: "Frames kept in " + turntable.framesDir })
+          : null
+      ])
+    ]));
+  }
+
+  var movements = Array.isArray(review.movements) ? review.movements : [];
+  if (movements.length) {
+    var movGrid = el("div", { className: "video-grid" });
+    movements.forEach(function (m) {
+      var v = el("video", {
+        src: m.file,
+        controls: "",
+        loop: "",
+        muted: "",
+        playsinline: "",
+        preload: "metadata",
+        "aria-label": (m.label || m.id) + " movement video"
+      });
+      var titleEl = el("span", { className: "card-title" }, [
+        document.createTextNode(m.label || m.id),
+        el("span", { className: "badge " + (m.source === "custom" ? "custom" : ""), text: m.source || "built-in" })
+      ]);
+      var meta = [
+        ((m.durationMs || 0) / 1000).toFixed(1) + " s",
+        m.fps + " fps",
+        m.loop ? "loop" : "once",
+        "springs: " + (m.springs || "none")
+      ].join(" \u00b7 ");
+      var footParts = [];
+      if (m.clipFile) footParts.push(m.clipFile);
+      if (m.clipName && m.clipName !== m.label) footParts.push(m.clipName);
+      if (m.framesDir) footParts.push("frames: " + m.framesDir);
+      movGrid.appendChild(el("article", { className: "card" }, [
+        v,
+        el("div", { className: "card-meta" }, [
+          titleEl,
+          el("span", { className: "card-sub", text: meta })
+        ]),
+        footParts.length ? el("div", { className: "card-foot", text: footParts.join(" \u00b7 ") }) : null
+      ]));
+    });
+    var movNotes = Array.isArray(review.notes) ? review.notes : [];
+    var movChildren = [
+      el("h2", null, [document.createTextNode("Movements "), el("span", { className: "count", text: String(movements.length) })])
+    ];
+    if (movNotes.length) {
+      movChildren.push(el("p", { className: "section-note", text: movNotes.join(" ") }));
+    }
+    movChildren.push(movGrid);
+    app.appendChild(el("section", null, movChildren));
+  }
 
   var sheet = review.expressionSheet;
   if (sheet) {

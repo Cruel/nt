@@ -3,6 +3,7 @@
 #include "native_cli_capture_contract.hpp"
 #include "native_cli_paths.hpp"
 #include "native_cli_render_protocol.hpp"
+#include "native_cli_render_video.hpp"
 #include "native_compiled_project.hpp"
 #include "native_focused_preview_preparation.hpp"
 #include "native_review_page_generated.hpp"
@@ -51,7 +52,29 @@ constexpr std::size_t png_limit = 80 * 1024 * 1024;
 constexpr std::uint32_t default_review_width = 1280;
 constexpr std::uint32_t default_review_height = 720;
 constexpr std::uint32_t expression_tile_size = 224;
+constexpr std::uint32_t review_video_fps = 30;
+constexpr std::uint64_t review_warmup_ms = 1000;
+constexpr std::uint64_t review_turntable_duration_ms = 4000;
 constexpr std::string_view data_placeholder = "<!--NOVELTEA_REVIEW_DATA-->";
+constexpr std::string_view hips_lock_note =
+    "Drag from forward travel is not shown because the hips' horizontal position is held in "
+    "place during review movements.";
+
+struct BuiltinMotionSpec {
+    std::string_view id;
+    std::string_view label;
+    std::string_view file;
+    bool loop;
+    std::uint64_t min_duration_ms;
+};
+
+constexpr std::array<BuiltinMotionSpec, 5> review_builtin_motions{{
+    {"head-turn-stop", "Head turn and stop", "head-turn-stop.vrma", false, 0},
+    {"body-turn-stop", "Body turn and stop", "body-turn-stop.vrma", false, 0},
+    {"idle", "Idle", "Idle_Talking_Loop.vrma", true, 0},
+    {"walk", "Walk", "Walk_Loop.vrma", true, 2667},
+    {"sprint", "Sprint", "Sprint_Loop.vrma", true, 2667},
+}};
 
 struct ReviewStillSpec {
     std::string_view view;
@@ -106,14 +129,23 @@ struct LocalAvatar {
     std::string digest;
 };
 
+struct LocalMotion {
+    std::string argument;
+    std::string id;
+    std::string label;
+    std::string digest;
+};
+
 struct ReviewOptions {
     std::string avatar_arg;
     std::optional<LocalAvatar> avatar_file;
+    std::vector<LocalMotion> motion_files;
     std::optional<fs::path> output_dir;
     std::uint32_t width = default_review_width;
     std::uint32_t height = default_review_height;
     std::string backend = "auto";
     std::uint64_t timeout_ms = 600'000;
+    bool keep_frames = false;
     fs::path workspace;
 
     bool local() const { return avatar_file.has_value(); }
@@ -181,6 +213,35 @@ std::string digest_bytes(std::string_view bytes)
     return "sha256:" + core::sha256_hex(std::as_bytes(std::span(bytes.data(), bytes.size())));
 }
 
+std::string sanitize_motion_id(std::string_view raw)
+{
+    std::string out;
+    out.reserve(raw.size());
+    bool last_dash = false;
+    for (const char ch : raw) {
+        const auto uc = static_cast<unsigned char>(ch);
+        if ((uc >= 'a' && uc <= 'z') || (uc >= '0' && uc <= '9')) {
+            out.push_back(ch);
+            last_dash = false;
+        } else if (uc >= 'A' && uc <= 'Z') {
+            out.push_back(char(ch - 'A' + 'a'));
+            last_dash = false;
+        } else if (!out.empty() && !last_dash) {
+            out.push_back('-');
+            last_dash = true;
+        }
+    }
+    while (!out.empty() && out.back() == '-')
+        out.pop_back();
+    if (out.empty())
+        return "motion";
+    if (out.size() > 64)
+        out.resize(64);
+    while (!out.empty() && out.back() == '-')
+        out.pop_back();
+    return out.empty() ? "motion" : out;
+}
+
 ReviewOptions parse_review_options(const std::vector<std::string>& args)
 {
     if (args.size() < 2 || args[0] != "review" || args[1].empty() || args[1].starts_with("--"))
@@ -195,12 +256,19 @@ ReviewOptions parse_review_options(const std::vector<std::string>& args)
         usage("Expected a .vrm file path or a valid Model Asset ID.");
     }
     std::set<std::string> seen;
+    std::set<std::string> used_motion_ids{"turntable"};
+    for (const auto& builtin : review_builtin_motions)
+        used_motion_ids.insert(std::string(builtin.id));
     for (std::size_t index = 2; index < args.size();) {
         const auto& flag = args[index++];
         if (!flag.starts_with("--"))
             usage("Reviewing several avatars at once is not yet supported.");
-        if (!seen.insert(flag).second)
+        if (flag != "--motion" && !seen.insert(flag).second)
             usage("Repeated review option: " + flag);
+        if (flag == "--keep-frames") {
+            result.keep_frames = true;
+            continue;
+        }
         if (index == args.size() || args[index].empty() || args[index].starts_with("--"))
             usage("Unknown or missing-value review option: " + flag);
         const auto& value = args[index++];
@@ -215,7 +283,17 @@ ReviewOptions parse_review_options(const std::vector<std::string>& args)
         };
         if (flag == "--output-dir")
             result.output_dir = native_path_from_utf8(value);
-        else if (flag == "--width")
+        else if (flag == "--motion") {
+            if (!has_extension(value, ".vrma"))
+                usage("Unsupported motion file: " + value + ". Expected a .vrma file.");
+            const auto path = native_path_from_utf8(value);
+            const auto stem = path_text(path.stem());
+            const auto base_id = "custom-" + sanitize_motion_id(stem);
+            auto motion_id = base_id;
+            for (std::size_t suffix = 2; !used_motion_ids.insert(motion_id).second; ++suffix)
+                motion_id = base_id + "-" + std::to_string(suffix);
+            result.motion_files.push_back(LocalMotion{value, motion_id, stem, {}});
+        } else if (flag == "--width")
             result.width = static_cast<std::uint32_t>(number(1, capture_max_extent));
         else if (flag == "--height")
             result.height = static_cast<std::uint32_t>(number(1, capture_max_extent));
@@ -233,41 +311,51 @@ ReviewOptions parse_review_options(const std::vector<std::string>& args)
 
 #if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
 
-std::string read_local_avatar(const LocalAvatar& file, int code)
+std::string read_local_file(const std::string& argument, int code)
 {
-    const auto path = native_path_from_utf8(file.argument);
+    const auto path = native_path_from_utf8(argument);
     std::error_code error;
     if (!fs::is_regular_file(fs::symlink_status(path, error)) || error)
-        fail(code, "review.local_file", file.argument + ": file not found or not a regular file.");
+        fail(code, "review.local_file", argument + ": file not found or not a regular file.");
     constexpr std::uint64_t max_model_bytes = 512ULL * 1024 * 1024;
     const auto size = fs::file_size(path, error);
     if (error || size > max_model_bytes)
-        fail(code, "review.local_file", file.argument + ": file cannot be read or exceeds 512 MiB.");
+        fail(code, "review.local_file", argument + ": file cannot be read or exceeds 512 MiB.");
     std::ifstream input(path, std::ios::binary);
     if (!input)
-        fail(code, "review.local_file", file.argument + ": cannot open file.");
+        fail(code, "review.local_file", argument + ": cannot open file.");
     std::string bytes(static_cast<std::size_t>(size), '\0');
     input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     if (!input || input.get() != std::char_traits<char>::eof())
-        fail(code, "review.local_file", file.argument + ": file changed while being read.");
+        fail(code, "review.local_file", argument + ": file changed while being read.");
     return bytes;
 }
 
-void copy_local_avatar(ReviewOptions& options)
+void copy_local_inputs(ReviewOptions& options)
 {
-    if (!options.avatar_file)
-        return;
-    const auto bytes = read_local_avatar(*options.avatar_file, 4);
-    options.avatar_file->digest = digest_bytes(bytes);
-    write_private(options.workspace / "avatar.vrm", bytes);
+    if (options.avatar_file) {
+        const auto bytes = read_local_file(options.avatar_file->argument, 4);
+        options.avatar_file->digest = digest_bytes(bytes);
+        write_private(options.workspace / "avatar.vrm", bytes);
+    }
+    for (std::size_t i = 0; i < options.motion_files.size(); ++i) {
+        auto& motion = options.motion_files[i];
+        const auto bytes = read_local_file(motion.argument, 4);
+        motion.digest = digest_bytes(bytes);
+        write_private(options.workspace / ("motion-" + std::to_string(i) + ".vrma"), bytes);
+    }
 }
 
-void verify_local_avatar(const ReviewOptions& options)
+void verify_local_inputs(const ReviewOptions& options)
 {
-    if (!options.avatar_file)
-        return;
-    if (digest_bytes(read_local_avatar(*options.avatar_file, 5)) != options.avatar_file->digest)
+    if (options.avatar_file &&
+        digest_bytes(read_local_file(options.avatar_file->argument, 5)) !=
+            options.avatar_file->digest)
         fail(5, "render.source_drift", options.avatar_file->argument + ": changed during review.");
+    for (const auto& motion : options.motion_files) {
+        if (digest_bytes(read_local_file(motion.argument, 5)) != motion.digest)
+            fail(5, "render.source_drift", motion.argument + ": changed during review.");
+    }
 }
 
 bool paths_equal_or_inside(const fs::path& container, const fs::path& target)
@@ -286,13 +374,17 @@ bool paths_equal_or_inside(const fs::path& container, const fs::path& target)
 void reject_protected_path(const fs::path& candidate, const ReviewOptions& options,
                            const fs::path& project_root)
 {
-    if (options.avatar_file) {
+    const auto reject_source = [&](const std::string& arg, const char* label) {
         std::error_code error;
-        const auto source = fs::weakly_canonical(native_path_from_utf8(options.avatar_file->argument),
-                                                 error);
+        const auto source = fs::weakly_canonical(native_path_from_utf8(arg), error);
         if (!error && (candidate == source || paths_equal_or_inside(candidate, source)))
-            fail(5, "render.destination", "Output folder cannot contain or replace the avatar.");
-    }
+            fail(5, "render.destination",
+                 std::string("Output folder cannot contain or replace the ") + label + ".");
+    };
+    if (options.avatar_file)
+        reject_source(options.avatar_file->argument, "avatar");
+    for (const auto& motion : options.motion_files)
+        reject_source(motion.argument, "motion file");
     if (!project_root.empty()) {
         std::error_code error;
         const auto root = fs::canonical(project_root, error);
@@ -1163,18 +1255,162 @@ Json make_frame_request(const ReviewOptions& options, const PreparedFocusedStage
                          {"resourceRoot", path_text(resource_root)}});
 }
 
+Json make_capture_request(const ReviewOptions& options, const PreparedFocusedStage& value,
+                          const fs::path& resource_root, std::string_view request_id,
+                          std::uint64_t frame_count, std::uint64_t warmup_ticks,
+                          bool lock_hips_horizontal, const Json& orbit_target)
+{
+    return Json::object({{"schema", "noveltea.engine-render-request"},
+                         {"version", 1},
+                         {"operation", "capture-frames"},
+                         {"requestId", request_id},
+                         {"backend", options.backend},
+                         {"timeoutMs", options.timeout_ms},
+                         {"sourceRevision", value.source_revision},
+                         {"subject", "stage"},
+                         {"id", value.request_wire.at("recordId")},
+                         {"locale", value.locale},
+                         {"timeMs", 0},
+                         {"width", value.width},
+                         {"height", value.height},
+                         {"document", value.request_wire},
+                         {"resourceRoot", path_text(resource_root)},
+                         {"fps", review_video_fps},
+                         {"frameCount", frame_count},
+                         {"warmupTicks", warmup_ticks},
+                         {"maxBytes", capture_max_bytes},
+                         {"dumpPose", false},
+                         {"lockHipsHorizontal", lock_hips_horizontal},
+                         {"orbitTarget", orbit_target}});
+}
+
+struct PreparedMotionInfo {
+    std::string asset_id;
+    std::string id;
+    std::string label;
+    std::string source_kind; // "built-in" or "custom"
+    std::string clip_file;
+    std::string clip_name;
+    std::uint64_t clip_duration_ms = 0;
+    std::uint64_t duration_ms = 0;
+    bool loop = false;
+};
+
+PreparedMotionInfo add_motion_asset(const fs::path& source_root, const fs::path& source_file,
+                                    const std::string& display_arg, const std::string& asset_id,
+                                    const std::string& id, const std::string& label,
+                                    std::string_view source_kind, bool loop,
+                                    std::uint64_t min_duration_ms)
+{
+    const auto relative = "assets/" + asset_id + ".vrma";
+    fs::create_directories(source_root / "assets");
+    fs::create_directories(source_root / "records/assets");
+    std::error_code error;
+    fs::copy_file(source_file, source_root / relative, fs::copy_options::overwrite_existing, error);
+    if (error)
+        fail(source_kind == "built-in" ? 6 : 4, "review.motion_file",
+             display_arg + ": cannot stage motion file.");
+    const Json data =
+        Json::object({{"kind", "model"},
+                      {"source", Json::object({{"type", "project-file"}, {"path", relative}})},
+                      {"mimeType", "model/gltf-binary"},
+                      {"extension", ".vrma"},
+                      {"imageMetadata", nullptr}});
+    write_private(source_root / "records/assets" / (asset_id + ".yaml"),
+                  json_access::dump(Json::object({{"id", asset_id},
+                                                  {"label", display_arg},
+                                                  {"data", data}})) +
+                      "\n");
+    try {
+        const auto revision = read_pinned_source_revision_if_present(source_root, relative);
+        if (!revision)
+            fail(source_kind == "built-in" ? 6 : 4, "review.motion_file",
+                 display_arg + ": staged motion file is unreadable.");
+        const auto cache = source_root / ".noveltea/cache/prepared-models";
+        const auto prepared =
+            prepare_pinned_model_asset(data, source_root, Json::object({{relative, *revision}}),
+                                       "/assets/" + asset_id + "/data", &cache, false);
+        if (!prepared.model.animation_only || !prepared.model.vrma)
+            fail(4, "review.motion_file", display_arg + ": It is not a VRMA 1.0 animation file.");
+        const auto& clips = prepared.model.vrma->clips;
+        if (clips.empty())
+            fail(4, "review.motion_file", display_arg + ": VRMA file has no clips.");
+        const auto& clip = clips.front();
+        const auto raw_ms = std::llround(clip.duration * 1000.0);
+        const auto clip_ms = raw_ms > 0 ? static_cast<std::uint64_t>(raw_ms) : std::uint64_t{0};
+        const auto duration_ms =
+            loop ? std::max<std::uint64_t>(clip_ms, min_duration_ms) : clip_ms + std::uint64_t{1000};
+        if (duration_ms == 0)
+            fail(4, "review.motion_file", display_arg + ": VRMA clip has zero duration.");
+        if (duration_ms > capture_max_duration_ms)
+            fail(4, "review.motion_file",
+                 display_arg + ": clip duration exceeds the 60000 ms capture limit.");
+        const auto frames = (duration_ms * review_video_fps + 999) / 1000;
+        if (frames == 0 || frames > capture_max_frames)
+            fail(4, "review.motion_file",
+                 display_arg + ": clip requires too many frames for review capture.");
+        return PreparedMotionInfo{
+            .asset_id = asset_id,
+            .id = id,
+            .label = label,
+            .source_kind = std::string(source_kind),
+            .clip_file = path_text(native_path_from_utf8(display_arg).filename()),
+            .clip_name = clip.name,
+            .clip_duration_ms = clip_ms,
+            .duration_ms = duration_ms,
+            .loop = loop,
+        };
+    } catch (const NativeCompileDiagnostic& error) {
+        const std::string text = error.what(), marker = "(" + error.code + "): ";
+        const auto at = text.find(marker);
+        fail(4, error.code,
+             display_arg + ": " + (at == text.npos ? text : text.substr(at + marker.size())));
+    } catch (const Failure&) {
+        throw;
+    } catch (const std::exception& error) {
+        fail(4, "review.motion_file", display_arg + ": " + error.what());
+    }
+}
+
+void copy_project_for_review(const fs::path& project_root, const fs::path& dest_root,
+                             const std::map<std::string, std::string>& project_sources)
+{
+    fs::create_directories(dest_root);
+    std::map<std::string, std::string> copied;
+    for (const auto& [path, revision] : project_sources) {
+        if (revision == "absent")
+            continue;
+        const auto relative = native_path_from_utf8(path);
+        fs::create_directories((dest_root / relative).parent_path());
+        fs::copy_file(project_root / relative, dest_root / relative,
+                      fs::copy_options::overwrite_existing);
+        copied.emplace(path, revision);
+    }
+    for (const auto* shared :
+         {"traits.yaml", "editor.yaml", "typography.yaml", "i18n/project.yaml",
+          "i18n/messages.yaml", "i18n/usage-notes.yaml", "i18n/tracking.yaml",
+          "i18n/orphans.yaml"}) {
+        if (!project_sources.contains(shared) && fs::is_regular_file(project_root / shared)) {
+            fs::create_directories((dest_root / shared).parent_path());
+            fs::copy_file(project_root / shared, dest_root / shared,
+                          fs::copy_options::overwrite_existing);
+        }
+    }
+    if (!verify_focused_source_revision_map(copied, dest_root))
+        fail(5, "render.source_drift", "Project sources changed during review.");
+}
+
 int prepare_review_body(const ReviewOptions& options, const fs::path& project_root,
                         const fs::path& staging)
 {
     Json result = Json::object({{"exitCode", 4}, {"diagnostics", Json::array()}});
     try {
-        fs::path source_root;
-        authoring::ProjectSession::FocusedWorkingPreparation snapshot;
+        const fs::path source_root = options.workspace / "project";
+        Json proof_revisions = Json::object();
         std::string avatar_source_rev;
         core::PreparedModel model;
 
         if (options.local()) {
-            source_root = options.workspace / "project";
             const auto created = native_project_create(
                 Json::object({{"projectRoot", path_text(source_root)}, {"name", "Local review"}}));
             if (!json_access::value_or(created, "ok", false))
@@ -1183,15 +1419,61 @@ int prepare_review_body(const ReviewOptions& options, const fs::path& project_ro
                          json_access::value_or(created, "error", std::string{}));
             model = load_local_avatar_model(options, source_root, avatar_source_rev);
         } else {
-            source_root = project_root;
+            std::string error;
+            auto real_session = authoring::ProjectSession::open_editor(project_root, error);
+            if (!real_session)
+                fail(3, "render.workspace", error);
+            auto real_snapshot = real_session->prepare_focused_working(
+                real_session->working_revision(), "model", options.avatar_id(), "", {}, false, "");
+            if (!real_snapshot.accepted) {
+                result["diagnostics"].push_back(diagnostic("render.admission", real_snapshot.error));
+                for (const auto& item : real_snapshot.diagnostics)
+                    if (item.severity == "error") {
+                        auto entry = diagnostic(item.code, item.message);
+                        entry["path"] = item.path;
+                        result["diagnostics"].push_back(std::move(entry));
+                    }
+                write_json(staging / "review-plan.json", result, control_limit);
+                return 0;
+            }
+            for (const auto& [path, revision] : real_snapshot.source_revisions)
+                proof_revisions[path] = revision;
+            copy_project_for_review(project_root, source_root, real_snapshot.source_revisions);
+            model = load_project_avatar_model(options, project_root, real_snapshot,
+                                              avatar_source_rev);
+        }
+
+        const auto motions_dir = executable_path().parent_path() / "assets" / "review-motions";
+        std::vector<PreparedMotionInfo> motions;
+        std::set<std::string> motion_owners;
+        for (const auto& spec : review_builtin_motions) {
+            const auto path = motions_dir / spec.file;
+            std::error_code error;
+            if (!fs::is_regular_file(path, error) || error)
+                fail(6, "review.motions_unavailable",
+                     "Shipped review motion is unavailable: " + path_text(path));
+            const auto asset_id = "noveltea-review-motion-" + std::string(spec.id);
+            motions.push_back(add_motion_asset(source_root, path, std::string(spec.file), asset_id,
+                                               std::string(spec.id), std::string(spec.label),
+                                               "built-in", spec.loop, spec.min_duration_ms));
+            motion_owners.insert("assets/" + asset_id);
+        }
+        for (std::size_t i = 0; i < options.motion_files.size(); ++i) {
+            const auto& custom = options.motion_files[i];
+            const auto staged_file = options.workspace / ("motion-" + std::to_string(i) + ".vrma");
+            const auto asset_id = "noveltea-review-custom-motion-" + std::to_string(i);
+            motions.push_back(add_motion_asset(source_root, staged_file, custom.argument, asset_id,
+                                               custom.id, custom.label, "custom", false, 0));
+            motion_owners.insert("assets/" + asset_id);
         }
 
         std::string error;
         auto session = authoring::ProjectSession::open_editor(source_root, error);
         if (!session)
             fail(3, "render.workspace", error);
-        snapshot = session->prepare_focused_working(session->working_revision(), "model",
-                                                    options.avatar_id(), "", {}, false, "");
+        auto snapshot = session->prepare_focused_working(session->working_revision(), "model",
+                                                         options.avatar_id(), "", motion_owners,
+                                                         false, "");
         if (!snapshot.accepted) {
             result["diagnostics"].push_back(diagnostic("render.admission", snapshot.error));
             for (const auto& item : snapshot.diagnostics)
@@ -1203,8 +1485,6 @@ int prepare_review_body(const ReviewOptions& options, const fs::path& project_ro
             write_json(staging / "review-plan.json", result, control_limit);
             return 0;
         }
-        if (!options.local())
-            model = load_project_avatar_model(options, source_root, snapshot, avatar_source_rev);
 
         const auto summary = avatar_summary_json(model);
         const auto head_cam = compute_head_camera(model);
@@ -1234,7 +1514,25 @@ int prepare_review_body(const ReviewOptions& options, const fs::path& project_ro
             return std::move(*prepared.prepared);
         };
 
+        auto prepare_capture_shot = [&](const std::string& cap_name,
+                                        const FocusedStageOptions& stage_opts)
+            -> std::pair<PreparedFocusedStage, fs::path> {
+            const auto cap_dir = staging / cap_name;
+            std::error_code ignored;
+            fs::remove_all(cap_dir, ignored);
+            fs::create_directory(cap_dir);
+            auto prepared = prepare_focused_stage(snapshot, source_root, cap_dir, stage_opts);
+            for (const auto& item : prepared.diagnostics)
+                result["diagnostics"].push_back(diagnostic(
+                    item.code, item.message,
+                    item.severity == core::ErrorSeverity::Warning ? "warning" : "error"));
+            if (!prepared.prepared)
+                fail(prepared.exit_code, "review.prepare", "Failed to prepare review capture.");
+            return {std::move(*prepared.prepared), cap_dir};
+        };
+
         Json stills = Json::array();
+        Json front_target = Json::null();
         for (const auto& spec : review_stills) {
             FocusedStageOptions stage_opts;
             stage_opts.subject = "model";
@@ -1252,13 +1550,16 @@ int prepare_review_body(const ReviewOptions& options, const fs::path& project_ro
             stage_opts.capture_camera = cam;
 
             const auto prepared = prepare_shot(stage_opts);
+            const auto& camera_json = prepared.model_sample.at("camera");
+            if (spec.view == "front")
+                front_target = camera_json.at("target");
             stills.push_back(Json::object(
                 {{"view", std::string(spec.view)},
                  {"label", std::string(spec.label)},
                  {"file", std::string(spec.file)},
                  {"width", prepared.width},
                  {"height", prepared.height},
-                 {"camera", prepared.model_sample.at("camera")},
+                 {"camera", camera_json},
                  {"request",
                   make_frame_request(options, prepared, resource_root, stage_opts.request_id)}}));
         }
@@ -1306,16 +1607,105 @@ int prepare_review_body(const ReviewOptions& options, const fs::path& project_ro
                   make_frame_request(options, prepared, resource_root, stage_opts.request_id)}}));
         }
 
-        Json proof_revisions = Json::object();
-        if (!options.local()) {
-            for (const auto& [path, revision] : snapshot.source_revisions)
-                proof_revisions[path] = revision;
+        const auto warmup_ticks = (review_warmup_ms * capture_tick_rate + 999) / 1000;
+        const bool has_springs = model.spring_bones && !model.spring_bones->springs.empty();
+
+        // Prepare 4 s turntable with camera orbiting around front framing target.
+        Json turntable_plan;
+        {
+            const std::string cap_name = "cap-turntable";
+            FocusedStageOptions stage_opts;
+            stage_opts.subject = "model";
+            stage_opts.id = options.avatar_id();
+            stage_opts.request_id = cap_name;
+#if defined(__APPLE__)
+            stage_opts.shader_variant = "metal";
+#endif
+            stage_opts.width = options.width;
+            stage_opts.height = options.height;
+            stage_opts.spring_bone_preview = "live";
+            FocusedStageOptions::CaptureCamera cam;
+            cam.view = "front";
+            cam.margin = 0.0f;
+            stage_opts.capture_camera = cam;
+            auto [prepared, cap_dir] = prepare_capture_shot(cap_name, stage_opts);
+            const auto frame_count = (review_turntable_duration_ms * review_video_fps + 999) / 1000;
+            const auto orbit_target =
+                front_target.is_array() ? front_target : prepared.model_sample.at("camera").at("target");
+            turntable_plan = Json::object(
+                {{"capDir", cap_name},
+                 {"id", "turntable"},
+                 {"file", "turntable.webm"},
+                 {"width", prepared.width},
+                 {"height", prepared.height},
+                 {"fps", review_video_fps},
+                 {"durationMs", review_turntable_duration_ms},
+                 {"warmupMs", review_warmup_ms},
+                 {"frameCount", frame_count},
+                 {"springs", has_springs ? "live" : "none"},
+                 {"camera", prepared.model_sample.at("camera")},
+                 {"orbitTarget", orbit_target},
+                 {"request", make_capture_request(options, prepared, cap_dir / "resources",
+                                                  cap_name, frame_count, warmup_ticks, false,
+                                                  orbit_target)}});
         }
+
+        // Prepare five built-in movements and any custom --motion clips from three-quarter view.
+        Json motions_plan = Json::array();
+        for (std::size_t i = 0; i < motions.size(); ++i) {
+            const auto& info = motions[i];
+            const std::string cap_name = "cap-motion-" + std::to_string(i);
+            FocusedStageOptions stage_opts;
+            stage_opts.subject = "model";
+            stage_opts.id = options.avatar_id();
+            stage_opts.request_id = cap_name;
+#if defined(__APPLE__)
+            stage_opts.shader_variant = "metal";
+#endif
+            stage_opts.width = options.width;
+            stage_opts.height = options.height;
+            stage_opts.spring_bone_preview = "live";
+            stage_opts.vrma = info.asset_id + ":" + info.clip_name;
+            stage_opts.vrma_loop = info.loop;
+            FocusedStageOptions::CaptureCamera cam;
+            cam.view = "three-quarter";
+            cam.margin = 0.0f;
+            stage_opts.capture_camera = cam;
+            auto [prepared, cap_dir] = prepare_capture_shot(cap_name, stage_opts);
+            const auto frame_count = (info.duration_ms * review_video_fps + 999) / 1000;
+            motions_plan.push_back(Json::object(
+                {{"capDir", cap_name},
+                 {"id", info.id},
+                 {"label", info.label},
+                 {"source", info.source_kind},
+                 {"file", info.id + ".webm"},
+                 {"clipFile", info.clip_file},
+                 {"clipName", info.clip_name},
+                 {"clipDurationMs", info.clip_duration_ms},
+                 {"loop", info.loop},
+                 {"view", "three-quarter"},
+                 {"width", prepared.width},
+                 {"height", prepared.height},
+                 {"fps", review_video_fps},
+                 {"durationMs", info.duration_ms},
+                 {"warmupMs", review_warmup_ms},
+                 {"frameCount", frame_count},
+                 {"springs", has_springs ? "live" : "none"},
+                 {"hipsHorizontalLocked", true},
+                 {"camera", prepared.model_sample.at("camera")},
+                 {"request", make_capture_request(options, prepared, cap_dir / "resources",
+                                                  cap_name, frame_count, warmup_ticks, true,
+                                                  Json::null())}}));
+        }
+
         result["exitCode"] = 0;
         result["avatarSourceRevision"] = avatar_source_rev;
+        result["hasSprings"] = has_springs;
         result["summary"] = summary;
         result["stills"] = std::move(stills);
         result["expressions"] = std::move(expressions);
+        result["turntable"] = std::move(turntable_plan);
+        result["movements"] = std::move(motions_plan);
         result["proof"] = proof_revisions;
     } catch (const Failure& error) {
         result["exitCode"] = error.code;
@@ -1333,18 +1723,27 @@ Json run_review_preparation(const ReviewOptions& options, const fs::path& projec
 {
     PrivateRoot control;
     const auto input = control.path / "control.json";
+    Json motion_json = Json::array();
+    for (const auto& m : options.motion_files)
+        motion_json.push_back(Json::object({{"argument", m.argument},
+                                            {"id", m.id},
+                                            {"label", m.label},
+                                            {"digest", m.digest}}));
     write_json(
         input,
         Json::object(
             {{"root", path_text(project_root)},
              {"staging", path_text(staging)},
-             {"workspace", options.local() ? Json(path_text(options.workspace)) : Json(nullptr)},
+             {"workspace", path_text(options.workspace)},
              {"avatarArg", options.avatar_arg},
-             {"avatarDigest", options.avatar_file ? Json(options.avatar_file->digest) : Json(nullptr)},
+             {"avatarDigest",
+              options.avatar_file ? Json(options.avatar_file->digest) : Json(nullptr)},
+             {"motionFiles", std::move(motion_json)},
              {"width", options.width},
              {"height", options.height},
              {"backend", options.backend},
-             {"timeoutMs", options.timeout_ms}}),
+             {"timeoutMs", options.timeout_ms},
+             {"keepFrames", options.keep_frames}}),
         control_limit);
     const auto process = supervise(deadline, executable_path(), {"__review-preparation", input});
     if (process.status != 0)
@@ -1373,7 +1772,8 @@ int run_native_review_preparation(const fs::path& input)
             return 2;
         const auto request = read_json(input, control_limit);
         if (!exact_keys(request, {"root", "staging", "workspace", "avatarArg", "avatarDigest",
-                                  "width", "height", "backend", "timeoutMs"}))
+                                  "motionFiles", "width", "height", "backend", "timeoutMs",
+                                  "keepFrames"}))
             return 2;
         const auto root = native_path_from_utf8(request.at("root").as<std::string>());
         const auto staging = native_path_from_utf8(request.at("staging").as<std::string>());
@@ -1381,18 +1781,28 @@ int run_native_review_preparation(const fs::path& input)
             return 2;
         ReviewOptions options;
         options.avatar_arg = request.at("avatarArg").as<std::string>();
-        if (request.at("workspace").is_string()) {
-            options.workspace = native_path_from_utf8(request.at("workspace").as<std::string>());
-            if (!private_directory(options.workspace) || options.workspace == staging ||
-                options.workspace == input.parent_path())
-                return 2;
+        options.workspace = native_path_from_utf8(request.at("workspace").as<std::string>());
+        if (!private_directory(options.workspace) || options.workspace == staging ||
+            options.workspace == input.parent_path())
+            return 2;
+        if (request.at("avatarDigest").is_string()) {
             options.avatar_file =
                 LocalAvatar{options.avatar_arg, request.at("avatarDigest").as<std::string>()};
+        }
+        if (!request.at("motionFiles").is_array())
+            return 2;
+        for (const auto& entry : request.at("motionFiles").array_range()) {
+            if (!exact_keys(entry, {"argument", "id", "label", "digest"}))
+                return 2;
+            options.motion_files.push_back(LocalMotion{
+                entry.at("argument").as<std::string>(), entry.at("id").as<std::string>(),
+                entry.at("label").as<std::string>(), entry.at("digest").as<std::string>()});
         }
         options.width = request.at("width").as<std::uint32_t>();
         options.height = request.at("height").as<std::uint32_t>();
         options.backend = request.at("backend").as<std::string>();
         options.timeout_ms = request.at("timeoutMs").as<std::uint64_t>();
+        options.keep_frames = request.at("keepFrames").as<bool>();
 #if defined(_WIN32)
         for (const auto* name : {L"TMP", L"TEMP", L"TMPDIR"})
             if (_wputenv_s(name, input.parent_path().c_str()) != 0 ||
@@ -1443,11 +1853,9 @@ NativeRenderResult run_native_review(const std::vector<std::string>& command,
         DirectoryDestination destination(avatar_dir, review_folder_marker());
 
         PrivateRoot staging;
-        std::optional<PrivateRoot> workspace;
-        if (options.local()) {
-            options.workspace = workspace.emplace().path;
-            copy_local_avatar(options);
-        }
+        PrivateRoot workspace;
+        options.workspace = workspace.path;
+        copy_local_inputs(options);
         const auto canonical_project =
             !options.local() && !project_root.empty() ? fs::canonical(project_root) : fs::path{};
 
@@ -1501,11 +1909,19 @@ NativeRenderResult run_native_review(const std::vector<std::string>& command,
         };
 
         Json renderer = Json::null();
+        std::uint64_t total_bytes = 0;
+        const auto charge_bytes = [&](std::uint64_t amount) {
+            if (amount > capture_max_bytes - total_bytes)
+                fail(4, "capture.size_limit", "Review output exceeds 4 GiB.");
+            total_bytes += amount;
+        };
+
         Json stills_json = Json::array();
         for (const auto& still : plan.at("stills").array_range()) {
             auto [png, used_renderer] = render_shot(still.at("request"));
             renderer = std::move(used_renderer);
             const auto file = still.at("file").as<std::string>();
+            charge_bytes(png.size());
             destination.add(file, png);
             stills_json.push_back(Json::object({{"view", still.at("view")},
                                                 {"label", still.at("label")},
@@ -1542,12 +1958,115 @@ NativeRenderResult run_native_review(const std::vector<std::string>& command,
                                                 {"status", "rendered"}}));
         }
 
+        if (!plan.at("hasSprings").as<bool>()) {
+            skipped.push_back(Json::object(
+                {{"kind", "springs"},
+                 {"name", "spring-bones"},
+                 {"reason", "Avatar defines no spring bones; secondary motion is skipped."}}));
+        }
+
         const auto& summary = plan.at("summary");
         const auto sheet_title =
             !summary.at("name").as<std::string>().empty() ? summary.at("name").as<std::string>()
                                                           : avatar_display_source(options);
         const auto sheet = compose_expression_sheet(sheet_title, tiles);
+        charge_bytes(sheet.png_bytes.size());
         destination.add("expressions.png", sheet.png_bytes);
+
+        auto render_capture_video = [&](const Json& item) {
+            const auto cap_dir =
+                staging.path / native_path_from_utf8(item.at("capDir").as<std::string>());
+            const auto id = item.at("id").as<std::string>();
+            const auto video_file = item.at("file").as<std::string>();
+            const auto fps = item.at("fps").as<std::uint64_t>();
+            const auto frame_count = item.at("frameCount").as<std::size_t>();
+            const auto w = item.at("width").as<std::uint32_t>();
+            const auto h = item.at("height").as<std::uint32_t>();
+            const auto response =
+                run_worker(*worker, cap_dir, item.at("request"), deadline, envelope["diagnostics"]);
+            if (response.at("ok") != true) {
+                for (const auto& diag : response.at("diagnostics").array_range())
+                    envelope["diagnostics"].push_back(diag);
+                const auto code = response.at("exitCode").as<int>();
+                const auto reason =
+                    response.at("diagnostics").empty()
+                        ? std::string("Rendering failed.")
+                        : response.at("diagnostics")[response.at("diagnostics").size() - 1]
+                              .at("message")
+                              .as<std::string>();
+                fail(code, "review.render_failed", reason);
+            }
+            renderer = response.at("renderer");
+            const auto& frame_hashes = response.at("frames");
+            for (std::size_t i = 0; i < frame_count; ++i) {
+                const auto frame_name = capture_frame_name(i);
+                const auto png = read_bounded(cap_dir / "frames" / frame_name, png_limit, 70);
+                if (Json(digest_bytes(png)) != frame_hashes[i])
+                    fail(70, "render.invalid_png", "Worker capture frame digest mismatch.");
+                verify_png(png, w, h);
+                if (options.keep_frames) {
+                    charge_bytes(png.size());
+                    destination.add_in_subdir({"frames", id}, frame_name, png);
+                }
+            }
+            const auto video_bytes = encode_webm_to_destination(
+                cap_dir, cap_dir / "frames", video_file, destination, deadline, fps, frame_count,
+                capture_max_bytes - total_bytes);
+            charge_bytes(video_bytes);
+            std::error_code ignored;
+            fs::remove_all(cap_dir, ignored);
+        };
+
+        // Render turntable video.
+        const auto& turntable_plan = plan.at("turntable");
+        render_capture_video(turntable_plan);
+        Json turntable_json = Json::object(
+            {{"file", turntable_plan.at("file")},
+             {"width", turntable_plan.at("width")},
+             {"height", turntable_plan.at("height")},
+             {"fps", turntable_plan.at("fps")},
+             {"durationMs", turntable_plan.at("durationMs")},
+             {"warmupMs", turntable_plan.at("warmupMs")},
+             {"frameCount", turntable_plan.at("frameCount")},
+             {"springs", turntable_plan.at("springs")},
+             {"camera", turntable_plan.at("camera")},
+             {"orbitTarget", turntable_plan.at("orbitTarget")}});
+        if (options.keep_frames)
+            turntable_json["framesDir"] = "frames/turntable";
+
+        // Render built-in and custom movement videos.
+        Json movements_json = Json::array();
+        Json movement_paths = Json::array();
+        for (const auto& motion : plan.at("movements").array_range()) {
+            render_capture_video(motion);
+            const auto id = motion.at("id").as<std::string>();
+            const auto file = motion.at("file").as<std::string>();
+            Json entry = Json::object(
+                {{"id", id},
+                 {"label", motion.at("label")},
+                 {"source", motion.at("source")},
+                 {"file", file},
+                 {"clipFile", motion.at("clipFile")},
+                 {"clipName", motion.at("clipName")},
+                 {"clipDurationMs", motion.at("clipDurationMs")},
+                 {"loop", motion.at("loop")},
+                 {"view", motion.at("view")},
+                 {"width", motion.at("width")},
+                 {"height", motion.at("height")},
+                 {"fps", motion.at("fps")},
+                 {"durationMs", motion.at("durationMs")},
+                 {"warmupMs", motion.at("warmupMs")},
+                 {"frameCount", motion.at("frameCount")},
+                 {"springs", motion.at("springs")},
+                 {"hipsHorizontalLocked", motion.at("hipsHorizontalLocked")},
+                 {"camera", motion.at("camera")}});
+            if (options.keep_frames)
+                entry["framesDir"] = "frames/" + id;
+            movements_json.push_back(std::move(entry));
+            movement_paths.push_back(path_text(destination.path / file));
+        }
+
+        Json notes = Json::array({std::string(hips_lock_note)});
 
         Json avatar_entry =
             options.local()
@@ -1564,6 +2083,7 @@ NativeRenderResult run_native_review(const std::vector<std::string>& command,
              {"width", options.width},
              {"height", options.height},
              {"requestedBackend", options.backend},
+             {"keepFrames", options.keep_frames},
              {"renderer", renderer},
              {"stills", stills_json},
              {"expressionSheet", Json::object({{"file", "expressions.png"},
@@ -1571,6 +2091,9 @@ NativeRenderResult run_native_review(const std::vector<std::string>& command,
                                                {"height", sheet.height},
                                                {"sha256", digest_bytes(sheet.png_bytes)},
                                                {"items", sheet_items}})},
+             {"turntable", turntable_json},
+             {"movements", movements_json},
+             {"notes", notes},
              {"warnings", warnings},
              {"skipped", skipped}});
 
@@ -1582,7 +2105,7 @@ NativeRenderResult run_native_review(const std::vector<std::string>& command,
         const auto html = build_review_html(review);
         destination.add("index.html", html);
 
-        verify_local_avatar(options);
+        verify_local_inputs(options);
         if (!options.local()) {
             std::map<std::string, std::string> expected;
             for (const auto& [k, v] : plan.at("proof").object_range())
@@ -1613,6 +2136,9 @@ NativeRenderResult run_native_review(const std::vector<std::string>& command,
              {"manifest", path_text(destination.path / "review.json")},
              {"page", path_text(destination.path / "index.html")},
              {"expressionSheet", path_text(destination.path / "expressions.png")},
+             {"turntable", path_text(destination.path / "turntable.webm")},
+             {"movements", std::move(movement_paths)},
+             {"keepFrames", options.keep_frames},
              {"stills", std::move(still_paths)},
              {"skippedCount", skipped.size()},
              {"warningCount", warnings.size()},
@@ -1622,8 +2148,14 @@ NativeRenderResult run_native_review(const std::vector<std::string>& command,
         envelope["success"] = true;
         message = "Reviewed " + avatar_display_source(options) + " (" +
                   std::to_string(stills_json.size()) + " stills, " +
-                  std::to_string(review_expressions.size() - skipped.size()) + "/" +
-                  std::to_string(review_expressions.size()) + " expressions, " +
+                  std::to_string(review_expressions.size() -
+                                 std::count_if(sheet_items.array_range().begin(),
+                                               sheet_items.array_range().end(),
+                                               [](const Json& i) {
+                                                   return i.at("status") != "rendered";
+                                               })) +
+                  "/" + std::to_string(review_expressions.size()) + " expressions, turntable, " +
+                  std::to_string(movements_json.size()) + " movements, " +
                   std::to_string(skipped.size()) + " skipped) in " + path_text(destination.path) +
                   "\nPage: " + path_text(destination.path / "index.html");
 #endif

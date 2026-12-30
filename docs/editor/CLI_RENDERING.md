@@ -186,8 +186,8 @@ captured frame in order:
 
 ## Avatar Review
 
-`noveltea review <avatar.vrm|asset-id> [--output-dir <folder>]` produces an offline Avatar Review using
-the built-in `humanoid-review` Review Preset.
+`noveltea review <avatar.vrm|asset-id> [--output-dir <folder>] [--motion <file.vrma>]... [--keep-frames]`
+produces an offline Avatar Review using the built-in `humanoid-review` Review Preset.
 
 - **Stills.** Five fixed views (`front`, `back`, `left`, `right`, `three-quarter`) with consistent
   lighting, rest-pose framing and resolution (`--width` and `--height`, default 1280×720, up to
@@ -196,14 +196,31 @@ the built-in `humanoid-review` Review Preset.
   labelled rows: neutral (`neutral`), emotions (`happy`, `angry`, `sad`, `relaxed`, `surprised`), vowels
   (`aa`, `ih`, `ou`, `ee`, `oh`) and blinks (`blink`, `blinkLeft`, `blinkRight`). Missing expressions are
   drawn as skipped placeholders and listed in `skipped` with a reason; the review still succeeds.
+- **Turntable.** `turntable.webm` is a 4 s, 30 fps silent VP9 WebM video with live springs. The camera
+  orbits 360° around the rest-pose framing target in world Y; the avatar itself does not turn, so its
+  springs keep the exact same pose as with a still camera.
+- **Movements.** Five shipped VRMA clips (`head-turn-stop`, `body-turn-stop`, `idle`, `walk`, `sprint`)
+  play from the `three-quarter` view with live springs (`30 fps`, `1000 ms` warmup) as VP9 WebM videos.
+  The turn-and-stop clips play once plus a 1000 ms settle hold; the looping clips play with `--loop`
+  semantics (`walk` and `sprint` run at least 2667 ms). Repeat `--motion <file.vrma>` to add custom
+  VRMA clips beside the built-in ones (played once plus a 1000 ms hold). An invalid motion file exits
+  with an error naming it.
+- **Hips horizontal lock.** Review movements hold the hips' horizontal position fixed in model space so
+  the avatar stays in frame (vertical motion and rotations are kept). The report states that drag from
+  forward travel is not shown. `capture` plays clips unchanged.
+- **Missing springs.** If an avatar defines no spring bones, the review still succeeds and lists the
+  missing springs in `skipped` with a reason.
+- **Videos and frames.** Videos are encoded by the bundled FFmpeg by default. PNG frames are dropped
+  unless `--keep-frames` is given, in which case they are saved under `frames/<id>/frame-%06d.png`.
+- **Timeout.** `--timeout-ms` (default 600000, maximum 3600000) applies per avatar.
 - **Avatar summary, warnings and skipped items.** `review.json` carries `schema: "noveltea.avatar-review"`
   and `version: 1`, with avatar identity/hash, metadata, rest bounds, node/mesh/material/texture/skin,
-  humanoid bone, expression, spring and constraint counts, stills, expression sheet status, warnings and
-  skipped items.
+  humanoid bone, expression, spring and constraint counts, stills, expression sheet status, turntable,
+  movements, notes, warnings and skipped items.
 - **Offline page.** `index.html` is inflated from the template compressed into the CLI at build time
   (`tools/editor_tool/native_cli_review_page.html`) and embeds the same data as `review.json`. It uses
-  relative links, a small inline script, no framework and no network requests. Avatar names and metadata
-  are always inserted as plain text. `index.html` carries no compatibility promise.
+  relative links, a small inline script, no framework and no network requests. Avatar names, metadata
+  and motion filenames are always inserted as plain text. `index.html` carries no compatibility promise.
 - **Output folder.** Results are written to a subfolder named after the avatar. When `--output-dir` is
   given, the parent must exist and the folder follows the same replacement rules as `capture`, recognizing
   NovelTea's own `review.json`. When `--output-dir` is omitted, `review` creates a new, uniquely named
@@ -211,8 +228,8 @@ the built-in `humanoid-review` Review Preset.
   both text and JSON output. The system may delete temporary reviews automatically, and some sandboxed
   browsers cannot open files stored in the system temporary directory.
 - **Local files.** A `.vrm` path runs from any directory without a Project, creates no Project files or
-  saves, and re-checks the input digest before publishing. An invalid avatar or failed render exits with
-  an error.
+  saves, and re-checks the input and `--motion` digests before publishing. An invalid avatar, invalid
+  motion file or failed render exits with an error.
 
 ## What may run
 

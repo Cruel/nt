@@ -545,6 +545,7 @@ struct DirectoryDestination {
     std::optional<struct stat> existing;
     std::string name, temporary;
     std::vector<std::string> files;
+    std::vector<std::string> subdirs;
     DirectoryDestination(const fs::path& requested, FolderMarker expected)
         : marker(std::move(expected))
     {
@@ -585,6 +586,8 @@ struct DirectoryDestination {
             return;
         for (const auto& file : files)
             (void)unlinkat(staged.value, file.c_str(), 0);
+        for (auto it = subdirs.rbegin(); it != subdirs.rend(); ++it)
+            (void)unlinkat(staged.value, it->c_str(), AT_REMOVEDIR);
         (void)unlinkat(directory.value, temporary.c_str(), AT_REMOVEDIR);
     }
     bool aliases(const fs::path& candidate) const
@@ -607,24 +610,60 @@ struct DirectoryDestination {
             return false;
         }
     }
+    void ensure_staged()
+    {
+        if (!temporary.empty())
+            return;
+        auto candidate = ".noveltea-render-" + std::to_string(getpid()) + "-" +
+                         std::to_string(Clock::now().time_since_epoch().count());
+        if (mkdirat(directory.value, candidate.c_str(), 0700) != 0)
+            fail(5, "render.destination", "Cannot create exclusive sibling output.");
+        temporary = std::move(candidate);
+        staged = Fd(openat(directory.value, temporary.c_str(),
+                           O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+        if (!staged)
+            fail(5, "render.destination", "Cannot open exclusive sibling output.");
+    }
     void add(const std::string& file, std::string_view bytes)
     {
         add_stream(file, [&](const auto& write) { write(bytes); });
     }
+    void add_in_subdir(const std::vector<std::string>& dirs, const std::string& file,
+                       std::string_view bytes)
+    {
+        ensure_staged();
+        int parent_fd = staged.value;
+        Fd owned;
+        std::string rel;
+        for (const auto& segment : dirs) {
+            if (segment.empty() || segment == "." || segment == ".." ||
+                segment.find('/') != std::string::npos)
+                fail(5, "render.destination", "Invalid output subdirectory name.");
+            rel = rel.empty() ? segment : rel + "/" + segment;
+            if (mkdirat(parent_fd, segment.c_str(), 0700) == 0)
+                subdirs.push_back(rel);
+            else if (errno != EEXIST)
+                fail(5, "render.destination", "Cannot create output subdirectory.");
+            Fd next(openat(parent_fd, segment.c_str(),
+                           O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+            if (!next)
+                fail(5, "render.destination", "Cannot open output subdirectory.");
+            owned = std::move(next);
+            parent_fd = owned.value;
+        }
+        Fd output(openat(parent_fd, file.c_str(),
+                         O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
+        if (!output)
+            fail(5, "render.destination", "Cannot create output file.");
+        files.push_back(rel.empty() ? file : rel + "/" + file);
+        write_all(output.value, bytes, 5);
+        if (fsync(output.value) != 0)
+            fail(5, "render.destination", "Cannot flush output file.");
+    }
     template <class Produce>
     void add_stream(const std::string& file, Produce produce)
     {
-        if (temporary.empty()) {
-            auto candidate = ".noveltea-render-" + std::to_string(getpid()) + "-" +
-                             std::to_string(Clock::now().time_since_epoch().count());
-            if (mkdirat(directory.value, candidate.c_str(), 0700) != 0)
-                fail(5, "render.destination", "Cannot create exclusive sibling output.");
-            temporary = std::move(candidate);
-            staged = Fd(openat(directory.value, temporary.c_str(),
-                               O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
-            if (!staged)
-                fail(5, "render.destination", "Cannot open exclusive sibling output.");
-        }
+        ensure_staged();
         Fd output(openat(staged.value, file.c_str(),
                          O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
         if (!output)

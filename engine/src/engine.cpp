@@ -7033,14 +7033,24 @@ std::string_view EngineTooling::static_initialization_failure(const Engine& engi
     return engine.m_impl->m_scripts.static_initialization_failure();
 }
 
-bool EngineTooling::begin_continuous_capture(Engine& engine, std::chrono::microseconds clip_start)
+bool EngineTooling::begin_continuous_capture(Engine& engine, std::chrono::microseconds clip_start,
+                                             bool lock_hips_horizontal)
 {
     auto& impl = *engine.m_impl;
     if (!impl.m_initialized || !impl.m_static_focused_preview || clip_start.count() < 0 ||
-        !impl.m_focused_stage.begin_continuous_capture(clip_start))
+        !impl.m_focused_stage.begin_continuous_capture(clip_start, lock_hips_horizontal))
         return false;
     impl.m_static_sample_time = std::chrono::microseconds{0};
     return true;
+}
+
+bool EngineTooling::set_continuous_capture_orbit(Engine& engine, std::optional<Vec3> target,
+                                                 double yaw_radians)
+{
+    auto& impl = *engine.m_impl;
+    if (!impl.m_initialized || !impl.m_static_focused_preview)
+        return false;
+    return impl.m_focused_stage.set_continuous_capture_orbit(target, yaw_radians);
 }
 
 core::Diagnostics EngineTooling::advance_continuous_capture(Engine& engine,

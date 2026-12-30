@@ -145,6 +145,71 @@ void map_region_bounds(core::InputRegion& region, core::compiled::NormalizedRect
     region.include_max_y = bottom < source_bottom || source_bottom >= 1;
 }
 
+void lock_hips_horizontal_in_clips(const core::PreparedModel& model, core::ModelClipPose& clips)
+{
+    if (!model.vrm)
+        return;
+    const auto hips_it = model.vrm->humanoid.bones.find("hips");
+    if (hips_it == model.vrm->humanoid.bones.end())
+        return;
+    const auto hips_node = hips_it->second.node;
+    if (hips_node >= model.nodes.size() || hips_node >= clips.size() || !clips[hips_node].position)
+        return;
+    std::vector<std::optional<std::uint32_t>> parents(model.nodes.size());
+    for (std::uint32_t i = 0; i < model.nodes.size(); ++i)
+        for (const auto child : model.nodes[i].children)
+            if (child < parents.size())
+                parents[child] = i;
+    core::Mat4 parent_world = core::identity_matrix;
+    for (auto parent = parents[hips_node]; parent; parent = parents[*parent])
+        parent_world = core::multiply(model.nodes[*parent].local, parent_world);
+    const auto inverse_parent = core::inverse_affine(parent_world);
+    if (!inverse_parent)
+        return;
+    const auto& node = model.nodes[hips_node];
+    const auto rest = node.rest_trs ? node.rest_trs : core::decompose_model_rest_matrix(node.local);
+    if (!rest)
+        return;
+    const Vec3 delta_local{
+        clips[hips_node].position->x - rest->position.x,
+        clips[hips_node].position->y - rest->position.y,
+        clips[hips_node].position->z - rest->position.z,
+    };
+    const auto delta_model = core::transform_vector(parent_world, delta_local);
+    const auto locked_local =
+        core::transform_vector(*inverse_parent, Vec3{0.0f, delta_model.y, 0.0f});
+    const Vec3 locked_pos{
+        rest->position.x + locked_local.x,
+        rest->position.y + locked_local.y,
+        rest->position.z + locked_local.z,
+    };
+    if (std::isfinite(locked_pos.x) && std::isfinite(locked_pos.y) && std::isfinite(locked_pos.z))
+        clips[hips_node].position = locked_pos;
+}
+
+core::Mat4 orbit_camera_world(const core::Mat4& base, const Vec3& target, double yaw_radians)
+{
+    const double c = std::cos(yaw_radians);
+    const double s = std::sin(yaw_radians);
+    const auto rot = [&](double x, double y, double z) -> std::array<float, 3> {
+        return {static_cast<float>(c * x + s * z), static_cast<float>(y),
+                static_cast<float>(-s * x + c * z)};
+    };
+    core::Mat4 out = base;
+    for (std::size_t col = 0; col < 3; ++col) {
+        const auto r = rot(base[col * 4 + 0], base[col * 4 + 1], base[col * 4 + 2]);
+        out[col * 4 + 0] = r[0];
+        out[col * 4 + 1] = r[1];
+        out[col * 4 + 2] = r[2];
+    }
+    const auto offset =
+        rot(double(base[12]) - target.x, double(base[13]) - target.y, double(base[14]) - target.z);
+    out[12] = target.x + offset[0];
+    out[13] = target.y + offset[1];
+    out[14] = target.z + offset[2];
+    return out;
+}
+
 // Both hit testing and the overlay consume the exact same sampled envelope.
 // A finite motion sample on this output takes precedence over the live sprite.
 void sample_canvas_region(core::InputRegion& region, const core::compiled::RectHotspotShape& shape,
@@ -503,6 +568,11 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
                     *sampled, playback, !focused || preview.audition_initial.has_value()))
                 return Result::failure(
                     {{"model.pose_invalid", "Model preview pose could not be evaluated."}});
+            if (frame.lock_focused_hips_horizontal && sampled->model) {
+                lock_hips_horizontal_in_clips(*sampled->model, sampled->clips);
+                if (sampled->visual_clips)
+                    lock_hips_horizontal_in_clips(*sampled->model, *sampled->visual_clips);
+            }
         } else {
             sampled->clips.clear();
             sampled->clip_morphs.clear();
@@ -3082,17 +3152,74 @@ void StagePresentationBackend::set_focused_model_live(bool live)
         playback.gameplay_start = playback.ambient_start = std::nullopt;
 }
 
-bool StagePresentationBackend::begin_continuous_capture(std::chrono::microseconds clip_start)
+bool StagePresentationBackend::begin_continuous_capture(std::chrono::microseconds clip_start,
+                                                        bool lock_hips_horizontal)
 {
     if (!m_fixed_sample || !set_focused_preview_sample_time(std::nullopt))
         return false;
     const auto frame = m_frames.find(*m_revision);
     if (frame == m_frames.end())
         return false;
+    m_capture_orbit.reset();
+    m_capture_orbit_base_cameras.clear();
+    frame->second->lock_focused_hips_horizontal = lock_hips_horizontal;
     set_focused_model_live(true);
     reset_model_springs();
     for (auto& [_, playback] : frame->second->focused_model_playbacks)
         playback.gameplay_start = playback.ambient_start = clip_start;
+    return true;
+}
+
+bool StagePresentationBackend::set_continuous_capture_orbit(std::optional<Vec3> target,
+                                                            double yaw_radians)
+{
+    if (!m_revision || m_fixed_sample)
+        return false;
+    const auto found = m_frames.find(*m_revision);
+    if (found == m_frames.end())
+        return false;
+    auto& frame = *found->second;
+    if (!target) {
+        if (!m_capture_orbit)
+            return true;
+        m_capture_orbit.reset();
+        for (const auto& [index, base] : m_capture_orbit_base_cameras) {
+            if (index >= frame.outputs.size() || !frame.outputs[index].world)
+                continue;
+            auto& world = frame.outputs[index].world->geometry;
+            const auto matrices = core::camera_matrices(world.projection, base, world.viewport);
+            if (!matrices)
+                return false;
+            world.camera_world = base;
+            world.matrices =
+                std::get<WorldMeshBatch>(frame.outputs[index].world->pass.content).camera =
+                    *matrices;
+        }
+        m_capture_orbit_base_cameras.clear();
+        rebuild_batches(frame, false);
+        return true;
+    }
+    if (!std::isfinite(target->x) || !std::isfinite(target->y) || !std::isfinite(target->z) ||
+        !std::isfinite(yaw_radians))
+        return false;
+    m_capture_orbit = ContinuousCaptureOrbit{*target, yaw_radians};
+    for (std::size_t index = 0; index < frame.outputs.size(); ++index) {
+        auto& output = frame.outputs[index];
+        if (!output.world)
+            continue;
+        const auto base =
+            m_capture_orbit_base_cameras.try_emplace(index, output.world->geometry.camera_world)
+                .first->second;
+        const auto rotated = orbit_camera_world(base, *target, yaw_radians);
+        const auto matrices = core::camera_matrices(output.world->geometry.projection, rotated,
+                                                    output.world->geometry.viewport);
+        if (!matrices)
+            return false;
+        output.world->geometry.camera_world = rotated;
+        output.world->geometry.matrices =
+            std::get<WorldMeshBatch>(output.world->pass.content).camera = *matrices;
+    }
+    rebuild_batches(frame, false);
     return true;
 }
 
@@ -3793,6 +3920,19 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
                         auto& output = frame->outputs[index];
                         if (auto* world = std::get_if<core::WorldStageOutputFrame>(&geometry)) {
                             output.world->geometry = std::move(*world);
+                            if (m_capture_orbit) {
+                                m_capture_orbit_base_cameras[index] =
+                                    output.world->geometry.camera_world;
+                                const auto rotated = orbit_camera_world(
+                                    output.world->geometry.camera_world, m_capture_orbit->target,
+                                    m_capture_orbit->yaw_radians);
+                                if (const auto matrices = core::camera_matrices(
+                                        output.world->geometry.projection, rotated,
+                                        output.world->geometry.viewport)) {
+                                    output.world->geometry.camera_world = rotated;
+                                    output.world->geometry.matrices = *matrices;
+                                }
+                            }
                             std::get<WorldMeshBatch>(output.world->pass.content).camera =
                                 output.world->geometry.matrices;
                         } else

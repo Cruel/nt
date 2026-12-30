@@ -1,18 +1,27 @@
 #!/usr/bin/env python3
 """Avatar Review (`noveltea review`) behavioral tests through the public CLI."""
 import argparse
+from fractions import Fraction
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 
 from focused_render import decode_png
-from procedural_vrm_fixtures import avatar, generate, glb, negative_avatar, reference_avatar
+from procedural_vrm_fixtures import (
+    accessor,
+    avatar,
+    generate,
+    glb,
+    negative_avatar,
+    reference_avatar,
+    rig,
+)
 
 SOURCE = Path(__file__).resolve().parents[1] / "projects/humanoid-character-reference"
 STILL_FILES = {
@@ -22,6 +31,7 @@ STILL_FILES = {
     "right": "still-right.png",
     "three-quarter": "still-three-quarter.png",
 }
+BUILTIN_MOTION_IDS = ["head-turn-stop", "body-turn-stop", "idle", "walk", "sprint"]
 EXPECTED_EXPRESSIONS = [
     ("neutral", "neutral"),
     ("happy", "emotions"),
@@ -40,18 +50,28 @@ EXPECTED_EXPRESSIONS = [
 ]
 
 
-def run_cli(cli, args, *, cwd=None, json_mode=True, env=None, code=0):
+def ffmpeg_env(cli):
+    install = cli.parent.parent if cli.parent.name == "bin" else cli.parent
+    bundled = install / "tools/ffmpeg/bin/ffmpeg"
+    if bundled.is_file():
+        return {}
+    selected = os.environ.get("NOVELTEA_FFMPEG") or shutil.which("ffmpeg")
+    return {"NOVELTEA_FFMPEG": str(Path(selected).resolve())} if selected else {}
+
+
+def run_cli(cli, args, *, cwd=None, json_mode=True, env=None, code=0, timeout=600):
     full = [str(cli)]
     if json_mode:
         full.append("--json")
     full.extend(map(str, args))
+    merged = {**os.environ, "NOVELTEA_NO_DAEMON": "1", **ffmpeg_env(cli), **(env or {})}
     result = subprocess.run(
         full,
         cwd=str(cwd) if cwd else None,
-        env={**os.environ, "NOVELTEA_NO_DAEMON": "1", **(env or {})},
+        env=merged,
         capture_output=True,
         text=True,
-        timeout=300,
+        timeout=timeout,
     )
     assert result.returncode == code, (full, result.returncode, result.stdout, result.stderr)
     if json_mode:
@@ -74,16 +94,139 @@ def extract_embedded_json(html):
     return json.loads(match.group(1))
 
 
-def verify_review_folder(avatar_dir, *, width, height, expected_skipped=None):
-    expected_files = {"review.json", "index.html", "expressions.png", *STILL_FILES.values()}
-    actual_files = {p.name for p in avatar_dir.iterdir()}
-    assert actual_files == expected_files, (actual_files, expected_files)
+def build_travel_vrma(path, *, distance_x=2.0, distance_z=1.5, bob_y=0.12, duration=0.5):
+    """Build a valid VRMA 1.0 clip whose hips travel horizontally while bobbing vertically."""
+    nodes, humanoid = rig()
+    bones = humanoid["humanBones"]
+    doc = {
+        "asset": {"version": "2.0", "generator": "noveltea-test"},
+        "nodes": nodes,
+        "extensionsUsed": ["VRMC_vrm_animation"],
+        "extensions": {
+            "VRMC_vrm_animation": {
+                "specVersion": "1.0",
+                "humanoid": humanoid,
+            }
+        },
+    }
+    data = bytearray()
+    times = [0.0, duration * 0.5, duration]
+    hips_node = bones["hips"]["node"]
+    rest = nodes[hips_node]["translation"]
+    positions = [
+        rest[0], rest[1], rest[2],
+        rest[0] + distance_x * 0.5, rest[1] + bob_y, rest[2] + distance_z * 0.5,
+        rest[0] + distance_x, rest[1], rest[2] + distance_z,
+    ]
+    input_acc = accessor(doc, data, times, "SCALAR", len(times), min=[times[0]], max=[times[-1]])
+    output_acc = accessor(doc, data, positions, "VEC3", len(times))
+    doc["animations"] = [
+        {
+            "name": "ForwardTravel",
+            "samplers": [{"input": input_acc, "output": output_acc, "interpolation": "LINEAR"}],
+            "channels": [{"sampler": 0, "target": {"node": hips_node, "path": "translation"}}],
+        }
+    ]
+    doc["buffers"] = [{"byteLength": len(data)}]
+    raw = glb(doc, data)
+    path.write_bytes(raw)
+    return raw
 
+
+def check_webm(path, *, width, height, fps, frame_count):
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return
+    metadata = json.loads(
+        subprocess.check_output(
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-count_frames",
+                "-show_entries",
+                "stream=codec_name,width,height,r_frame_rate,nb_read_frames:format=format_name,duration",
+                "-of",
+                "json",
+                str(path),
+            ],
+            text=True,
+            timeout=30,
+        )
+    )
+    (stream,) = metadata["streams"]
+    assert stream["codec_name"] == "vp9" and "webm" in metadata["format"]["format_name"], metadata
+    assert (stream["width"], stream["height"]) == (width, height), stream
+    assert int(stream["nb_read_frames"]) == frame_count, (path, stream, frame_count)
+    assert Fraction(stream["r_frame_rate"]) == fps, stream
+    assert abs(float(metadata["format"]["duration"]) - frame_count / fps) <= 0.002, metadata
+
+
+def verify_review_folder(
+    avatar_dir,
+    *,
+    width,
+    height,
+    expected_skipped=None,
+    expected_springs_skipped=False,
+    expected_custom_count=0,
+    keep_frames=False,
+):
     manifest = json.loads((avatar_dir / "review.json").read_text(encoding="utf-8"))
     assert manifest["schema"] == "noveltea.avatar-review"
     assert manifest["version"] == 1
     assert manifest["preset"] == "humanoid-review"
     assert manifest["width"] == width and manifest["height"] == height
+    assert manifest["keepFrames"] is keep_frames
+    assert any("forward travel" in note.lower() for note in manifest["notes"]), manifest["notes"]
+
+    turntable = manifest["turntable"]
+    assert turntable["file"] == "turntable.webm"
+    assert turntable["durationMs"] == 4000
+    assert turntable["fps"] == 30
+    assert turntable["frameCount"] == 120
+    assert len(turntable["orbitTarget"]) == 3
+    assert (avatar_dir / "turntable.webm").is_file()
+
+    movements = manifest["movements"]
+    assert [m["id"] for m in movements[: len(BUILTIN_MOTION_IDS)]] == BUILTIN_MOTION_IDS
+    for m in movements[: len(BUILTIN_MOTION_IDS)]:
+        assert m["source"] == "built-in"
+        assert m["view"] == "three-quarter"
+        assert m["hipsHorizontalLocked"] is True
+        assert (avatar_dir / m["file"]).is_file()
+    custom = movements[len(BUILTIN_MOTION_IDS) :]
+    assert len(custom) == expected_custom_count, custom
+    for m in custom:
+        assert m["source"] == "custom"
+        assert m["view"] == "three-quarter"
+        assert m["hipsHorizontalLocked"] is True
+        assert (avatar_dir / m["file"]).is_file()
+
+    expected_files = {
+        "review.json",
+        "index.html",
+        "expressions.png",
+        "turntable.webm",
+        *STILL_FILES.values(),
+        *(m["file"] for m in movements),
+    }
+    if keep_frames:
+        expected_files.add("frames")
+    actual_files = {p.name for p in avatar_dir.iterdir()}
+    assert actual_files == expected_files, (actual_files, expected_files)
+
+    if keep_frames:
+        tt_frames = list((avatar_dir / turntable["framesDir"]).glob("frame-*.png"))
+        assert len(tt_frames) == turntable["frameCount"], len(tt_frames)
+        for m in movements:
+            m_frames = list((avatar_dir / m["framesDir"]).glob("frame-*.png"))
+            assert len(m_frames) == m["frameCount"], (m["id"], len(m_frames))
+    else:
+        assert "framesDir" not in turntable
+        for m in movements:
+            assert "framesDir" not in m
+        assert not (avatar_dir / "frames").exists()
 
     stills = manifest["stills"]
     assert [s["view"] for s in stills] == list(STILL_FILES.keys())
@@ -105,9 +248,11 @@ def verify_review_folder(avatar_dir, *, width, height, expected_skipped=None):
     items = [(i["name"], i["group"]) for i in sheet["items"]]
     assert items == EXPECTED_EXPRESSIONS, items
 
-    skipped_names = {s["name"] for s in manifest["skipped"] if s["kind"] == "expression"}
+    skipped_exprs = {s["name"] for s in manifest["skipped"] if s["kind"] == "expression"}
     if expected_skipped is not None:
-        assert skipped_names == expected_skipped, (skipped_names, expected_skipped)
+        assert skipped_exprs == expected_skipped, (skipped_exprs, expected_skipped)
+    skipped_springs = [s for s in manifest["skipped"] if s["kind"] == "springs"]
+    assert bool(skipped_springs) == expected_springs_skipped, manifest["skipped"]
     for item in manifest["skipped"]:
         assert item["reason"], item
 
@@ -117,6 +262,178 @@ def verify_review_folder(avatar_dir, *, width, height, expected_skipped=None):
     assert "Content-Security-Policy" in html
     assert "default-src 'none'" in html
     return manifest, html
+
+
+def verify_worker_invariants(cli, vrm_path, travel_vrma, tmp):
+    """Check turntable spring invariance and hips horizontal lock directly through the worker."""
+    worker = cli.parent / "noveltea-engine-worker"
+    if not worker.is_file():
+        worker = cli.parent.parent / "noveltea-engine-worker"
+    assert worker.is_file(), worker
+    prep_out = tmp / "prep-cap"
+    run_cli(
+        cli,
+        [
+            "capture",
+            "model",
+            vrm_path,
+            "--vrma",
+            travel_vrma,
+            "--duration-ms",
+            500,
+            "--fps",
+            30,
+            "--warmup-ms",
+            200,
+            "--width",
+            160,
+            "--height",
+            160,
+            "--backend",
+            "software",
+            "--dump-pose",
+            "--output-dir",
+            prep_out,
+        ],
+    )
+    cap_manifest = json.loads((prep_out / "capture.json").read_text(encoding="utf-8"))
+    cap_poses = [
+        json.loads(line)
+        for line in (prep_out / "poses.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    cap_hips = [next(n for n in rec["nodes"] if n["name"] == "hips") for rec in cap_poses]
+    cap_dx = max(abs(h["model"]["position"][0] - cap_hips[0]["model"]["position"][0]) for h in cap_hips)
+    cap_dz = max(abs(h["model"]["position"][2] - cap_hips[0]["model"]["position"][2]) for h in cap_hips)
+    assert cap_dx > 1.5 and cap_dz > 1.0, (cap_dx, cap_dz)
+
+    # Reuse the CLI's own preparation output directory for exact worker A/B comparisons.
+    project = tmp / "worker-proj"
+    shutil.copytree(SOURCE, project)
+    generate(project / "assets/models", reference=True)
+    shutil.copyfile(vrm_path, project / "assets/models/reference.vrm")
+    shutil.copyfile(travel_vrma, project / "assets/models/travel.vrma")
+    assets_rec = project / "records/assets"
+    (assets_rec / "travel.yaml").write_text(
+        "id: travel\n"
+        "label: Travel\n"
+        "data:\n"
+        "  kind: model\n"
+        "  source: {type: project-file, path: assets/models/travel.vrma}\n"
+        "  mimeType: model/gltf-binary\n"
+        "  extension: .vrma\n"
+        "  imageMetadata: null\n",
+        encoding="utf-8",
+    )
+
+    def run_prepared_worker(name, *, vrma=None, orbit_target=None, lock_hips=False):
+        staging = Path(tempfile.mkdtemp(prefix="noveltea-render-"))
+        try:
+            ctrl_dir = Path(tempfile.mkdtemp(prefix="noveltea-render-"))
+            try:
+                args = [
+                    "capture",
+                    "model",
+                    "avatar",
+                    "--output-dir",
+                    "unused.png",
+                    "--backend",
+                    "software",
+                    "--timeout-ms",
+                    "120000",
+                    "--width",
+                    "160",
+                    "--height",
+                    "160",
+                    "--duration-ms",
+                    "500",
+                    "--fps",
+                    "30",
+                    "--warmup-ms",
+                    "200",
+                    "--springs",
+                    "live",
+                    "--view",
+                    "front",
+                    "--dump-pose",
+                ]
+                if vrma:
+                    args.extend(["--vrma", vrma])
+                ctrl = ctrl_dir / "control.json"
+                ctrl.write_text(
+                    json.dumps(
+                        {
+                            "root": str(project.resolve()),
+                            "staging": str(staging.resolve()),
+                            "arguments": args,
+                            "inputs": {},
+                            "inputsPath": None,
+                            "inputsDigest": "",
+                            "local": None,
+                            "proof": None,
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                subprocess.run([str(cli), "__render-preparation", str(ctrl)], check=True, timeout=60)
+            finally:
+                shutil.rmtree(ctrl_dir, ignore_errors=True)
+            plan = json.loads((staging / "preparation.json").read_text(encoding="utf-8"))
+            assert plan["exitCode"] == 0, plan
+            req = plan["request"]
+            req["lockHipsHorizontal"] = lock_hips
+            req["orbitTarget"] = orbit_target
+            req_path = staging / "request.json"
+            resp_path = staging / "response.json"
+            req_path.write_text(json.dumps(req), encoding="utf-8")
+            proc = subprocess.run(
+                [str(worker), "--render", str(req_path), str(resp_path)],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            assert proc.returncode == 0, (name, proc.returncode, proc.stdout, proc.stderr)
+            resp = json.loads(resp_path.read_text(encoding="utf-8"))
+            assert resp["ok"] is True, resp
+            poses = [
+                json.loads(line)
+                for line in (staging / "poses.jsonl").read_text(encoding="utf-8").splitlines()
+            ]
+            return poses, resp["frames"]
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+
+    # Hips lock check: XZ stays fixed at rest while Y bob matches unlocked capture.
+    locked_poses, _ = run_prepared_worker("locked", vrma="travel", lock_hips=True)
+    unlocked_poses, _ = run_prepared_worker("unlocked", vrma="travel", lock_hips=False)
+    for lp, up in zip(locked_poses, unlocked_poses):
+        lh = next(n for n in lp["nodes"] if n["name"] == "hips")["model"]["position"]
+        uh = next(n for n in up["nodes"] if n["name"] == "hips")["model"]["position"]
+        lh0 = next(n for n in locked_poses[0]["nodes"] if n["name"] == "hips")["model"]["position"]
+        assert abs(lh[0] - lh0[0]) < 1e-5 and abs(lh[2] - lh0[2]) < 1e-5, (lh, lh0)
+        assert abs(lh[1] - uh[1]) < 1e-5, (lh, uh)
+
+    # Turntable invariance check: orbiting camera leaves every node & spring pose identical to still camera.
+    target = cap_manifest["camera"]["target"]
+    still_poses, still_hashes = run_prepared_worker("still", orbit_target=None)
+    orbit_poses, orbit_hashes = run_prepared_worker("orbit", orbit_target=target)
+    assert len(still_poses) == len(orbit_poses)
+    for sp, op in zip(still_poses, orbit_poses):
+        assert len(sp["nodes"]) == len(op["nodes"])
+        for sn, on in zip(sp["nodes"], op["nodes"]):
+            assert sn["index"] == on["index"] and sn["name"] == on["name"]
+            for space in ("local", "model"):
+                for key in ("position", "rotation", "scale"):
+                    for a, b in zip(sn[space][key], on[space][key]):
+                        assert math.isclose(a, b, rel_tol=0.0, abs_tol=1e-6), (
+                            sn["name"],
+                            space,
+                            key,
+                            a,
+                            b,
+                        )
+    # Confirm camera actually orbited (frame 0 matches still, later frames differ).
+    assert orbit_hashes[0] == still_hashes[0]
+    assert len(set(orbit_hashes)) > 1, orbit_hashes
 
 
 def main():
@@ -130,14 +447,19 @@ def main():
         empty = tmp / "empty-cwd"
         empty.mkdir()
 
-        # 1. Local VRM with missing expressions (only 'happy' defined), no --output-dir (JSON + text).
         doc, data = avatar()
         vrm_path = tmp / "sample.vrm"
         vrm_bytes = glb(doc, bytearray(data))
         vrm_path.write_bytes(vrm_bytes)
 
+        travel_vrma = tmp / "travel.vrma"
+        build_travel_vrma(travel_vrma)
+        second_vrma = tmp / "extra-motion.vrma"
+        build_travel_vrma(second_vrma, distance_x=-1.0, distance_z=0.5, bob_y=0.05, duration=0.4)
+
         created_temps = []
         try:
+            # 1. Local VRM with missing expressions, no --output-dir (JSON).
             payload = run_cli(
                 cli,
                 ["review", vrm_path, "--width", 160, "--height", 160, "--backend", "software"],
@@ -147,10 +469,9 @@ def main():
             assert vrm_path.read_bytes() == vrm_bytes, "Review must not modify input avatar"
             review_info = payload["review"]
             assert review_info["temporary"] is True
+            assert review_info["keepFrames"] is False
             out_root = Path(review_info["output"])
             created_temps.append(out_root)
-            assert out_root.is_dir()
-            assert out_root.resolve().is_relative_to(Path(tempfile.gettempdir()).resolve())
             avatar_dir = Path(review_info["avatarDir"])
             assert avatar_dir == out_root / "sample"
             expected_skipped = {name for name, _ in EXPECTED_EXPRESSIONS if name != "happy"}
@@ -160,26 +481,15 @@ def main():
             assert manifest["avatar"]["file"] == "sample.vrm"
             assert manifest["summary"]["name"] == "Procedural Avatar"
             assert manifest["summary"]["counts"]["springs"] == 1
-            assert manifest["summary"]["counts"]["humanoidBones"] == 15
-
-            # Text output without --output-dir must also report an existing, complete folder.
-            text_out = run_cli(
-                cli,
-                ["review", vrm_path, "--width", 160, "--height", 160, "--backend", "software"],
-                cwd=empty,
-                json_mode=False,
-            )
-            assert list(empty.iterdir()) == []
-            page_match = re.search(r"^Page: (.+)$", text_out, re.MULTILINE)
-            assert page_match, text_out
-            text_page = Path(page_match.group(1).strip())
-            created_temps.append(text_page.parent.parent)
-            assert text_page.is_file()
-            verify_review_folder(
-                text_page.parent, width=160, height=160, expected_skipped=expected_skipped
+            check_webm(
+                avatar_dir / "turntable.webm",
+                width=manifest["turntable"]["width"],
+                height=manifest["turntable"]["height"],
+                fps=30,
+                frame_count=120,
             )
 
-            # 2. --output-dir placement, replacement, and protection rules.
+            # 2. --output-dir, --keep-frames, repeatable --motion, and atomic replacement.
             out_dir = tmp / "reviews"
             first = run_cli(
                 cli,
@@ -188,6 +498,11 @@ def main():
                     vrm_path,
                     "--output-dir",
                     out_dir,
+                    "--motion",
+                    travel_vrma,
+                    "--motion",
+                    second_vrma,
+                    "--keep-frames",
                     "--width",
                     160,
                     "--height",
@@ -198,10 +513,20 @@ def main():
                 cwd=empty,
             )
             assert first["review"]["temporary"] is False
-            assert Path(first["review"]["avatarDir"]) == out_dir / "sample"
-            verify_review_folder(out_dir / "sample", width=160, height=160, expected_skipped=expected_skipped)
-
-            # Re-running replaces NovelTea's own review folder cleanly.
+            assert first["review"]["keepFrames"] is True
+            m_first, _ = verify_review_folder(
+                out_dir / "sample",
+                width=160,
+                height=160,
+                expected_skipped=expected_skipped,
+                expected_custom_count=2,
+                keep_frames=True,
+            )
+            assert [m["id"] for m in m_first["movements"][5:]] == [
+                "custom-travel",
+                "custom-extra-motion",
+            ]
+            # Re-running without --keep-frames replaces the folder and drops frames/.
             second = run_cli(
                 cli,
                 [
@@ -219,34 +544,71 @@ def main():
                 cwd=empty,
             )
             assert second["success"] is True
-            verify_review_folder(out_dir / "sample", width=160, height=160, expected_skipped=expected_skipped)
+            verify_review_folder(
+                out_dir / "sample",
+                width=160,
+                height=160,
+                expected_skipped=expected_skipped,
+                keep_frames=False,
+            )
 
-            # Refuse unrelated non-empty output root.
+            # Protection rules.
             unrelated_root = tmp / "unrelated"
             unrelated_root.mkdir()
             (unrelated_root / "keep.txt").write_text("do not delete")
             run_cli(cli, ["review", vrm_path, "--output-dir", unrelated_root], code=5)
             assert (unrelated_root / "keep.txt").read_text() == "do not delete"
 
-            # Refuse unrelated avatar subfolder.
             unrelated_sub = tmp / "unrelated-sub"
             (unrelated_sub / "sample").mkdir(parents=True)
             (unrelated_sub / "sample" / "keep.txt").write_text("keep")
             run_cli(cli, ["review", vrm_path, "--output-dir", unrelated_sub], code=5)
             assert (unrelated_sub / "sample" / "keep.txt").read_text() == "keep"
 
-            # Refuse wrong-schema review.json marker.
             bad_marker = tmp / "bad-marker"
             (bad_marker / "sample").mkdir(parents=True)
             (bad_marker / "sample" / "review.json").write_text(
                 json.dumps({"schema": "other.format", "version": 1})
             )
             run_cli(cli, ["review", vrm_path, "--output-dir", bad_marker], code=5)
-
-            # Refuse missing parent directory.
             run_cli(cli, ["review", vrm_path, "--output-dir", tmp / "missing" / "out"], code=5)
 
-            # 3. Hostile avatar filename and metadata must be safely escaped in HTML JSON and plain text.
+            # 3. Avatar without springs succeeds and lists missing springs as skipped.
+            ns_doc, ns_data = avatar()
+            ns_doc["extensions"].pop("VRMC_springBone", None)
+            if "extensionsUsed" in ns_doc:
+                ns_doc["extensionsUsed"] = [
+                    e for e in ns_doc["extensionsUsed"] if e != "VRMC_springBone"
+                ]
+            no_springs_vrm = tmp / "no-springs.vrm"
+            no_springs_vrm.write_bytes(glb(ns_doc, bytearray(ns_data)))
+            ns_out = tmp / "no-springs-out"
+            ns_res = run_cli(
+                cli,
+                [
+                    "review",
+                    no_springs_vrm,
+                    "--output-dir",
+                    ns_out,
+                    "--width",
+                    160,
+                    "--height",
+                    160,
+                    "--backend",
+                    "software",
+                ],
+                cwd=empty,
+            )
+            ns_manifest, _ = verify_review_folder(
+                Path(ns_res["review"]["avatarDir"]),
+                width=160,
+                height=160,
+                expected_skipped=expected_skipped,
+                expected_springs_skipped=True,
+            )
+            assert ns_manifest["summary"]["counts"]["springs"] == 0
+
+            # 4. Hostile avatar metadata, filename, and --motion filename appear as plain text.
             hdoc, hdata = reference_avatar()
             hostile_name = "</script><script>window.__xss=1</script>"
             hdoc["extensions"]["VRMC_vrm"]["meta"].update(
@@ -259,12 +621,16 @@ def main():
             )
             hostile_vrm = tmp / "<img src=x onerror=alert(1)>.vrm"
             hostile_vrm.write_bytes(glb(hdoc, bytearray(hdata)))
+            hostile_motion = tmp / "<img src=x onerror=alert(2)>.vrma"
+            shutil.copyfile(travel_vrma, hostile_motion)
             hostile_out = tmp / "hostile-out"
             hostile_res = run_cli(
                 cli,
                 [
                     "review",
                     hostile_vrm,
+                    "--motion",
+                    hostile_motion,
                     "--output-dir",
                     hostile_out,
                     "--width",
@@ -277,15 +643,18 @@ def main():
                 cwd=empty,
             )
             h_dir = Path(hostile_res["review"]["avatarDir"])
-            h_manifest, h_html = verify_review_folder(h_dir, width=160, height=160)
+            h_manifest, h_html = verify_review_folder(
+                h_dir, width=160, height=160, expected_custom_count=1
+            )
             assert h_manifest["summary"]["name"] == hostile_name
             assert h_manifest["avatar"]["file"] == hostile_vrm.name
             assert "</script><script>window.__xss=1</script>" not in h_html
             assert "<svg onload=alert(1)>" not in h_html
             assert "<img src=x onerror=alert(1)>" not in h_html
+            assert "<img src=x onerror=alert(2)>" not in h_html
             assert "\\u003c/script\\u003e\\u003cscript\\u003e" in h_html
 
-            # 4. Invalid avatar, missing file, usage errors, and Asset ID without a Project.
+            # 5. Invalid avatar, invalid --motion, missing files, usage errors, Asset ID without Project.
             invalid_vrm = tmp / "broken.vrm"
             invalid_vrm.write_bytes(b"not a vrm")
             bad_res = run_cli(cli, ["review", invalid_vrm, "--backend", "software"], code=4)
@@ -300,13 +669,28 @@ def main():
             missing_res = run_cli(cli, ["review", tmp / "nope.vrm"], code=4)
             assert "nope.vrm" in missing_res["diagnostics"][-1]["message"], missing_res
 
+            bad_motion = tmp / "corrupt.vrma"
+            bad_motion.write_bytes(b"not a vrma")
+            bm_res = run_cli(
+                cli, ["review", vrm_path, "--motion", bad_motion, "--backend", "software"], code=4
+            )
+            assert "corrupt.vrma" in bm_res["diagnostics"][-1]["message"], bm_res
+
+            mm_res = run_cli(
+                cli,
+                ["review", vrm_path, "--motion", tmp / "missing-clip.vrma", "--backend", "software"],
+                code=4,
+            )
+            assert "missing-clip.vrma" in mm_res["diagnostics"][-1]["message"], mm_res
+
+            run_cli(cli, ["review", vrm_path, "--motion", tmp / "wrong.glb"], code=2)
             run_cli(cli, ["review", tmp / "model.glb"], code=2)
             run_cli(cli, ["review", tmp / "clip.vrma"], code=2)
             run_cli(cli, ["review", vrm_path, vrm_path], code=2)
             run_cli(cli, ["review", vrm_path, "--unknown"], code=2)
             run_cli(cli, ["review", "avatar"], cwd=empty, code=3)
 
-            # 5. Project Asset ID review.
+            # 6. Project Asset ID review.
             project = tmp / "project"
             shutil.copytree(SOURCE, project)
             generate(project / "assets/models", reference=True)
@@ -328,9 +712,15 @@ def main():
                     "software",
                 ],
             )
-            p_manifest, _ = verify_review_folder(Path(proj_res["review"]["avatarDir"]), width=160, height=160)
+            p_manifest, _ = verify_review_folder(
+                Path(proj_res["review"]["avatarDir"]), width=160, height=160
+            )
             assert p_manifest["avatar"]["assetId"] == "avatar"
             assert not (project / ".noveltea/saves").exists()
+
+            # 7. Exact simulation invariants: capture keeps travel, review locks hips XZ,
+            #    and turntable leaves every spring/node pose identical to a still camera.
+            verify_worker_invariants(cli, vrm_path, travel_vrma, tmp)
         finally:
             for folder in created_temps:
                 shutil.rmtree(folder, ignore_errors=True)

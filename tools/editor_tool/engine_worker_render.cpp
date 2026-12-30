@@ -14,8 +14,10 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
+#include <numbers>
 #include <set>
 #include <span>
 #include <thread>
@@ -279,7 +281,8 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
          !exact_keys(request, {"schema", "version", "operation", "requestId", "backend",
                                "timeoutMs", "sourceRevision", "subject", "id", "locale", "timeMs",
                                "width", "height", "document", "resourceRoot", "fps", "frameCount",
-                               "warmupTicks", "maxBytes", "dumpPose"})) ||
+                               "warmupTicks", "maxBytes", "dumpPose", "lockHipsHorizontal",
+                               "orbitTarget"})) ||
         (frame &&
          !exact_keys(request, {"schema", "version", "operation", "requestId", "backend",
                                "timeoutMs", "sourceRevision", "subject", "id", "locale", "timeMs",
@@ -333,22 +336,44 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
     const auto project_root = private_root / "resources";
     std::uint64_t ticks_per_frame = 0, frame_count = 0, warmup_ticks = 0, max_bytes = 0;
     bool dump_pose = false;
+    bool lock_hips_horizontal = false;
+    std::optional<Vec3> orbit_target;
     if (capture) {
         const auto fps = uint_field(request, "fps"), count = uint_field(request, "frameCount"),
                    warmup = uint_field(request, "warmupTicks"),
                    bytes = uint_field(request, "maxBytes");
         const auto* dump_pose_field = field(request, "dumpPose");
+        const auto* lock_hips_field = field(request, "lockHipsHorizontal");
+        const auto* orbit_field = field(request, "orbitTarget");
         if (!fps || *fps == 0 || *fps > capture_tick_rate || capture_tick_rate % *fps || !count ||
             *count == 0 || *count > capture_max_frames || !warmup ||
             *warmup > capture_max_warmup_ms * capture_tick_rate / 1000 || !bytes ||
             *bytes > capture_max_bytes || uint_field(request, "timeMs") != 0 || !dump_pose_field ||
-            !dump_pose_field->is_bool())
+            !dump_pose_field->is_bool() || !lock_hips_field || !lock_hips_field->is_bool() ||
+            !orbit_field)
             return 2;
+        if (!orbit_field->is_null()) {
+            if (!orbit_field->is_array() || orbit_field->size() != 3)
+                return 2;
+            Vec3 target;
+            float* components[] = {&target.x, &target.y, &target.z};
+            for (std::size_t i = 0; i < 3; ++i) {
+                const auto& item = (*orbit_field)[i];
+                if (!item.is_number())
+                    return 2;
+                const double value = item.as<double>();
+                if (!std::isfinite(value))
+                    return 2;
+                *components[i] = static_cast<float>(value);
+            }
+            orbit_target = target;
+        }
         max_bytes = *bytes;
         ticks_per_frame = capture_tick_rate / *fps;
         frame_count = *count;
         warmup_ticks = *warmup;
         dump_pose = dump_pose_field->as<bool>();
+        lock_hips_horizontal = lock_hips_field->as<bool>();
     }
     if (frame || capture) {
         source_revision = string_field(request, "sourceRevision");
@@ -620,7 +645,8 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
         };
         if (!fs::create_directory(private_root / "frames", error) || error)
             return fail(6, "render.private_write", "Cannot create private frame directory.");
-        if (!EngineTooling::begin_continuous_capture(engine, tick_time(warmup_ticks)))
+        if (!EngineTooling::begin_continuous_capture(engine, tick_time(warmup_ticks),
+                                                     lock_hips_horizontal))
             return fail(70, "render.capture_invariant", "Could not start continuous time.");
         Json hashes = Json::array();
         std::string pose_jsonl;
@@ -647,6 +673,12 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
                     }))
                     return finish(4, std::move(advanced));
                 core::append_diagnostics(diagnostics, std::move(advanced));
+            }
+            if (orbit_target) {
+                const double yaw = (2.0 * std::numbers::pi * static_cast<double>(index)) /
+                                   static_cast<double>(frame_count);
+                if (!EngineTooling::set_continuous_capture_orbit(engine, *orbit_target, yaw))
+                    return fail(70, "render.capture_invariant", "Could not orbit capture camera.");
             }
             if (const auto failed = draw())
                 return *failed;

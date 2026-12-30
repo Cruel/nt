@@ -1,4 +1,5 @@
 #include "native_cli_render.hpp"
+#include "native_cli_render_video.hpp"
 #include "native_cli_capture_contract.hpp"
 #include "native_cli_contract.hpp"
 #include "native_cli_media.hpp"
@@ -1153,7 +1154,9 @@ std::optional<Json> plan_capture(const Options& options, const PreparedFocusedSt
                          {"frameCount", frames},
                          {"warmupTicks", warmup_ticks},
                          {"maxBytes", capture_max_bytes},
-                         {"dumpPose", capture.dump_pose}});
+                         {"dumpPose", capture.dump_pose},
+                         {"lockHipsHorizontal", false},
+                         {"orbitTarget", Json::null()}});
 }
 
 // The part of a capture with local files that still comes from the selected Project.
@@ -1523,91 +1526,8 @@ void encode_capture_video(const fs::path& staging, DirectoryDestination& destina
                           const Deadline& deadline, std::uint64_t fps, std::size_t frame_count,
                           std::uint64_t remaining_bytes)
 {
-    if (remaining_bytes == 0)
-        fail(4, "capture.size_limit", "No space for video within the 4 GiB capture limit.");
-    fs::path executable;
-    try {
-        executable = native_media_tool_path();
-    } catch (const std::exception& error) {
-        fail(6, "capture.ffmpeg", error.what());
-    }
-    std::error_code error;
-    if (!fs::is_regular_file(executable, error))
-        fail(6, "capture.ffmpeg", "FFmpeg is unavailable at " + path_text(executable) + ".");
-
-    const auto video = staging / capture_video_file;
-    const auto progress = staging / "video-progress.txt";
-    // image2 treats percent signs in the input directory as part of its frame pattern.
-    std::string pattern = "file:";
-    for (const auto ch : path_text(staging / "frames")) {
-        pattern += ch;
-        if (ch == '%')
-            pattern += '%';
-    }
-    pattern += "/frame-%06d.png";
-    const auto process = supervise(deadline, executable,
-                                   {"-nostdin",
-                                    "-hide_banner",
-                                    "-loglevel",
-                                    "error",
-                                    "-xerror",
-                                    "-n",
-                                    "-nostats",
-                                    "-stats_period",
-                                    "3600",
-                                    "-progress",
-                                    native_path_from_utf8("file:" + path_text(progress)),
-                                    "-f",
-                                    "image2",
-                                    "-framerate",
-                                    std::to_string(fps),
-                                    "-start_number",
-                                    "0",
-                                    "-i",
-                                    native_path_from_utf8(pattern),
-                                    "-frames:v",
-                                    std::to_string(frame_count),
-                                    "-fps_mode",
-                                    "passthrough",
-                                    "-c:v",
-                                    "libvpx-vp9",
-                                    "-pix_fmt",
-                                    "yuv420p",
-                                    "-f",
-                                    "webm",
-                                    "-fs",
-                                    std::to_string(remaining_bytes),
-                                    native_path_from_utf8("file:" + path_text(video))});
-    if (!fs::is_regular_file(fs::symlink_status(video, error)))
-        fail(6, "capture.ffmpeg", "FFmpeg did not produce a capture video. " + process.log);
-    const auto size = fs::file_size(video, error);
-    if (error || size == 0 || process.status != 0)
-        fail(6, "capture.ffmpeg", "FFmpeg could not encode the capture. " + process.log);
-    if (size > remaining_bytes)
-        fail(4, "capture.size_limit", "Capture output exceeds 4 GiB.");
-
-    // FFmpeg can exit successfully when -fs cuts the encode short.
-    const auto report = read_bounded(progress, 64 * 1024, 6);
-    const auto last_frame = report.rfind("\nframe=");
-    const auto start = last_frame == std::string::npos ? 0 : last_frame + 1;
-    const auto end = report.find_first_of("\r\n", start);
-    if (report.substr(start, end - start) != "frame=" + std::to_string(frame_count))
-        fail(4, "capture.size_limit", "The capture video did not fit within the 4 GiB limit.");
-
-    std::ifstream input(video, std::ios::binary);
-    destination.add_stream(capture_video_file, [&](const auto& write) {
-        std::array<char, 64 * 1024> buffer;
-        std::uint64_t copied = 0;
-        while (input.read(buffer.data(), buffer.size()) || input.gcount() != 0) {
-            deadline.check();
-            copied += static_cast<std::uint64_t>(input.gcount());
-            if (copied > remaining_bytes)
-                fail(4, "capture.size_limit", "Capture output exceeds 4 GiB.");
-            write(std::string_view(buffer.data(), static_cast<std::size_t>(input.gcount())));
-        }
-        if (!input.eof() || input.bad() || copied != size)
-            fail(6, "capture.ffmpeg", "Cannot read the encoded capture video.");
-    });
+    encode_webm_to_destination(staging, staging / "frames", capture_video_file, destination,
+                               deadline, fps, frame_count, remaining_bytes);
 }
 
 // Copies the verified private frames beside the output, then describes them.
