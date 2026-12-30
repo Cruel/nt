@@ -65,20 +65,23 @@ flowchart LR
 
     CAM["<b>1. Same-Stage Cameras &amp;<br/>Direct Transform/FOV Easing</b><br/>set-stage-camera · Eased Transform/LookAt"]:::queued
     SPATIAL["<b>2. Spatial Controller, Kinematic<br/>Collider, 3D Input &amp; HUD Channel</b><br/>World Queries · move_and_slide · Two-Way RmlUi"]:::queued
-    SPEECH["<b>3. Interactive Dialogue, Speech<br/>Timing, Lip-Sync &amp; Avatar Polish</b><br/>Interrupts · Blips · Audio Sync · 15-Viseme · Gaze"]:::queued
+    DLG["<b>3A. Interactive Dialogue &amp;<br/>Audio-Synced ActiveText</b><br/>Interrupts · Anchors · [say] · Blips · Timing"]:::queued
+    AVATAR["<b>3B. Stylized 15-Viseme Lip-Sync<br/>&amp; Expressive Avatar Polish</b><br/>256 Morphs · 15-Viseme · Mouth Ducking · Twink"]:::queued
     BRIDGE["<b>4. 3D &amp; Point-and-Click<br/>UI/World Bridge</b><br/>RmlUi Surface Feeds · Bone Sockets · Layout Size · D&amp;D"]:::queued
 
     SPATIAL -.-> BRIDGE
+    DLG -. "shared Voice playhead<br/>&amp; sidecar seam" .- AVATAR
 ```
 
 | Spec | Dependencies | Readiness | Core Focus |
 |---|---|---|---|
 | **1. Same-Stage Camera Choreography & Direct Stage Transform/FOV Easing** | None | Pre-grilling | Durable same-Stage camera switching & blending (`set-stage-camera`), durable commit-and-ease transforms / `lookAt` / FOV / zoom reusing ADR `0027` semantics, and rotation/FOV in pure `stage_presentation` resolve hooks. |
 | **2. Spatial Controller Primitives, Kinematic `Collider`, 3D Input & Two-Way Controller ↔ RmlUi Channel** | None | Pre-grilling | World-space queries & projection (`world_position`/`rotation`/`matrix`, `world_to_screen`, `screen_to_ray`, `pick_at`), generalized `Collider` attachment + stateless `move_and_slide` / `overlap` / `raycast`, pointer lock & analog gamepad axes, and a two-way strictly `Disposable` data/event channel between `Stage Controller`s and RmlUi Layouts. |
-| **3. Interactive Dialogue, Speech Blips, Audio-Synced Reveal, Lip-Sync & Expressive Avatar Polish** | None | Pre-grilling | Mid-line Dialogue interrupts & testimony navigation; inline cue placement ergonomics & `[say=...]` phonetic tag; ActiveText reveal audio blips; host-prepared audio-to-text reveal timing tracks; `model_limits::morph_targets` `64 → 256`; stylized 15-viseme / VRM-5 prepared lip-sync with expression resting-mouth ducking; Twink-backed `Disposable` expression/gaze smoothing; customizable gaze weights, eye-only offsets & blink presets/triggers. |
+| **3A. Interactive Dialogue & Audio-Synced ActiveText** | None *(shares Voice playhead & prepared sidecar seam with **3B**)* | Ready to grill | Mid-line Dialogue interrupts & testimony navigation; inline cue placement ergonomics & `[say=...]` phonetic tag; optional `[0, 1]` expression cue weight; ActiveText reveal audio blips; prepared audio-to-text reveal timing track playback + waveform adjustment & canonical track import. |
+| **3B. Stylized 15-Viseme Lip-Sync & Expressive Avatar Polish** | None *(shares Voice playhead & prepared sidecar seam with **3A**)* | Ready to grill | `model_limits::morph_targets` `64 → 256`; canonical 15-viseme / VRM-5 prepared lip-sync with decoupled zero-AI MFCC generator, manual waveform editor & Character audio preview; Expression ↔ 15-viseme resting-mouth ducking; Twink-backed `Disposable` expression/gaze smoothing; customizable gaze weights, eye-only offsets & blink presets/triggers. |
 | **4. 3D / Point-and-Click Ergonomics & UI/World Bridge** | Soft dependency on **Spec 2** (shared pointer/input conventions) | Pre-grilling *(modular — may grill as one spec or split per slice)* | Live `SurfaceOutput` embeds inside RmlUi + diegetic `Render Surface` pointer UV input forwarding; `Model Node` bone sockets; authored logical pixel dimensions for `LayoutSurface`; Inventory drag-and-drop onto Room-claimed `Drop Surface`s. |
 
-> **Schema cutover coordination:** Even though Specs 1–3 are architecturally independent, serialize atomic cutovers touching `engine/contracts/stage-node-attachments.json`, `contracts.tsv`, compiled-project wire, Save File V1, or `feature-lab` under `SCHEMA_VERSION_POLICY.md`.
+> **Schema cutover coordination:** Even though Specs 1, 2, 3A, and 3B are architecturally independent, serialize atomic cutovers touching `engine/contracts/stage-node-attachments.json`, `contracts.tsv`, compiled-project wire, Save File V1, or `feature-lab` under `SCHEMA_VERSION_POLICY.md`. When grilling **3A** and **3B** back-to-back, pass the first spec's proposed ADR into the second session so the shared Voice playhead timestamp (`RuntimeAudioAdapter`) and prepared Audio Asset sidecar convention align cleanly.
 
 ---
 
@@ -155,50 +158,78 @@ flowchart LR
 
 ---
 
-### 3. Interactive Dialogue, Speech Blips, Audio-Synced Reveal, Lip-Sync & Expressive Avatar Polish
+### 3A. Interactive Dialogue & Audio-Synced ActiveText
 
 **Primary Goals:**
 1. Support interactive non-linear conversations natively inside `Dialogue`—such as *Phoenix Wright* Cross-Examinations (Press, Present Evidence from Court Record, Previous/Next Statement)—without abandoning `Dialogue`'s cue timeline, `speakerSync`, and authoring tools.
-2. Improve mid-line authoring/localization ergonomics and add a phonetic override tag ready for future TTS and forced-alignment pipelines.
-3. Make both **unvoiced** and **voiced** dialogue feel alive: classic typewriter speech blips for unvoiced lines, **prepared audio-to-text reveal timing tracks** so ActiveText reveal and mid-line cues sync tightly to voice acting, and **stylized 15-viseme / VRM-5 lip-sync** across Romance languages, Japanese, Chinese, and other major languages—keeping authored expressive faces cleanly separated from speech so upper-face acting never fights mouth articulation.
-4. Smooth VRM expression/gaze transitions with **Twink** and expose fine-grained gaze bone weights, eye-only angle offsets, and blink presets/triggers for natural character acting.
+2. Improve mid-line authoring/localization ergonomics and add a phonetic override tag ready for script-first ComfyUI TTS and forced-alignment workflows.
+3. Make both **unvoiced** and **voiced** text reveal feel tightly paced: classic typewriter speech blips for unvoiced lines, and **prepared audio-to-text reveal timing tracks** so ActiveText reveal, `[fx=...]` glyph shaders, and mid-line cues sync tightly to live Voice playback (whether human-recorded or ComfyUI-generated).
+4. Keep authoring **expression-first** (no parallel runtime "emotion" concept) while allowing optional continuous `[0, 1]` expression cue weights so both hand-authored lines and future host-side SER-to-Expression tools can express subtle or blended intensities cleanly.
 
 **Planned Scope:**
 - **Mid-Line Dialogue Interrupts & Non-Linear Statement Navigation:**
   - Allow a Dialogue or Sequence block to accept declared **line interrupts** (from a mounted Layout Signal or semantic `Input Action`, carrying optional typed payload such as a presented Interactable ID) while suspended on a Line, routing to a target block or `handoff` without corrupting cursor/history/Rollback invariants.
   - Optional statement navigation hooks (e.g., stepping back/forward across a Sequence's lines for testimony loops).
-- **Inline Cue Placement Ergonomics & ActiveText Phonetic Tag:**
+- **Inline Cue Placement Ergonomics, `[say=...]` Phonetic Tag & Weighted Expression Cues:**
   - Evaluate lightweight inline cue anchors (e.g., `[@id]` referencing structured payloads in `cues:`) to eliminate fragile numeric code-point offset counting in YAML and Localization while preserving single-source cue payloads and static `FeatureContractGraph` validation.
   - Add an ActiveText phonetic override tag (e.g., `[say=...]...[/say]`) that renders inner display text normally, strips cleanly in `TextLog`/display, and exposes a canonical `extract_spoken_text()` projection for future ComfyUI TTS workflows and transcript-assisted forced alignment.
+  - Add an optional `weight` (`0.0–1.0`, default `1.0`) field on `speaker-expression` cues (and expression overrides) so VRM/3D expression intensities can be authored directly and targeted by future host-side SER-to-Expression tools without adding a second emotion taxonomy to the engine.
 - **ActiveText Speech Blips & Prepared Audio-Synced Text Reveal:**
   - Lightweight reveal audio blip profile (Character / Text Style: audio asset, grapheme cadence, pitch jitter, skip whitespace/punctuation, auto-mute during pauses, Skip, or active Voice audio).
-  - Optional host-prepared **Reveal Timing Track** (sparse `(graphemeIndex, timeMs)` checkpoints per localized Voice clip + line) so `ActiveTextPlayback` tracks the live Voice playhead when paired audio exists—landing text reveals, `[fx=...]` glyph shaders, and mid-line cues on the voice actor's delivery, while falling back cleanly to markup pacing when unvoiced or instant-revealed.
-- **Stylized 15-Viseme Lip-Sync, Expression/Mouth Arbitration & Morph Capacity (`64 → 256`):**
-  - Raise `model_limits::morph_targets` from `64` to `256` (zero shader-variant overhead under NovelTea's dirty-checked sparse CPU morph blending) so off-the-shelf VRoid/VRM 1.0 avatars shipping with extra morphs (such as ARKit/VRChat blendshapes) import cleanly and can be combined into authored Character Expressions—without introducing photorealistic 52-channel audio-to-face baking.
-  - Engine-owned prepared **15-Viseme Mouth Track** attached to physical Audio Assets (Oculus/VRChat viseme set covering `PP`/`FF`/`CH`/`SS`/`nn`/`RR` + vowels for Romance languages, Japanese, Mandarin/Cantonese, and Korean), keeping player runtimes 100% ML-free.
-  - Runtime projection in `CharacterModelSpeaking`: direct 15-viseme morph/expression bindings → automatic 5-vowel VRM 1.0 fallback with `PP` forced mouth closure → existing RMS / text-activity fallback when no track is present.
-  - **Expression ↔ 15-Viseme mouth-channel arbitration:** Treat all configured speaking viseme bindings as one unified `Mouth` channel (honoring VRM `overrideMouth`), and support **resting-mouth ducking while speaking**—keeping an Expression's upper face, eyes, brows, cheeks, blush/gloom `materialColorBinds`, and UV swaps at 100% while smoothly attenuating its conflicting mouth morphs during active speech (and letting explicit `overrideMouth: block` expressions lock the mouth intentionally, e.g., gritted teeth or a silent gasp).
-  - Generator-agnostic host boundary (3-tier authoring): built-in zero-weight C++ MFCC vowel/viseme estimator + manual Audio Asset waveform adjustment; optional Apache-2.0 local ONNX forced alignment + phoneme-to-viseme baking (e.g., `Cis-Labs/omniasr-ctc-300m-forced-aligner` or `Qwen/Qwen3-ForcedAligner-0.6B`—avoiding non-commercial `CC-BY-NC` MMS-FA checkpoints); and optional ComfyUI workflows publishing into the exact same prepared track format.
+  - Optional host-prepared **Reveal Timing Track** (sparse `(graphemeIndex, timeMs)` checkpoints per localized Voice clip + line) so `ActiveTextPlayback` tracks the live Voice playhead (`RuntimeAudioAdapter`) when paired audio exists—landing text reveals, `[fx=...]` glyph shaders, and mid-line cues on the voice actor's delivery, while falling back cleanly to markup pacing when unvoiced or instant-revealed.
+  - Zero-AI baseline + optional external alignment boundary: manual timing-marker placement/adjustment on the waveform lane in the Editor + a canonical CLI/Editor import path for externally produced timing tracks (e.g., optional ComfyUI workflows or Apache-2.0 local ONNX aligners such as `Cis-Labs/omniasr-ctc-300m-forced-aligner` or `Qwen/Qwen3-ForcedAligner-0.6B`—never non-commercial `CC-BY-NC` MMS-FA checkpoints).
+
+**Existing Code Seams to Read Before Grilling:**
+- `docs/engine/DIALOGUE.md`, `docs/rendering/ACTIVE_TEXT.md`, `docs/runtime/AUDIO_PLAYBACK.md`, `docs/editor/LOCALIZATION.md`
+- `editor/src/shared/project-schema/authoring-dialogues.ts`, `editor/src/shared/project-schema/dialogue-cue-markup.ts`
+- `engine/src/runtime/runtime_executor_dialogue.cpp`, `engine/src/runtime/flow_executor_dialogue.cpp`
+- `engine/include/noveltea/active_text_playback.hpp`, `engine/src/active_text_playback.cpp`, `engine/src/core/rich_text.cpp`, `engine/src/ui/rmlui/active_text_presenter.cpp`
+- `engine/src/runtime_audio_adapter.cpp`
+
+**Pre-Grilling Decision Frontier:**
+1. **Dialogue interrupts & Rollback/Skip:** Exact checkpoint/rollback rules when interrupting mid-line or navigating backward through testimony lines, and how `showOnce`, seen-tracking, and uncrossed mid-line cues behave on re-visit.
+2. **Inline cue anchors & cross-locale ordering:** Exact anchor syntax (and whether old numeric `offset` authoring retires atomically), plus whether translated locales must preserve source cue order or may reorder independent mid-line cues when grammar flips (SVO ↔ SOV).
+3. **Audio-synced reveal & player speed settings:** How player `textRevealSpeed` (including `instant`), click-to-reveal-rest, `[pause]`/`[wait]` tags, and Voice seeking/pausing interact when a Reveal Timing Track is driving reveal from Voice playback.
+4. **Reveal timing storage & waveform lane UX:** Confirm canonical sidecar/embedded storage format (shared convention with **3B**'s viseme sidecar), how Dialogue lines reference localized timing tracks, and how the Dialogue/Audio waveform lane lets authors snap timing markers and `speaker-expression` cues to vocal peaks.
+5. **Weighted expression cues (`weight: 0..1`):** Confirm how weighted `speaker-expression` cues interact with `isBinary` VRM expressions, 2D layered Characters (ignore vs. threshold/diagnostic), and multi-expression layering vs. single active expression.
+
+---
+
+### 3B. Stylized 3D/VRM Speech, 15-Viseme Lip-Sync & Expressive Avatar Polish
+
+**Primary Goals:**
+1. Unlock real VRoid/VRM 1.0 avatars shipping with extra morphs (ARKit/VRChat blendshapes) without shader-variant overhead, keeping geometry/shape-key creation in external 3D tools (Blender/VRoid) while NovelTea handles expression composition, dialogue track baking/tweaking, and live Character + Audio preview.
+2. Deliver stylized **15-viseme / VRM-5 lip-sync** across Romance languages, Japanese, Chinese, and other major languages with **zero mandatory AI dependencies**—using a clean, decoupled host generator seam so the built-in zero-AI MFCC estimator can be swapped or supplemented later with zero runtime or Editor UI churn.
+3. Guarantee that bold, exaggerated anime expressions never fight 15-viseme lip-sync via **unified mouth-channel arbitration and resting-mouth ducking**.
+4. Smooth VRM expression/gaze transitions with **Twink** and expose fine-grained gaze bone weights, eye-only angle offsets, and blink presets/triggers for natural character acting.
+
+**Planned Scope:**
+- **Morph Target Capacity Bump (`64 → 256`):**
+  - Raise `model_limits::morph_targets` from `64` to `256` (zero shader-variant overhead under NovelTea's dirty-checked sparse CPU morph blending) so off-the-shelf VRoid/VRM 1.0 avatars shipping with extra morphs import cleanly and can be combined into authored Character Expressions—without introducing photorealistic 52-channel audio-to-face baking.
+- **Canonical 15-Viseme Mouth Track & Decoupled Zero-AI Host Generator:**
+  - Engine-owned prepared **15-Viseme Mouth Track** attached to physical Audio Assets (strictly `Disposable`, recording/locale-specific; Oculus/VRChat viseme set covering `PP`/`FF`/`CH`/`SS`/`nn`/`RR` + vowels), keeping player runtimes 100% ML-free.
+  - Runtime projection in `CharacterModelSpeaking` (sampled from `RuntimeAudioAdapter`'s live Voice playhead): direct 15-viseme morph/expression bindings → automatic 5-vowel VRM 1.0 fallback with `PP` forced mouth closure → existing RMS / text-activity fallback when no track is present.
+  - **Decoupled host generator boundary (`PCM → VisemeTrack`):** The canonical prepared track format is the sole contract between tooling, the Editor, and the player runtime. Ship a swappable host-only **zero-AI C++ MFCC estimator** in `tools/` as the default *"Auto-Generate Visemes"* backend, paired with a manual waveform keyframe editor (with a **Character preview picker** in the Audio Asset Editor to audition any Character speaking any Audio Asset live) and a canonical *"Import Track"* path for external tools (Rhubarb, local ONNX aligners, or optional ComfyUI workflows). Swapping the default estimator later touches only that isolated host generator.
+- **Expression ↔ 15-Viseme Mouth-Channel Arbitration:**
+  - Treat all configured speaking viseme bindings (VRM 5 presets, custom 15-viseme expressions, or raw morph targets) as one unified `Mouth` channel honoring VRM `overrideMouth`.
+  - Support **resting-mouth ducking while speaking**: keep an Expression's upper face (eyes, brows, cheeks, blush/gloom `materialColorBinds`, UV swaps) at 100% while smoothly attenuating its conflicting mouth morphs via a Twink-smoothed speaking presence signal during active speech—and honor explicit `overrideMouth: block` expressions for intentionally locked mouths (e.g., gritted teeth or a silent gasp).
 - **Twink-Backed Expression Smoothing, Gaze Customization & Blink Polish:**
-  - Replace raw linear expression fade timers and hand-rolled `-expm1` gaze damping with strictly `Disposable` **Twink** primitives (`twink::Easing`, `twink::DampedValue`, optional `twink::Spring`) for smooth, velocity-preserving, interrupt-safe facial transitions.
+  - Replace raw linear expression fade timers and hand-rolled `-expm1` gaze damping with strictly `Disposable` **Twink** primitives (`twink::Easing`, `twink::DampedValue`, optional `twink::Spring`) for smooth, velocity-preserving, interrupt-safe facial transitions (honoring continuous `[0, 1]` expression weights from **3A**).
   - Expose configurable `headWeight`, `neckWeight`, `chestWeight`, and optional eye-only `eyeOffsetDeg` / angle gaze controls on `ModelGazeIntent` and `Stage Controller` so Lua can script natural eye darts, saccades, and side-glances without dragging the head/torso.
   - Expand `CharacterModelBlink` built-in modes (e.g., **blink-on-large-gaze-shift** and natural distribution presets) plus a disposable `node:trigger_blink()` method on `Stage Controller`.
 
 **Existing Code Seams to Read Before Grilling:**
-- `docs/engine/DIALOGUE.md`, `docs/rendering/ACTIVE_TEXT.md`, `docs/rendering/MODELS.md`, `docs/runtime/AUDIO_PLAYBACK.md`, `docs/editor/LOCALIZATION.md`
-- `editor/src/shared/project-schema/authoring-dialogues.ts`, `editor/src/shared/project-schema/dialogue-cue-markup.ts`
-- `engine/src/runtime/runtime_executor_dialogue.cpp`, `engine/src/runtime/flow_executor_dialogue.cpp`
-- `engine/include/noveltea/active_text_playback.hpp`, `engine/src/active_text_playback.cpp`, `engine/src/core/rich_text.cpp`, `engine/src/ui/rmlui/active_text_presenter.cpp`
+- `docs/rendering/MODELS.md`, `docs/runtime/AUDIO_PLAYBACK.md`, `docs/engine/CHARACTER.md`
 - `engine/include/noveltea/core/prepared_model.hpp` (`model_limits::morph_targets`), `engine/include/noveltea/core/model_humanoid_intent.hpp`, `engine/include/noveltea/core/character_automatic_motion.hpp`, `engine/src/core/character_automatic_motion.cpp`
 - `engine/src/vrm/humanoid.cpp`, `engine/src/stage_presentation.cpp`, `engine/src/runtime_audio_adapter.cpp`, `tools/project_authoring/model_preparation.cpp`
+- `engine/src/script/lua/bind_stage_controller.cpp` (for `node:trigger_blink()` and gaze overrides)
 
 **Pre-Grilling Decision Frontier:**
-1. **Spec sizing (keep unified vs. split 3A / 3B):** Decide at grilling start whether to keep **3A (Dialogue Interrupts, Inline Cue Anchors, `[say=...]` & Blips/Audio-Synced Reveal)** and **3B (Morph Cap `256`, Prepared 15-Viseme Tracks, Expression/Mouth Arbitration, Twink Smoothing & Gaze/Blink Polish)** as two waves under one spec (like `#1004`) or two separate specs.
-2. **Dialogue interrupts & Rollback/Skip:** Exact checkpoint/rollback rules when interrupting mid-line or navigating backward through testimony lines, and how `showOnce`, seen-tracking, and uncrossed mid-line cues behave on re-visit.
-3. **Inline cue anchors & cross-locale ordering:** Exact anchor syntax (and whether old numeric `offset` authoring retires atomically), plus whether translated locales must preserve source cue order or may reorder independent mid-line cues when grammar flips (SVO ↔ SOV).
-4. **Audio-synced reveal & player speed settings:** How player `textRevealSpeed` (including `instant`), click-to-reveal-rest, and `[pause]`/`[wait]` tags interact when a Reveal Timing Track is driving reveal from Voice playback.
-5. **Prepared viseme & timing track storage & host generator defaults:** Physical storage format (binary sidecar / embedded prepared media artifact), default built-in host generator (zero-weight CPU MFCC vs. opt-in Apache-2.0 ONNX aligner such as `omniasr-ctc-300m` / `Qwen3-ForcedAligner` vs. ComfyUI workflow), and Editor waveform scrubber inspection/manual-adjustment scope.
-6. **Expression ↔ 15-viseme mouth arbitration & Twink knobs:** Define how an Expression marks mouth-conflicting morphs vs. upper-face morphs (explicit mouth-morph tags/groups, automatic overlap detection against bound viseme morphs, and per-Expression mouth policy: `duck` | `blend` | `block`), default 15-viseme → VRM-5 mapping rules, and which Twink smoothing/spring settings live on Character Profiles vs. per-cue overrides.
+1. **Prepared viseme track storage & sidecar format:** Lock the binary/metadata sidecar convention on physical Audio Assets (shared with **3A**'s reveal timing track), keyframe quantization/interpolation, and whether the track container should stay general enough (named sparse channel curves) to optionally accept future curve sets without a format rewrite.
+2. **Decoupled MFCC estimator & manual waveform editor scope:** Confirm the `PCM → VisemeTrack` host interface, MFCC calibration/defaults (how 5-vowel acoustic formants + energy/silence/sibilance heuristics map onto the 15-viseme schema), manual keyframe editing affordances in the Audio Asset Editor, and live Character + Expression + Audio audition preview.
+3. **Expression ↔ 15-viseme mouth arbitration:** Define how an Expression identifies mouth-conflicting morphs vs. upper-face morphs (explicit mouth-morph tags/groups vs. automatic overlap detection against bound viseme morphs, plus per-Expression mouth policy: `duck` | `blend` | `block`), and lock default 15-viseme → VRM-5 projection rules (including `PP` closure) and per-Character binding overrides.
+4. **Optional loudness-driven mouth emphasis:** Confirm whether live Voice RMS (already computed by `RuntimeAudioAdapter`) should optionally modulate viseme opening amplitude slightly so yelling opens wider than whispering.
+5. **Twink smoothing, gaze weights & blink triggers:** Confirm which Twink smoothing/spring knobs live on Character Profiles vs. per-cue overrides, exact clamping/composition rules for `eyeOffsetDeg` + `headWeight`/`neckWeight`/`chestWeight`, and thresholds for `blink-on-large-gaze-shift`.
 
 ---
 
@@ -238,7 +269,9 @@ flowchart LR
 Carried over from `docs/rendering/plans/PRESENTATION_ROADMAP.md` (retiring already-closed `#817` and promoting walkable collision, diegetic surface input, `LayoutSurface` dimensions, bone sockets, and Inventory drag-and-drop into Specs 2 and 4 above) plus newly deferred major systems:
 
 ### Speech & Authoring Systems Backlog
-- **TTS & Voice Asset Management (ComfyUI-Backed):** A dedicated voice-generation and management system analogous to NovelTea's Localization workspace—consuming Spec 3's `[say=...]` phonetic tag and `extract_spoken_text()` projection via ComfyUI audio workflows to generate, audition, version, track stale edits, and bind localized Voice Assets per Character and locale.
+- **TTS & Voice Asset Management (ComfyUI-Backed):** A dedicated voice-generation and management system analogous to NovelTea's Localization workspace—supporting a **script-first → ComfyUI TTS → forced-alignment sync** workflow. Consumes Spec 3A's `[say=...]` phonetic tag, `extract_spoken_text()` projection, and authored `speaker-expression` cues as TTS conditioning to generate, audition, version, track stale edits, and bind localized Voice Assets per Character and locale, then runs forced alignment + 15-viseme baking so ActiveText reveal, mid-line cues, and lip-sync lock automatically to the generated audio's real delivery timing.
+- **Optional Host-Side SER-to-Expression Translation & TTS Delivery QA:** Keep the player runtime strictly **expression-first** (never adding a parallel runtime "emotion" taxonomy). If real TTS testing warrants it, add an optional host-side Speech Emotion Recognition pass (using commercial-safe standalone models such as `emotion2vec+` or `SenseVoiceSmall`—never NVIDIA `Audio2Emotion` outside Audio2Face) that caches raw `0.0–1.0` probability matrices strictly on the author's machine and translates them into Character Expressions via configurable thresholds, top-K caps, ducking, and intensity tiers for: (1) drafting editable `speaker-expression` cues, (2) pruning and baking sparse `[0, 1]` expression-weight curves, (3) intensity-shaping authored expressions to match TTS vocal peaks, and (4) flagging batch TTS delivery mismatches (e.g., scripted `furious` line generated as `neutral`).
+- **Optional Local ONNX Forced-Alignment / Viseme Generator Backend:** Plug an opt-in downloadable Apache-2.0 local ONNX backend (such as `Cis-Labs/omniasr-ctc-300m-forced-aligner` or `Qwen/Qwen3-ForcedAligner-0.6B`) behind Spec 3A/3B's decoupled host generator interface for authors who want neural alignment without running a ComfyUI server.
 
 ### Rendering, Backend & Rich-Media Backlog
 - **WebGPU Backend (`bgfx` `renderer_webgpu.cpp` / `emdawnwebgpu`) & Optional Compute Upgrade:** Track as a standalone platform/backend ticket once `bgfx`'s Emscripten WebGPU path (`emdawnwebgpu` swapchain resize, `bgfx::readTexture`, `rmlui-bgfx` validation) and browser coverage mature. Once `BGFX_CAPS_COMPUTE` is available across target platforms, the 3-`vec4` `NtParticle` contract allows adding an opt-in compute particle backend without rewriting existing ping-pong shaders.

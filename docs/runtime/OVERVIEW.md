@@ -150,6 +150,7 @@ Build and run what you touched, as described in [Build and Verify](../build/BUIL
   order, command or capability rules
 - [Presentation feature route](PRESENTATION_FEATURE_ROUTE.md): finite operations and completions
 - [Audio playback](AUDIO_PLAYBACK.md): loops, filters, ducking, seeking
+- [ADR 0028](../adr/0028-voice-playback-prepared-speech-tracks-and-dialogue-reveal-authority.md) — accepted design for Voice playback and Dialogue reveal, pending implementation
 - [Cinematic playback](CINEMATIC_PLAYBACK.md): full-screen video
 - [Player profiles and settings](PLAYER_PROFILES.md): progression, unlocks, preferences
 - [Flow prediction](FLOW_PREDICTION.md): prefetching ahead of Flow

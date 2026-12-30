@@ -229,13 +229,31 @@ _See_: `docs/engine/DIALOGUE.md`
 The engine-retained active presentation window of a Dialogue Invocation—holding either the current line (`replace`) or a bounded sequence of recent lines and optional player choices (`append`) together with their localized occurrences and extensible `PersistableValue` metadata—so ADV, NVL, speech-bubble, and chat Layouts reconstruct identically across Save/Load, Rollback, and locale switching.
 
 **Dialogue Cue**:
-A typed conversation-timed presentation action embedded between Dialogue text segments, such as a Character presentation change, sound effect, or common camera emphasis. ActiveText-style semantic markup is authoring shorthand for these cues rather than a separate runtime behavior system.
+A typed presentation action associated with a point or span in a Dialogue Line, such as a sound effect at a word or a Character Expression over a phrase.
+
+**Line Interrupt**:
+A declared response to an Input Action, Dialogue Layout control or Layout Signal that abandons the current Dialogue Line and transfers control to a Dialogue block or through a Dialogue Handoff.
+
+**Interrupt Continuation**:
+The return position a Dialogue Invocation keeps when a Line Interrupt opens a branch that can return to the interrupted Line or continue with the next eligible Line.
+
+**Statement Navigation**:
+Player-directed movement to the previous or next eligible Line in a Dialogue Sequence. Each destination is a new visit within the ongoing conversation, distinct from Rollback.
 
 **Dialogue Handoff**:
 An engine-owned pause that returns control from an active Dialogue to the next sequential Event of its direct awaiting Scene caller without ending the Dialogue Invocation. A later Scene Event may resume that exact Dialogue from its retained conversation position.
 
 **Voice Cue**:
-A Dialogue Cue that associates voice audio with a stable Dialogue line or segment position. Checkpoints retain the Dialogue cursor and cue-execution position rather than decoder or sample state.
+A Dialogue Cue that associates a voice recording with a Dialogue Line or part of a Line.
+
+**Voice Playhead**:
+The current position in the recording for one occurrence of Voice playback. Two simultaneous readings by the same speaker have separate Voice Playheads.
+
+**Speech Sidecar**:
+The set of time-based speech tracks associated with one concrete Audio Asset. Languages that use the same recording through that Asset share its Speech Sidecar.
+
+**Reveal Timing Track**:
+A mapping between positions in one voice recording and the boundaries of visible graphemes in a particular text realization. The same recording can have distinct mappings for different translations.
 
 **Map**:
 An optional, typically image-backed authored presentation and selection projection over Rooms and authoritative Room exits. It does not define a second navigation topology; generated graph layout is only an authoring convenience.
