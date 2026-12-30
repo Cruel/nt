@@ -117,9 +117,13 @@ def load_poses(output):
         for node in record["nodes"]:
             for space in ("local", "model"):
                 transform = node[space]
-                assert len(transform["position"]) == 3
-                assert len(transform["rotation"]) == 4
-                assert len(transform["scale"]) == 3
+                assert len(transform["matrix"]) == 16
+                if transform["position"] is not None:
+                    assert len(transform["position"]) == 3
+                    assert len(transform["rotation"]) == 4
+                    assert len(transform["scale"]) == 3
+                else:
+                    assert transform["rotation"] is None and transform["scale"] is None
     return records
 
 
@@ -484,6 +488,115 @@ def local_files(cli, project, root, expected):
     assert contents(empty) == before, "A local capture changed or added files"
 
 
+def review_regressions(cli, project, root):
+    """Regressions for local clip-free capture, gaze/scene/shear poses, and sub-ms durations."""
+    import struct
+    from procedural_vrm_fixtures import reference_animation, reference_bone_avatar
+
+    local_dir = root / "reg-local"
+    local_dir.mkdir()
+    local_vrm = local_dir / "avatar.vrm"
+    shutil.copyfile(project / "assets/models/reference.vrm", local_vrm)
+
+    # Local capture without a clip must not dereference an empty VRMA selector.
+    empty_out = root / "reg-local-noclip"
+    no_clip = subprocess.run(
+        [str(cli), "--json", "capture", "model", str(local_vrm), "--duration-ms", "100",
+         "--width", "128", "--backend", "software", "--output-dir", str(empty_out)],
+        cwd=local_dir, env={**os.environ, "NOVELTEA_NO_DAEMON": "1"},
+        capture_output=True, text=True, timeout=120)
+    assert no_clip.returncode == 0 and not no_clip.stderr, (no_clip.stdout, no_clip.stderr)
+    assert json.loads(no_clip.stdout)["success"] is True
+
+    # Helper to load/save a procedural GLB fixture with targeted mutations.
+    def read_glb(path):
+        raw = path.read_bytes()
+        jlen = struct.unpack_from("<I", raw, 12)[0]
+        doc = json.loads(raw[20:20 + jlen].decode("utf-8"))
+        bstart = 20 + jlen
+        blen = struct.unpack_from("<I", raw, bstart)[0]
+        return doc, bytearray(raw[bstart + 8:bstart + 8 + blen])
+
+    # Bone-gaze: camera target matches world target at the exact camera position in both PNG and pose.
+    gaze_dir = root / "reg-gaze"
+    gaze_dir.mkdir()
+    gaze_vrm = gaze_dir / "bone-gaze.vrm"
+    gaze_doc, gaze_buf = reference_bone_avatar()
+    gaze_vrm.write_bytes(glb(gaze_doc, bytearray(gaze_buf)))
+    cam_args = ("--camera-position", "1,1.5,2", "--camera-target", "0,1.2,0", "--camera-fov", "40",
+                "--duration-ms", "100", "--fps", "10", "--width", "128", "--backend", "software",
+                "--dump-pose")
+    gaze_results = {}
+    for label, target in (("camera", "camera"), ("world", "world:1,1.5,2"), ("none", "none")):
+        out = root / f"reg-gaze-{label}"
+        proc = subprocess.run(
+            [str(cli), "--json", "capture", "model", str(gaze_vrm), *cam_args,
+             "--gaze-target", target, "--output-dir", str(out)],
+            cwd=gaze_dir, env={**os.environ, "NOVELTEA_NO_DAEMON": "1"},
+            capture_output=True, text=True, timeout=120)
+        assert proc.returncode == 0 and not proc.stderr, (label, proc.stdout, proc.stderr)
+        manifest = json.loads((out / "capture.json").read_text())
+        head = next(n for n in load_poses(out)[0]["nodes"] if n["name"] == "head")
+        gaze_results[label] = (manifest["frames"][0]["sha256"], head["local"]["matrix"])
+    assert gaze_results["camera"][0] == gaze_results["world"][0]
+    for a, b in zip(gaze_results["camera"][1], gaze_results["world"][1]):
+        assert abs(a - b) < 1e-5, (gaze_results["camera"][1], gaze_results["world"][1])
+    assert any(abs(a - b) > 1e-4 for a, b in zip(gaze_results["camera"][1], gaze_results["none"][1]))
+
+    # Unvisited node outside the selected scene is still exported, and shear exports matrix with null TRS.
+    extra_doc, extra_buf = read_glb(local_vrm)
+    extra_doc["nodes"].append({"name": "orphanNode", "translation": [0.25, 0.5, 0.0]})
+    parent_idx = len(extra_doc["nodes"])
+    child_idx = parent_idx + 1
+    s = math.sin(math.pi / 8.0)
+    c = math.cos(math.pi / 8.0)
+    extra_doc["nodes"].append({"name": "shearParent", "scale": [2.0, 1.0, 1.0], "children": [child_idx]})
+    extra_doc["nodes"].append({"name": "shearChild", "rotation": [0.0, 0.0, s, c]})
+    extra_doc["scenes"][0]["nodes"].append(parent_idx)
+    extra_vrm = local_dir / "extra-shear.vrm"
+    extra_vrm.write_bytes(glb(extra_doc, extra_buf))
+    extra_out = root / "reg-extra-shear"
+    proc = subprocess.run(
+        [str(cli), "--json", "capture", "model", str(extra_vrm), "--duration-ms", "100",
+         "--fps", "10", "--width", "128", "--backend", "software", "--dump-pose",
+         "--output-dir", str(extra_out)],
+        cwd=local_dir, env={**os.environ, "NOVELTEA_NO_DAEMON": "1"},
+        capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 0 and not proc.stderr, (proc.stdout, proc.stderr)
+    exported = load_poses(extra_out)[0]["nodes"]
+    assert len(exported) == len(extra_doc["nodes"]), (len(exported), len(extra_doc["nodes"]))
+    by_name = {n["name"]: n for n in exported}
+    assert "orphanNode" in by_name
+    assert by_name["shearChild"]["model"]["position"] is None
+    assert by_name["shearChild"]["model"]["rotation"] is None
+    assert by_name["shearChild"]["model"]["scale"] is None
+    assert len(by_name["shearChild"]["model"]["matrix"]) == 16
+
+    # Sub-millisecond clip duration (1.00025 s) + 1.0 s settle at 10 fps => 21 frames ending at 2.0 s.
+    vrma_doc, vrma_buf = reference_animation()
+    vrma_buf = bytearray(vrma_buf)
+    acc_idx = vrma_doc["animations"][0]["samplers"][0]["input"]
+    acc = vrma_doc["accessors"][acc_idx]
+    bv = vrma_doc["bufferViews"][acc["bufferView"]]
+    off = bv.get("byteOffset", 0) + acc.get("byteOffset", 0)
+    last_off = off + (acc["count"] - 1) * 4
+    struct.pack_into("<f", vrma_buf, last_off, 1.00025)
+    acc["max"] = [1.00025]
+    subms_vrma = local_dir / "subms.vrma"
+    subms_vrma.write_bytes(glb(vrma_doc, vrma_buf))
+    subms_out = root / "reg-subms"
+    proc = subprocess.run(
+        [str(cli), "--json", "capture", "model", str(local_vrm), "--vrma", str(subms_vrma),
+         "--fps", "10", "--width", "128", "--backend", "software", "--output-dir", str(subms_out)],
+        cwd=local_dir, env={**os.environ, "NOVELTEA_NO_DAEMON": "1"},
+        capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 0 and not proc.stderr, (proc.stdout, proc.stderr)
+    subms_manifest = json.loads((subms_out / "capture.json").read_text())
+    assert len(subms_manifest["frames"]) == 21, len(subms_manifest["frames"])
+    assert abs(subms_manifest["frames"][-1]["timeMs"] - 2000.0) < 1e-9
+    assert "durationSeconds" not in subms_manifest["clip"]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cli", type=Path, required=True)
@@ -588,6 +701,7 @@ def main():
         local_files(cli, project, root, still)
         replacement(cli, project, root, root / "long", motion)
         video_capture(cli, project, root, root / "long")
+        review_regressions(cli, project, root)
         capture(cli, project, project / "assets/frames", *motion, *SIZE, code=5)
         assert not list(root.glob(".noveltea-render-*"))
 

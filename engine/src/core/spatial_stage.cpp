@@ -7211,6 +7211,8 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                         if (local.world_bounds)
                             visual_bounds.emplace(local.node, *local.world_bounds);
                     }
+                    frame.visual_model_poses.emplace(
+                        node.occurrence, visual_pose ? std::move(*visual_pose) : pose.value());
                     PreparedModelStaticPose world_pose;
                     for (const auto& local : pose.value().nodes) {
                         auto& sample = world_pose.nodes.emplace_back(

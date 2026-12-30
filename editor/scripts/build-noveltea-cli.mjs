@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import { readNovelTeaBuildIdentity } from '../../scripts/noveltea-version.mjs';
 import { removeCliRelocation } from './cleanup-cli-relocation.mjs';
+import { REQUIRED_REVIEW_MOTION_FILES } from './editor-distribution-lib.mjs';
 import { nativeCliCcacheArguments } from './native-cli-ccache.mjs';
 import { stagePrivateMediaTools } from './private-media-tools.mjs';
 
@@ -185,17 +186,11 @@ try {
     });
   }
   const cli = path.join(relocatedRoot, executableName);
-  for (const required of [
-    'head-turn-stop.vrma',
-    'body-turn-stop.vrma',
-    'Idle_Talking_Loop.vrma',
-    'Walk_Loop.vrma',
-    'Sprint_Loop.vrma',
-    'NOTICE.txt',
-  ]) {
+  for (const required of REQUIRED_REVIEW_MOTION_FILES) {
     if (!existsSync(path.join(relocatedRoot, 'assets', 'review-motions', required)))
       throw new Error(`Relocated native CLI is missing review motion asset: ${required}`);
   }
+  run(cli, ['__verify-review-page', '--json'], { cwd: os.tmpdir() });
   run(cmake, [
     '-DNOVELTEA_VERIFY_ONLY=ON',
     `-DNOVELTEA_SHADER_VARIANTS=${macos ? 'metal' : 'glsl-330'}`,

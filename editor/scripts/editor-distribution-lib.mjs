@@ -191,6 +191,15 @@ export async function pathExists(target) {
   }
 }
 
+export const REQUIRED_REVIEW_MOTION_FILES = Object.freeze([
+  'head-turn-stop.vrma',
+  'body-turn-stop.vrma',
+  'Idle_Talking_Loop.vrma',
+  'Walk_Loop.vrma',
+  'Sprint_Loop.vrma',
+  'NOTICE.txt',
+]);
+
 export async function verifyStandaloneNovelTeaCli(cliPath) {
   const home = os.tmpdir();
   const env =
@@ -220,6 +229,24 @@ export async function verifyStandaloneNovelTeaCli(cliPath) {
   ) {
     throw new Error(
       `Standalone NovelTea CLI version smoke failed: stdout=${JSON.stringify(result.stdout)} stderr=${JSON.stringify(result.stderr)}`,
+    );
+  }
+  const pageCheck = await runCommand(cliPath, ['__verify-review-page', '--json'], {
+    cwd: home,
+    env,
+    capture: true,
+  });
+  let pagePayload;
+  try {
+    pagePayload = JSON.parse(pageCheck.stdout);
+  } catch (error) {
+    throw new Error(
+      `Standalone NovelTea CLI review page check returned invalid JSON: ${String(error)}`,
+    );
+  }
+  if (pagePayload?.success !== true || pagePayload?.exitCode !== 0 || pageCheck.stderr !== '') {
+    throw new Error(
+      `Standalone NovelTea CLI embedded review page check failed: stdout=${JSON.stringify(pageCheck.stdout)} stderr=${JSON.stringify(pageCheck.stderr)}`,
     );
   }
 }
@@ -842,14 +869,7 @@ export async function verifyStage(stageRoot, options = {}) {
       throw new Error(`Staged NovelTea UI Test system asset is missing: ${required}`);
     }
   }
-  for (const required of [
-    'head-turn-stop.vrma',
-    'body-turn-stop.vrma',
-    'Idle_Talking_Loop.vrma',
-    'Walk_Loop.vrma',
-    'Sprint_Loop.vrma',
-    'NOTICE.txt',
-  ]) {
+  for (const required of REQUIRED_REVIEW_MOTION_FILES) {
     if (
       !(await pathExists(path.join(resourcesRoot, 'bin', 'assets', 'review-motions', required)))
     ) {

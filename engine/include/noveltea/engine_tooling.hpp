@@ -202,8 +202,10 @@ public:
         std::uint32_t index = 0;
         std::string name;
         std::optional<std::uint32_t> parent;
-        core::Transform local;
-        core::Transform model;
+        core::Mat4 local_matrix = core::identity_matrix;
+        std::optional<core::Transform> local;
+        core::Mat4 model_matrix = core::identity_matrix;
+        std::optional<core::Transform> model;
     };
     [[nodiscard]] static core::DiagnosticResult<std::vector<CapturedModelNodePose>>
     capture_focused_model_pose(const Engine& engine);

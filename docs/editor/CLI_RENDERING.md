@@ -149,14 +149,18 @@ With `--dump-pose`, `poses.jsonl` is written beside `capture.json`. It is JSON L
 captured frame in order:
 
 ```json
-{"schema":"noveltea.capture-pose","version":1,"frame":0,"tick":0,"timeMs":0,"units":"meters","axes":"gltf","nodes":[{"index":0,"name":"hips","parent":null,"local":{"position":[0,1,0],"rotation":[0,0,0,1],"scale":[1,1,1]},"model":{"position":[0,1,0],"rotation":[0,0,0,1],"scale":[1,1,1]}}]}
+{"schema":"noveltea.capture-pose","version":1,"frame":0,"tick":0,"timeMs":0,"units":"meters","axes":"gltf","nodes":[{"index":0,"name":"hips","parent":null,"local":{"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,1,0,1],"position":[0,1,0],"rotation":[0,0,0,1],"scale":[1,1,1]},"model":{"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,1,0,1],"position":[0,1,0],"rotation":[0,0,0,1],"scale":[1,1,1]}}]}
 ```
 
 - **Units and axes:** metres, glTF right-handed Y-up (`+Y` up, `+Z` forward). Quaternions are `[x, y, z, w]`.
-- **Transforms:** each node carries its drawn pose (including springs, constraints and clip evaluation) in
-  both `local` space (relative to its parent) and `model` space (relative to the Model root).
-- **Node identifiers:** `index` is the glTF node index in the Model, stable for a given avatar file, ordered
-  ascending. `name` is the node name and `parent` is its parent's `index` or `null` for a root.
+  `matrix` is a 16-element column-major 4×4 matrix.
+- **Transforms:** each node carries its drawn pose (including gaze targets, springs, constraints and clip
+  evaluation) in both `local` space (relative to its parent) and `model` space (relative to the Model root).
+  `matrix` is always present and exact even when a nonuniformly scaled parent and rotated child introduce
+  shear; `position`, `rotation` and `scale` are `null` when a transform cannot be decomposed to exact TRS.
+- **Node identifiers:** every glTF node in the Model is exported (including nodes outside the selected scene).
+  `index` is the glTF node index in the Model, stable for a given avatar file, ordered ascending. `name` is
+  the node name and `parent` is its parent's `index` or `null` for a root.
 - **Size limit:** `poses.jsonl` is capped at 256 MiB and counts toward the 4 GiB capture limit.
 
 ### Compare a capture in Blender
@@ -191,11 +195,13 @@ produces an offline Avatar Review using the built-in `humanoid-review` Review Pr
 
 - **Batch reviews.** Passing several avatars runs them one at a time with the same preset, `--motion`
   clips (pinned once at the start so every avatar gets identical bytes), and settings. Each avatar goes
-  in its own subfolder named after the file or Asset ID. Matching folder names (case-insensitively) are
-  refused with exit 2 before any work starts. If one avatar fails (invalid file, missing Asset ID
-  Project, or render/timeout failure), the remaining avatars still run, and the command exits with the
-  first failure's exit code and names the failed avatar(s). Interrupting a batch stops immediately,
-  leaves no child processes behind, keeps earlier completed results, and exits with 130.
+  in its own subfolder named after the file or Asset ID. Matching folder names (Unicode case-folded) and
+  the reserved comparison page name `index.html` are refused with exit 2 before any work starts. If one
+  avatar fails (invalid file, missing Asset ID Project, or render/timeout failure), the remaining avatars
+  still run, and the command exits with the first failure's exit code and names the failed avatar(s). A
+  batch in which no new avatar succeeds leaves any previous comparison `index.html` intact. Interrupting
+  a batch stops immediately, leaves no child processes behind, keeps earlier completed results, and exits
+  with 130.
 - **Comparison page.** A batch writes a top-level `index.html` using the same embedded offline template.
   It lets you pick any still, expression sheet, turntable or movement and compare every avatar side by
   side (with synchronized Play / Pause / Restart controls for video items), shows failed and interrupted

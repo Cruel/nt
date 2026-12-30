@@ -7082,7 +7082,9 @@ EngineTooling::capture_focused_model_pose(const Engine& engine)
             .index = node.index,
             .name = std::move(node.name),
             .parent = node.parent,
+            .local_matrix = node.local_matrix,
             .local = node.local,
+            .model_matrix = node.model_matrix,
             .model = node.model,
         });
     return R::success(std::move(result));

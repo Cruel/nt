@@ -2016,6 +2016,7 @@ struct WorldStageOutputFrame {
     std::vector<WorldInputTarget> regions;
     std::vector<EvaluatedStageNode> evaluated_nodes = {};
     std::map<StageOccurrenceId, PreparedModelStaticPose> model_poses = {};
+    std::map<StageOccurrenceId, PreparedModelStaticPose> visual_model_poses = {};
     StageLighting lighting = {};
     ToneMapping tone_mapping = ToneMapping::Aces;
     ColorPipeline color_pipeline = ColorPipeline::Sdr;

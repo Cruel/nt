@@ -11,6 +11,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -492,6 +493,118 @@ def verify_batch_review(cli, vrm_path, travel_vrma, tmp, empty, expected_skipped
     )
     assert (unrelated_html / "index.html").read_text() == "<html><body>someone else</body></html>"
 
+    # Reserved batch comparison page name and Unicode case-folded folder collisions exit 2.
+    reserved_vrm = tmp / "index.html.vrm"
+    reserved_vrm.write_bytes(vrm_path.read_bytes())
+    run_cli(cli, ["review", reserved_vrm, alpha_vrm], cwd=empty, code=2)
+    upper_dir = tmp / "unicode-upper"
+    lower_dir = tmp / "unicode-lower"
+    upper_dir.mkdir()
+    lower_dir.mkdir()
+    upper_vrm = upper_dir / "Ä.vrm"
+    lower_vrm = lower_dir / "ä.vrm"
+    upper_vrm.write_bytes(vrm_path.read_bytes())
+    lower_vrm.write_bytes(vrm_path.read_bytes())
+    run_cli(cli, ["review", upper_vrm, lower_vrm], cwd=empty, code=2)
+
+    # Symlink ancestors and Project shaders/support/.git folders are refused with exit 5.
+    real_parent = tmp / "real-parent"
+    real_parent.mkdir()
+    sym_parent = tmp / "sym-parent"
+    sym_parent.symlink_to(real_parent)
+    run_cli(cli, ["review", alpha_vrm, "--output-dir", sym_parent / "out"], cwd=empty, code=5)
+    guard_proj = tmp / "guard-proj"
+    shutil.copytree(SOURCE, guard_proj)
+    (guard_proj / "shaders").mkdir(exist_ok=True)
+    run_cli(
+        cli,
+        ["--project", guard_proj, "review", alpha_vrm, "--output-dir", guard_proj / "shaders" / "out"],
+        cwd=empty,
+        code=5,
+    )
+    assert not (guard_proj / "shaders" / "out").exists()
+
+    # Completely failed batch preserves an existing recognized comparison page byte-for-byte.
+    prev_batch = tmp / "prev-batch"
+    prev_batch.mkdir()
+    prev_index = prev_batch / "index.html"
+    prev_bytes = "<!--noveltea-batch-review--><html><body>previous</body></html>"
+    prev_index.write_text(prev_bytes, encoding="utf-8")
+    run_cli(
+        cli,
+        ["review", tmp / "missing-a.vrm", tmp / "missing-b.vrm", "--output-dir", prev_batch],
+        cwd=empty,
+        code=4,
+    )
+    assert prev_index.read_text(encoding="utf-8") == prev_bytes
+
+    # Review warnings from worker fallback propagate into review.json and index.html,
+    # and deleting traits.yaml during a Project review fails with exit 5 source drift.
+    real_worker = cli.parent / "noveltea-engine-worker"
+    if real_worker.is_file():
+        fb_dir = tmp / "fallback-check"
+        fb_dir.mkdir()
+        fb_flag = fb_dir / "failed-once"
+        fb_wrapper = fb_dir / "worker"
+        fb_wrapper.write_text(
+            f"#!{sys.executable}\n"
+            "import json, subprocess, sys\n"
+            "from pathlib import Path\n"
+            f"flag = Path({str(fb_flag)!r})\n"
+            "req = json.loads(Path(sys.argv[2]).read_text())\n"
+            "if req.get('backend') == 'auto' and not flag.exists():\n"
+            "    flag.touch()\n"
+            "    resp = {'schema': 'noveltea.engine-render-response', 'version': 1,\n"
+            "            'requestId': req['requestId'], 'ok': False, 'exitCode': 6,\n"
+            "            'renderer': None, 'diagnostics': [{'code': 'render.graphics_init_failed',\n"
+            "            'path': '/', 'severity': 'error', 'message': 'simulated init failure'}]}\n"
+            "    Path(sys.argv[3]).write_text(json.dumps(resp))\n"
+            "    sys.exit(1)\n"
+            f"sys.exit(subprocess.run([{str(real_worker)!r}, *sys.argv[1:]]).returncode)\n",
+            encoding="utf-8",
+        )
+        fb_wrapper.chmod(0o755)
+        fb_out = tmp / "fallback-out"
+        fb_res = run_cli(
+            cli,
+            ["review", vrm_path, "--output-dir", fb_out, "--width", 160,
+             "--height", 160, "--backend", "auto"],
+            env={**os.environ, "NOVELTEA_ENGINE_WORKER": str(fb_wrapper)},
+        )
+        assert fb_res["review"]["warningCount"] >= 2, fb_res
+        fb_manifest = json.loads((fb_out / "sample" / "review.json").read_text())
+        fb_codes = [w["code"] for w in fb_manifest["warnings"]]
+        assert "render.software_fallback" in fb_codes, fb_codes
+        assert "render.software_fallback" in (fb_out / "sample" / "index.html").read_text()
+
+        drift_proj = tmp / "drift-proj"
+        shutil.copytree(SOURCE, drift_proj)
+        generate(drift_proj / "assets/models", reference=True)
+        drift_flag = fb_dir / "removed-traits"
+        drift_wrapper = fb_dir / "drift-worker"
+        drift_wrapper.write_text(
+            f"#!{sys.executable}\n"
+            "import subprocess, sys\n"
+            "from pathlib import Path\n"
+            f"flag = Path({str(drift_flag)!r})\n"
+            f"traits = Path({str(drift_proj / 'traits.yaml')!r})\n"
+            "if not flag.exists() and traits.exists():\n"
+            "    flag.touch()\n"
+            "    traits.unlink()\n"
+            f"sys.exit(subprocess.run([{str(real_worker)!r}, *sys.argv[1:]]).returncode)\n",
+            encoding="utf-8",
+        )
+        drift_wrapper.chmod(0o755)
+        drift_out = tmp / "drift-out"
+        run_cli(
+            cli,
+            ["--project", drift_proj, "review", "avatar", "--output-dir", drift_out,
+             "--width", 160, "--height", 160, "--backend", "software"],
+            env={**os.environ, "NOVELTEA_ENGINE_WORKER": str(drift_wrapper)},
+            code=5,
+        )
+        assert not (drift_out / "avatar").exists()
+
     temp_batch_root = None
     try:
         batch_res = run_cli(
@@ -956,6 +1069,33 @@ def main():
                 # 7. Exact simulation invariants: capture keeps travel, review locks hips XZ,
                 #    and turntable leaves every spring/node pose identical to a still camera.
                 verify_worker_invariants(cli, vrm_path, travel_vrma, tmp)
+
+                # 8. Distribution self-check for the embedded review page template.
+                page_check = subprocess.run(
+                    [str(cli), "__verify-review-page", "--json"],
+                    capture_output=True, text=True, timeout=30)
+                assert page_check.returncode == 0 and not page_check.stderr, (
+                    page_check.stdout, page_check.stderr)
+                assert json.loads(page_check.stdout) == {"success": True, "exitCode": 0}
+
+                # 9. Interrupting a review preserves an unrelated file placed in a new --output-dir.
+                keep_out = tmp / "keep-unrelated"
+                sentinel = keep_out / "keep-me.txt"
+                proc = subprocess.Popen(
+                    [str(cli), "--json", "review", str(vrm_path), "--output-dir", str(keep_out),
+                     "--width", "160", "--height", "160", "--backend", "software"],
+                    env={**os.environ, "NOVELTEA_NO_DAEMON": "1"},
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                )
+                deadline = time.monotonic() + 10.0
+                while not keep_out.exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                assert keep_out.exists()
+                sentinel.write_text("do not delete", encoding="utf-8")
+                proc.send_signal(signal.SIGINT)
+                proc.communicate(timeout=30)
+                assert proc.returncode == 130, proc.returncode
+                assert sentinel.read_text(encoding="utf-8") == "do not delete"
 
             if args.suite in ("all", "batch"):
                 # Batch review: collision refusal, partial failure, comparison page, re-run,

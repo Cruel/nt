@@ -3,6 +3,7 @@
 #include "native_cli_capture_contract.hpp"
 #include "native_cli_paths.hpp"
 #include "native_cli_render_protocol.hpp"
+#include "native_cli_render_fence.hpp"
 #include "native_cli_render_video.hpp"
 #include "native_compiled_project.hpp"
 #include "native_focused_preview_preparation.hpp"
@@ -227,12 +228,150 @@ std::string sanitize_subfolder_name(std::string_view raw)
     return out;
 }
 
+std::uint32_t decode_utf8_codepoint(std::string_view text, std::size_t& offset)
+{
+    const auto b0 = static_cast<unsigned char>(text[offset]);
+    if (b0 < 0x80) {
+        ++offset;
+        return b0;
+    }
+    if ((b0 & 0xE0) == 0xC0 && offset + 1 < text.size()) {
+        const auto b1 = static_cast<unsigned char>(text[offset + 1]);
+        if ((b1 & 0xC0) == 0x80) {
+            const std::uint32_t cp = ((b0 & 0x1Fu) << 6) | (b1 & 0x3Fu);
+            if (cp >= 0x80) {
+                offset += 2;
+                return cp;
+            }
+        }
+    } else if ((b0 & 0xF0) == 0xE0 && offset + 2 < text.size()) {
+        const auto b1 = static_cast<unsigned char>(text[offset + 1]);
+        const auto b2 = static_cast<unsigned char>(text[offset + 2]);
+        if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80) {
+            const std::uint32_t cp = ((b0 & 0x0Fu) << 12) | ((b1 & 0x3Fu) << 6) | (b2 & 0x3Fu);
+            if (cp >= 0x800) {
+                offset += 3;
+                return cp;
+            }
+        }
+    } else if ((b0 & 0xF8) == 0xF0 && offset + 3 < text.size()) {
+        const auto b1 = static_cast<unsigned char>(text[offset + 1]);
+        const auto b2 = static_cast<unsigned char>(text[offset + 2]);
+        const auto b3 = static_cast<unsigned char>(text[offset + 3]);
+        if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
+            const std::uint32_t cp =
+                ((b0 & 0x07u) << 18) | ((b1 & 0x3Fu) << 12) | ((b2 & 0x3Fu) << 6) | (b3 & 0x3Fu);
+            if (cp >= 0x10000 && cp <= 0x10FFFF) {
+                offset += 4;
+                return cp;
+            }
+        }
+    }
+    ++offset;
+    return 0xFFFD0000u | b0; // Preserve invalid raw byte distinctly.
+}
+
+void append_utf8_codepoint(std::string& out, std::uint32_t cp)
+{
+    if ((cp & 0xFFFF0000u) == 0xFFFD0000u) {
+        out.push_back(static_cast<char>(cp & 0xFFu));
+    } else if (cp < 0x80) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp < 0x800) {
+        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp < 0x10000) {
+        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else {
+        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+}
+
+std::uint32_t unicode_simple_case_fold(std::uint32_t cp)
+{
+    if (cp >= 'A' && cp <= 'Z')
+        return cp + 0x20;
+    if ((cp >= 0x00C0 && cp <= 0x00D6) || (cp >= 0x00D8 && cp <= 0x00DE))
+        return cp + 0x20;
+    if (cp == 0x00B5)
+        return 0x03BC;
+    if (cp >= 0x0100 && cp <= 0x012E && (cp & 1u) == 0)
+        return cp + 1;
+    if (cp >= 0x0132 && cp <= 0x0136 && (cp & 1u) == 0)
+        return cp + 1;
+    if (cp >= 0x0139 && cp <= 0x0147 && (cp & 1u) == 1)
+        return cp + 1;
+    if (cp >= 0x014A && cp <= 0x0176 && (cp & 1u) == 0)
+        return cp + 1;
+    if (cp == 0x0178)
+        return 0x00FF;
+    if (cp >= 0x0179 && cp <= 0x017D && (cp & 1u) == 1)
+        return cp + 1;
+    if (cp == 0x017F)
+        return 's';
+    if (cp >= 0x01CD && cp <= 0x01DB && (cp & 1u) == 1)
+        return cp + 1;
+    if (cp >= 0x01DE && cp <= 0x01EE && (cp & 1u) == 0)
+        return cp + 1;
+    if (cp >= 0x01F8 && cp <= 0x021E && (cp & 1u) == 0)
+        return cp + 1;
+    if (cp >= 0x0222 && cp <= 0x0232 && (cp & 1u) == 0)
+        return cp + 1;
+    if (cp >= 0x0246 && cp <= 0x024E && (cp & 1u) == 0)
+        return cp + 1;
+    if (cp == 0x0386)
+        return 0x03AC;
+    if (cp >= 0x0388 && cp <= 0x038A)
+        return cp + 0x25;
+    if (cp == 0x038C)
+        return 0x03CC;
+    if (cp >= 0x038E && cp <= 0x038F)
+        return cp + 0x3F;
+    if ((cp >= 0x0391 && cp <= 0x03A1) || (cp >= 0x03A3 && cp <= 0x03AB))
+        return cp + 0x20;
+    if (cp == 0x03C2)
+        return 0x03C3;
+    if (cp >= 0x0400 && cp <= 0x040F)
+        return cp + 0x50;
+    if (cp >= 0x0410 && cp <= 0x042F)
+        return cp + 0x20;
+    if (cp >= 0x0460 && cp <= 0x0480 && (cp & 1u) == 0)
+        return cp + 1;
+    if (cp >= 0x048A && cp <= 0x04BE && (cp & 1u) == 0)
+        return cp + 1;
+    if (cp >= 0x04C1 && cp <= 0x04CD && (cp & 1u) == 1)
+        return cp + 1;
+    if (cp >= 0x04D0 && cp <= 0x052E && (cp & 1u) == 0)
+        return cp + 1;
+    if (cp >= 0x0531 && cp <= 0x0556)
+        return cp + 0x30;
+    if ((cp >= 0x1C90 && cp <= 0x1CBA) || (cp >= 0x1CBD && cp <= 0x1CBF))
+        return cp - 0x0BC0;
+    if (cp >= 0x1E00 && cp <= 0x1E94 && (cp & 1u) == 0)
+        return cp + 1;
+    if (cp == 0x1E9E)
+        return 0x00DF;
+    if (cp >= 0x1EA0 && cp <= 0x1EFE && (cp & 1u) == 0)
+        return cp + 1;
+    if (cp >= 0xFF21 && cp <= 0xFF3A)
+        return cp + 0x20;
+    return cp;
+}
+
 std::string fold_folder_key(std::string_view name)
 {
     std::string folded;
     folded.reserve(name.size());
-    for (const char ch : name)
-        folded.push_back(ch >= 'A' && ch <= 'Z' ? char(ch - 'A' + 'a') : ch);
+    std::size_t offset = 0;
+    while (offset < name.size()) {
+        const auto cp = decode_utf8_codepoint(name, offset);
+        append_utf8_codepoint(folded, unicode_simple_case_fold(cp));
+    }
     return folded;
 }
 
@@ -381,6 +520,13 @@ ReviewBatchOptions parse_review_options(const std::vector<std::string>& args)
     }
     if (result.avatars.empty())
         usage("Expected review <avatar.vrm|asset-id>... [--output-dir <folder>].");
+    if (result.avatars.size() > 1) {
+        for (const auto& target : result.avatars) {
+            if (fold_folder_key(target.subfolder) == "index.html")
+                usage("Avatar output folder name '" + target.subfolder +
+                      "' is reserved for the batch comparison page 'index.html'.");
+        }
+    }
     return result;
 }
 
@@ -452,50 +598,48 @@ void verify_local_inputs(const ReviewOptions& options)
     }
 }
 
-bool paths_equal_or_inside(const fs::path& container, const fs::path& target)
-{
-    const auto normalized_container = container.lexically_normal();
-    const auto normalized_target = target.lexically_normal();
-    auto cit = normalized_container.begin();
-    auto tit = normalized_target.begin();
-    for (; cit != normalized_container.end(); ++cit, ++tit) {
-        if (tit == normalized_target.end() || *cit != *tit)
+struct OutputRootAlias {
+    fs::path path;
+#if defined(_WIN32)
+    std::optional<FileIdentity> existing;
+#else
+    std::optional<struct stat> existing;
+#endif
+    bool aliases(const fs::path& candidate) const
+    {
+        if (!existing)
             return false;
+#if defined(_WIN32)
+        const auto file = open_path(candidate, FILE_READ_ATTRIBUTES,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, true);
+        FileIdentity identity;
+        return identify(file, identity) && same_inode(*existing, identity);
+#else
+        struct stat stat {};
+        return ::stat(candidate.c_str(), &stat) == 0 && same_inode(*existing, stat);
+#endif
     }
-    return true;
+};
+
+std::vector<std::string> batch_local_paths(const ReviewBatchOptions& options)
+{
+    std::vector<std::string> paths;
+    for (const auto& avatar : options.avatars)
+        if (avatar.file)
+            paths.push_back(avatar.file->argument);
+    for (const auto& motion : options.motion_files)
+        paths.push_back(motion.argument);
+    return paths;
 }
 
-void reject_protected_path(const fs::path& candidate, const ReviewBatchOptions& options,
-                           const fs::path& project_root)
+std::vector<std::string> review_local_paths(const ReviewOptions& options)
 {
-    const auto reject_source = [&](const std::string& arg, const char* label) {
-        std::error_code error;
-        const auto source = fs::weakly_canonical(native_path_from_utf8(arg), error);
-        if (!error && (candidate == source || paths_equal_or_inside(candidate, source)))
-            fail(5, "render.destination",
-                 std::string("Output folder cannot contain or replace the ") + label + ".");
-    };
-    for (const auto& avatar : options.avatars) {
-        if (avatar.file)
-            reject_source(avatar.file->argument, "avatar");
-    }
+    std::vector<std::string> paths;
+    if (options.avatar_file)
+        paths.push_back(options.avatar_file->argument);
     for (const auto& motion : options.motion_files)
-        reject_source(motion.argument, "motion file");
-    if (!project_root.empty()) {
-        std::error_code error;
-        const auto root = fs::canonical(project_root, error);
-        if (!error && paths_equal_or_inside(candidate, root))
-            fail(5, "render.destination", "Output folder cannot contain a Project.");
-        if (!error && paths_equal_or_inside(root, candidate)) {
-            const auto rel = candidate.lexically_relative(root);
-            const auto first = rel.empty() ? std::string{} : path_text(*rel.begin());
-            if (first.empty() || first == "records" || first == "assets" || first == "i18n" ||
-                first == "project.yaml" || first == "editor.yaml" || first == "traits.yaml" ||
-                first == "typography.yaml" || first == ".noveltea")
-                fail(5, "render.destination",
-                     "Output folder cannot write into Project authored sources or caches.");
-        }
-    }
+        paths.push_back(motion.argument);
+    return paths;
 }
 
 constexpr std::string_view batch_index_marker = "<!--noveltea-batch-review-->";
@@ -561,11 +705,37 @@ struct ReviewOutputRoot {
     bool created_by_us = false;
     bool keep = false;
 
-    ~ReviewOutputRoot()
+    ReviewOutputRoot() = default;
+    ReviewOutputRoot(const ReviewOutputRoot&) = delete;
+    ReviewOutputRoot& operator=(const ReviewOutputRoot&) = delete;
+    ReviewOutputRoot(ReviewOutputRoot&& other) noexcept
+        : path(std::move(other.path)), temporary(other.temporary),
+          created_by_us(std::exchange(other.created_by_us, false)), keep(other.keep)
+    {
+        other.path.clear();
+    }
+    ReviewOutputRoot& operator=(ReviewOutputRoot&& other) noexcept
+    {
+        if (this != &other) {
+            cleanup();
+            path = std::move(other.path);
+            temporary = other.temporary;
+            created_by_us = std::exchange(other.created_by_us, false);
+            keep = other.keep;
+            other.path.clear();
+        }
+        return *this;
+    }
+
+    ~ReviewOutputRoot() { cleanup(); }
+
+private:
+    void cleanup() noexcept
     {
         if (!keep && created_by_us && !path.empty()) {
+            // Non-recursive remove preserves any unrelated files a user placed inside.
             std::error_code ignored;
-            fs::remove_all(path, ignored);
+            fs::remove(path, ignored);
         }
     }
 };
@@ -597,22 +767,26 @@ ReviewOutputRoot prepare_output_root(const ReviewBatchOptions& options, const fs
     if (!requested.has_filename())
         requested = requested.parent_path();
     const auto parent = requested.parent_path();
-    if (parent.empty() || requested.filename().empty() || requested.filename() == "." ||
-        requested.filename() == "..")
+    const auto name = requested.filename();
+    if (parent.empty() || name.empty() || name == "." || name == "..")
         fail(5, "render.destination", "Output folder needs a valid path and existing parent.");
-    std::error_code error;
-    const auto parent_status = fs::symlink_status(parent, error);
-    if (error || !fs::is_directory(parent_status))
-        fail(5, "render.destination", "Output parent directory must exist and not be a symlink.");
-    const auto resolved_parent = fs::canonical(parent, error);
-    if (error)
-        fail(5, "render.destination", "Cannot resolve output parent directory.");
-    const auto resolved = resolved_parent / requested.filename();
-    reject_protected_path(resolved, options, project_root);
-    const auto status = fs::symlink_status(resolved, error);
-    if (!error && status.type() != fs::file_type::not_found) {
-        if (!fs::is_directory(status))
+    OutputRootAlias alias;
+    const auto local_paths = batch_local_paths(options);
+#if defined(_WIN32)
+    validate_component(name);
+    auto ancestors = open_parent(parent);
+    const auto resolved = final_path(ancestors.back()) / name;
+    alias.path = resolved;
+    const auto folder = open_path(resolved, FILE_READ_ATTRIBUTES,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+    if (folder) {
+        FileIdentity identity;
+        if (!identify(folder, identity) || !directory(identity))
             fail(5, "render.destination", "Output folder is a file or symbolic link.");
+        alias.existing = identity;
+        render_fence::reject_destination_local_files(alias, local_paths);
+        render_fence::reject_destination_sources(alias, project_root, Json::object());
+        std::error_code error;
         const bool empty = fs::is_empty(resolved, error);
         if (error || (!empty && !is_recognized_review_dir(resolved)))
             fail(5, "render.destination",
@@ -620,14 +794,54 @@ ReviewOutputRoot prepare_output_root(const ReviewBatchOptions& options, const fs
         root.path = resolved;
         return root;
     }
-    if (error && error != std::errc::no_such_file_or_directory)
+    if (GetLastError() != ERROR_FILE_NOT_FOUND)
         fail(5, "render.destination", "Cannot inspect output folder.");
-    error.clear();
-    if (!fs::create_directory(resolved, error) || error)
+    render_fence::reject_destination_local_files(alias, local_paths);
+    render_fence::reject_destination_sources(alias, project_root, Json::object());
+    if (!CreateDirectoryW(resolved.c_str(), nullptr))
         fail(5, "render.destination", "Cannot create output folder.");
     root.path = resolved;
     root.created_by_us = true;
     return root;
+#else
+    auto dir = open_parent(parent);
+    if (!dir)
+        fail(5, "render.destination", "Output parent directory must exist without symlinks.");
+#if defined(__APPLE__)
+    char resolved_parent_buf[PATH_MAX];
+    if (fcntl(dir.value, F_GETPATH, resolved_parent_buf) != 0)
+        fail(5, "render.destination", "Cannot resolve output parent identity.");
+    const auto resolved = fs::path(resolved_parent_buf) / name;
+#else
+    const auto resolved = fs::canonical("/proc/self/fd/" + std::to_string(dir.value)) / name;
+#endif
+    alias.path = resolved;
+    const auto name_str = name.string();
+    struct stat stat {};
+    if (fstatat(dir.value, name_str.c_str(), &stat, AT_SYMLINK_NOFOLLOW) == 0) {
+        if (!S_ISDIR(stat.st_mode))
+            fail(5, "render.destination", "Output folder is a file or symbolic link.");
+        alias.existing = stat;
+        render_fence::reject_destination_local_files(alias, local_paths);
+        render_fence::reject_destination_sources(alias, project_root, Json::object());
+        std::error_code error;
+        const bool empty = fs::is_empty(resolved, error);
+        if (error || (!empty && !is_recognized_review_dir(resolved)))
+            fail(5, "render.destination",
+                 "Output folder must be missing, empty or an earlier NovelTea review.");
+        root.path = resolved;
+        return root;
+    }
+    if (errno != ENOENT)
+        fail(5, "render.destination", "Cannot inspect output folder.");
+    render_fence::reject_destination_local_files(alias, local_paths);
+    render_fence::reject_destination_sources(alias, project_root, Json::object());
+    if (mkdirat(dir.value, name_str.c_str(), 0755) != 0)
+        fail(5, "render.destination", "Cannot create output folder.");
+    root.path = resolved;
+    root.created_by_us = true;
+    return root;
+#endif
 }
 
 void verify_png(std::string_view bytes, std::uint32_t width, std::uint32_t height)
@@ -1451,6 +1665,8 @@ struct PreparedMotionInfo {
     std::string source_kind; // "built-in" or "custom"
     std::string clip_file;
     std::string clip_name;
+    double clip_duration_s = 0.0;
+    double duration_s = 0.0;
     std::uint64_t clip_duration_ms = 0;
     std::uint64_t duration_ms = 0;
     bool loop = false;
@@ -1496,19 +1712,24 @@ PreparedMotionInfo add_motion_asset(const fs::path& source_root, const fs::path&
         if (clips.empty())
             fail(4, "review.motion_file", display_arg + ": VRMA file has no clips.");
         const auto& clip = clips.front();
-        const auto raw_ms = std::llround(clip.duration * 1000.0);
-        const auto clip_ms = raw_ms > 0 ? static_cast<std::uint64_t>(raw_ms) : std::uint64_t{0};
-        const auto duration_ms =
-            loop ? std::max<std::uint64_t>(clip_ms, min_duration_ms) : clip_ms + std::uint64_t{1000};
-        if (duration_ms == 0)
+        const double clip_s = clip.duration;
+        const double duration_s =
+            loop ? std::max(clip_s, static_cast<double>(min_duration_ms) / 1000.0) : clip_s + 1.0;
+        if (!(duration_s > 0.0))
             fail(4, "review.motion_file", display_arg + ": VRMA clip has zero duration.");
-        if (duration_ms > capture_max_duration_ms)
+        if (duration_s > static_cast<double>(capture_max_duration_ms) / 1000.0 + 1e-9)
             fail(4, "review.motion_file",
                  display_arg + ": clip duration exceeds the 60000 ms capture limit.");
-        const auto frames = (duration_ms * review_video_fps + 999) / 1000;
+        const auto frames = capture_frame_count_for_seconds(duration_s, review_video_fps);
         if (frames == 0 || frames > capture_max_frames)
             fail(4, "review.motion_file",
                  display_arg + ": clip requires too many frames for review capture.");
+        const auto raw_clip_ms = std::llround(clip_s * 1000.0);
+        const auto clip_ms =
+            raw_clip_ms > 0 ? static_cast<std::uint64_t>(raw_clip_ms) : std::uint64_t{0};
+        const auto raw_duration_ms = std::llround(duration_s * 1000.0);
+        const auto duration_ms =
+            raw_duration_ms > 0 ? static_cast<std::uint64_t>(raw_duration_ms) : std::uint64_t{0};
         return PreparedMotionInfo{
             .asset_id = asset_id,
             .id = id,
@@ -1516,6 +1737,8 @@ PreparedMotionInfo add_motion_asset(const fs::path& source_root, const fs::path&
             .source_kind = std::string(source_kind),
             .clip_file = path_text(native_path_from_utf8(display_arg).filename()),
             .clip_name = clip.name,
+            .clip_duration_s = clip_s,
+            .duration_s = duration_s,
             .clip_duration_ms = clip_ms,
             .duration_ms = duration_ms,
             .loop = loop,
@@ -1566,7 +1789,8 @@ int prepare_review_body(const ReviewOptions& options, const fs::path& project_ro
     Json result = Json::object({{"exitCode", 4}, {"diagnostics", Json::array()}});
     try {
         const fs::path source_root = options.workspace / "project";
-        Json proof_revisions = Json::object();
+        Json proof = Json::null();
+        Json fence = Json::null();
         std::string avatar_source_rev;
         core::PreparedModel model;
 
@@ -1596,8 +1820,8 @@ int prepare_review_body(const ReviewOptions& options, const fs::path& project_ro
                 write_json(staging / "review-plan.json", result, control_limit);
                 return 0;
             }
-            for (const auto& [path, revision] : real_snapshot.source_revisions)
-                proof_revisions[path] = revision;
+            proof = render_fence::source_proof(real_snapshot);
+            fence = render_fence::capture_reproof_fence(project_root, real_snapshot.source_revisions);
             copy_project_for_review(project_root, source_root, real_snapshot.source_revisions);
             model = load_project_avatar_model(options, project_root, real_snapshot,
                                               avatar_source_rev);
@@ -1832,7 +2056,7 @@ int prepare_review_body(const ReviewOptions& options, const fs::path& project_ro
             cam.margin = 0.0f;
             stage_opts.capture_camera = cam;
             auto [prepared, cap_dir] = prepare_capture_shot(cap_name, stage_opts);
-            const auto frame_count = (info.duration_ms * review_video_fps + 999) / 1000;
+            const auto frame_count = capture_frame_count_for_seconds(info.duration_s, review_video_fps);
             motions_plan.push_back(Json::object(
                 {{"capDir", cap_name},
                  {"id", info.id},
@@ -1866,7 +2090,8 @@ int prepare_review_body(const ReviewOptions& options, const fs::path& project_ro
         result["expressions"] = std::move(expressions);
         result["turntable"] = std::move(turntable_plan);
         result["movements"] = std::move(motions_plan);
-        result["proof"] = proof_revisions;
+        result["proof"] = std::move(proof);
+        result["fence"] = std::move(fence);
     } catch (const Failure& error) {
         result["exitCode"] = error.code;
         result["diagnostics"].push_back(diagnostic(error.category, error.what()));
@@ -1878,8 +2103,26 @@ int prepare_review_body(const ReviewOptions& options, const fs::path& project_ro
     return 0;
 }
 
-Json run_review_preparation(const ReviewOptions& options, const fs::path& project_root,
-                            const fs::path& staging, const Deadline& deadline)
+int reprove_review_body(const ReviewOptions& options, const fs::path& project_root,
+                        const fs::path& staging, const Json& proof)
+{
+    std::string error;
+    auto session = authoring::ProjectSession::open_editor(project_root, error);
+    if (!session)
+        return 1;
+    auto snapshot = session->prepare_focused_working(
+        session->working_revision(), "model", options.avatar_id(), "", {}, false, "");
+    if (!snapshot.accepted || render_fence::source_proof(snapshot) != proof ||
+        !verify_focused_source_revisions(snapshot, project_root))
+        return 1;
+    write_json(staging / "fence.json", Json::object({{"verified", true}}));
+    return 0;
+}
+
+ProcessResult run_review_preparation_process(const ReviewOptions& options,
+                                             const fs::path& project_root,
+                                             const fs::path& staging, const Deadline& deadline,
+                                             const Json& proof = nullptr)
 {
     PrivateRoot control;
     const auto input = control.path / "control.json";
@@ -1903,9 +2146,16 @@ Json run_review_preparation(const ReviewOptions& options, const fs::path& projec
              {"height", options.height},
              {"backend", options.backend},
              {"timeoutMs", options.timeout_ms},
-             {"keepFrames", options.keep_frames}}),
+             {"keepFrames", options.keep_frames},
+             {"proof", proof}}),
         control_limit);
-    const auto process = supervise(deadline, executable_path(), {"__review-preparation", input});
+    return supervise(deadline, executable_path(), {"__review-preparation", input});
+}
+
+Json run_review_preparation(const ReviewOptions& options, const fs::path& project_root,
+                            const fs::path& staging, const Deadline& deadline)
+{
+    const auto process = run_review_preparation_process(options, project_root, staging, deadline);
     if (process.status != 0)
         fail(6, "render.preparation_process",
              "Review preparation process failed (status " + std::to_string(process.status) + ").");
@@ -1933,7 +2183,8 @@ int run_native_review_preparation(const fs::path& input)
         const auto request = read_json(input, control_limit);
         if (!exact_keys(request, {"root", "staging", "workspace", "avatarArg", "avatarDigest",
                                   "motionFiles", "width", "height", "backend", "timeoutMs",
-                                  "keepFrames"}))
+                                  "keepFrames", "proof"}) ||
+            !(request["proof"].is_null() || request["proof"].is_object()))
             return 2;
         const auto root = native_path_from_utf8(request.at("root").as<std::string>());
         const auto staging = native_path_from_utf8(request.at("staging").as<std::string>());
@@ -1972,7 +2223,9 @@ int run_native_review_preparation(const fs::path& input)
         if (setenv("TMPDIR", input.parent_path().c_str(), 1) != 0)
             return 1;
 #endif
-        return prepare_review_body(options, root, staging);
+        return request["proof"].is_null()
+                   ? prepare_review_body(options, root, staging)
+                   : reprove_review_body(options, root, staging, request["proof"]);
     } catch (const std::exception&) {
         return 1;
     }
@@ -2010,15 +2263,21 @@ SingleAvatarOutcome run_single_avatar_review(ReviewOptions options, const fs::pa
         const auto subfolder = avatar_subfolder_name(options);
         const auto avatar_dir = output_root / native_path_from_utf8(subfolder);
         DirectoryDestination destination(avatar_dir, review_folder_marker());
+        const auto local_paths = review_local_paths(options);
+        render_fence::reject_destination_local_files(destination, local_paths);
+        const auto canonical_project =
+            !project_root.empty() ? fs::canonical(project_root) : fs::path{};
+        if (!canonical_project.empty())
+            render_fence::reject_destination_sources(destination, canonical_project,
+                                                     Json::object());
 
         PrivateRoot staging;
         PrivateRoot workspace;
         options.workspace = workspace.path;
         copy_local_inputs(options, pinned_motion_dir);
-        const auto canonical_project =
-            !options.local() && !project_root.empty() ? fs::canonical(project_root) : fs::path{};
 
-        auto plan = run_review_preparation(options, canonical_project, staging.path, deadline);
+        auto plan = run_review_preparation(options, options.local() ? fs::path{} : canonical_project,
+                                           staging.path, deadline);
         if (plan.at("exitCode") != 0) {
             outcome.exit_code = plan.at("exitCode").as<int>();
             outcome.diagnostics = plan.at("diagnostics");
@@ -2031,24 +2290,24 @@ SingleAvatarOutcome run_single_avatar_review(ReviewOptions options, const fs::pa
             return outcome;
         }
 
-        Json warnings = Json::array();
-        for (const auto& item : plan.at("diagnostics").array_range()) {
+        if (!canonical_project.empty() && plan.at("proof").is_object())
+            render_fence::reject_destination_sources(destination, canonical_project,
+                                                     plan.at("proof").at("sourceRevisions"));
+
+        for (const auto& item : plan.at("diagnostics").array_range())
             outcome.diagnostics.push_back(item);
-            if (item.at("severity") == "warning")
-                warnings.push_back(Json::object({{"code", item.at("code")},
-                                                 {"message", item.at("message")}}));
-        }
 
         auto render_shot = [&](const Json& shot_request) -> std::pair<std::string, Json> {
+            deadline.check();
             std::error_code ignored;
             fs::remove(staging.path / "request.json", ignored);
             fs::remove(staging.path / "response.json", ignored);
             fs::remove(staging.path / "frame.png", ignored);
             const auto response =
                 run_worker(worker, staging.path, shot_request, deadline, outcome.diagnostics);
+            for (const auto& item : response.at("diagnostics").array_range())
+                outcome.diagnostics.push_back(item);
             if (response.at("ok") != true) {
-                for (const auto& item : response.at("diagnostics").array_range())
-                    outcome.diagnostics.push_back(item);
                 const auto code = response.at("exitCode").as<int>();
                 const auto reason =
                     response.at("diagnostics").empty()
@@ -2135,6 +2394,7 @@ SingleAvatarOutcome run_single_avatar_review(ReviewOptions options, const fs::pa
         destination.add("expressions.png", sheet.png_bytes);
 
         auto render_capture_video = [&](const Json& item) {
+            deadline.check();
             const auto cap_dir =
                 staging.path / native_path_from_utf8(item.at("capDir").as<std::string>());
             const auto id = item.at("id").as<std::string>();
@@ -2145,9 +2405,9 @@ SingleAvatarOutcome run_single_avatar_review(ReviewOptions options, const fs::pa
             const auto h = item.at("height").as<std::uint32_t>();
             const auto response =
                 run_worker(worker, cap_dir, item.at("request"), deadline, outcome.diagnostics);
+            for (const auto& diag : response.at("diagnostics").array_range())
+                outcome.diagnostics.push_back(diag);
             if (response.at("ok") != true) {
-                for (const auto& diag : response.at("diagnostics").array_range())
-                    outcome.diagnostics.push_back(diag);
                 const auto code = response.at("exitCode").as<int>();
                 const auto reason =
                     response.at("diagnostics").empty()
@@ -2160,6 +2420,7 @@ SingleAvatarOutcome run_single_avatar_review(ReviewOptions options, const fs::pa
             renderer = response.at("renderer");
             const auto& frame_hashes = response.at("frames");
             for (std::size_t i = 0; i < frame_count; ++i) {
+                deadline.check();
                 const auto frame_name = capture_frame_name(i);
                 const auto png = read_bounded(cap_dir / "frames" / frame_name, png_limit, 70);
                 if (Json(digest_bytes(png)) != frame_hashes[i])
@@ -2229,6 +2490,13 @@ SingleAvatarOutcome run_single_avatar_review(ReviewOptions options, const fs::pa
 
         Json notes = Json::array({std::string(hips_lock_note)});
 
+        Json warnings = Json::array();
+        for (const auto& item : outcome.diagnostics.array_range()) {
+            if (item.at("severity") == "warning")
+                warnings.push_back(Json::object({{"code", item.at("code")},
+                                                 {"message", item.at("message")}}));
+        }
+
         Json avatar_entry =
             options.local()
                 ? Json::object({{"file", avatar_display_source(options)},
@@ -2268,13 +2536,18 @@ SingleAvatarOutcome run_single_avatar_review(ReviewOptions options, const fs::pa
 
         verify_local_inputs(options);
         if (!options.local()) {
-            std::map<std::string, std::string> expected;
-            for (const auto& [k, v] : plan.at("proof").object_range())
-                expected.emplace(k, v.as<std::string>());
-            if (!verify_focused_source_revision_map(expected, canonical_project,
-                                                    [&] { return deadline.cancelled(); }))
-                fail(5, "render.source_drift", "Project sources changed during review.");
+            const auto& proof = plan.at("proof");
+            const auto& fence = plan.at("fence");
+            render_fence::reprove_project_sources(canonical_project, proof, fence, deadline, [&] {
+                const auto process = run_review_preparation_process(options, canonical_project,
+                                                                    staging.path, deadline, proof);
+                return process.status == 0 &&
+                       read_json(staging.path / "fence.json") == Json::object({{"verified", true}});
+            });
+            render_fence::reject_destination_sources(destination, canonical_project,
+                                                     proof.at("sourceRevisions"));
         }
+        render_fence::reject_destination_local_files(destination, local_paths);
 
         destination.publish(deadline);
 
@@ -2352,7 +2625,11 @@ NativeRenderResult run_native_review(const std::vector<std::string>& command,
         if (!worker)
             fail(6, "render.worker_unavailable", "Private engine worker is unavailable.");
 
-        auto output_root = prepare_output_root(options, project_root);
+        std::error_code root_error;
+        const auto canonical_project =
+            !project_root.empty() ? fs::canonical(project_root, root_error) : fs::path{};
+        auto output_root =
+            prepare_output_root(options, root_error ? fs::path{} : canonical_project);
 
         if (options.avatars.size() == 1) {
             const auto& target = options.avatars.front();
@@ -2496,13 +2773,16 @@ NativeRenderResult run_native_review(const std::vector<std::string>& command,
                 summary_lines.push_back("  [failed] " + source + " (exit " +
                                         std::to_string(single.exit_code) + "): " + single.message);
             }
-            // Keep top-level index.html up to date after every completed avatar so an
-            // interruption later in the batch preserves earlier results and their page.
-            write_batch_index_atomic(output_root.path, make_batch_page(false));
-            output_root.keep = true;
+            // Keep top-level index.html up to date once at least one avatar succeeds so an
+            // interruption later in the batch preserves earlier results and their page, while
+            // a completely failed batch never replaces a previous comparison page.
+            if (succeeded_count > 0) {
+                write_batch_index_atomic(output_root.path, make_batch_page(false));
+                output_root.keep = true;
+            }
         }
 
-        if (was_interrupted && (succeeded_count > 0 || failed_count > 0)) {
+        if (was_interrupted && succeeded_count > 0) {
             write_batch_index_atomic(output_root.path, make_batch_page(true));
             output_root.keep = true;
         }
@@ -2569,6 +2849,32 @@ NativeRenderResult run_native_review(const std::vector<std::string>& command,
         message = error.what();
     }
     return {json_access::dump(envelope), std::move(message)};
+}
+
+int verify_native_review_page()
+{
+    try {
+        const Json sample = Json::object({{"schema", "noveltea.avatar-review"},
+                                          {"version", 1},
+                                          {"preset", "humanoid-review"},
+                                          {"avatar", Json::object({{"file", "check.vrm"}})},
+                                          {"summary", Json::object({{"name", "check"}})},
+                                          {"stills", Json::array()},
+                                          {"movements", Json::array()},
+                                          {"notes", Json::array()},
+                                          {"warnings", Json::array()},
+                                          {"skipped", Json::array()}});
+        const auto single_html = build_review_html(sample, false);
+        const auto batch_html = build_review_html(
+            Json::object({{"kind", "batch"}, {"avatars", Json::array()}}), true);
+        if (single_html.empty() || single_html.find(data_placeholder) != std::string::npos ||
+            batch_html.empty() || batch_html.find(data_placeholder) != std::string::npos ||
+            batch_html.find(batch_index_marker) == std::string::npos)
+            return 70;
+        return 0;
+    } catch (const std::exception&) {
+        return 70;
+    }
 }
 
 } // namespace noveltea::cli

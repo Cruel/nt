@@ -3255,35 +3255,85 @@ StagePresentationBackend::focused_model_pose() const
         !input->second->model)
         return R::failure({"model.pose_invalid", "Missing Model pose inputs."});
     const auto& prepared = *input->second->model;
-    auto pose = core::evaluate_sampled_model_pose(*model, *occurrence, frame.ambient_samples.eval,
-                                                  core::identity_matrix, {}, true);
-    if (!pose)
-        return R::failure(pose.error());
-    std::vector<std::optional<std::uint32_t>> parents(prepared.nodes.size());
-    for (std::uint32_t i = 0; i < prepared.nodes.size(); ++i)
+    // Reuse the realized visual pose produced by evaluate_world_output so the exported
+    // transforms match the drawn image (including camera/node/pointer gaze and springs).
+    const core::PreparedModelStaticPose* realized = nullptr;
+    for (const auto& output : frame.outputs) {
+        if (!output.world)
+            continue;
+        const auto found_pose = output.world->geometry.visual_model_poses.find(*occurrence);
+        if (found_pose != output.world->geometry.visual_model_poses.end()) {
+            realized = &found_pose->second;
+            break;
+        }
+    }
+    std::optional<core::PreparedModelStaticPose> fallback_pose;
+    if (!realized) {
+        auto evaluated = core::evaluate_sampled_model_pose(
+            *model, *occurrence, frame.ambient_samples.eval, core::identity_matrix, {}, true);
+        if (!evaluated)
+            return R::failure(evaluated.error());
+        fallback_pose = std::move(evaluated).value();
+        realized = &*fallback_pose;
+    }
+    const auto node_count = prepared.nodes.size();
+    std::vector<std::optional<std::uint32_t>> parents(node_count);
+    for (std::uint32_t i = 0; i < node_count; ++i)
         for (const auto child : prepared.nodes[i].children)
             if (child < parents.size())
                 parents[child] = i;
-    std::vector<CapturedModelNodePose> result;
-    result.reserve(pose.value().nodes.size());
-    for (const auto& node_pose : pose.value().nodes) {
-        if (node_pose.node >= prepared.nodes.size())
+    std::vector<const core::PreparedModelNodePose*> realized_by_index(node_count, nullptr);
+    for (const auto& node_pose : realized->nodes) {
+        if (node_pose.node >= node_count)
             return R::failure({"model.pose_invalid", "Model pose node index out of range."});
-        const auto local = node_pose.local_trs ? node_pose.local_trs
-                                               : core::decompose_model_rest_matrix(node_pose.local);
-        const auto model_trs = core::decompose_model_rest_matrix(node_pose.world);
-        if (!local || !model_trs)
-            return R::failure(
-                {"model.pose_invalid", "Unable to decompose Model node transform to TRS."});
+        realized_by_index[node_pose.node] = &node_pose;
+    }
+    // Nodes outside the selected scene are not visited during rendering, so compute their
+    // local/model transforms from the prepared hierarchy to ensure every glTF node is exported.
+    std::vector<core::Mat4> resolved_models(node_count, core::identity_matrix);
+    std::vector<std::uint8_t> resolve_state(node_count, 0); // 0=unvisited, 1=visiting, 2=done
+    auto resolve_model_matrix = [&](auto& self, std::uint32_t index) -> core::Mat4 {
+        if (resolve_state[index] == 2)
+            return resolved_models[index];
+        if (realized_by_index[index]) {
+            resolved_models[index] = realized_by_index[index]->world;
+            resolve_state[index] = 2;
+            return resolved_models[index];
+        }
+        if (resolve_state[index] == 1)
+            return prepared.nodes[index].local;
+        resolve_state[index] = 1;
+        const auto& local_mat = prepared.nodes[index].local;
+        const auto world_mat = parents[index]
+                                   ? core::multiply(self(self, *parents[index]), local_mat)
+                                   : local_mat;
+        resolved_models[index] = world_mat;
+        resolve_state[index] = 2;
+        return world_mat;
+    };
+    std::vector<CapturedModelNodePose> result;
+    result.reserve(node_count);
+    for (std::uint32_t i = 0; i < node_count; ++i) {
+        const auto* node_pose = realized_by_index[i];
+        const auto local_matrix = node_pose ? node_pose->local : prepared.nodes[i].local;
+        const auto model_matrix = resolve_model_matrix(resolve_model_matrix, i);
+        const auto local_trs =
+            node_pose ? (node_pose->local_trs ? node_pose->local_trs
+                                              : core::decompose_model_rest_matrix(local_matrix))
+                      : (prepared.nodes[i].rest_trs
+                             ? prepared.nodes[i].rest_trs
+                             : core::decompose_model_rest_matrix(local_matrix));
+        const auto model_trs = core::decompose_model_rest_matrix(model_matrix);
         result.push_back(CapturedModelNodePose{
-            .index = node_pose.node,
-            .name = prepared.nodes[node_pose.node].name,
-            .parent = parents[node_pose.node],
-            .local = *local,
-            .model = *model_trs,
+            .index = i,
+            .name = prepared.nodes[i].name,
+            .parent = parents[i],
+            .local_matrix = local_matrix,
+            .local = local_trs,
+            .model_matrix = model_matrix,
+            .model = model_trs,
         });
     }
-    std::ranges::sort(result, {}, &CapturedModelNodePose::index);
     return R::success(std::move(result));
 }
 

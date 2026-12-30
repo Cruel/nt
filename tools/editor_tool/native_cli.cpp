@@ -4733,6 +4733,16 @@ int main(int argc, char** argv)
             return args.size() == 2 ? noveltea::cli::run_native_review_preparation(
                                           noveltea::cli::native_path_from_utf8(args[1]))
                                     : 2;
+        if (!args.empty() && args[0] == "__verify-review-page") {
+            const bool want_json = args.size() == 2 && args[1] == "--json";
+            if (args.size() > 2 || (args.size() == 2 && !want_json))
+                return 2;
+            const int code = noveltea::cli::verify_native_review_page();
+            if (want_json)
+                std::cout << (code == 0 ? "{\"success\":true,\"exitCode\":0}\n"
+                                        : "{\"success\":false,\"exitCode\":70}\n");
+            return code;
+        }
         // Render, capture and review are always direct, even when a resident daemon is available.
         if (std::ranges::any_of(args, [](const auto& arg) {
                 return arg == "render" || arg == "capture" || arg == "review";

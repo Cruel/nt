@@ -19,7 +19,8 @@ Does not own:
 ## How it works
 
 1. `main()` in `native_cli.cpp` handles the private entry points (`__editor-native`, `__editor-export`,
-   `__render-preparation`, `__daemon-*`). Everything else is a public command.
+   `__render-preparation`, `__review-preparation`, `__verify-review-page`, `__daemon-*`). Everything else
+   is a public command.
 2. `parse()` reads the global options. `known_command()` accepts only paths listed in `native_cli_help.txt`.
 3. `run()` decides where the command runs. Short Project reads and edits go to the **owner**, a daemon process
    that keeps one Project open. Shader, Test, export and ComfyUI jobs go to a **disposable worker** with a

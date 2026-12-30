@@ -108,7 +108,7 @@ Commands:
                  [--view <front|back|left|right|three-quarter>] [--margin <fraction>]
                  --camera-position <x,y,z> --camera-target <x,y,z> --camera-fov <degrees>
                Evenly timed PNG frames of one uninterrupted simulation, capture.json, and optional
-               poses.jsonl (local and model-space transforms in metres, glTF axes, xyzw quaternions).
+               poses.jsonl (local/model-space 4x4 matrices and optional TRS in metres, glTF axes).
                Camera stays fixed. Left and right are the avatar's own sides.
                --video adds VP9 capture.webm and keeps every PNG.
                Replaces an earlier capture, deleting everything in its folder. Refuses any other

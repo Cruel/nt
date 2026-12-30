@@ -1069,6 +1069,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                         {"sourceRevision", prepared.binding_source.source_revision},
                                         {"name", name},
                                         {"durationMs", std::llround(clip->duration * 1000.0)},
+                                        {"durationSeconds", clip->duration},
                                         {"loop", options.vrma_loop}});
         }
         const auto override_character = [&](const std::string& id, const std::string& profile_id,

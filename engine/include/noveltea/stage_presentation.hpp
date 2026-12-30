@@ -511,8 +511,10 @@ public:
         std::uint32_t index = 0;
         std::string name;
         std::optional<std::uint32_t> parent;
-        core::Transform local;
-        core::Transform model;
+        core::Mat4 local_matrix = core::identity_matrix;
+        std::optional<core::Transform> local;
+        core::Mat4 model_matrix = core::identity_matrix;
+        std::optional<core::Transform> model;
     };
     // Evaluates the drawn pose (including springs) of the focused Model in local
     // and model space, ordered by glTF node index.

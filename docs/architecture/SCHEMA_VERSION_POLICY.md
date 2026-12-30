@@ -46,7 +46,7 @@ of each boundary, which all change together. The current boundaries are:
 | Engine Render Request | 1 | CLI to engine worker: what to render. |
 | Engine Render Response | 1 | Engine worker to CLI: the result. |
 | Capture Manifest | 1 | `capture.json`: times, inputs and settings of a Continuous Capture. |
-| Capture Pose Data | 1 | `poses.jsonl`: per-frame local and model-space node transforms in metres, glTF axes and `xyzw` quaternions. |
+| Capture Pose Data | 1 | `poses.jsonl`: per-frame local and model-space node 4×4 matrices and optional TRS transforms in metres, glTF axes and `xyzw` quaternions. |
 | Avatar Review | 1 | `review.json`: stills, expression sheet, avatar summary, warnings and skipped items from `noveltea review`. |
 | Authored Test Record | 1 | Project Test records. |
 | Editor Playback Spec | 1 | Test steps and expectations sent to the engine. |

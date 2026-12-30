@@ -7,6 +7,7 @@ import process from 'node:process';
 import {
   EXPECTED_NODE_PTY_VERSION,
   EXPECTED_SHARP_VERSION,
+  REQUIRED_REVIEW_MOTION_FILES,
   findPackagedApplication,
   packageLayout,
   pathExists,
@@ -226,14 +227,7 @@ export async function verifyPackagedEditor(outputOrApplication) {
       throw new Error(`Packaged NovelTea UI Test system asset is missing: ${required}`);
     }
   }
-  for (const required of [
-    'head-turn-stop.vrma',
-    'body-turn-stop.vrma',
-    'Idle_Talking_Loop.vrma',
-    'Walk_Loop.vrma',
-    'Sprint_Loop.vrma',
-    'NOTICE.txt',
-  ]) {
+  for (const required of REQUIRED_REVIEW_MOTION_FILES) {
     if (
       !(await pathExists(
         path.join(application.resources, 'bin', 'assets', 'review-motions', required),

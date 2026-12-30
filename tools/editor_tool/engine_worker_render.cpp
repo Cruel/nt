@@ -651,14 +651,23 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
         Json hashes = Json::array();
         std::string pose_jsonl;
         const auto fps = uint_field(request, "fps").value();
-        const auto encode_transform = [](const core::Transform& transform) {
+        const auto encode_transform = [](const core::Mat4& matrix,
+                                         const std::optional<core::Transform>& trs) {
+            Json mat = Json::array();
+            for (const float value : matrix)
+                mat.push_back(value);
+            if (!trs) {
+                return Json::object({{"matrix", std::move(mat)},
+                                     {"position", Json::null()},
+                                     {"rotation", Json::null()},
+                                     {"scale", Json::null()}});
+            }
             return Json::object(
-                {{"position",
-                  Json::array({transform.position.x, transform.position.y, transform.position.z})},
-                 {"rotation", Json::array({transform.rotation.x, transform.rotation.y,
-                                           transform.rotation.z, transform.rotation.w})},
-                 {"scale",
-                  Json::array({transform.scale.x, transform.scale.y, transform.scale.z})}});
+                {{"matrix", std::move(mat)},
+                 {"position", Json::array({trs->position.x, trs->position.y, trs->position.z})},
+                 {"rotation", Json::array({trs->rotation.x, trs->rotation.y, trs->rotation.z,
+                                           trs->rotation.w})},
+                 {"scale", Json::array({trs->scale.x, trs->scale.y, trs->scale.z})}});
         };
         std::uint64_t total_bytes = 0, simulated = 0;
         for (std::uint64_t index = 0; index < frame_count; ++index) {
@@ -696,12 +705,12 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
                     return finish(4, {std::move(pose).error()});
                 Json nodes = Json::array();
                 for (const auto& node : pose.value()) {
-                    nodes.push_back(
-                        Json::object({{"index", node.index},
-                                      {"name", node.name},
-                                      {"parent", node.parent ? Json(*node.parent) : Json::null()},
-                                      {"local", encode_transform(node.local)},
-                                      {"model", encode_transform(node.model)}}));
+                    nodes.push_back(Json::object(
+                        {{"index", node.index},
+                         {"name", node.name},
+                         {"parent", node.parent ? Json(*node.parent) : Json::null()},
+                         {"local", encode_transform(node.local_matrix, node.local)},
+                         {"model", encode_transform(node.model_matrix, node.model)}}));
                 }
                 const Json record = Json::object(
                     {{"schema", "noveltea.capture-pose"},
