@@ -1416,7 +1416,9 @@ data:
     });
     render(<CompositionEditor tab={tab} />);
     const missing: string[] = [];
-    const spaceSelect = screen.getByRole('combobox', { name: 'Preview space' }) as HTMLSelectElement;
+    const spaceSelect = screen.getByRole('combobox', {
+      name: 'Preview space',
+    }) as HTMLSelectElement;
     for (const node of nodes) {
       const desiredSpace = node.light || node.model ? 'world-3d' : 'canvas-2d';
       if (spaceSelect.value !== desiredSpace)

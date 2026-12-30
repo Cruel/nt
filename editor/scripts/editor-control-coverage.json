@@ -667,8 +667,8 @@
       "onValueChange": 1
     },
     "stages/inspector/AddAttachmentPopover.tsx": {
-      "onClick": 3,
-      "onOpenChange": 3,
+      "onClick": 4,
+      "onOpenChange": 4,
       "onPick": 1,
       "onValueChange": 1
     },
@@ -911,6 +911,7 @@
       "onValueChange": 6
     },
     "stages/StageEditor.tsx": {
+      "onAddGpuAttachment": 1,
       "onAddPatch": 1,
       "onAudition": 1,
       "onAuditionLayers": 1,
