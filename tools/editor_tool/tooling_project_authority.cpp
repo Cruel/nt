@@ -639,6 +639,12 @@ private:
                                                 IN_CLOSE_WRITE | IN_MOVED_FROM | IN_MOVED_TO |
                                                 IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR;
 
+    static bool skip_watched_directory(std::string_view relative) noexcept
+    {
+        return relative == ".noveltea" || relative.starts_with(".noveltea/") ||
+               relative == ".git" || relative.starts_with(".git/");
+    }
+
     void add_directory(const fs::path& absolute, const std::string& relative)
     {
         const auto watch = ::inotify_add_watch(descriptor_, absolute.c_str(), kWatchMask);
@@ -649,6 +655,8 @@ private:
 
     void add_directory_tree(const fs::path& absolute, const std::string& relative)
     {
+        if (skip_watched_directory(relative))
+            return;
         add_directory(absolute, relative);
         std::error_code error;
         fs::directory_iterator iterator(absolute, error);
@@ -666,6 +674,8 @@ private:
                 continue;
             const auto name = path_utf8(iterator->path().filename());
             const auto child_relative = relative.empty() ? name : relative + "/" + name;
+            if (skip_watched_directory(child_relative))
+                continue;
             add_directory_tree(iterator->path(), child_relative);
         }
         if (error)
@@ -713,7 +723,8 @@ private:
 
         if (is_directory && (event.mask & (IN_DELETE | IN_MOVED_FROM)) != 0)
             remove_directory_tree(relative);
-        if (is_directory && (event.mask & (IN_CREATE | IN_MOVED_TO)) != 0) {
+        if (is_directory && (event.mask & (IN_CREATE | IN_MOVED_TO)) != 0 &&
+            !skip_watched_directory(relative)) {
             try {
                 add_directory_tree(root_ / path_from_utf8(relative), relative);
             } catch (...) {

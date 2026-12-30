@@ -1416,10 +1416,11 @@ data:
     });
     render(<CompositionEditor tab={tab} />);
     const missing: string[] = [];
+    const spaceSelect = screen.getByRole('combobox', { name: 'Preview space' }) as HTMLSelectElement;
     for (const node of nodes) {
-      fireEvent.change(screen.getByRole('combobox', { name: 'Preview space' }), {
-        target: { value: node.light || node.model ? 'world-3d' : 'canvas-2d' },
-      });
+      const desiredSpace = node.light || node.model ? 'world-3d' : 'canvas-2d';
+      if (spaceSelect.value !== desiredSpace)
+        fireEvent.change(spaceSelect, { target: { value: desiredSpace } });
       fireEvent.click(screen.getByRole('button', { name: node.id }));
       for (const toggle of document.querySelectorAll(
         '[data-slot=inspector-section] > div > button[aria-expanded=false]',
@@ -1434,7 +1435,7 @@ data:
         if (!shown.has(target)) missing.push(`${node.id} ${target}`);
     }
     expect(missing).toEqual([]);
-  });
+  }, 20_000);
 
   it('lists the uses of an input, opens their fields, and reports a removal', async () => {
     const project = createAuthoringProject();

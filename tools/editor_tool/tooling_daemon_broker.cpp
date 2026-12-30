@@ -1717,7 +1717,6 @@ public:
             if (owner->second.reconciling)
                 return Json::object(
                     {{"ok", false}, {"error", "daemon Project owner is already reconciling"}});
-            owner->second.reconciling = true;
             root = owner->second.canonical_root;
         }
 #if defined(_WIN32)
@@ -1725,27 +1724,30 @@ public:
 #else
         const std::filesystem::path project_root = root;
 #endif
-        std::optional<ProjectAuthorityStatus> status;
-        try {
-            status = project_authority_.status(project_root);
-        } catch (...) {
-            std::scoped_lock lock(queue_mutex_);
-            const auto owner = project_owners_.find(owner_worker_id);
-            if (owner != project_owners_.end())
-                owner->second.reconciling = false;
-            owner_cv_.notify_all();
-            throw;
-        }
+        const auto status = project_authority_.status(project_root);
         const bool needed = status && (status->state == ProjectAuthorityState::dirty ||
                                        status->state == ProjectAuthorityState::unknown);
-        if (!needed) {
+        if (!needed)
+            return Json::object({{"ok", true}, {"needsReconcile", false}});
+        {
             std::scoped_lock lock(queue_mutex_);
             const auto owner = project_owners_.find(owner_worker_id);
-            if (owner != project_owners_.end())
-                owner->second.reconciling = false;
-            owner_cv_.notify_all();
+            if (owner == project_owners_.end() || owner->second.retiring)
+                return Json::object(
+                    {{"ok", false}, {"error", "daemon Project owner is not active"}});
+            if (owner->second.reconciling)
+                return Json::object(
+                    {{"ok", false}, {"error", "daemon Project owner is already reconciling"}});
+            const bool active = std::any_of(active_.begin(), active_.end(), [&](const auto& item) {
+                return item.second.owner_worker_id == owner_worker_id;
+            });
+            if (state_.load() != State::ready || !owner->second.queued.empty() ||
+                owner->second.dispatching || active || owner->second.critical_sections != 0 ||
+                exact_validation_probe_roots_.contains(owner->second.canonical_root))
+                return Json::object({{"ok", true}, {"needsReconcile", false}});
+            owner->second.reconciling = true;
         }
-        return Json::object({{"ok", true}, {"needsReconcile", needed}});
+        return Json::object({{"ok", true}, {"needsReconcile", true}});
     }
 
     Json complete_owner_reconciliation(std::uint64_t owner_worker_id, bool advanced)
