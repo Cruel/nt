@@ -13,6 +13,10 @@ using StageMaterialReadback =
     std::map<StageOccurrenceId, std::map<std::string, compiled::MaterialParameterValue>>;
 
 struct StageMotionNodeSamples {
+    // Reuse storage within one mounted snapshot. Finish after all ambient entries and before
+    // routing.
+    void begin_ambient_sample();
+    void finish_ambient_sample();
     StageEvaluationSamples eval = {};
     // The additive part applies to the replaced or authored value, in any arrival order.
     struct OpacitySample {
@@ -127,6 +131,9 @@ public:
     [[nodiscard]] bool active() const noexcept { return !m_tracks.empty(); }
     [[nodiscard]] Result<StageEvaluationSamples, Diagnostics>
     sample(const StageSnapshot& snapshot, const LogicalStageMotionClock& clock) const;
+    [[nodiscard]] Result<void, Diagnostics> sample_into(const StageSnapshot& snapshot,
+                                                        const LogicalStageMotionClock& clock,
+                                                        StageMotionNodeSamples& samples) const;
 
 private:
     struct Entry {

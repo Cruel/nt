@@ -594,6 +594,7 @@ struct RuntimeSession::Impl final : RuntimeCommandGatewayServices {
     core::LogicalStageMotionClock m_logical_clock;
     core::LogicalStageMotionClock m_committed_stage_clock;
     core::LogicalStageMotionTimeline m_logical_stage_motion;
+    mutable core::StageMotionNodeSamples m_logical_samples;
     std::shared_ptr<const core::StageSnapshot> m_logical_stage_snapshot;
     core::StageOccurrences m_stage_occurrences;
     std::optional<PendingOperationPublication> m_pending_operation_publication;

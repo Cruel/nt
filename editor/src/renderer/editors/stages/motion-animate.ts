@@ -30,7 +30,7 @@ import {
   type Target,
 } from './motion-track-editing';
 import {
-  materialParameterName,
+  fieldChannel,
   mountDeclaration,
   tracksWriting,
   type ParameterOwner,
@@ -61,15 +61,6 @@ export interface MotionPlan {
   lane: { track: string; path: number[] };
 }
 
-const LIGHT_PROPERTIES = {
-  'light.color': 'lightColor',
-  'light.skyColor': 'lightColor',
-  'light.groundColor': 'lightGroundColor',
-  'light.intensity': 'lightIntensity',
-  'light.range': 'lightRange',
-  'light.innerConeAngleDeg': 'lightInnerConeAngle',
-  'light.outerConeAngleDeg': 'lightOuterConeAngle',
-} as const;
 const ANY: Range = [-Infinity, Infinity];
 
 function hexColor(value: unknown): { r: number; g: number; b: number; a: number } | null {
@@ -110,16 +101,13 @@ export function animatableField(
   path: string,
   shown: unknown,
 ): AnimatableField | null {
-  const field = (channel: Channel, value: unknown, range = ANY): AnimatableField | null =>
+  const channel = fieldChannel(path);
+  const { property } = channel;
+  const field = (value: unknown, range = ANY): AnimatableField | null =>
     value === undefined || value === null ? null : { channel, value: value as Value, range };
-  const [attachment, member] = path.split('.');
-  if (path === 'visible') return field({ property: 'visible' }, shown);
-  if (path === 'text.reveal') return field({ property: 'textReveal' }, shown, [0, 1]);
-  if (attachment === 'transform')
-    return field({ property: member as 'position' | 'rotationDeg' | 'scale' | 'pivot' }, shown);
-  if (Object.hasOwn(LIGHT_PROPERTIES, path)) {
-    const property = LIGHT_PROPERTIES[path as keyof typeof LIGHT_PROPERTIES];
-    if (typeof shown === 'string') return field({ property }, shown.slice(0, 7));
+  if (property === 'textReveal') return field(shown, [0, 1]);
+  if (property.startsWith('light')) {
+    if (typeof shown === 'string') return field(shown.slice(0, 7));
     const light = node.light as {
       innerConeAngleDeg?: number;
       outerConeAngleDeg?: number;
@@ -133,51 +121,37 @@ export function animatableField(
         : property === 'lightOuterConeAngle'
           ? [Math.max(0.1, light.innerConeAngleDeg ?? 0), 89.9]
           : [property === 'lightRange' ? nearest + 0.01 : 0, Infinity];
-    return field({ property }, shown, range);
+    return field(shown, range);
   }
-  if (path.startsWith('model.morphWeight.'))
-    return field(
-      { property: 'model-morph-weight', modelMorph: path.slice('model.morphWeight.'.length) },
-      shown,
-      [-4, 4],
-    );
-  const material = materialParameterName(path);
-  if (material !== undefined) {
+  if (property === 'model-morph-weight') return field(shown, [-4, 4]);
+  if (property === 'materialParameter') {
     const { type, source } = (shown ?? {}) as Partial<MaterialApplicationParameterOverride>;
     if (!['float', 'vec2', 'vec3', 'vec4', 'color'].includes(type ?? '')) return null;
     const value = source?.kind === 'literal' ? source.value : undefined;
     // Material Parameters declare no enforced range. Most factors run from 0 to 1.
     const factor = typeof value === 'number' && value >= 0 && value <= 1;
-    return field(
-      { property: 'materialParameter', parameter: material },
-      value,
-      factor ? [0, 1] : ANY,
-    );
+    return field(value, factor ? [0, 1] : ANY);
   }
-  if (attachment === 'inputs') {
+  if (property === 'compositionInput') {
     const input = mountDeclaration(project, node, path);
     if (!input || !['number', 'vec2', 'vec3', 'color'].includes(input.type)) return null;
     const name = path.slice(7);
     if (feedsPlaybackRate(project, node.composition!.$ref.id, name)) return null;
-    return field(
-      { property: 'compositionInput', parameter: name },
-      input.type === 'color' ? hexColor(shown) : shown,
-      [input.min ?? -Infinity, input.max ?? Infinity],
-    );
+    return field(input.type === 'color' ? hexColor(shown) : shown, [
+      input.min ?? -Infinity,
+      input.max ?? Infinity,
+    ]);
   }
+  if (property !== 'stageParameter') return field(shown);
   if (!stageNodeParameterPaths(node, 'motion-track').includes(path)) return null;
   const descriptor = resolveStageParameterPath(path, 'motion-track');
   if (typeof descriptor === 'string') return null;
   const { minimum, exclusiveMinimum, maximum } = descriptor.domain;
   const color = descriptor.type === 'rgb' ? hexColor(shown) : null;
-  return field(
-    { property: 'stageParameter', parameter: path },
-    descriptor.type === 'rgb' ? color && [color.r, color.g, color.b] : shown,
-    [
-      minimum ?? (exclusiveMinimum === undefined ? -Infinity : exclusiveMinimum + 0.001),
-      maximum ?? Infinity,
-    ],
-  );
+  return field(descriptor.type === 'rgb' ? color && [color.r, color.g, color.b] : shown, [
+    minimum ?? (exclusiveMinimum === undefined ? -Infinity : exclusiveMinimum + 0.001),
+    maximum ?? Infinity,
+  ]);
 }
 
 const round = (value: number) => Number(value.toFixed(6));

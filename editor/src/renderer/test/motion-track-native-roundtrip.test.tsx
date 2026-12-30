@@ -1,3 +1,4 @@
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createRequire } from 'node:module';
@@ -70,6 +71,12 @@ describe.skipIf(!addon || !cli)('Motion Track physical YAML round-trip', () => {
       waitFor(() =>
         expect(screen.getByRole('button', { name: 'Add keyframe' })).not.toBeDisabled(),
       );
+    const user = userEvent.setup({ delay: null });
+    const choose = async (label: string, name: string) => {
+      fireEvent.click(screen.getByRole('combobox', { name: label }));
+      await user.click(await screen.findByRole('option', { name }));
+      await ready();
+    };
     const field = async (label: string, value: string) => {
       const input = screen.getByLabelText(label);
       fireEvent.change(input, { target: { value } });
@@ -99,14 +106,12 @@ describe.skipIf(!addon || !cli)('Motion Track physical YAML round-trip', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Add track' }));
       fireEvent.click(await screen.findByRole('button', { name: 'Segment tree' }));
       await ready();
-      fireEvent.change(screen.getByLabelText('Node'), { target: { value: '["marker"]' } });
-      await ready();
+      await choose('Node', 'marker');
       fireEvent.click(screen.getByRole('button', { name: 'Add keyframe' }));
       await ready();
       await field('Keyframe time (ms)', '250');
       await field('Keyframe value (JSON)', '[10,20,0]');
-      fireEvent.change(screen.getByLabelText('Easing'), { target: { value: 'cubic-bezier' } });
-      await ready();
+      await choose('Easing', 'cubic-bezier');
       await field('x1', '0.4');
       const expectedStage =
         useProjectStore.getState().admittedProject!.stages.foreground!.data.motionTracks!;

@@ -860,6 +860,13 @@ TEST_CASE("Composition binds typed local Visual, Material, transform and Motion 
     CHECK(std::get<AssetId>(std::get<CompositionValue>(region.signal->payload.at("texture"))) ==
           alternate);
     auto& authored = definitions.compositions.at(component);
+    for (const auto rate : {0., 64., 65.}) {
+        CAPTURE(rate);
+        auto mapped = definitions;
+        mapped.compositions.at(component).nodes.front().bindings.at("motion.sway.playbackRate") =
+            CompositionResponseMapping{"rate", {0, 4}, {1., rate}};
+        CHECK(FeatureContractGraph::compile(mapped, resources).has_value() == (rate == 64.));
+    }
     // A binding must name an entry of its Node and one of the three fields.
     for (const auto* target : {"motion.track", "motion.enabled", "motion.other.enabled",
                                "motion.sway.phase", "motion..enabled"}) {

@@ -648,7 +648,7 @@ bool valid_response_mapping_target(const StageNode& node, std::string_view targe
                 endpoint_type.kind != K::Number)
                 return false;
             const auto rate = std::get<double>(endpoint);
-            return std::isfinite(rate) && rate >= 0.0;
+            return valid_ambient_playback_rate(rate);
         }
         if (target.starts_with("inputs.") && nested) {
             const auto child = std::string(target.substr(7));
@@ -3442,8 +3442,8 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
     std::set<AmbientMotionEntryId> motion_entries;
     if (node.motion.size() > max_ambient_motion_entries ||
         !std::ranges::all_of(node.motion, [&](const AmbientMotionEntry& entry) {
-            return entry.track && std::isfinite(entry.playback_rate) && entry.playback_rate > 0 &&
-                   entry.playback_rate <= 64 && motion_entries.insert(entry.id).second;
+            return entry.track && valid_ambient_playback_rate(entry.playback_rate) &&
+                   motion_entries.insert(entry.id).second;
         }))
         return fail<void>("composition.invalid_motion", "Invalid Stage Node Motion Track binding");
     if (!local_matrix(node.transform))
@@ -4038,6 +4038,20 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
 }
 
 namespace {
+const StageNode* find_node_at_path(const std::vector<StageNode>& roots, const StageNodePath& path)
+{
+    const auto* nodes = &roots;
+    const StageNode* target = nullptr;
+    for (const auto& id : path) {
+        const auto node = std::ranges::find(*nodes, id, &StageNode::id);
+        if (node == nodes->end())
+            return static_cast<const StageNode*>(nullptr);
+        target = &*node;
+        nodes = &target->children;
+    }
+    return target;
+}
+
 // Two replace tracks that both start enabled would fight over one channel for good. Bound entries
 // count with the default of their input, so an owner may still switch between variants.
 Result<void, Diagnostics> validate_ambient_conflicts(const SpatialDefinitions& definitions,
@@ -4087,6 +4101,15 @@ Result<void, Diagnostics> validate_ambient_conflicts(const SpatialDefinitions& d
                     if (ref->kind == MotionTrackRefKind::Record || channel.target.empty())
                         channel.target.insert(channel.target.begin(), address.begin(),
                                               address.end());
+                    if (channel.model_node) {
+                        const auto* target = find_node_at_path(roots, channel.target);
+                        if (!target)
+                            continue;
+                        for (const auto& attachment : target->attachments)
+                            if (const auto* model = std::get_if<Model>(&attachment))
+                                if (const auto index = model->resolve_motion_channel(channel))
+                                    channel.model_node = std::to_string(*index);
+                    }
                     const auto [writer, inserted] = writers.try_emplace(channel, entry_path);
                     if (inserted || writer->second == entry_path)
                         continue;
@@ -4708,21 +4731,9 @@ const StageNode* find_mounted_stage_node(const SpatialDefinitions& spatial,
     const auto stage = spatial.stages.find(mount.stage);
     if (stage == spatial.stages.end())
         return nullptr;
-    const auto find_path = [](const std::vector<StageNode>& roots, const StageNodePath& path) {
-        const auto* nodes = &roots;
-        const StageNode* target = nullptr;
-        for (const auto& id : path) {
-            const auto node = std::ranges::find(*nodes, id, &StageNode::id);
-            if (node == nodes->end())
-                return static_cast<const StageNode*>(nullptr);
-            target = &*node;
-            nodes = &target->children;
-        }
-        return target;
-    };
     const auto* nodes = &stage->second.nodes;
     for (const auto& path : address.composition_instances) {
-        const auto* instance = find_path(*nodes, path);
+        const auto* instance = find_node_at_path(*nodes, path);
         if (!instance || !instance->composition)
             return nullptr;
         const auto composition = spatial.compositions.find(*instance->composition);
@@ -4730,7 +4741,7 @@ const StageNode* find_mounted_stage_node(const SpatialDefinitions& spatial,
             return nullptr;
         nodes = &composition->second.nodes;
     }
-    return find_path(*nodes, address.terminal);
+    return find_node_at_path(*nodes, address.terminal);
 }
 
 const StageNode* find_composition_mount(const SpatialDefinitions& spatial, const RoomId& room,

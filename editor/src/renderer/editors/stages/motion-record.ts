@@ -5,10 +5,7 @@ import { buildJsonPointer, hasJsonAtPointer } from '@/project/json-pointer';
 import { jsonValuesEqual, toJsonValue, type JsonValue } from '@/project/json-value';
 import { useProjectStore } from '@/project/project-store';
 import { spatialEditOwner } from '@/project/spatial-edit-owner';
-import {
-  compositionBindingInput,
-  type CompositionBinding,
-} from '../../../shared/project-schema/authoring-composition-contract';
+import { type CompositionBinding } from '../../../shared/project-schema/authoring-composition-contract';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import {
   ambientMotionBindingTarget,
@@ -40,6 +37,7 @@ import {
 } from './motion-track-editing';
 import {
   authoredParameter,
+  evaluateBinding,
   mountDeclaration,
   segmentWrites,
   storedPath,
@@ -164,10 +162,10 @@ const runsAt = ({ startOffsetMs, segment }: MotionLane, timeMs: number) =>
 /** The time inside a track when the preview clock shows `clockMs`, as the engine maps it. */
 export function trackTime(
   track: Pick<InlineTrack, 'durationMs' | 'loop' | 'playbackRate'>,
-  entryRate: number,
+  entryRate: number | undefined,
   clockMs: number,
 ): number {
-  const time = Math.round(clockMs * (track.playbackRate ?? 1) * entryRate);
+  const time = Math.round(clockMs * (entryRate ?? track.playbackRate ?? 1));
   const { durationMs, loop = 'once' } = track;
   // The end of the first cycle stays at the end, where the artist sees the playhead.
   if (loop === 'once' || time <= durationMs) return time;
@@ -182,17 +180,13 @@ export function timeInTrack(
   timeMs: number,
 ): number {
   const player = playersOf(nodes, track.id)[0];
-  const binding = player?.node.bindings?.[
-    ambientMotionBindingTarget(player.entry.id, 'playbackRate')
-  ] as CompositionBinding | undefined;
-  const input = typeof binding === 'string' ? compositionBindingInput(binding) : undefined;
-  const bound =
-    input === undefined
-      ? undefined
-      : (composition?.testInputs[input] ?? composition?.inputs[input]?.default);
+  if (!player) return trackTime(track, undefined, timeMs);
+  const path = ambientMotionBindingTarget(player.entry.id, 'playbackRate');
+  const binding = player.node.bindings?.[path] as CompositionBinding | undefined;
+  const bound = binding && evaluateBinding({ node: player.node, composition }, path, binding);
   return trackTime(
     track,
-    typeof bound === 'number' ? bound : (player?.entry.playbackRate ?? 1),
+    typeof bound === 'number' ? bound : (player.entry.playbackRate ?? 1),
     timeMs,
   );
 }
@@ -218,8 +212,8 @@ export function keyProblem(
 
 /** The lane that takes a key at this time. Only a lane beside the others can grow to reach it. */
 function keyLane(track: InlineTrack, lanes: readonly MotionLane[], timeMs: number) {
-  const running = lanes.find((lane) => lane.editable && runsAt(lane, timeMs));
-  if (running) return running;
+  const running = lanes.findLast((lane) => runsAt(lane, timeMs));
+  if (running) return running.editable ? running : undefined;
   const [only] = lanes;
   const beside = track.root.type === 'parallel' ? 1 : 0;
   return lanes.length === 1 && only!.editable && only!.path.length <= beside ? only : undefined;
@@ -234,10 +228,10 @@ export function keyAt(
 ): boolean | null {
   const lanes = lanesWriting(track, nodePath, path);
   if (!lanes.length) return null;
-  return lanes.some(
-    ({ segment, startOffsetMs }) =>
-      segment.type === 'keyframes' &&
-      segment.frames.some((frame) => startOffsetMs + frame.timeMs === timeMs),
+  const lane = keyLane(track, lanes, timeMs);
+  return (
+    lane?.segment.type === 'keyframes' &&
+    lane.segment.frames.some((frame) => lane.startOffsetMs + frame.timeMs === timeMs)
   );
 }
 

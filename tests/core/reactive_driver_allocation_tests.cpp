@@ -34,6 +34,7 @@ bool ambient_entries_allocate_nothing()
     const auto node = StageOccurrenceId::from_number(1);
     StageMotionNodeSamples samples;
     const auto evaluate = [&](double time) {
+        samples.begin_ambient_sample();
         for (const auto* track : {&additive.value(), &replace.value()}) {
             const auto sample = track->sample_at(time);
             if (!sample)
@@ -41,7 +42,9 @@ bool ambient_entries_allocate_nothing()
             accumulate_motion_track_sample(stage, node, MotionTrackRefKind::Record, sample.value(),
                                            false, samples);
         }
-        return true;
+        samples.finish_ambient_sample();
+        return samples.opacity.at(node).additive <= .5 &&
+               samples.eval.motion_additive.at(node).position->x <= 1;
     };
     bool valid = evaluate(0);
     allocations = 0;
@@ -60,14 +63,12 @@ bool animated_inputs_allocate_nothing()
     using namespace noveltea;
     using namespace noveltea::core;
     const std::string input = "a_long_composition_input_name";
-    const auto track = prepare_motion_track(
-        {.id = MotionTrackId::create("input").value(),
-         .duration_ms = 1000,
-         .root = {1000, MotionKeyframes{{{}, MotionProperty::CompositionInput, input},
-                                        {{0, 0.}, {1000, 1.}}}},
-         .loop = MotionTrackLoop::Loop});
-    if (!track)
-        return false;
+    const MotionTrack track{
+        .id = MotionTrackId::create("input").value(),
+        .duration_ms = 1000,
+        .root = {1000, MotionKeyframes{{{}, MotionProperty::CompositionInput, input},
+                                       {{0, 0.}, {1000, 1.}}}},
+        .loop = MotionTrackLoop::Loop};
     MountedStage stage{continuous_stage_mount_key(StageId::create("stage").value()),
                        StageId::create("stage").value(), StageSpace::Canvas2D};
     const auto occurrence = StageOccurrenceId::from_number(1);
@@ -76,32 +77,44 @@ bool animated_inputs_allocate_nothing()
                           .occurrence = occurrence};
     node.attachments.emplace_back(Compositing{});
     node.flatten = true;
+    node.motion.push_back({AmbientMotionEntryId::create("entry").value(),
+                           MotionTrackRef{MotionTrackRefKind::Record, track.id}});
     stage.nodes.push_back(std::move(node));
     stage.input_routes[0].emplace(
         input, StageInputRoutes{
                    .routes = {{.property = MotionProperty::StageParameter,
                                .parameter = std::string(stage_blur_parameter),
                                .mapping = CompositionResponseMapping{input, {0, 1}, {0., 32.}}},
+                              {.property = MotionProperty::MaterialParameter,
+                               .parameter = "a_long_material_parameter"},
                               {.property = MotionProperty::Position,
                                .mapping = CompositionResponseMapping{
                                    input, {0, 1}, {Vec3{}, Vec3{1, 2, 3}}}}}});
+    StageSnapshot snapshot;
+    snapshot.motion_tracks.emplace(track.id, track);
+    snapshot.stages.push_back(std::move(stage));
+    LogicalStageMotionTimeline timeline;
+    timeline.reconcile(&snapshot, {});
     StageMotionNodeSamples samples;
-    const auto evaluate = [&](double time) {
-        const auto sample = track.value().sample_at(time);
-        if (!sample)
+    const auto evaluate = [&](int time) {
+        if (!timeline.sample_into(snapshot, {.gameplay_time = std::chrono::milliseconds{time}},
+                                  samples) ||
+            !samples.eval.inputs.contains(occurrence))
             return false;
-        accumulate_motion_track_sample(stage, occurrence, MotionTrackRefKind::Record,
-                                       sample.value(), false, samples);
-        resolve_stage_input_motion(stage, samples);
         const auto& values = samples.eval.inputs.at(occurrence);
-        return values.transform.position && values.parameters.size() == 1;
+        return values.transform.position && values.parameters.size() == 1 &&
+               samples.material_parameters.at(occurrence).size() == 1;
     };
     bool valid = evaluate(0);
     allocations = 0;
     count_allocations = true;
     for (int i = 0; i < 1024; ++i)
-        valid = evaluate(i * 17.) && valid;
+        valid = evaluate(i * 17) && valid;
     count_allocations = false;
+    samples.begin_ambient_sample();
+    samples.finish_ambient_sample();
+    valid = valid && samples.eval.inputs.empty() && samples.eval.input_motion.empty() &&
+            samples.material_parameters.empty();
     if (!valid || allocations != 0)
         std::fprintf(stderr, "Animated input evaluation allocations: %zu, valid: %d\n", allocations,
                      valid);

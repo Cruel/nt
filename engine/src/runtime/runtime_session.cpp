@@ -169,10 +169,11 @@ RuntimeSession::Impl::Impl(const core::CompiledProject& project, ScriptInvocatio
         if (!m_logical_stage_snapshot || m_pending_operation_publication)
             return std::nullopt;
         const auto& snapshot = *m_logical_stage_snapshot;
-        auto samples = m_logical_stage_motion.sample(snapshot, m_committed_stage_clock);
+        auto samples = m_logical_stage_motion.sample_into(snapshot, m_committed_stage_clock,
+                                                          m_logical_samples);
         if (!samples)
             return std::nullopt;
-        const auto& sample = *samples.value_if();
+        const auto& sample = m_logical_samples.eval;
         std::map<core::StageOccurrenceId, core::Mat4> matrices;
         for (const auto& stage : snapshot.stages) {
             auto evaluated = core::evaluate_stage(stage, snapshot.desired, sample.motion_replace,
@@ -391,8 +392,10 @@ void RuntimeSession::Impl::commit_logical_stage_sample()
         if (!snapshot || !m_logical_stage_snapshot ||
             snapshot->stages != m_logical_stage_snapshot->stages ||
             snapshot->desired_motion != m_logical_stage_snapshot->desired_motion ||
-            snapshot->motion_tracks != m_logical_stage_snapshot->motion_tracks)
+            snapshot->motion_tracks != m_logical_stage_snapshot->motion_tracks) {
             m_logical_stage_motion.reconcile(snapshot.get(), m_logical_clock);
+            m_logical_samples = {};
+        }
         m_logical_stage_snapshot = snapshot;
     }
     m_committed_stage_clock = m_logical_clock;
@@ -418,12 +421,12 @@ core::SpatialClickability RuntimeSession::Impl::spatial_clickability(
     if (!logical_stage_sample_settled())
         return {};
     const auto& reference = m_project.settings().display.reference_resolution;
-    auto samples =
-        m_logical_stage_motion.sample(*m_current_publication->stages, m_committed_stage_clock);
+    auto samples = m_logical_stage_motion.sample_into(*m_current_publication->stages,
+                                                      m_committed_stage_clock, m_logical_samples);
     if (!samples)
         return {};
     const auto& snapshot = *m_current_publication->stages;
-    samples.value_if()->model_pose_inputs = m_presentation.model_pose_inputs(snapshot);
+    m_logical_samples.eval.model_pose_inputs = m_presentation.model_pose_inputs(snapshot);
     // Composition Input Regions route through Room-owned Signal bindings
     // rather than direct InputRegion targets. Resolve that same neutral
     // semantic route without dispatching a Signal or mutating publication.
@@ -455,7 +458,7 @@ core::SpatialClickability RuntimeSession::Impl::spatial_clickability(
     const auto result = core::canonical_spatial_clickability(
         routed ? *routed : snapshot, target,
         {static_cast<float>(reference.width), static_cast<float>(reference.height)},
-        *samples.value_if());
+        m_logical_samples.eval);
     return result ? *result.value_if() : core::SpatialClickability{};
 }
 
@@ -468,17 +471,17 @@ RuntimeSession::Impl::interactable_visibility(
             {diagnostic("runtime.stale_visibility_revision",
                         "No settled authoritative camera revision")});
     const auto& reference = m_project.settings().display.reference_resolution;
-    auto samples =
-        m_logical_stage_motion.sample(*m_current_publication->stages, m_committed_stage_clock);
+    auto samples = m_logical_stage_motion.sample_into(*m_current_publication->stages,
+                                                      m_committed_stage_clock, m_logical_samples);
     if (!samples)
         return core::Result<InteractableVisibilityObservation, core::Diagnostics>::failure(
             std::move(samples.error()));
-    samples.value_if()->model_pose_inputs =
+    m_logical_samples.eval.model_pose_inputs =
         m_presentation.model_pose_inputs(*m_current_publication->stages);
     auto visible = core::canonical_interactable_visible(
         *m_current_publication->stages, interactable,
         {static_cast<float>(reference.width), static_cast<float>(reference.height)},
-        *samples.value_if());
+        m_logical_samples.eval);
     if (!visible)
         return core::Result<InteractableVisibilityObservation, core::Diagnostics>::failure(
             std::move(visible.error()));

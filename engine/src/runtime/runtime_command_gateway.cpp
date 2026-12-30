@@ -2205,6 +2205,15 @@ RuntimeCommandGateway::set_particle_emitting(const core::StageId& stage, core::S
     return enqueue(SetParticleEmittingCommand{target->occurrence, target->key, emitting});
 }
 
+const core::CompositionInputs*
+RuntimeCommandGateway::published_composition_inputs(const core::StageNodeKey& key) const
+{
+    const auto* node = m_services
+                           ? core::mounted_stage_node(m_services->controller_stage_snapshot(), key)
+                           : nullptr;
+    return node ? &node->composition_inputs : nullptr;
+}
+
 core::Result<bool, core::Diagnostics>
 RuntimeCommandGateway::set_composition_inputs(const core::StageId& stage, core::StageNodePath path,
                                               const CompositionInputArguments& arguments,

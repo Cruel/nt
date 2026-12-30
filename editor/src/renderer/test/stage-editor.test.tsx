@@ -1958,13 +1958,17 @@ describe('Stage editor viewport command boundary', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Segment tree' }));
     const root = () =>
       useProjectStore.getState().admittedProject!.stages.hall!.data.motionTracks?.[0]?.root;
-    await waitFor(() => expect(screen.getByLabelText('Property')).toBeEnabled());
-    fireEvent.change(screen.getByLabelText('Property'), { target: { value: 'lightColor' } });
+    const user = userEvent.setup({ delay: null });
+    const choose = async (label: string, name: string) => {
+      await waitFor(() => expect(screen.getByRole('combobox', { name: label })).toBeEnabled());
+      fireEvent.click(screen.getByRole('combobox', { name: label }));
+      await user.click(await screen.findByRole('option', { name }));
+    };
+    await choose('Property', 'lightColor');
     await waitFor(() =>
       expect(root()).toMatchObject({ property: 'lightColor', frames: [{ value: '#ffffff' }] }),
     );
-    await waitFor(() => expect(screen.getByLabelText('Property')).toBeEnabled());
-    fireEvent.change(screen.getByLabelText('Property'), { target: { value: 'lightIntensity' } });
+    await choose('Property', 'lightIntensity');
     await waitFor(() =>
       expect(root()).toMatchObject({ property: 'lightIntensity', frames: [{ value: 1 }] }),
     );
@@ -1993,8 +1997,10 @@ describe('Stage editor viewport command boundary', () => {
     expect(read().root).toMatchObject({ property: 'position' });
     await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
     expect(read().root).toMatchObject({ property: 'model-morph-weight', modelMorph: 'smile' });
-    await waitFor(() => expect(screen.getByLabelText('Blend')).toBeEnabled());
-    fireEvent.change(screen.getByLabelText('Blend'), { target: { value: 'additive' } });
+    const user = userEvent.setup({ delay: null });
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Blend' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('combobox', { name: 'Blend' }));
+    await user.click(await screen.findByRole('option', { name: 'additive' }));
     await waitFor(() => expect(read().blend).toBe('additive'));
     await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
     expect(read().blend ?? 'replace').toBe('replace');
@@ -2072,16 +2078,19 @@ describe('Stage editor viewport command boundary', () => {
     };
     fireEvent.click(screen.getByRole('button', { name: 'Add track' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Segment tree' }));
+    const user = userEvent.setup({ delay: null });
     await enabled();
-    fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'stagger' } });
+    fireEvent.click(screen.getByRole('combobox', { name: 'Segment' }));
+    await user.click(await screen.findByRole('option', { name: 'stagger' }));
     await waitFor(() => expect(screen.getByLabelText('Ordered targets (JSON)')).not.toBeDisabled());
     setField('Ordered targets (JSON)', '[ ["sprite"], ["other"] ]');
     await waitFor(() => expect(screen.getByTitle('other · position')).toBeInTheDocument());
     expect(screen.getByTitle('100–1100 ms')).toHaveStyle({ left: '9.090909090909092%' });
     expect(screen.getByTitle('100 ms · shared stagger template')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Keyframe 0 ms' })).toHaveLength(1);
-    const segments = screen.getAllByLabelText('Segment');
-    fireEvent.change(segments[1]!, { target: { value: 'oscillate' } });
+    const segments = screen.getAllByRole('combobox', { name: 'Segment' });
+    fireEvent.click(segments[1]!);
+    await user.click(await screen.findByRole('option', { name: 'oscillate' }));
     await waitFor(() =>
       expect(screen.getByTitle('other · vertical oscillation')).toBeInTheDocument(),
     );

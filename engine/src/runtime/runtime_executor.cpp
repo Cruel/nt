@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <type_traits>
 #include <utility>
 
@@ -40,6 +41,23 @@ find_instruction(const core::compiled::SceneDefinition& scene, const core::Scene
             return std::visit([&step](const auto& value) { return value.id == step; }, instruction);
         });
     return found == scene.program.instructions.end() ? nullptr : &*found;
+}
+
+core::CompositionValue committed_input(const core::MotionValue& sample)
+{
+    auto value = core::input_composition_value(sample);
+    const auto* color = std::get_if<Color>(&value);
+    if (!color)
+        return value;
+    // Desired colors use the same RGBA8 spelling as authored mount inputs.
+    constexpr std::string_view digits = "0123456789abcdef";
+    std::string hex = "#";
+    for (const float channel : {color->r, color->g, color->b, color->a}) {
+        const auto byte = static_cast<unsigned>(std::lround(std::clamp(channel, 0.f, 1.f) * 255));
+        hex += digits[byte >> 4];
+        hex += digits[byte & 15];
+    }
+    return hex;
 }
 
 std::optional<core::RuntimeValue> activity_payload(const core::CompositionValue& value)
@@ -3803,11 +3821,16 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                 const auto& saved = m_state.stage_composition_inputs();
                                 if (const auto found = saved.find(node->key); found != saved.end())
                                     next = found->second;
+                                // The transition uses the published predecessor, including resolve
+                                // hooks.
+                                const auto* published =
+                                    m_gateway.published_composition_inputs(node->key);
+                                const auto& inputs =
+                                    published ? *published : node->composition_inputs;
                                 for (const auto& [name, motion] : writes)
-                                    if (const auto base = node->composition_inputs.find(name);
-                                        base != node->composition_inputs.end())
+                                    if (const auto base = inputs.find(name); base != inputs.end())
                                         next.insert_or_assign(
-                                            name, core::input_composition_value(motion.apply(
+                                            name, committed_input(motion.apply(
                                                       core::input_motion_value(base->second))));
                                 auto committed = m_state.set_stage_composition_inputs(
                                     m_project, node->key, std::move(next));

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
 import { useCommandStore } from '@/commands/command-store';
-import { commitKey, trackTime } from '@/editors/stages/motion-record';
+import { commitKey, timeInTrack, trackTime, writeKey } from '@/editors/stages/motion-record';
 import {
   motionOwnerKey,
   motionTimeline,
@@ -221,12 +221,59 @@ describe('Record', () => {
     expect(steps()).toBe(1);
   });
 
+  it('records the visible Stage channel at a sequence join, independently of Model lanes', () => {
+    const owner = {
+      project: createAuthoringProject(),
+      nodes: [lampNode],
+      node: lampNode,
+      nodePath: ['lamp'],
+      motionTracks: [],
+    };
+    const first = positions([0, [1, 0, 0]]);
+    const second = positions([0, [2, 0, 0]]);
+    const motion: InlineTrack = {
+      id: 'test',
+      durationMs: 2000,
+      root: { type: 'sequence', durationMs: 2000, children: [first, second] },
+    };
+    const field = 'transform.position';
+    const value = [7, 0, 0];
+    expect(writeKey(owner, field, motion, 1000, value).root).toMatchObject({
+      children: [first, { frames: [{ timeMs: 0, value }] }],
+    });
+    const door = { ...first, modelNode: 'door' };
+    const separate = writeKey(owner, field, { ...tracks[0]!, root: door }, 500, value);
+    expect(separate.root).toMatchObject({
+      type: 'parallel',
+      children: [door, { frames: [{ timeMs: 0 }, { timeMs: 500, value }] }],
+    });
+  });
+
   it('maps the preview clock into the track', () => {
     const track = { durationMs: 1000 };
     expect(trackTime({ ...track, loop: 'loop' }, 1, 1000)).toBe(1000);
-    expect(trackTime({ ...track, loop: 'loop', playbackRate: 2 }, 0.5, 1200)).toBe(200);
+    expect(trackTime({ ...track, loop: 'loop', playbackRate: 2 }, 0.5, 1200)).toBe(600);
     expect(trackTime({ ...track, loop: 'ping-pong' }, 1, 1200)).toBe(800);
     expect(trackTime(track, 1, 1200)).toBe(1200);
+    const player: StageNodeData = {
+      ...lampNode,
+      bindings: {
+        'motion.move.playbackRate': { input: 'rate', from: [0, 1], to: [1, 2] },
+      },
+    };
+    expect(
+      timeInTrack(
+        {
+          nodes: [player],
+          composition: {
+            inputs: { rate: { type: 'number', default: 0 } },
+            testInputs: { rate: 1 },
+          },
+        },
+        tracks[0]!,
+        250,
+      ),
+    ).toBe(500);
   });
 });
 

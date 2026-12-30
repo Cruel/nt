@@ -2585,23 +2585,15 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
         }
         return std::nullopt;
     };
-    // Calls `use` with the authored or bound Node of a saved key, or null.
-    const auto with_saved_node = [&](const SavedStageNodeKey& key, const auto& use) {
+    const auto expand_saved_stage = [&](const SavedStageNodeKey& key, const StageMountKey& mount,
+                                        const StageId& stage_id) {
         const auto* spatial = project.spatial();
-        const auto stage = saved_stage_id(key);
-        if (!spatial || !stage)
-            return;
-        if (key.address.composition_instances.empty())
-            return use(
-                find_mounted_stage_node(*spatial, RoomStageMount{key.slot, *stage}, key.address));
-        const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
-                                  key.slot};
         CompositionDesiredInputs desired;
         for (const auto& [input_key, inputs] : save.stage_composition_inputs)
             if (input_key.owner == key.owner && input_key.slot == key.slot)
                 desired.emplace(StageNodeKey{mount, input_key.address}, inputs);
         std::map<StageMountKey, Stage> bound;
-        if (const auto authored = spatial->stages.find(*stage);
+        if (const auto authored = spatial->stages.find(stage_id);
             authored != spatial->stages.end() && reads_property_input(authored->second.nodes)) {
             bind_property_inputs(
                 bound.emplace(mount, authored->second).first->second.nodes,
@@ -2618,8 +2610,20 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
                 });
         }
         StageOccurrences empty;
-        auto expanded =
-            empty.prepare_with_composition_inputs(*spatial, {{mount, *stage}}, bound, desired);
+        return empty.prepare_with_composition_inputs(*spatial, {{mount, stage_id}}, bound, desired);
+    };
+    // Calls `use` with the authored or bound Node of a saved key, or null.
+    const auto with_saved_node = [&](const SavedStageNodeKey& key, const auto& use) {
+        const auto* spatial = project.spatial();
+        const auto stage = saved_stage_id(key);
+        if (!spatial || !stage)
+            return;
+        if (key.address.composition_instances.empty())
+            return use(
+                find_mounted_stage_node(*spatial, RoomStageMount{key.slot, *stage}, key.address));
+        const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                                  key.slot};
+        auto expanded = expand_saved_stage(key, mount, *stage);
         if (expanded)
             use(expanded.value().resolve({mount, key.address}));
     };
@@ -2773,15 +2777,13 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
                                          }) &&
                      spatial && stage_id;
         if (valid) {
-            // Re-expand the exact authored occurrence to validate the binding,
-            // including nested Composition targets and selector aliases.
             const StageMountKey mount{
                 SessionPresentationOwner{PresentationSessionId::from_number(1)}, key.slot};
-            StageOccurrences occurrences;
-            auto expanded = occurrences.recompose(*spatial, {{mount, *stage_id}});
+            auto expanded = expand_saved_stage(key, mount, *stage_id);
             const StageNodeKey binding{mount, key.address};
-            valid = expanded.has_value() && occurrences.resolve(binding);
+            valid = expanded.has_value() && expanded.value().resolve(binding);
             if (valid) {
+                auto& occurrences = expanded.value();
                 StageMotionState desired;
                 if (const auto found = save.stage_motion.find(key);
                     found != save.stage_motion.end())

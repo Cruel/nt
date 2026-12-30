@@ -948,7 +948,8 @@ TEST_CASE("Finite input cues save the final value only when they commit",
           "[composition][motion][runtime]")
 {
     const bool commit = GENERATE(false, true);
-    CAPTURE(commit);
+    const bool color = GENERATE(false, true);
+    CAPTURE(commit, color);
     auto doc = document();
     doc["compositions"][0]["inputs"]["rain"] =
         noveltea::core::json_access::parse(R"json({"type":"number","default":0.25})json").value();
@@ -959,6 +960,17 @@ TEST_CASE("Finite input cues save the final value only when they commit",
           "frames":[{"timeMs":0,"value":0},{"timeMs":100,"value":0.5}]}
     }])json")
                               .value();
+    if (color) {
+        doc["compositions"][0]["inputs"]["rain"] =
+            json_access::parse(R"({"type":"color","default":"#ffffff"})").value();
+        auto& track = doc["motionTracks"][0];
+        track["blend"] = "replace";
+        track["root"]["frames"] = json_access::parse(R"([
+            {"timeMs":0,"value":{"r":1,"g":1,"b":1,"a":1}},
+            {"timeMs":100,"value":{"r":0,"g":0.5,"b":1,"a":0.5}}
+        ])")
+                                      .value();
+    }
     auto& events = doc["definitions"]["scenes"][0]["program"]["events"];
     auto before = jsoncons::json(events[2]);
     before["id"] = "before";
@@ -991,7 +1003,12 @@ TEST_CASE("Finite input cues save the final value only when they commit",
         return;
     }
     REQUIRE(inputs.size() == 1);
-    CHECK(inputs.begin()->second == CompositionInputs{{"rain", .75}});
+    const auto expected =
+        color ? CompositionValue{std::string{"#0080ff80"}} : CompositionValue{.75};
+    CHECK(inputs.begin()->second == CompositionInputs{{"rain", expected}});
+    const auto saved = make_save_state(decoded.value(), session.presentation_state());
+    REQUIRE(saved);
+    CHECK(encode_save_state(decoded.value(), saved.value()));
 }
 
 TEST_CASE("An eased input cue saves its final state first and eases only what can blend",

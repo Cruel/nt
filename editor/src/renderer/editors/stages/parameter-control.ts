@@ -260,8 +260,8 @@ function mappableValue(value: unknown): ParameterValue | string | undefined {
   return colorHex([r, g, b, a].map((channel) => Math.min(1, Math.max(0, channel)) * 255));
 }
 
-function evaluateBinding(
-  owner: ParameterOwner,
+export function evaluateBinding(
+  owner: Pick<ParameterOwner, 'node' | 'composition'>,
   path: string,
   binding: CompositionBinding,
 ): unknown {
@@ -281,19 +281,43 @@ function evaluateBinding(
 const samePath = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((id, index) => id === b[index]);
 
-const TRACK_PROPERTIES: Partial<Record<string, string>> = {
+type FieldChannel = Pick<
+  Extract<MotionSegmentData, { type: 'keyframes' }>,
+  'property' | 'parameter' | 'modelMorph'
+>;
+
+const fieldProperties = {
   visible: 'visible',
-  textReveal: 'text.reveal',
-  lightColor: 'light.color',
-  lightGroundColor: 'light.groundColor',
-  lightIntensity: 'light.intensity',
-  lightRange: 'light.range',
-  lightInnerConeAngle: 'light.innerConeAngleDeg',
-  lightOuterConeAngle: 'light.outerConeAngleDeg',
-};
+  'text.reveal': 'textReveal',
+  'transform.position': 'position',
+  'transform.rotationDeg': 'rotationDeg',
+  'transform.scale': 'scale',
+  'transform.pivot': 'pivot',
+  'light.color': 'lightColor',
+  'light.skyColor': 'lightColor',
+  'light.groundColor': 'lightGroundColor',
+  'light.intensity': 'lightIntensity',
+  'light.range': 'lightRange',
+  'light.innerConeAngleDeg': 'lightInnerConeAngle',
+  'light.outerConeAngleDeg': 'lightOuterConeAngle',
+} as const;
+
 /** Tracks and drivers name a Material Parameter without the application that holds it. */
 export const materialParameterName = (path: string) =>
   /^(?:flattenM|m)aterialApplication\.parameters\.(.+)$/u.exec(path)?.[1];
+
+/** Animate and Record must identify the same channel as the field inspector. */
+export function fieldChannel(path: string): FieldChannel {
+  if (Object.hasOwn(fieldProperties, path))
+    return { property: fieldProperties[path as keyof typeof fieldProperties] };
+  if (path.startsWith('inputs.')) return { property: 'compositionInput', parameter: path.slice(7) };
+  if (path.startsWith('model.morphWeight.'))
+    return { property: 'model-morph-weight', modelMorph: path.slice('model.morphWeight.'.length) };
+  const material = materialParameterName(path);
+  return material === undefined
+    ? { property: 'stageParameter', parameter: path }
+    : { property: 'materialParameter', parameter: material };
+}
 
 export function segmentWrites(
   segment: MotionSegmentData,
@@ -306,26 +330,22 @@ export function segmentWrites(
     return segment.children.some((child) => segmentWrites(child, path, childAims));
   }
   if (!aims(segment.target)) return false;
-  const [attachment, member] = path.split('.');
-  if (segment.type === 'keyframes') {
-    if (attachment === 'transform') return segment.property === member;
-    if (attachment === 'inputs')
-      return segment.property === 'compositionInput' && segment.parameter === member;
-    if (segment.property === 'materialParameter')
-      return segment.parameter === materialParameterName(path);
-    if (segment.property === 'model-morph-weight')
-      return `model.morphWeight.${segment.modelMorph}` === path;
-    // A hemisphere Light stores its main color as the sky color.
-    if (segment.property === 'lightColor' && path === 'light.skyColor') return true;
-    if (TRACK_PROPERTIES[segment.property] === path) return true;
-    return segment.property === 'stageParameter' && segment.parameter === path;
-  }
+  const channel = fieldChannel(path);
+  if (segment.type === 'keyframes')
+    return (
+      segment.modelNode === undefined &&
+      segment.property === channel.property &&
+      segment.parameter === channel.parameter &&
+      segment.modelMorph === channel.modelMorph
+    );
   if (segment.kind === 'horizontal' || segment.kind === 'vertical')
-    return path === 'transform.position';
-  if (segment.kind === 'scale') return path === 'transform.scale';
-  if (segment.kind === 'compositionInput')
-    return attachment === 'inputs' && segment.parameter === member;
-  return segment.parameter === path;
+    return channel.property === 'position';
+  if (segment.kind === 'scale') return channel.property === 'scale';
+  return (
+    channel.property ===
+      (segment.kind === 'compositionInput' ? 'compositionInput' : 'stageParameter') &&
+    segment.parameter === channel.parameter
+  );
 }
 
 /** Ambient tracks that write this field. A track on one Node may target another. */
@@ -515,10 +535,12 @@ export function mappingProblem(
       ? 'alpha'
       : null;
   }
-  if (path === 'text.reveal' || /^motion\..*\.playbackRate$/u.test(path)) {
-    const max = path === 'text.reveal' ? 1 : Infinity;
-    return [start, end].flat().every((item) => item >= 0 && item <= max) ? null : 'domain';
-  }
+  if (motionField(path)?.field === 'playbackRate')
+    return [start, end].every((value) => typeof value === 'number' && value > 0 && value <= 64)
+      ? null
+      : 'domain';
+  if (path === 'text.reveal')
+    return [start, end].flat().every((item) => item >= 0 && item <= 1) ? null : 'domain';
   if (
     path === 'transform.scale' &&
     typeof start !== 'number' &&

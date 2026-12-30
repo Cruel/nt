@@ -12,6 +12,15 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Circle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -77,8 +86,6 @@ import {
   type TrackOwner,
 } from './motion-track-editing';
 
-const control = 'max-w-full rounded border bg-background px-1.5 py-0.5 text-xs disabled:opacity-50';
-const action = 'rounded px-2 py-1 hover:bg-muted disabled:opacity-50';
 const emptyNodes: StageNodeData[] = [];
 const emptyTracks: InlineTrack[] = [];
 const targetName = (target: Target) => (target === 'self' ? 'self' : target.join(' / '));
@@ -247,10 +254,10 @@ function Field({
   return (
     <label className="flex items-center gap-1 text-xs">
       <span>{label}</span>
-      <input
+      <Input
         key={value}
         aria-label={label}
-        className={`${control} w-24`}
+        className="h-6 w-24"
         type={numeric ? 'number' : 'text'}
         defaultValue={value}
         disabled={disabled}
@@ -301,31 +308,36 @@ function Choice({
 }: {
   label: string;
   value: string;
-  options: readonly (string | { value: string; label: string })[];
+  options: readonly (string | { value: string; label: string; disabled?: boolean })[];
   disabled: boolean;
   onValue: (value: string) => void;
 }) {
+  const items = options.map((option) =>
+    typeof option === 'string' ? { value: option, label: option } : option,
+  );
   return (
-    <label className="flex items-center gap-1 text-xs">
+    <div className="flex items-center gap-1 text-xs">
       <span>{label}</span>
-      <select
-        aria-label={label}
-        className={control}
+      <Select
+        items={items}
         value={value}
         disabled={disabled}
-        onChange={(event) => onValue(event.currentTarget.value)}
+        onValueChange={(next) => {
+          if (next !== null) onValue(next);
+        }}
       >
-        {options.map((option) =>
-          typeof option === 'string' ? (
-            <option key={option}>{option}</option>
-          ) : (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ),
-        )}
-      </select>
-    </label>
+        <SelectTrigger aria-label={label} size="sm">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {items.map((item) => (
+            <SelectItem key={item.value} value={item.value} disabled={item.disabled}>
+              {item.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
   );
 }
 
@@ -539,6 +551,7 @@ function SegmentRows({
   displayTarget?: Target;
   focusedPath?: readonly number[] | null;
 }) {
+  const { t } = useTranslation('workspace');
   const isFocused =
     focusedPath != null &&
     focusedPath.length === path.length &&
@@ -602,9 +615,9 @@ function SegmentRows({
           onValue={(value) => change((old) => ({ ...old, durationMs: parseNumber(value) }))}
         />
         {remove && (
-          <button type="button" className={action} disabled={disabled} onClick={remove}>
+          <Button variant="ghost" size="sm" type="button" disabled={disabled} onClick={remove}>
             Remove segment
-          </button>
+          </Button>
         )}
         {'target' in segment && !displayTarget && (
           <Choice
@@ -739,7 +752,7 @@ function SegmentRows({
             )}
             {segment.property === 'compositionInput' && inputs && (
               <Choice
-                label="Composition input"
+                label={t('motionTimeline.input')}
                 value={segment.parameter ?? ''}
                 options={[
                   ...new Set([
@@ -765,13 +778,13 @@ function SegmentRows({
             {segment.property === 'compositionInput' && !inputs && (
               <>
                 <Field
-                  label="Composition input"
+                  label={t('motionTimeline.input')}
                   value={segment.parameter ?? ''}
                   disabled={disabled}
                   onValue={(value) => change((old) => ({ ...old, parameter: value }))}
                 />
                 <Choice
-                  label="Input value type"
+                  label={t('motionTimeline.inputType')}
                   value={parameterValueKind(segment.frames[0]!.value)}
                   options={['number', 'vec2', 'vec3', 'color']}
                   disabled={disabled}
@@ -849,9 +862,10 @@ function SegmentRows({
             </Lane>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <button
+            <Button
+              variant="ghost"
+              size="sm"
               type="button"
-              className={action}
               disabled={disabled || segment.frames.length >= 256}
               onClick={() => {
                 let timeMs = Math.max(0, Math.min(segment.durationMs, (sample ?? offset) - offset));
@@ -859,8 +873,8 @@ function SegmentRows({
                 setFrame(null, { timeMs, value: segment.frames[0]!.value });
               }}
             >
-              Add keyframe
-            </button>
+              {t('motionTimeline.addFrame')}
+            </Button>
             {frame && selected >= 0 && (
               <>
                 <Field
@@ -912,9 +926,10 @@ function SegmentRows({
                       }}
                     />
                   ))}
-                <button
+                <Button
+                  variant="ghost"
+                  size="sm"
                   type="button"
-                  className={action}
                   disabled={disabled || segment.frames.length === 1}
                   onClick={() => {
                     setFrame(selected, null);
@@ -922,7 +937,7 @@ function SegmentRows({
                   }}
                 >
                   Delete keyframe
-                </button>
+                </Button>
               </>
             )}
           </div>
@@ -980,7 +995,7 @@ function SegmentRows({
           {segment.kind === 'compositionInput' &&
             (inputs ? (
               <Choice
-                label="Composition input"
+                label={t('motionTimeline.input')}
                 value={segment.parameter ?? ''}
                 options={[
                   ...new Set([
@@ -993,7 +1008,7 @@ function SegmentRows({
               />
             ) : (
               <Field
-                label="Composition input"
+                label={t('motionTimeline.input')}
                 value={segment.parameter ?? ''}
                 disabled={disabled}
                 onValue={(parameter) => change((old) => ({ ...old, parameter }))}
@@ -1101,14 +1116,15 @@ function SegmentRows({
                   offset={offset + (i + 1) * segment.stepMs}
                 />
               ))}
-          <button
+          <Button
+            variant="ghost"
+            size="sm"
             type="button"
-            className={action}
             disabled={disabled || (segment.type === 'stagger' && !!segment.targets?.length)}
             onClick={() => change((old) => appendChild(old, targets))}
           >
             Add segment
-          </button>
+          </Button>
         </>
       )}
     </div>
@@ -1136,6 +1152,7 @@ function FlatLanesView({
   reveal?: TimelineReveal | null;
   onRevealed?: () => void;
 }) {
+  const { t } = useTranslation('workspace');
   const { start, end, sample } = useContext(TimelineRange);
   const onError = useContext(TimelineError);
   const axisEnd = Math.max(1, end, track.durationMs, duration);
@@ -1263,7 +1280,7 @@ function FlatLanesView({
     if (disabled || !validSelected.length) return;
     const toDelete = validSelected;
     try {
-      onUpdate('Delete keyframes', (prev) => deleteSelectedKeys(prev, toDelete));
+      onUpdate(t('motionTimeline.deleteFrames'), (prev) => deleteSelectedKeys(prev, toDelete));
       setSelected([]);
     } catch (error) {
       onError(error instanceof Error ? error.message : String(error));
@@ -1281,7 +1298,7 @@ function FlatLanesView({
     const targetTime = sample !== null ? sample : 0;
     try {
       let nextSelected: KeyRef[] = [];
-      onUpdate('Paste keyframes', (prev) => {
+      onUpdate(t('motionTimeline.pasteFrames'), (prev) => {
         const result = pasteKeys(prev, clipboardRef.keys, targetTime);
         nextSelected = result.pasted;
         return result.track;
@@ -1296,7 +1313,7 @@ function FlatLanesView({
     if (disabled || !validSelected.length || delta === 0) return;
     const moving = validSelected;
     try {
-      onUpdate('Move keyframes', (prev) => applyMultiKeyMove(prev, moving, delta));
+      onUpdate(t('motionTimeline.moveFrames'), (prev) => applyMultiKeyMove(prev, moving, delta));
       setSelected(moving.map((ref) => ({ path: ref.path, timeMs: ref.timeMs + delta })));
     } catch (error) {
       onError(error instanceof Error ? error.message : String(error));
@@ -1305,6 +1322,7 @@ function FlatLanesView({
 
   const handleContainerKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const tag = (event.target as HTMLElement | null)?.tagName;
+    if ((event.target as HTMLElement).closest('[role="combobox"],[role="listbox"]')) return;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
     if (event.key === 'Escape') {
       if (moveGesture.current || durationGesture.current) {
@@ -1355,36 +1373,38 @@ function FlatLanesView({
       ref={root}
       className="space-y-2 focus:outline-none"
       tabIndex={-1}
-      aria-label="Motion Track flat lanes"
+      aria-label={t('motionTimeline.flat')}
       onKeyDown={handleContainerKeyDown}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <button
+        <Button
+          variant="ghost"
+          size="sm"
           type="button"
-          className={`${action} aria-pressed:bg-accent`}
-          aria-label="Snap keys"
+          className="aria-pressed:bg-accent"
+          aria-label={t('motionTimeline.snapKeys')}
           aria-pressed={snapEnabled}
           onClick={() => setSnapEnabled((prev) => !prev)}
         >
-          Snap
-        </button>
+          {t('motionTimeline.snap')}
+        </Button>
         <label className="inline-flex items-center gap-1">
-          <span>Track duration (ms)</span>
-          <input
-            aria-label="Track duration (ms)"
+          <span>{t('motionTimeline.duration')}</span>
+          <Input
+            aria-label={t('motionTimeline.duration')}
             type="number"
             min={minDuration}
             max={86_400_000}
             step={1}
             disabled={disabled}
             value={durationInput}
-            className={`${control} w-20 tabular-nums`}
+            className="h-6 w-20 tabular-nums"
             onChange={(event) => setDurationInput(event.currentTarget.value)}
             onBlur={() => {
               const parsed = Number(durationInput);
               if (parsed === track.durationMs) return;
               try {
-                onUpdate('Resize Motion Track', (prev) => resizeTrackDuration(prev, parsed));
+                onUpdate(t('motionTimeline.resize'), (prev) => resizeTrackDuration(prev, parsed));
               } catch (error) {
                 setDurationInput(String(track.durationMs));
                 onError(error instanceof Error ? error.message : String(error));
@@ -1395,74 +1415,70 @@ function FlatLanesView({
             }}
           />
         </label>
-        <button
+        <Button
+          variant="ghost"
+          size="sm"
           type="button"
-          className={action}
-          aria-label="Copy selected keys"
+          aria-label={t('motionTimeline.copyKeys')}
           disabled={!validSelected.length}
           onClick={commitCopy}
         >
-          Copy
-        </button>
-        <button
+          {t('motionTimeline.copy')}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
           type="button"
-          className={action}
-          aria-label="Paste keys"
+          aria-label={t('motionTimeline.pasteKeys')}
           disabled={disabled || clipboardCount === 0}
           onClick={commitPaste}
         >
-          Paste
-        </button>
-        <button
+          {t('motionTimeline.paste')}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
           type="button"
-          className={action}
-          aria-label="Delete selected keys"
+          aria-label={t('motionTimeline.deleteKeys')}
           disabled={disabled || !validSelected.length}
           onClick={commitDelete}
         >
-          Delete
-        </button>
+          {t('motionTimeline.delete')}
+        </Button>
         {singleFrame && singleKey && (
-          <label className="inline-flex items-center gap-1">
-            <span>Key easing</span>
-            <select
-              aria-label="Key easing"
-              disabled={disabled}
-              className={control}
-              value={easingValue}
-              onChange={(event) => {
-                const value = event.currentTarget.value;
-                if (value === 'cubic-bezier') return;
-                onUpdate('Set keyframe easing', (prev) =>
-                  setKeyEasing(prev, singleKey.path, singleKey.timeMs, value as Frame['easing']),
-                );
-              }}
-            >
-              {easingPresets.map((preset) => (
-                <option key={preset} value={preset}>
-                  {preset}
-                </option>
-              ))}
-              {easingValue === 'cubic-bezier' && (
-                <option value="cubic-bezier" disabled>
-                  cubic-bezier (edit in tree)
-                </option>
-              )}
-            </select>
-          </label>
+          <Choice
+            label={t('motionTimeline.easing')}
+            disabled={disabled}
+            value={easingValue}
+            options={
+              easingValue === 'cubic-bezier'
+                ? [
+                    ...easingPresets,
+                    { value: 'cubic-bezier', label: t('motionTimeline.bezier'), disabled: true },
+                  ]
+                : easingPresets
+            }
+            onValue={(value) =>
+              onUpdate(t('motionTimeline.setEasing'), (prev) =>
+                setKeyEasing(prev, singleKey.path, singleKey.timeMs, value as Frame['easing']),
+              )
+            }
+          />
         )}
         {validSelected.length > 0 && (
           <span className="text-muted-foreground tabular-nums">
             {validSelected.length === 1
-              ? `${validSelected[0]!.timeMs} ms`
-              : `${validSelected.length} keys selected`}
+              ? t('motionTimeline.time', {
+                  time: singleLane!.startOffsetMs + validSelected[0]!.timeMs,
+                })
+              : t('motionTimeline.selected', { count: validSelected.length })}
           </span>
         )}
       </div>
 
       {/* Ruler & track length handle */}
       <div className="grid grid-cols-[minmax(140px,1fr)_3fr] items-center gap-3">
-        <span className="text-muted-foreground">Step {stepMs} ms</span>
+        <span className="text-muted-foreground">{t('motionTimeline.step', { time: stepMs })}</span>
         <div className="relative mx-2 h-5 border-b border-border" aria-hidden="false">
           {gridTicks.map((tick) => (
             <span
@@ -1481,8 +1497,8 @@ function FlatLanesView({
           />
           <button
             type="button"
-            aria-label="Track duration handle"
-            title={`Track length: ${shownDuration} ms (drag to resize)`}
+            aria-label={t('motionTimeline.handle')}
+            title={t('motionTimeline.length', { time: shownDuration })}
             disabled={disabled}
             className="absolute inset-y-0 w-2 -translate-x-1/2 cursor-ew-resize rounded-sm bg-primary/70 hover:bg-primary disabled:cursor-not-allowed disabled:opacity-40"
             style={{ left: pct(shownDuration) }}
@@ -1507,6 +1523,10 @@ function FlatLanesView({
             onPointerMove={(event) => {
               const active = durationGesture.current;
               if (!active || event.pointerId !== active.pointerId || active.width <= 0) return;
+              if (Math.abs(event.clientX - active.startX) < 3) {
+                setDurationDraft(null);
+                return;
+              }
               const raw =
                 active.initialDuration +
                 ((event.clientX - active.startX) * active.span) / active.width;
@@ -1521,11 +1541,13 @@ function FlatLanesView({
             onPointerUp={(event) => {
               const active = durationGesture.current;
               if (!active || event.pointerId !== active.pointerId || event.button !== 0) return;
+              if (active.width <= 0 || Math.abs(event.clientX - active.startX) < 3) {
+                cancelDuration();
+                return;
+              }
               const raw =
-                active.width > 0
-                  ? active.initialDuration +
-                    ((event.clientX - active.startX) * active.span) / active.width
-                  : active.initialDuration;
+                active.initialDuration +
+                ((event.clientX - active.startX) * active.span) / active.width;
               const snapped = snapTime(raw, {
                 stepMs: active.stepMs,
                 candidates: sample !== null ? [sample] : [],
@@ -1535,7 +1557,9 @@ function FlatLanesView({
               const nextDuration = Math.max(active.minDuration, snapped);
               cancelDuration();
               if (!disabled && nextDuration !== active.initialDuration) {
-                onUpdate('Resize Motion Track', (prev) => resizeTrackDuration(prev, nextDuration));
+                onUpdate(t('motionTimeline.resize'), (prev) =>
+                  resizeTrackDuration(prev, nextDuration),
+                );
               }
             }}
             onPointerCancel={(event) => {
@@ -1557,11 +1581,12 @@ function FlatLanesView({
       {/* Flat lanes */}
       {lanes.map((lane: MotionLane) => {
         if (!lane.editable || lane.segment.type !== 'keyframes') {
+          const reason = t(`motionTimeline.${lane.readOnlyReason ?? 'readOnly'}`);
           return (
             <div
               key={lane.id}
               className="grid grid-cols-[minmax(140px,1fr)_3fr] items-center gap-3"
-              title={`${lane.label} (${lane.readOnlyReason ?? 'read-only'})`}
+              title={`${lane.label} (${reason})`}
             >
               <div className="flex min-w-0 items-center gap-1">
                 <span className="truncate text-xs text-muted-foreground">{lane.label}</span>
@@ -1574,16 +1599,16 @@ function FlatLanesView({
                     width: `${(lane.segment.durationMs / span) * 100}%`,
                   }}
                 />
-                <span className="relative z-10 text-[11px] text-muted-foreground">
-                  {lane.readOnlyReason ?? 'Read-only segment'}
-                </span>
-                <button
+                <span className="relative z-10 text-[11px] text-muted-foreground">{reason}</span>
+                <Button
+                  variant="ghost"
+                  size="sm"
                   type="button"
-                  className={`${action} relative z-10 py-0 text-[11px] underline`}
+                  className={`relative z-10 py-0 text-[11px] underline`}
                   onClick={() => onOpenSegmentTree(lane.treePath)}
                 >
-                  Open in segment tree
-                </button>
+                  {t('motionTimeline.openTree')}
+                </Button>
               </div>
             </div>
           );
@@ -1601,7 +1626,7 @@ function FlatLanesView({
             </span>
             <div
               role="group"
-              aria-label={`Lane ${lane.label}`}
+              aria-label={t('motionTimeline.lane', { lane: lane.label })}
               className="relative mx-2 h-6 overflow-hidden rounded bg-muted/50"
               onDoubleClick={(event) => {
                 if (disabled) return;
@@ -1616,7 +1641,7 @@ function FlatLanesView({
                 });
                 const localTimeMs = Math.max(0, snappedTrackTime - lane.startOffsetMs);
                 try {
-                  onUpdate('Add keyframe', (prev) =>
+                  onUpdate(t('motionTimeline.addFrame'), (prev) =>
                     addKeyframeAtTime(prev, lane.path, localTimeMs),
                   );
                   setSelected([{ path: lane.path, timeMs: localTimeMs }]);
@@ -1651,9 +1676,12 @@ function FlatLanesView({
                   <button
                     key={frame.timeMs}
                     type="button"
-                    aria-label={`${lane.label} keyframe ${frame.timeMs} ms`}
+                    aria-label={t('motionTimeline.key', {
+                      lane: lane.label,
+                      time: lane.startOffsetMs + frame.timeMs,
+                    })}
                     aria-pressed={isSelected}
-                    title={`${lane.label} · ${frame.timeMs} ms (${typeof frame.easing === 'object' ? 'cubic-bezier' : (frame.easing ?? 'linear')})`}
+                    title={`${lane.label} · ${lane.startOffsetMs + frame.timeMs} ms (${typeof frame.easing === 'object' ? 'cubic-bezier' : (frame.easing ?? 'linear')})`}
                     className={`absolute top-1/2 z-20 size-3 -translate-x-1/2 -translate-y-1/2 rotate-45 border focus-visible:ring-2 ${
                       isSelected
                         ? 'border-foreground bg-accent-foreground ring-1 ring-primary'
@@ -1688,7 +1716,6 @@ function FlatLanesView({
                         : selectedIds.has(id)
                           ? validSelected
                           : [ref];
-                      if (!selectedIds.has(id)) setSelected(nextKeys);
                       const release = beginTimelineGesture(cancelMove);
                       if (!release) return;
                       const nextIds = new Set(nextKeys.map(keyRefId));
@@ -1713,6 +1740,11 @@ function FlatLanesView({
                       const active = moveGesture.current;
                       if (!active || event.pointerId !== active.pointerId || active.width <= 0)
                         return;
+                      if (Math.abs(event.clientX - active.startX) < 3) {
+                        setDragDelta(null);
+                        return;
+                      }
+                      setSelected(active.keys);
                       const rawDelta =
                         ((event.clientX - active.startX) * active.span) / active.width;
                       const rawTrackTarget = active.anchorOffset + active.anchorTime + rawDelta;
@@ -1729,10 +1761,12 @@ function FlatLanesView({
                       const active = moveGesture.current;
                       if (!active || event.pointerId !== active.pointerId || event.button !== 0)
                         return;
+                      if (active.width <= 0 || Math.abs(event.clientX - active.startX) < 3) {
+                        cancelMove();
+                        return;
+                      }
                       const rawDelta =
-                        active.width > 0
-                          ? ((event.clientX - active.startX) * active.span) / active.width
-                          : 0;
+                        ((event.clientX - active.startX) * active.span) / active.width;
                       const rawTrackTarget = active.anchorOffset + active.anchorTime + rawDelta;
                       const snappedTrackTarget = snapTime(rawTrackTarget, {
                         stepMs: active.stepMs,
@@ -1745,7 +1779,7 @@ function FlatLanesView({
                       if (!disabled && delta !== 0) {
                         suppressClick.current = true;
                         try {
-                          onUpdate('Move keyframes', (prev) =>
+                          onUpdate(t('motionTimeline.moveFrames'), (prev) =>
                             applyMultiKeyMove(prev, active.keys, delta),
                           );
                           setSelected(
@@ -1973,7 +2007,7 @@ export function MotionTrackTimeline({
           {!preset && !referenced && (
             <>
               <Field
-                label="Track ID"
+                label={t('motionTimeline.trackId')}
                 value={current.id}
                 disabled={disabled}
                 onValue={(id) => {
@@ -1981,25 +2015,28 @@ export function MotionTrackTimeline({
                   setSelected(id);
                 }}
               />
-              <button
+              <Button
+                variant="ghost"
+                size="sm"
                 type="button"
-                className={action}
                 disabled={disabled || tracks[0] === current}
                 onClick={() => moveTrack(-1)}
               >
-                Move up
-              </button>
-              <button
+                {t('motionTimeline.up')}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
                 type="button"
-                className={action}
                 disabled={disabled || tracks.at(-1) === current}
                 onClick={() => moveTrack(1)}
               >
-                Move down
-              </button>
-              <button
+                {t('motionTimeline.down')}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
                 type="button"
-                className={action}
                 disabled={disabled}
                 onClick={() =>
                   commit('Delete Motion Track', () =>
@@ -2007,12 +2044,12 @@ export function MotionTrackTimeline({
                   )
                 }
               >
-                Delete track
-              </button>
+                {t('motionTimeline.remove')}
+              </Button>
             </>
           )}
           <Choice
-            label="Loop policy"
+            label={t('motionTimeline.loop')}
             value={current.loop ?? 'once'}
             options={['once', 'loop', 'ping-pong']}
             disabled={disabled}
@@ -2024,7 +2061,7 @@ export function MotionTrackTimeline({
             }
           />
           <Choice
-            label="Blend"
+            label={t('motionTimeline.blend')}
             value={current.blend ?? 'replace'}
             options={requiresReplace(current.root) ? ['replace'] : ['replace', 'additive']}
             disabled={disabled || requiresReplace(current.root)}
@@ -2036,7 +2073,7 @@ export function MotionTrackTimeline({
             }
           />
           <Choice
-            label="Clock"
+            label={t('motionTimeline.clock')}
             value={current.clock ?? 'gameplay'}
             options={['gameplay', 'unscaled']}
             disabled={disabled}
@@ -2048,7 +2085,7 @@ export function MotionTrackTimeline({
             }
           />
           <Field
-            label="Playback rate"
+            label={t('motionTimeline.rate')}
             value={current.playbackRate ?? 1}
             numeric
             disabled={disabled}
@@ -2059,27 +2096,31 @@ export function MotionTrackTimeline({
           <div
             className="ml-auto inline-flex items-center gap-1"
             role="group"
-            aria-label="Timeline view"
+            aria-label={t('motionTimeline.view')}
           >
-            <button
+            <Button
+              variant="ghost"
+              size="sm"
               type="button"
-              className={`${action} aria-pressed:bg-accent`}
+              className="aria-pressed:bg-accent"
               aria-pressed={viewMode === 'lanes'}
               onClick={() => {
                 setViewMode('lanes');
                 setFocusedSegmentPath(null);
               }}
             >
-              Lanes
-            </button>
-            <button
+              {t('motionTimeline.lanes')}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
               type="button"
-              className={`${action} aria-pressed:bg-accent`}
+              className="aria-pressed:bg-accent"
               aria-pressed={viewMode === 'tree'}
               onClick={() => setViewMode('tree')}
             >
-              Segment tree
-            </button>
+              {t('motionTimeline.tree')}
+            </Button>
           </div>
         </div>
         {viewMode === 'lanes' ? (
@@ -2131,9 +2172,10 @@ export function MotionTrackTimeline({
           </Lane>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
+          <Button
+            variant="ghost"
+            size="sm"
             type="button"
-            className={action}
             disabled={disabled || (current.markers?.length ?? 0) >= 32}
             onClick={() =>
               editMarker(null, {
@@ -2143,7 +2185,7 @@ export function MotionTrackTimeline({
             }
           >
             Add marker
-          </button>
+          </Button>
           {marker && markerIndex >= 0 && (
             <>
               <Field
@@ -2183,9 +2225,10 @@ export function MotionTrackTimeline({
                   })
                 }
               />
-              <button
+              <Button
+                variant="ghost"
+                size="sm"
                 type="button"
-                className={action}
                 disabled={disabled}
                 onClick={() => {
                   editMarker(markerIndex, null);
@@ -2193,7 +2236,7 @@ export function MotionTrackTimeline({
                 }}
               >
                 Delete marker
-              </button>
+              </Button>
             </>
           )}
         </div>
@@ -2206,7 +2249,7 @@ export function MotionTrackTimeline({
           value={preset ? { start: 0, end: duration, sample: null, position: 0 } : view}
         >
           <section
-            aria-label="Motion Track timeline"
+            aria-label={t('motionTimeline.timeline')}
             className={`${preset ? 'min-h-0 flex-1' : 'h-full min-h-0'} overflow-auto border-t text-xs`}
           >
             {!preset && (
@@ -2225,7 +2268,9 @@ export function MotionTrackTimeline({
                 holdRequest={hold}
                 onRelease={() => setRecording(false)}
               >
-                <button
+                <Button
+                  variant="ghost"
+                  size="sm"
                   type="button"
                   disabled={!!recordProblem}
                   aria-pressed={recording}
@@ -2235,7 +2280,7 @@ export function MotionTrackTimeline({
                 >
                   <Circle className="size-2.5 fill-current" aria-hidden="true" />
                   {t('motionRecord.record')}
-                </button>
+                </Button>
                 {recordProblem && recordProblem !== 'noPreview' && (
                   <span id={recordHintId} className="text-muted-foreground">
                     {t(`motionRecord.${recordProblem}`)}
@@ -2245,11 +2290,12 @@ export function MotionTrackTimeline({
             )}
             <div className="flex min-h-12">
               <aside className="w-40 shrink-0 space-y-1 border-r p-2">
-                <h2 className="font-medium">Motion Tracks</h2>
+                <h2 className="font-medium">{t('motionTimeline.tracks')}</h2>
                 {!preset && (
-                  <button
+                  <Button
+                    variant="ghost"
+                    size="sm"
                     type="button"
-                    className={action}
                     disabled={!edit || busy || !targets.length}
                     onClick={() => {
                       setSelectedPreset(null);
@@ -2264,11 +2310,13 @@ export function MotionTrackTimeline({
                       setSelected(id);
                     }}
                   >
-                    Add track
-                  </button>
+                    {t('motionTimeline.create')}
+                  </Button>
                 )}
                 {tracks.map((track) => (
-                  <button
+                  <Button
+                    variant="ghost"
+                    size="sm"
                     type="button"
                     key={track.id}
                     aria-pressed={!referenced && current?.id === track.id}
@@ -2280,7 +2328,7 @@ export function MotionTrackTimeline({
                     }}
                   >
                     {track.id}
-                  </button>
+                  </Button>
                 ))}
                 {!preset &&
                   project &&
@@ -2288,7 +2336,9 @@ export function MotionTrackTimeline({
                     const record = project['motion-tracks'][id]!;
                     return (
                       <div key={id} className="space-y-1 border-t pt-1">
-                        <button
+                        <Button
+                          variant="ghost"
+                          size="sm"
                           type="button"
                           className="block w-full truncate text-left aria-pressed:bg-accent"
                           aria-pressed={selectedPreset === id}
@@ -2298,17 +2348,18 @@ export function MotionTrackTimeline({
                           }}
                         >
                           {record.label} · read-only
-                        </button>
+                        </Button>
                         <div className="text-muted-foreground">
                           {record.data.durationMs} ms · {record.data.root.type}
                         </div>
-                        <button
+                        <Button
+                          variant="ghost"
+                          size="sm"
                           type="button"
-                          className={action}
                           onClick={() => openTab(buildMotionTrackDetailTab(id, record.label))}
                         >
-                          Open preset
-                        </button>
+                          {t('motionTimeline.openPreset')}
+                        </Button>
                       </div>
                     );
                   })}

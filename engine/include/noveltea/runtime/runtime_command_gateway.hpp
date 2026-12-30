@@ -168,6 +168,8 @@ public:
     request_cinematic_control(CinematicControlCommand command);
     [[nodiscard]] std::optional<PlayVideoOutcome> take_last_play_video_outcome();
 
+    [[nodiscard]] const core::CompositionInputs*
+    published_composition_inputs(const core::StageNodeKey& key) const;
     void bind_services(RuntimeCommandGatewayServices* services) noexcept { m_services = services; }
     void bind_profile(RuntimeProfileProgression& profile) noexcept { m_profile = &profile; }
     void set_controller_precommit(bool active) noexcept { m_controller_precommit = active; }

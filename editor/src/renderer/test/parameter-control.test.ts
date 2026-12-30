@@ -46,6 +46,8 @@ describe('parameter control', () => {
 
   it.each([
     ['deformation.sway.amplitude', { input: 'w', from: [0, 1], to: [0, 5] }, null],
+    ['motion.sway.playbackRate', { input: 'w', from: [0, 1], to: [0, 1] }, 'domain'],
+    ['motion.sway.playbackRate', { input: 'w', from: [0, 1], to: [1, 65] }, 'domain'],
     ['deformation.sway.amplitude', { input: 'w', from: [1, 0], to: [0, 5] }, 'range'],
     ['deformation.sway.frequency', { input: 'w', from: [0, 1], to: [1, -1] }, 'domain'],
     ['deformation.sway.anchor', { input: 'w', from: [0, 1], to: [0, 1] }, 'domain'],

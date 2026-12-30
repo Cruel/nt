@@ -1,3 +1,4 @@
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { FocusedPreviewPlayhead } from '@/editors/stages/FocusedPreviewPlayhead';
@@ -450,6 +451,36 @@ describe('flat lane model and direct key editing', () => {
     expect(snapTime(237, { stepMs, candidates: [240], thresholdMs: 20, bypass: true })).toBe(237);
   });
 
+  it('copies in track time and samples emission keys in linear light', () => {
+    const track = createInlineTrack('glow', ['lamp']);
+    const tint = {
+      type: 'keyframes' as const,
+      target: ['lamp'],
+      property: 'stageParameter' as const,
+      parameter: 'compositing.emission.tint',
+      durationMs: 500,
+      frames: [
+        { timeMs: 0, value: [0, 0, 0] as [number, number, number] },
+        { timeMs: 500, value: [1, 1, 1] as [number, number, number] },
+      ],
+    };
+    track.root = { type: 'sequence', durationMs: 1000, children: [tint, tint] };
+    const mid = sampleKeyframeSegment(tint, 250);
+    expect(mid).toEqual(Array(3).fill(expect.closeTo(0.73536, 4)));
+    const keys = copyKeysFromTrack(track, [
+      { path: [0], timeMs: 0 },
+      { path: [1], timeMs: 0 },
+    ]);
+    expect(keys.map((key) => key.relativeTimeMs)).toEqual([0, 500]);
+    expect(pasteKeys(track, keys, 100).pasted).toEqual([
+      { path: [0], timeMs: 100 },
+      { path: [1], timeMs: 100 },
+    ]);
+    const later = copyKeysFromTrack(track, [{ path: [1], timeMs: 0 }]);
+    expect(pasteKeys(track, later, 600).pasted).toEqual([{ path: [1], timeMs: 100 }]);
+    expect(() => pasteKeys(track, later, 400)).toThrow();
+  });
+
   it('supports atomic multi-key edits, copy/paste, easing, and safe duration resizing', () => {
     const track = createInlineTrack('move', ['hero']);
     track.durationMs = 1000;
@@ -585,7 +616,10 @@ describe('flat lane model and direct key editing', () => {
 
     // Change easing preset of the selected key from the lane toolbar.
     const easingSelect = screen.getByLabelText('Key easing');
-    fireEvent.change(easingSelect, { target: { value: 'sine-out' } });
+    fireEvent.click(easingSelect);
+    await userEvent
+      .setup({ delay: null })
+      .click(await screen.findByRole('option', { name: 'sine-out' }));
     await waitFor(() => {
       const root = track().root;
       if (root.type !== 'parallel' || root.children[0]?.type !== 'keyframes') throw new Error();
@@ -614,8 +648,24 @@ describe('flat lane model and direct key editing', () => {
     expect(useCommandStore.getState().history.entries).toHaveLength(entriesBefore + 1);
     await waitFor(() => expect(screen.getByLabelText('Key easing')).not.toBeDisabled());
 
-    // Cancel drag via concurrent working revision change.
+    // Clicking an off-grid key only selects it.
     const key263 = screen.getByRole('button', { name: 'hero · position keyframe 263 ms' });
+    const click = (key: HTMLElement, clientX: number, shiftKey = false) => {
+      const pointer = { pointerId: 5, button: 0, clientX, shiftKey, detail: 1 };
+      fireEvent.pointerDown(key, pointer);
+      fireEvent.pointerUp(key, pointer);
+      fireEvent.click(key, pointer);
+    };
+    click(key263, 263);
+    const startKey = screen.getByRole('button', { name: 'hero · position keyframe 0 ms' });
+    click(startKey, 0, true);
+    expect(key263).toHaveAttribute('aria-pressed', 'true');
+    expect(startKey).toHaveAttribute('aria-pressed', 'true');
+    click(startKey, 0, true);
+    expect(startKey).toHaveAttribute('aria-pressed', 'false');
+    expect(useCommandStore.getState().history.entries).toHaveLength(entriesBefore + 1);
+
+    // Cancel drag via concurrent working revision change.
     fireEvent.pointerDown(key263, { button: 0, clientX: 263, pointerId: 3 });
     fireEvent.pointerMove(key263, { clientX: 400, pointerId: 3 });
     act(() =>

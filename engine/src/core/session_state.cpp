@@ -1793,8 +1793,11 @@ SessionState::set_stage_node_motion(const CompiledProject& project, StageNodeKey
     const auto current = m_stage_motion.find(key);
     if (!value) {
         if (!entry) {
-            m_model_motion_phases.erase(key);
-            m_stage_motion.erase(key);
+            if (current != m_stage_motion.end()) {
+                for (const auto& [id, _] : current->second)
+                    erase_phase(id);
+                m_stage_motion.erase(current);
+            }
         } else if (current != m_stage_motion.end() && current->second.erase(*entry) != 0) {
             erase_phase(*entry);
             if (current->second.empty())

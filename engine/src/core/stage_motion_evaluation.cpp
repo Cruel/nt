@@ -299,6 +299,49 @@ void resolve_stage_input_motion(const MountedStage& stage, StageMotionNodeSample
         StageInputResolver(stage, samples).run();
 }
 
+void StageMotionNodeSamples::begin_ambient_sample()
+{
+    StageMotionNodeSamples fresh;
+    fresh.eval.input_motion.swap(eval.input_motion);
+    fresh.eval.inputs.swap(eval.inputs);
+    fresh.eval.motion_replace.swap(eval.motion_replace);
+    fresh.eval.motion_additive.swap(eval.motion_additive);
+    fresh.opacity.swap(opacity);
+    fresh.material_parameters.swap(material_parameters);
+    for (auto& [_, values] : fresh.material_parameters)
+        std::erase_if(values,
+                      [](const auto& item) { return item.input == MaterialSample::Input::None; });
+    for (auto& [_, inputs] : fresh.eval.input_motion)
+        for (auto& [name, layers] : inputs)
+            layers = {};
+    for (auto* layer : {&fresh.eval.motion_replace, &fresh.eval.motion_additive})
+        for (auto& [_, transform] : *layer)
+            transform = {};
+    for (auto& [_, value] : fresh.opacity)
+        value = {};
+    *this = std::move(fresh);
+}
+
+void StageMotionNodeSamples::finish_ambient_sample()
+{
+    // A seek can remove a channel. Its derived bindings must then fall back to authored values.
+    bool removed = false;
+    for (auto& [_, inputs] : eval.input_motion)
+        removed |= std::erase_if(inputs, [](const auto& item) {
+                       return !item.second.replace && !item.second.additive;
+                   }) != 0;
+    if (removed) {
+        eval.inputs.clear();
+        for (auto& [_, values] : material_parameters)
+            std::erase_if(
+                values, [](const auto& item) { return item.input != MaterialSample::Input::None; });
+    }
+    std::erase_if(material_parameters, [](const auto& item) { return item.second.empty(); });
+    std::erase_if(eval.input_motion, [](const auto& item) { return item.second.empty(); });
+    for (auto* layer : {&eval.motion_replace, &eval.motion_additive})
+        std::erase_if(*layer, [](const auto& item) { return item.second == TransformOverride{}; });
+}
+
 double StageMotionNodeSamples::OpacitySample::apply(double base) const noexcept
 {
     const double value = replace.value_or(base) + additive;
@@ -692,8 +735,17 @@ void accumulate_motion_track_sample(const MountedStage& stage, StageOccurrenceId
                     out.eval.model_morph_motion_additive[occ][*channel.model_node] += value;
                 else if (as_finite)
                     out.eval.model_morph_motion_finite[occ][*channel.model_node] = value;
-                else
-                    out.eval.model_morph_motion_replace[occ][*channel.model_node] = value;
+                else {
+                    // resolve_motion_channel returns the first key for this set of morph targets.
+                    for (const auto& attachment : stage.nodes[model->first].attachments)
+                        if (const auto* target = std::get_if<Model>(&attachment);
+                            target && target->playback_catalog) {
+                            const auto& keys = target->playback_catalog->morph_keys;
+                            const auto& key = std::next(keys.begin(), model->second)->first;
+                            out.eval.model_morph_motion_replace[occ][key] = value;
+                            break;
+                        }
+                }
                 continue;
             }
             auto& target = sample.blend == MotionBlend::Additive
@@ -872,9 +924,22 @@ LogicalStageMotionTimeline::sample(const StageSnapshot& snapshot,
                                    const LogicalStageMotionClock& clock) const
 {
     using Result = core::Result<StageEvaluationSamples, Diagnostics>;
+    StageMotionNodeSamples samples;
+    auto result = sample_into(snapshot, clock, samples);
+    if (!result)
+        return Result::failure(std::move(result).error());
+    return Result::success(std::move(samples.eval));
+}
+
+Result<void, Diagnostics>
+LogicalStageMotionTimeline::sample_into(const StageSnapshot& snapshot,
+                                        const LogicalStageMotionClock& clock,
+                                        StageMotionNodeSamples& samples) const
+{
+    using Result = core::Result<void, Diagnostics>;
     if (!m_diagnostics.empty())
         return Result::failure(m_diagnostics);
-    StageMotionNodeSamples samples;
+    samples.begin_ambient_sample();
     // Node order decides which replace track wins. Occurrence IDs do not follow it.
     for (const auto& stage : snapshot.stages) {
         if (m_tracks.empty())
@@ -897,9 +962,11 @@ LogicalStageMotionTimeline::sample(const StageSnapshot& snapshot,
                                                false, samples);
             }
         }
-        resolve_stage_input_motion(stage, samples);
     }
-    return Result::success(std::move(samples.eval));
+    samples.finish_ambient_sample();
+    for (const auto& stage : snapshot.stages)
+        resolve_stage_input_motion(stage, samples);
+    return Result::success();
 }
 
 } // namespace noveltea::core

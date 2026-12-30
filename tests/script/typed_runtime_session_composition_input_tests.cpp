@@ -280,8 +280,23 @@ TEST_CASE("Resolve hooks set inputs between the mount value and the saved overri
 {
     jsoncons::json steps = jsoncons::json::array();
     wait_step(steps, "ready");
+    steps.push_back(core::json_access::parse(R"({
+        "id":"cue","kind":"stage-motion","mode":"once","owner":"invocation",
+        "target":{"slotId":"main","address":{"compositionInstances":[],"terminal":["b"]}},
+        "track":{"kind":"record","id":"cue-track"},"persistence":"commit",
+        "await":false,"skippable":true,"playbackRate":1,"clock":"gameplay"
+    })")
+                        .value());
+    wait_step(steps, "last");
     Fixture fixture("minimal.json", {}, [&](auto& document) {
         mount_badges(document, steps);
+        document["motionTracks"] = core::json_access::parse(R"([{
+          "id":"cue-track","durationMs":100,"loop":"once","blend":"additive",
+          "root":{"type":"keyframes","durationMs":100,"target":"self",
+            "property":"compositionInput","parameter":"rain",
+            "frames":[{"timeMs":0,"value":0},{"timeMs":100,"value":0.5}]}
+        }])")
+                                       .value();
         document["resources"]["scripts"].push_back(jsoncons::json::object(
             {{"id", "input-hooks"},
              {"source", jsoncons::json::object({{"kind", "inline-lua"}, {"source", R"lua(
@@ -326,6 +341,8 @@ TEST_CASE("Resolve hooks set inputs between the mount value and the saved overri
         "clear-override"));
     send(fixture, tick);
     CHECK(shown_inputs(fixture, "b").at("rain") == core::CompositionValue{.5});
+    send(fixture, core::ContinueInput{});
+    CHECK(saved_inputs(fixture, "b") == core::CompositionInputs{{"rain", 1.0}});
 }
 
 // Global `weather` feeds input `rain` of mount `b`.

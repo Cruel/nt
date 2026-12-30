@@ -115,12 +115,16 @@ using StageCompositionInputWrites = std::map<StageNodeKey, CompositionInputWrite
            evaluate_transform({}, value, {}, {}).has_value();
 }
 
+[[nodiscard]] inline bool valid_ambient_playback_rate(double rate) noexcept
+{
+    return std::isfinite(rate) && rate > 0 && rate <= 64;
+}
+
 [[nodiscard]] inline bool valid_stage_node_motion(const DesiredStageNodeMotion& value) noexcept
 {
     if (const auto* bound = std::get_if<BoundStageNodeMotion>(&value))
         return bound->track.kind <= MotionTrackRefKind::Inline &&
-               std::isfinite(bound->playback_rate) && bound->playback_rate > 0.0 &&
-               bound->playback_rate <= 64.0;
+               valid_ambient_playback_rate(bound->playback_rate);
     return true;
 }
 

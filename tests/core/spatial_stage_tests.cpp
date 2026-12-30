@@ -1356,6 +1356,13 @@ TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the 
         several.stages.at(stage_id).nodes[1].motion = {
             {.id = lift_entry, .track = MotionTrackRef{MotionTrackRefKind::Record, lift.id}},
             {.id = open_entry, .track = MotionTrackRef{MotionTrackRefKind::Record, open.id}}};
+        auto aliases = several;
+        auto& alias = aliases.motion_tracks.at(lift.id);
+        alias.blend = MotionBlend::Replace;
+        std::get<MotionKeyframes>(alias.root.body).channel.model_node = "Door";
+        const auto conflict = FeatureContractGraph::compile(aliases, {{model.asset, {}}});
+        REQUIRE_FALSE(conflict);
+        CHECK(conflict.error().front().code == "motion.ambient_conflict");
         StageOccurrences mounted_several;
         REQUIRE(mounted_several.recompose(several, {durable}));
         std::map<AmbientMotionEntryId, ModelMotionPhase> phases{
@@ -1782,6 +1789,24 @@ TEST_CASE("Model morph pose composes defaults, clips, overrides, motion and visu
     REQUIRE(settled);
     CHECK(settled.value() == ModelMorphPose{{a, .5f}, {b, .5f}});
     input->morph_weights = {{"smile", 1.0}};
+    model.playback_catalog->morph_keys.emplace("alias", std::set{a, b});
+    MountedStage stage{continuous_stage_mount_key(id<StageId>("stage")), id<StageId>("stage"),
+                       StageSpace::World3D};
+    stage.nodes.push_back({.key = {stage.key, address({"face"})},
+                           .authored = {id<StageId>("stage"), {}},
+                           .occurrence = occurrence});
+    stage.nodes.front().attachments.push_back(model);
+    StageMotionNodeSamples aliased_motion;
+    aliased_motion.eval.model_pose_inputs = samples.model_pose_inputs;
+    for (const auto& [key, weight] : {std::pair{"smile", 1.}, std::pair{"alias", 2.}}) {
+        const MotionChannel channel{{}, MotionProperty::ModelMorphWeight, {}, key};
+        const MotionTrackContribution write{&channel, {weight}};
+        accumulate_motion_track_sample(stage, occurrence, MotionTrackRefKind::Record,
+                                       {MotionBlend::Replace, {&write, 1}}, false, aliased_motion);
+    }
+    auto aliased = evaluate_sampled_model_morphs(model, occurrence, aliased_motion.eval);
+    REQUIRE(aliased);
+    CHECK(aliased.value() == ModelMorphPose{{a, 2}, {b, 2}});
     samples.model_morph_motion_replace[occurrence]["smile"] = 2;
     samples.model_morph_motion_additive[occurrence]["smile"] = 3;
     settled = evaluate_sampled_model_morphs(model, occurrence, samples);

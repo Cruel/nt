@@ -338,6 +338,7 @@ struct RealizedStageFrame {
     bool focused_model_sample_clips = false;
     bool neutral_model_springs = false;
     StageMotionNodeSamples ambient_samples = {};
+    StageMotionNodeSamples pending_ambient_samples = {};
     // Hidden mounted Animation occurrences retain clock anchors, not media
     // leases or decoders. A reappearance resumes its elapsed phase without keeping an
     // invisible video decoder alive. Removing the node drops the anchor.

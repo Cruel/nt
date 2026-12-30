@@ -561,7 +561,7 @@ export type MotionLane = {
   label: string;
   target: Target;
   editable: boolean;
-  readOnlyReason?: string;
+  readOnlyReason?: 'shared' | 'stagger' | 'oscillate';
   segment: KeyframeSegment | Extract<MotionSegmentData, { type: 'oscillate' }>;
 };
 
@@ -594,21 +594,14 @@ export function extractTrackLanes(
     treePath: number[],
     offset: number,
     targetOverride?: Target,
-    readOnlyReason?: string,
+    readOnlyReason?: MotionLane['readOnlyReason'],
   ) {
     if ('children' in segment) {
       if (segment.type === 'stagger' && segment.targets?.length) {
         const template = segment.children[0];
         if (!template) return;
         segment.targets.forEach((target, i) => {
-          walk(
-            template,
-            [...path, 0],
-            path,
-            offset + i * segment.stepMs,
-            target,
-            'Shared stagger template',
-          );
+          walk(template, [...path, 0], path, offset + i * segment.stepMs, target, 'shared');
         });
         return;
       }
@@ -621,15 +614,14 @@ export function extractTrackLanes(
           segment.type === 'stagger' ? path : [...path, i],
           nextOffset,
           targetOverride,
-          readOnlyReason ?? (segment.type === 'stagger' ? 'Stagger segment' : undefined),
+          readOnlyReason ?? (segment.type === 'stagger' ? 'stagger' : undefined),
         );
         if (segment.type === 'sequence') childOffset += child.durationMs;
       });
       return;
     }
     const target = targetOverride ?? segment.target;
-    const reason =
-      readOnlyReason ?? (segment.type === 'oscillate' ? 'Oscillate segment' : undefined);
+    const reason = readOnlyReason ?? (segment.type === 'oscillate' ? 'oscillate' : undefined);
     lanes.push({
       id: `${JSON.stringify(path)}@${offset}:${JSON.stringify(target)}`,
       path,
@@ -754,28 +746,28 @@ function interpolateValue(
   t: number,
   linearLight = false,
 ): Frame['value'] {
+  const channel = (from: number, to: number) => {
+    if (!linearLight) return from + (to - from) * t;
+    const linear = srgbToLinear(from) + (srgbToLinear(to) - srgbToLinear(from)) * t;
+    return linearToSrgb(Math.max(0, Math.min(1, linear)));
+  };
   if (typeof a === 'boolean') return a;
   if (typeof a === 'number' && typeof b === 'number') return a + (b - a) * t;
   if (Array.isArray(a) && Array.isArray(b)) {
-    return a.map((v, i) => v + ((b[i] ?? v) - v) * t) as Frame['value'];
+    return a.map((v, i) => channel(v, b[i] ?? v)) as Frame['value'];
   }
   if (typeof a === 'string' && typeof b === 'string' && /^#[0-9a-fA-F]{6}$/.test(a)) {
     const ca = parseHexColor(a);
     const cb = parseHexColor(b);
     return formatHexColor(
-      ca[0] + (cb[0] - ca[0]) * t,
-      ca[1] + (cb[1] - ca[1]) * t,
-      ca[2] + (cb[2] - ca[2]) * t,
+      255 * channel(ca[0] / 255, cb[0] / 255),
+      255 * channel(ca[1] / 255, cb[1] / 255),
+      255 * channel(ca[2] / 255, cb[2] / 255),
     );
   }
   if (typeof a === 'object' && a !== null && typeof b === 'object' && b !== null) {
     const oa = a as { r: number; g: number; b: number; a: number };
     const ob = b as { r: number; g: number; b: number; a: number };
-    const channel = (from: number, to: number) => {
-      if (!linearLight) return from + (to - from) * t;
-      const linear = srgbToLinear(from) + (srgbToLinear(to) - srgbToLinear(from)) * t;
-      return linearToSrgb(Math.max(0, Math.min(1, linear)));
-    };
     return {
       r: channel(oa.r, ob.r),
       g: channel(oa.g, ob.g),
@@ -803,7 +795,15 @@ export function sampleKeyframeSegment(
       if (typeof a.value === 'boolean') return a.value;
       const u = (localTimeMs - a.timeMs) / Math.max(1, b.timeMs - a.timeMs);
       const t = evaluateEasing(a.easing, u);
-      return interpolateValue(a.value, b.value, t, segment.property === 'compositionInput');
+      return interpolateValue(
+        a.value,
+        b.value,
+        t,
+        segment.property === 'lightColor' ||
+          segment.property === 'lightGroundColor' ||
+          (segment.property === 'compositionInput' && !Array.isArray(a.value)) ||
+          (segment.property === 'stageParameter' && Array.isArray(a.value) && a.value.length === 3),
+      );
     }
   }
   return cloneValue(last.value);
@@ -1040,17 +1040,27 @@ export function deleteSelectedKeys(track: InlineTrack, keys: readonly KeyRef[]):
   return { ...track, root };
 }
 
+function editableLanes(track: InlineTrack) {
+  return new Map(
+    extractTrackLanes(track.root)
+      .filter((lane) => lane.editable)
+      .map((lane) => [JSON.stringify(lane.path), lane]),
+  );
+}
+
 export function copyKeysFromTrack(track: InlineTrack, keys: readonly KeyRef[]): CopiedKey[] {
   const raw: { path: number[]; timeMs: number; value: Frame['value']; easing?: Frame['easing'] }[] =
     [];
+  const lanes = editableLanes(track);
   for (const key of keys) {
-    const segment = getSegmentAt(track.root, key.path);
-    if (!segment || segment.type !== 'keyframes') continue;
+    const lane = lanes.get(JSON.stringify(key.path));
+    if (!lane || lane.segment.type !== 'keyframes') continue;
+    const { segment } = lane;
     const frame = segment.frames.find((candidate) => candidate.timeMs === key.timeMs);
     if (!frame) continue;
     raw.push({
       path: [...key.path],
-      timeMs: frame.timeMs,
+      timeMs: lane.startOffsetMs + frame.timeMs,
       value: cloneValue(frame.value),
       ...(frame.easing !== undefined ? { easing: frame.easing } : {}),
     });
@@ -1081,13 +1091,16 @@ export function pasteKeys(
   }
   let root = track.root;
   const pasted: KeyRef[] = [];
-  for (const { path, items } of byPath.values()) {
+  const lanes = editableLanes(track);
+  for (const [id, { path, items }] of byPath) {
+    const lane = lanes.get(id);
+    if (!lane) throw new Error('The destination lane is unavailable.');
     root = editSegment(root, path, (target) => {
       if (target.type !== 'keyframes') return target;
       const occupied = new Set(target.frames.map((frame) => frame.timeMs));
       const added: Frame[] = [];
       for (const item of items) {
-        const timeMs = base + item.relativeTimeMs;
+        const timeMs = base + item.relativeTimeMs - lane.startOffsetMs;
         if (!Number.isSafeInteger(timeMs) || timeMs < 0 || timeMs > MAX_TIME) {
           throw new Error('Pasted keyframe time is outside the valid range.');
         }
@@ -1110,5 +1123,10 @@ export function pasteKeys(
       };
     });
   }
-  return { track: { ...track, root }, pasted };
+  const next = normalizeTrack({ ...track, root });
+  const after = editableLanes(next);
+  for (const id of byPath.keys())
+    if (after.get(id)?.startOffsetMs !== lanes.get(id)?.startOffsetMs)
+      throw new Error('Pasting these keys would shift another selected lane.');
+  return { track: next, pasted };
 }

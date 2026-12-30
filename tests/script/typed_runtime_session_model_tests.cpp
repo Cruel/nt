@@ -753,6 +753,60 @@ TEST_CASE("Stage Controller Model spawning selects pinned subtrees and charges w
     CHECK(fixture.session->presentation_state().model_playback_state().size() == 2);
 }
 
+TEST_CASE("Model phases survive clearing absent overrides and loading bound entry rates",
+          "[model-motion][composition]")
+{
+    Fixture fixture("minimal.json", {}, [](jsoncons::json& document) {
+        add_model_playback_stage(document);
+        document["sessionStages"] = model_playback_mounts();
+        auto& root = document["stages"][1]["nodes"][0];
+        root["model"].erase("clips");
+        root["model"]["playbackCatalog"]["nodeParents"] = jsoncons::json::array({nullptr});
+        root["motion"] = core::json_access::parse(R"([
+            {"id":"open","track":{"kind":"record","id":"open-door"}}
+        ])")
+                             .value();
+        root["bindings"] =
+            core::json_access::parse(R"({"motion.open.playbackRate":"speed"})").value();
+        document["motionTracks"] = core::json_access::parse(R"([{
+            "id":"open-door","durationMs":2000,"loop":"ping-pong","clock":"gameplay",
+            "root":{"type":"keyframes","durationMs":2000,"target":"self","modelNode":"door",
+            "property":"position","frames":[{"timeMs":0,"value":[0,0,0]},{"timeMs":2000,"value":[2,0,0]}]}
+        }])")
+                                       .value();
+        document["compositions"] = core::json_access::parse(R"([{
+            "id":"doors","inputs":{"speed":{"type":"number","default":1}},"nodes":[]
+        }])")
+                                       .value();
+        document["compositions"][0]["nodes"].push_back(root);
+        root = core::json_access::parse(
+                   R"({"id":"mount","composition":{"kind":"composition","id":"doors"},
+            "inputs":{"speed":{"kind":"property","property":"speed"}}})")
+                   .value();
+        document["properties"].push_back(core::json_access::parse(R"({"id":"speed","label":"Speed",
+            "description":"","type":"number","nullable":true,"enumValues":[],"scope":"global","defaultValue":2})")
+                                             .value());
+    });
+    REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
+    REQUIRE(
+        dispatch_settled(*fixture.session, core::AdvanceTimeInput{std::chrono::milliseconds{1000}})
+            .diagnostics.empty());
+    auto state = fixture.session->presentation_state();
+    const auto phases = state.model_motion_phases();
+    REQUIRE(phases.size() == 2);
+    CHECK(phases.begin()->second.begin()->second.playback_rate == 2);
+    CHECK(phases.begin()->second.begin()->second.elapsed_us == 1000000);
+    REQUIRE(state.set_stage_node_motion(fixture.project, phases.begin()->first, std::nullopt,
+                                        std::nullopt));
+    CHECK(state.model_motion_phases() == phases);
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    REQUIRE(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}).diagnostics.empty());
+    commit_load_candidate(fixture, slot);
+    const auto& loaded = fixture.session->presentation_state().model_motion_phases();
+    REQUIRE(loaded.size() == 2);
+    CHECK(loaded.begin()->second == phases.begin()->second);
+}
+
 TEST_CASE("Looping Model phases coalesce checkpoints without losing the authoritative pose",
           "[model-ozz]")
 {

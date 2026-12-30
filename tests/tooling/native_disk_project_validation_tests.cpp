@@ -106,6 +106,31 @@ TEST_CASE("Voice ducking default timings retain the native Save Contract")
     CHECK(noveltea::cli::compiled_project_save_contract(document) != baseline);
 }
 
+TEST_CASE("Instant Composition Input timing preserves the Save Contract", "[composition]")
+{
+    auto document =
+        noveltea::core::json_access::parse(
+            read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                 "editor/src/renderer/test/fixtures/compiled-project-golden/scene-program.json"))
+            .value();
+    auto& cue = document["definitions"]["scenes"][1]["program"]["events"][6]["instruction"];
+    cue = noveltea::core::json_access::parse(R"({
+        "id":"cue","kind":"set-composition-inputs","owner":"invocation",
+        "target":{"slotId":"main","address":{"compositionInstances":[],"terminal":["a"]}},
+        "set":{"count":9},"clear":[],"resetAll":false
+    })")
+              .value();
+    const auto baseline = noveltea::cli::compiled_project_save_contract(document);
+    cue["durationMs"] = 0;
+    cue["easing"] = "linear";
+    cue["clock"] = "gameplay";
+    cue["skippable"] = true;
+    cue["await"] = false;
+    CHECK(noveltea::cli::compiled_project_save_contract(document) == baseline);
+    cue["durationMs"] = 100;
+    CHECK(noveltea::cli::compiled_project_save_contract(document) != baseline);
+}
+
 TEST_CASE("Audio Spatial Bindings retain their pre-cutover Save Contract identities", "[audio]")
 {
     auto document =

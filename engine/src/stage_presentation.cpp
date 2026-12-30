@@ -390,7 +390,8 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
                                bool initialize_epochs, bool focused)
 {
     using Result = core::Result<void, core::Diagnostics>;
-    StageMotionNodeSamples samples;
+    auto& samples = frame.pending_ambient_samples;
+    samples.begin_ambient_sample();
     samples.eval.models = frame.ambient_samples.eval.models;
     samples.eval.model_pose_inputs = frame.ambient_samples.eval.model_pose_inputs;
     samples.eval.model_spring_rotations = frame.ambient_samples.eval.model_spring_rotations;
@@ -562,6 +563,7 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
                     found != frame.ambient_motions.end())
                     if (auto error = sample_ambient(stage, node, found->second))
                         return Result::failure(std::move(*error));
+    samples.finish_ambient_sample();
     for (const auto& stage : frame.snapshot->stages)
         core::resolve_stage_input_motion(stage, samples);
     // Neutral is the authored Model pose, not a live ambient Model lane
@@ -575,7 +577,7 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
         samples.eval.model_morph_motion_additive.clear();
         samples.eval.model_morph_motion_finite.clear();
     }
-    frame.ambient_samples = std::move(samples);
+    std::swap(frame.ambient_samples, samples);
     return Result::success();
 }
 
@@ -3729,7 +3731,6 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
             !frame->character_model_playbacks.empty() ||
             previous_controllers != controller_samples || spring_tick || pointer_changed ||
             damping_tick) {
-            auto previous_samples = frame->ambient_samples;
             auto sampled =
                 evaluate_frame_ambient_samples(*frame, m_clock, true, m_focused_replacement);
             if (!sampled) {
@@ -3800,7 +3801,7 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
                     }
                     changed = true;
                 } else {
-                    frame->ambient_samples = std::move(previous_samples);
+                    std::swap(frame->ambient_samples, frame->pending_ambient_samples);
                 }
             }
         }

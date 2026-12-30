@@ -715,8 +715,17 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
     };
     for (auto& scene : projection["definitions"]["scenes"].array_range())
         for (auto& event : scene.at("program").at("events").array_range()) {
-            normalize_model_command(event.at("instruction"));
-            project_audio_binding(event.at("instruction"));
+            auto& instruction = event.at("instruction");
+            normalize_model_command(instruction);
+            project_audio_binding(instruction);
+            // Instant input changes predate timing in the sc2 projection.
+            if (field_or(instruction, "kind", "") == "set-composition-inputs" &&
+                field_or(instruction, "durationMs", 0u) == 0 &&
+                field_or(instruction, "easing", "") == "linear" &&
+                field_or(instruction, "clock", "") == "gameplay" &&
+                field_or(instruction, "skippable", true) && !field_or(instruction, "await", false))
+                for (const auto* key : {"durationMs", "easing", "clock", "skippable", "await"})
+                    instruction.erase(key);
         }
     for (auto& dialogue : projection["definitions"]["dialogues"].array_range())
         for (auto& block : dialogue.at("program").at("blocks").array_range())
