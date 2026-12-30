@@ -503,7 +503,8 @@ public:
     // Turns a fixed focused sample into a continuous one. Clips hold their first
     // pose until clip_start, while springs already follow the caller's clock.
     [[nodiscard]] bool begin_continuous_capture(std::chrono::microseconds clip_start,
-                                                bool lock_hips_horizontal = false);
+                                                bool lock_hips_horizontal = false,
+                                                bool retain_visual_model_poses = false);
     // Orbits the focused World camera around target in world Y without moving
     // the avatar or its springs.
     [[nodiscard]] bool set_continuous_capture_orbit(std::optional<Vec3> target, double yaw_radians);
@@ -723,6 +724,7 @@ private:
     bool m_focused_model_live = false;
     bool m_live_spring_preview = false;
     bool m_focused_live_mode = false;
+    bool m_capture_visual_model_poses = false;
     struct ContinuousCaptureOrbit {
         Vec3 target{};
         double yaw_radians = 0.0;

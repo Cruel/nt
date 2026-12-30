@@ -74,7 +74,7 @@ transactions, external tooling, or execution. Key commands:
 - **Continuous Capture & Avatar Review:** `noveltea capture model <asset-or-path> --output-dir <folder>`
   records evenly timed PNGs, `capture.json`, optional `poses.jsonl` (`--dump-pose`), and optional VP9
   `capture.webm` (`--video`); local `.vrm`/`.vrma` files work without a Project. `noveltea review
-  <avatar.vrm|asset-id>...` runs `humanoid-review` (five stills, expression sheet, 4 s camera-orbit
+<avatar.vrm|asset-id>...` runs `humanoid-review` (five stills, expression sheet, 4 s camera-orbit
   turntable, five shipped movements with hips horizontal lock, optional `--motion`, offline `index.html`,
   and side-by-side comparison page for multiple avatars). Without `--output-dir`, `review` writes to a
   temporary folder and reports its path.

@@ -28,7 +28,7 @@
   },
   "documents": {
     "GUIDE.md": {
-      "reviewed": "2026-12-29",
+      "reviewed": "2026-12-30",
       "strategy": "Concise task and diagnostic router connecting agent-only guides, generated contracts, LuaLS stubs, runnable examples, workflows, technical references, system layouts, and raw JSON Schemas.",
       "sources": [
         {
@@ -46,7 +46,7 @@
         },
         {
           "input": "tools/editor_tool/native_cli_help.txt",
-          "sha256": "9da640d7aac30583d258b7c495a59e6d5bf9f2e61084b675f1a0068ffe648f8b"
+          "sha256": "1b6f823b0dda591664c71af36a3bf06135e693f5be1b04bff8f1adc40310def2"
         }
       ]
     },
@@ -124,7 +124,7 @@
       ]
     },
     "guides/authored-tests.md": {
-      "reviewed": "2026-12-29",
+      "reviewed": "2026-12-30",
       "strategy": "Invariant-first authored-Test guide delegating exact input/expectation vocabularies to generated reference while covering zero-duration settle, isolated player state, ui-click addressing, --verify-spatial, and simulated-outcome limits.",
       "sources": [
         {
@@ -142,7 +142,7 @@
         },
         {
           "input": "tools/editor_tool/native_cli_help.txt",
-          "sha256": "9da640d7aac30583d258b7c495a59e6d5bf9f2e61084b675f1a0068ffe648f8b"
+          "sha256": "1b6f823b0dda591664c71af36a3bf06135e693f5be1b04bff8f1adc40310def2"
         }
       ]
     },
@@ -842,7 +842,7 @@
       ]
     },
     "workflows/AUTHORING.md": {
-      "reviewed": "2026-12-29",
+      "reviewed": "2026-12-30",
       "strategy": "Concise coding-agent operating procedure for file-first editing, typography.yaml, CLI/transaction routing, validation, spatial verification, and localization workflows.",
       "sources": [
         {
@@ -860,7 +860,7 @@
         },
         {
           "input": "tools/editor_tool/native_cli_help.txt",
-          "sha256": "9da640d7aac30583d258b7c495a59e6d5bf9f2e61084b675f1a0068ffe648f8b"
+          "sha256": "1b6f823b0dda591664c71af36a3bf06135e693f5be1b04bff8f1adc40310def2"
         }
       ]
     }

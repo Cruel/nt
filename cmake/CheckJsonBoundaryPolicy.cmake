@@ -50,6 +50,7 @@ list(APPEND approved_header_paths
     # Private same-build render request/response IPC; host CLI only.
     "tools/editor_tool/native_cli_render_protocol.hpp"
     "tools/editor_tool/native_cli_render_json.hpp"
+    "tools/editor_tool/native_cli_render_fence.hpp"
     "tools/editor_tool/engine_worker_render.hpp"
     "tools/editor_tool/native_cli_test_catalog.hpp"
     # Host-only retained runtime artifact and authored Test transport.
@@ -110,6 +111,7 @@ set(approved_source_paths
     "tools/benchmark/main.cpp"
     "tools/editor_tool/native_cli.cpp"
     "tools/editor_tool/native_cli_render.cpp"
+    "tools/editor_tool/native_cli_review.cpp"
     # Host-only external process, CLI command and HTTP JSON protocol adapters.
     "tools/editor_tool/native_cli_daemon.cpp"
     "tools/editor_tool/native_cli_agent.cpp"

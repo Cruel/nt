@@ -841,15 +841,16 @@ std::optional<Json> plan_capture(const Options& options, const PreparedFocusedSt
     };
     const auto& capture = *options.capture;
     const auto& clip = prepared.model_sample.at("clip");
-    std::uint64_t duration = 0;
+    Json duration_json = 0;
     std::uint64_t frames = 0;
     if (capture.duration_ms) {
-        duration = *capture.duration_ms;
+        const auto duration = *capture.duration_ms;
         if (duration > capture_max_duration_ms)
             return reject("The clip plus 1000 ms is longer than 60000 ms. Use --duration-ms.");
         if (prepared.width > capture_max_extent || prepared.height > capture_max_extent)
             return reject("A capture is at most 1920x1920. Use a smaller --width or --height.");
         frames = (duration * capture.fps + 999) / 1000;
+        duration_json = duration;
     } else {
         const double total_seconds =
             (clip.contains("durationSeconds") ? clip.at("durationSeconds").as<double>()
@@ -860,15 +861,19 @@ std::optional<Json> plan_capture(const Options& options, const PreparedFocusedSt
         if (prepared.width > capture_max_extent || prepared.height > capture_max_extent)
             return reject("A capture is at most 1920x1920. Use a smaller --width or --height.");
         frames = capture_frame_count_for_seconds(total_seconds, capture.fps);
-        const auto rounded = std::llround(total_seconds * 1000.0);
-        duration = rounded > 0 ? static_cast<std::uint64_t>(rounded) : std::uint64_t{0};
+        const double total_ms = total_seconds * 1000.0;
+        const double nearest_ms = std::round(total_ms);
+        if (std::abs(total_ms - nearest_ms) <= 1e-6 && nearest_ms >= 0.0)
+            duration_json = static_cast<std::uint64_t>(nearest_ms);
+        else
+            duration_json = total_ms;
     }
     if (frames > capture_max_frames)
         return reject("The capture needs " + std::to_string(frames) +
                       " frames, but the limit is 3600. Use a lower --fps or --duration-ms.");
     const auto warmup_ticks = (capture.warmup_ms * capture_tick_rate + 999) / 1000;
     auto sample = prepared.model_sample;
-    sample["durationMs"] = duration;
+    sample["durationMs"] = std::move(duration_json);
     result["modelSample"] = std::move(sample);
     return Json::object({{"fps", capture.fps},
                          {"frameCount", frames},

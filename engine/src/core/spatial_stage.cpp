@@ -6908,12 +6908,11 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
     return evaluate_world_output(stage, output, target_viewport, desired, samples, workspace_view);
 }
 
-Result<WorldStageOutputFrame, Diagnostics>
-evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,
-                      Rect target_viewport, const StageDesiredState& desired,
-                      const StageEvaluationSamples& samples,
-                      const StageViewOverride* workspace_view, const ModelSpringSampler* springs,
-                      const ModelDampingSampler* damping, bool workspace_viewport)
+Result<WorldStageOutputFrame, Diagnostics> evaluate_world_output(
+    const MountedStage& stage, const StageOutputSnapshot& output, Rect target_viewport,
+    const StageDesiredState& desired, const StageEvaluationSamples& samples,
+    const StageViewOverride* workspace_view, const ModelSpringSampler* springs,
+    const ModelDampingSampler* damping, bool workspace_viewport, bool retain_visual_model_poses)
 {
     using Result = core::Result<WorldStageOutputFrame, Diagnostics>;
     if (stage.space != StageSpace::World3D || stage.key != output.stage ||
@@ -7211,8 +7210,9 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                         if (local.world_bounds)
                             visual_bounds.emplace(local.node, *local.world_bounds);
                     }
-                    frame.visual_model_poses.emplace(
-                        node.occurrence, visual_pose ? std::move(*visual_pose) : pose.value());
+                    if (retain_visual_model_poses)
+                        frame.visual_model_poses.emplace(
+                            node.occurrence, visual_pose ? std::move(*visual_pose) : pose.value());
                     PreparedModelStaticPose world_pose;
                     for (const auto& local : pose.value().nodes) {
                         auto& sample = world_pose.nodes.emplace_back(

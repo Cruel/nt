@@ -331,6 +331,8 @@ target_link_libraries(noveltea_cli_platform_stage
     PRIVATE noveltea_jsoncons)
 noveltea_apply_policy_warnings(noveltea_cli_platform_stage)
 
+include("${CMAKE_SOURCE_DIR}/cmake/NovelTeaUtf8proc.cmake")
+
 add_executable(noveltea-native-cli EXCLUDE_FROM_ALL
     native_cli.cpp native_cli_daemon.cpp native_cli_agent.cpp native_cli_media.cpp native_cli_comfyui.cpp
     native_working_validation_worker.cpp native_working_runtime_artifacts.cpp
@@ -353,7 +355,7 @@ target_include_directories(noveltea-native-cli PRIVATE "${CMAKE_BINARY_DIR}/tool
 target_link_libraries(noveltea-native-cli PRIVATE noveltea_tooling_native noveltea_native_project_compiler
     noveltea_focused_preview_preparation noveltea_cli_platform_stage
     noveltea_jsoncons miniz::miniz noveltea_cli_windows_pe noveltea_narrative FastFloat::fast_float
-    noveltea_text_freetype)
+    noveltea_text_freetype noveltea_utf8proc)
 if(TARGET bgfx::bimg)
     target_link_libraries(noveltea-native-cli PRIVATE bgfx::bimg)
 elseif(TARGET bimg::bimg)

@@ -19,6 +19,7 @@
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include <miniz/miniz.h>
+#include <utf8proc.h>
 
 #include <algorithm>
 #include <array>
@@ -228,151 +229,24 @@ std::string sanitize_subfolder_name(std::string_view raw)
     return out;
 }
 
-std::uint32_t decode_utf8_codepoint(std::string_view text, std::size_t& offset)
-{
-    const auto b0 = static_cast<unsigned char>(text[offset]);
-    if (b0 < 0x80) {
-        ++offset;
-        return b0;
-    }
-    if ((b0 & 0xE0) == 0xC0 && offset + 1 < text.size()) {
-        const auto b1 = static_cast<unsigned char>(text[offset + 1]);
-        if ((b1 & 0xC0) == 0x80) {
-            const std::uint32_t cp = ((b0 & 0x1Fu) << 6) | (b1 & 0x3Fu);
-            if (cp >= 0x80) {
-                offset += 2;
-                return cp;
-            }
-        }
-    } else if ((b0 & 0xF0) == 0xE0 && offset + 2 < text.size()) {
-        const auto b1 = static_cast<unsigned char>(text[offset + 1]);
-        const auto b2 = static_cast<unsigned char>(text[offset + 2]);
-        if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80) {
-            const std::uint32_t cp = ((b0 & 0x0Fu) << 12) | ((b1 & 0x3Fu) << 6) | (b2 & 0x3Fu);
-            if (cp >= 0x800) {
-                offset += 3;
-                return cp;
-            }
-        }
-    } else if ((b0 & 0xF8) == 0xF0 && offset + 3 < text.size()) {
-        const auto b1 = static_cast<unsigned char>(text[offset + 1]);
-        const auto b2 = static_cast<unsigned char>(text[offset + 2]);
-        const auto b3 = static_cast<unsigned char>(text[offset + 3]);
-        if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
-            const std::uint32_t cp =
-                ((b0 & 0x07u) << 18) | ((b1 & 0x3Fu) << 12) | ((b2 & 0x3Fu) << 6) | (b3 & 0x3Fu);
-            if (cp >= 0x10000 && cp <= 0x10FFFF) {
-                offset += 4;
-                return cp;
-            }
-        }
-    }
-    ++offset;
-    return 0xFFFD0000u | b0; // Preserve invalid raw byte distinctly.
-}
-
-void append_utf8_codepoint(std::string& out, std::uint32_t cp)
-{
-    if ((cp & 0xFFFF0000u) == 0xFFFD0000u) {
-        out.push_back(static_cast<char>(cp & 0xFFu));
-    } else if (cp < 0x80) {
-        out.push_back(static_cast<char>(cp));
-    } else if (cp < 0x800) {
-        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    } else if (cp < 0x10000) {
-        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    } else {
-        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    }
-}
-
-std::uint32_t unicode_simple_case_fold(std::uint32_t cp)
-{
-    if (cp >= 'A' && cp <= 'Z')
-        return cp + 0x20;
-    if ((cp >= 0x00C0 && cp <= 0x00D6) || (cp >= 0x00D8 && cp <= 0x00DE))
-        return cp + 0x20;
-    if (cp == 0x00B5)
-        return 0x03BC;
-    if (cp >= 0x0100 && cp <= 0x012E && (cp & 1u) == 0)
-        return cp + 1;
-    if (cp >= 0x0132 && cp <= 0x0136 && (cp & 1u) == 0)
-        return cp + 1;
-    if (cp >= 0x0139 && cp <= 0x0147 && (cp & 1u) == 1)
-        return cp + 1;
-    if (cp >= 0x014A && cp <= 0x0176 && (cp & 1u) == 0)
-        return cp + 1;
-    if (cp == 0x0178)
-        return 0x00FF;
-    if (cp >= 0x0179 && cp <= 0x017D && (cp & 1u) == 1)
-        return cp + 1;
-    if (cp == 0x017F)
-        return 's';
-    if (cp >= 0x01CD && cp <= 0x01DB && (cp & 1u) == 1)
-        return cp + 1;
-    if (cp >= 0x01DE && cp <= 0x01EE && (cp & 1u) == 0)
-        return cp + 1;
-    if (cp >= 0x01F8 && cp <= 0x021E && (cp & 1u) == 0)
-        return cp + 1;
-    if (cp >= 0x0222 && cp <= 0x0232 && (cp & 1u) == 0)
-        return cp + 1;
-    if (cp >= 0x0246 && cp <= 0x024E && (cp & 1u) == 0)
-        return cp + 1;
-    if (cp == 0x0386)
-        return 0x03AC;
-    if (cp >= 0x0388 && cp <= 0x038A)
-        return cp + 0x25;
-    if (cp == 0x038C)
-        return 0x03CC;
-    if (cp >= 0x038E && cp <= 0x038F)
-        return cp + 0x3F;
-    if ((cp >= 0x0391 && cp <= 0x03A1) || (cp >= 0x03A3 && cp <= 0x03AB))
-        return cp + 0x20;
-    if (cp == 0x03C2)
-        return 0x03C3;
-    if (cp >= 0x0400 && cp <= 0x040F)
-        return cp + 0x50;
-    if (cp >= 0x0410 && cp <= 0x042F)
-        return cp + 0x20;
-    if (cp >= 0x0460 && cp <= 0x0480 && (cp & 1u) == 0)
-        return cp + 1;
-    if (cp >= 0x048A && cp <= 0x04BE && (cp & 1u) == 0)
-        return cp + 1;
-    if (cp >= 0x04C1 && cp <= 0x04CD && (cp & 1u) == 1)
-        return cp + 1;
-    if (cp >= 0x04D0 && cp <= 0x052E && (cp & 1u) == 0)
-        return cp + 1;
-    if (cp >= 0x0531 && cp <= 0x0556)
-        return cp + 0x30;
-    if ((cp >= 0x1C90 && cp <= 0x1CBA) || (cp >= 0x1CBD && cp <= 0x1CBF))
-        return cp - 0x0BC0;
-    if (cp >= 0x1E00 && cp <= 0x1E94 && (cp & 1u) == 0)
-        return cp + 1;
-    if (cp == 0x1E9E)
-        return 0x00DF;
-    if (cp >= 0x1EA0 && cp <= 0x1EFE && (cp & 1u) == 0)
-        return cp + 1;
-    if (cp >= 0xFF21 && cp <= 0xFF3A)
-        return cp + 0x20;
-    return cp;
-}
-
 std::string fold_folder_key(std::string_view name)
 {
-    std::string folded;
-    folded.reserve(name.size());
-    std::size_t offset = 0;
-    while (offset < name.size()) {
-        const auto cp = decode_utf8_codepoint(name, offset);
-        append_utf8_codepoint(folded, unicode_simple_case_fold(cp));
+    utf8proc_uint8_t* mapped = nullptr;
+    const auto length = utf8proc_map(
+        reinterpret_cast<const utf8proc_uint8_t*>(name.data()),
+        static_cast<utf8proc_ssize_t>(name.size()), &mapped,
+        UTF8PROC_STABLE | UTF8PROC_COMPOSE | UTF8PROC_CASEFOLD);
+    struct MappedGuard {
+        utf8proc_uint8_t* ptr;
+        ~MappedGuard() { utf8proc_free(ptr); }
+    } guard{mapped};
+    if (length < 0) {
+        if (length == UTF8PROC_ERROR_INVALIDUTF8)
+            return std::string(name);
+        fail(70, "review.unicode",
+             std::string("Unicode case folding failed: ") + utf8proc_errmsg(length));
     }
-    return folded;
+    return std::string(reinterpret_cast<const char*>(mapped), static_cast<std::size_t>(length));
 }
 
 std::string target_subfolder_name(const AvatarTarget& target)
@@ -532,8 +406,10 @@ ReviewBatchOptions parse_review_options(const std::vector<std::string>& args)
 
 #if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
 
-std::string read_local_file(const std::string& argument, int code)
+std::string read_local_file(const std::string& argument, int code, const Deadline* deadline = nullptr)
 {
+    if (deadline)
+        deadline->check();
     const auto path = native_path_from_utf8(argument);
     std::error_code error;
     if (!fs::is_regular_file(fs::symlink_status(path, error)) || error)
@@ -546,30 +422,48 @@ std::string read_local_file(const std::string& argument, int code)
     if (!input)
         fail(code, "review.local_file", argument + ": cannot open file.");
     std::string bytes(static_cast<std::size_t>(size), '\0');
-    input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    if (!input || input.get() != std::char_traits<char>::eof())
+    constexpr std::size_t chunk_bytes = 1024 * 1024;
+    std::size_t offset = 0;
+    while (offset < bytes.size()) {
+        if (deadline)
+            deadline->check();
+        const auto count = std::min(chunk_bytes, bytes.size() - offset);
+        input.read(bytes.data() + offset, static_cast<std::streamsize>(count));
+        if (!input)
+            fail(code, "review.local_file", argument + ": file changed while being read.");
+        offset += count;
+    }
+    if (deadline)
+        deadline->check();
+    if (input.get() != std::char_traits<char>::eof())
         fail(code, "review.local_file", argument + ": file changed while being read.");
     return bytes;
 }
 
-void pin_local_motions(std::vector<LocalMotion>& motions, const fs::path& workspace)
+void pin_local_motions(std::vector<LocalMotion>& motions, const fs::path& workspace,
+                       const Deadline& deadline)
 {
     for (std::size_t i = 0; i < motions.size(); ++i) {
+        deadline.check();
         auto& motion = motions[i];
-        const auto bytes = read_local_file(motion.argument, 4);
+        const auto bytes = read_local_file(motion.argument, 4, &deadline);
+        deadline.check();
         motion.digest = digest_bytes(bytes);
         write_private(workspace / ("motion-" + std::to_string(i) + ".vrma"), bytes);
     }
 }
 
-void copy_local_inputs(ReviewOptions& options, const fs::path* pinned_motion_dir = nullptr)
+void copy_local_inputs(ReviewOptions& options, const Deadline& deadline,
+                       const fs::path* pinned_motion_dir = nullptr)
 {
     if (options.avatar_file) {
-        const auto bytes = read_local_file(options.avatar_file->argument, 4);
+        const auto bytes = read_local_file(options.avatar_file->argument, 4, &deadline);
+        deadline.check();
         options.avatar_file->digest = digest_bytes(bytes);
         write_private(options.workspace / "avatar.vrm", bytes);
     }
     for (std::size_t i = 0; i < options.motion_files.size(); ++i) {
+        deadline.check();
         auto& motion = options.motion_files[i];
         const auto name = "motion-" + std::to_string(i) + ".vrma";
         if (pinned_motion_dir) {
@@ -578,22 +472,24 @@ void copy_local_inputs(ReviewOptions& options, const fs::path* pinned_motion_dir
                           fs::copy_options::overwrite_existing, error);
             if (error)
                 fail(5, "review.local_file", motion.argument + ": cannot stage motion file.");
+            deadline.check();
         } else {
-            const auto bytes = read_local_file(motion.argument, 4);
+            const auto bytes = read_local_file(motion.argument, 4, &deadline);
+            deadline.check();
             motion.digest = digest_bytes(bytes);
             write_private(options.workspace / name, bytes);
         }
     }
 }
 
-void verify_local_inputs(const ReviewOptions& options)
+void verify_local_inputs(const ReviewOptions& options, const Deadline& deadline)
 {
     if (options.avatar_file &&
-        digest_bytes(read_local_file(options.avatar_file->argument, 5)) !=
+        digest_bytes(read_local_file(options.avatar_file->argument, 5, &deadline)) !=
             options.avatar_file->digest)
         fail(5, "render.source_drift", options.avatar_file->argument + ": changed during review.");
     for (const auto& motion : options.motion_files) {
-        if (digest_bytes(read_local_file(motion.argument, 5)) != motion.digest)
+        if (digest_bytes(read_local_file(motion.argument, 5, &deadline)) != motion.digest)
             fail(5, "render.source_drift", motion.argument + ": changed during review.");
     }
 }
@@ -704,13 +600,30 @@ struct ReviewOutputRoot {
     bool temporary = false;
     bool created_by_us = false;
     bool keep = false;
+    bool had_previous_index = false;
+#if defined(_WIN32)
+    std::optional<FileIdentity> directory_identity;
+    std::optional<FileIdentity> index_identity;
+#else
+    Fd parent_fd;
+    std::string name;
+    std::optional<struct stat> directory_identity;
+    std::optional<struct stat> index_identity;
+#endif
 
     ReviewOutputRoot() = default;
     ReviewOutputRoot(const ReviewOutputRoot&) = delete;
     ReviewOutputRoot& operator=(const ReviewOutputRoot&) = delete;
     ReviewOutputRoot(ReviewOutputRoot&& other) noexcept
         : path(std::move(other.path)), temporary(other.temporary),
-          created_by_us(std::exchange(other.created_by_us, false)), keep(other.keep)
+          created_by_us(std::exchange(other.created_by_us, false)), keep(other.keep),
+          had_previous_index(other.had_previous_index),
+#if defined(_WIN32)
+          directory_identity(other.directory_identity), index_identity(other.index_identity)
+#else
+          parent_fd(std::move(other.parent_fd)), name(std::move(other.name)),
+          directory_identity(other.directory_identity), index_identity(other.index_identity)
+#endif
     {
         other.path.clear();
     }
@@ -722,6 +635,16 @@ struct ReviewOutputRoot {
             temporary = other.temporary;
             created_by_us = std::exchange(other.created_by_us, false);
             keep = other.keep;
+            had_previous_index = other.had_previous_index;
+#if defined(_WIN32)
+            directory_identity = other.directory_identity;
+            index_identity = other.index_identity;
+#else
+            parent_fd = std::move(other.parent_fd);
+            name = std::move(other.name);
+            directory_identity = other.directory_identity;
+            index_identity = other.index_identity;
+#endif
             other.path.clear();
         }
         return *this;
@@ -732,11 +655,29 @@ struct ReviewOutputRoot {
 private:
     void cleanup() noexcept
     {
-        if (!keep && created_by_us && !path.empty()) {
-            // Non-recursive remove preserves any unrelated files a user placed inside.
-            std::error_code ignored;
-            fs::remove(path, ignored);
+        if (keep || !created_by_us || path.empty() || !directory_identity)
+            return;
+#if defined(_WIN32)
+        const auto handle = open_path(path, FILE_READ_ATTRIBUTES | DELETE,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+        FileIdentity current{};
+        if (handle && identify(handle, current) && directory(current) &&
+            same_inode(current, *directory_identity)) {
+            FILE_DISPOSITION_INFO disposition{TRUE};
+            (void)SetFileInformationByHandle(handle.value, FileDispositionInfo, &disposition,
+                                             sizeof(disposition));
         }
+#else
+        if (!parent_fd || name.empty())
+            return;
+        // Verify directory identity and use AT_REMOVEDIR relative to the pinned parent fd so
+        // a replaced file or swapped directory at this path is never removed, and unrelated
+        // files placed inside our directory are preserved.
+        struct stat current {};
+        if (fstatat(parent_fd.value, name.c_str(), &current, AT_SYMLINK_NOFOLLOW) == 0 &&
+            S_ISDIR(current.st_mode) && same_inode(current, *directory_identity))
+            (void)unlinkat(parent_fd.value, name.c_str(), AT_REMOVEDIR);
+#endif
     }
 };
 
@@ -748,18 +689,50 @@ ReviewOutputRoot prepare_output_root(const ReviewBatchOptions& options, const fs
         const auto base = fs::canonical(fs::temp_directory_path(error), error);
         if (error)
             fail(5, "render.destination", "Cannot resolve system temporary directory.");
+#if !defined(_WIN32)
+        auto base_fd = open_parent(base);
+        if (!base_fd)
+            fail(5, "render.destination", "Cannot open system temporary directory.");
+#endif
         std::random_device random;
         for (int attempt = 0; attempt < 32; ++attempt) {
-            const auto candidate =
-                base / ("noveltea-review-" + std::to_string(random()) + "-" +
-                        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            const auto candidate_name =
+                "noveltea-review-" + std::to_string(random()) + "-" +
+                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+            const auto candidate = base / candidate_name;
+#if defined(_WIN32)
             if (fs::create_directory(candidate, error) && !error) {
+                const auto handle = open_path(candidate, FILE_READ_ATTRIBUTES,
+                                              FILE_SHARE_READ | FILE_SHARE_WRITE |
+                                                  FILE_SHARE_DELETE);
+                FileIdentity identity{};
+                if (!identify(handle, identity) || !directory(identity))
+                    fail(5, "render.destination", "Cannot inspect temporary review directory.");
                 root.path = candidate;
                 root.temporary = true;
                 root.created_by_us = true;
+                root.directory_identity = identity;
                 return root;
             }
             error.clear();
+#else
+            if (mkdirat(base_fd.value, candidate_name.c_str(), 0700) == 0) {
+                struct stat identity {};
+                if (fstatat(base_fd.value, candidate_name.c_str(), &identity,
+                            AT_SYMLINK_NOFOLLOW) != 0 ||
+                    !S_ISDIR(identity.st_mode))
+                    fail(5, "render.destination", "Cannot inspect temporary review directory.");
+                root.path = candidate;
+                root.temporary = true;
+                root.created_by_us = true;
+                root.parent_fd = std::move(base_fd);
+                root.name = candidate_name;
+                root.directory_identity = identity;
+                return root;
+            }
+            if (errno != EEXIST)
+                fail(5, "render.destination", "Cannot create unique temporary review directory.");
+#endif
         }
         fail(5, "render.destination", "Cannot create unique temporary review directory.");
     }
@@ -791,7 +764,20 @@ ReviewOutputRoot prepare_output_root(const ReviewBatchOptions& options, const fs
         if (error || (!empty && !is_recognized_review_dir(resolved)))
             fail(5, "render.destination",
                  "Output folder must be missing, empty or an earlier NovelTea review.");
+        const auto existing_index = open_path(
+            resolved / "index.html", FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+        if (existing_index) {
+            FileIdentity idx{};
+            if (!identify(existing_index, idx) || !regular(idx) || idx.info.nNumberOfLinks != 1)
+                fail(5, "render.destination", "Existing comparison index.html is invalid.");
+            root.index_identity = idx;
+            root.had_previous_index = true;
+        } else if (GetLastError() != ERROR_FILE_NOT_FOUND) {
+            fail(5, "render.destination", "Cannot inspect existing comparison index.html.");
+        }
         root.path = resolved;
+        root.directory_identity = identity;
         return root;
     }
     if (GetLastError() != ERROR_FILE_NOT_FOUND)
@@ -800,8 +786,14 @@ ReviewOutputRoot prepare_output_root(const ReviewBatchOptions& options, const fs
     render_fence::reject_destination_sources(alias, project_root, Json::object());
     if (!CreateDirectoryW(resolved.c_str(), nullptr))
         fail(5, "render.destination", "Cannot create output folder.");
+    const auto created_handle = open_path(resolved, FILE_READ_ATTRIBUTES,
+                                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+    FileIdentity created_identity{};
+    if (!identify(created_handle, created_identity) || !directory(created_identity))
+        fail(5, "render.destination", "Cannot inspect created output folder.");
     root.path = resolved;
     root.created_by_us = true;
+    root.directory_identity = created_identity;
     return root;
 #else
     auto dir = open_parent(parent);
@@ -829,7 +821,25 @@ ReviewOutputRoot prepare_output_root(const ReviewBatchOptions& options, const fs
         if (error || (!empty && !is_recognized_review_dir(resolved)))
             fail(5, "render.destination",
                  "Output folder must be missing, empty or an earlier NovelTea review.");
+        const Fd folder_fd(openat(dir.value, name_str.c_str(),
+                                  O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+        struct stat folder_stat {};
+        if (!folder_fd || fstat(folder_fd.value, &folder_stat) != 0 ||
+            !same_inode(folder_stat, stat))
+            fail(5, "render.destination", "Output folder changed while inspecting it.");
+        struct stat idx_stat {};
+        if (fstatat(folder_fd.value, "index.html", &idx_stat, AT_SYMLINK_NOFOLLOW) == 0) {
+            if (!S_ISREG(idx_stat.st_mode) || idx_stat.st_nlink != 1)
+                fail(5, "render.destination", "Existing comparison index.html is invalid.");
+            root.index_identity = idx_stat;
+            root.had_previous_index = true;
+        } else if (errno != ENOENT) {
+            fail(5, "render.destination", "Cannot inspect existing comparison index.html.");
+        }
         root.path = resolved;
+        root.parent_fd = std::move(dir);
+        root.name = name_str;
+        root.directory_identity = folder_stat;
         return root;
     }
     if (errno != ENOENT)
@@ -838,8 +848,15 @@ ReviewOutputRoot prepare_output_root(const ReviewBatchOptions& options, const fs
     render_fence::reject_destination_sources(alias, project_root, Json::object());
     if (mkdirat(dir.value, name_str.c_str(), 0755) != 0)
         fail(5, "render.destination", "Cannot create output folder.");
+    struct stat created_stat {};
+    if (fstatat(dir.value, name_str.c_str(), &created_stat, AT_SYMLINK_NOFOLLOW) != 0 ||
+        !S_ISDIR(created_stat.st_mode))
+        fail(5, "render.destination", "Cannot inspect created output folder.");
     root.path = resolved;
     root.created_by_us = true;
+    root.parent_fd = std::move(dir);
+    root.name = name_str;
+    root.directory_identity = created_stat;
     return root;
 #endif
 }
@@ -1365,41 +1382,113 @@ std::string build_review_html(const Json& review_json, bool batch = false)
     return html;
 }
 
-void write_batch_index_atomic(const fs::path& output_root, const Json& batch_page_data)
+void write_batch_index_atomic(ReviewOutputRoot& output_root, const Json& batch_page_data)
 {
     const auto html = build_review_html(batch_page_data, true);
     const auto temp_name = ".noveltea-review-index-" +
                            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
                            ".tmp";
 #if defined(_WIN32)
-    const auto temp_path = output_root / temp_name;
-    const auto final_path = output_root / "index.html";
+    const auto dir_handle = open_path(output_root.path, FILE_READ_ATTRIBUTES,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+    FileIdentity current_dir{};
+    if (!output_root.directory_identity || !identify(dir_handle, current_dir) ||
+        !directory(current_dir) || !same_inode(current_dir, *output_root.directory_identity))
+        fail(5, "render.destination", "Output folder changed during review.");
+    const auto temp_path = output_root.path / temp_name;
+    const auto final_path = output_root.path / "index.html";
     std::error_code ignored;
     fs::remove(temp_path, ignored);
     write_private(temp_path, html);
-    if (!MoveFileExW(temp_path.c_str(), final_path.c_str(),
-                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    const auto temp_handle = open_path(temp_path, FILE_READ_ATTRIBUTES,
+                                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+    FileIdentity staged_index{};
+    if (!identify(temp_handle, staged_index) || !regular(staged_index)) {
+        fs::remove(temp_path, ignored);
+        fail(5, "render.destination", "Cannot inspect temporary comparison index.html.");
+    }
+    const auto existing = open_path(final_path, FILE_READ_ATTRIBUTES,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+    DWORD move_flags = MOVEFILE_WRITE_THROUGH;
+    if (output_root.index_identity) {
+        FileIdentity current_index{};
+        if (!existing || !identify(existing, current_index) || !regular(current_index) ||
+            current_index.info.nNumberOfLinks != 1 ||
+            !same_file(current_index, *output_root.index_identity)) {
+            fs::remove(temp_path, ignored);
+            fail(5, "render.destination", "Comparison index.html changed during review.");
+        }
+        move_flags |= MOVEFILE_REPLACE_EXISTING;
+    } else if (existing || GetLastError() != ERROR_FILE_NOT_FOUND) {
+        fs::remove(temp_path, ignored);
+        fail(5, "render.destination", "Comparison index.html appeared during review.");
+    }
+    if (!MoveFileExW(temp_path.c_str(), final_path.c_str(), move_flags)) {
         fs::remove(temp_path, ignored);
         fail(5, "render.destination", "Cannot publish comparison index.html.");
     }
+    // Re-read metadata after rename so ChangeTime matches the published directory entry.
+    FileIdentity published_index{};
+    if (identify(temp_handle, published_index) && regular(published_index))
+        output_root.index_identity = published_index;
+    else
+        output_root.index_identity = staged_index;
 #else
-    const auto directory = open_parent(output_root);
+    if (!output_root.parent_fd || output_root.name.empty() || !output_root.directory_identity)
+        fail(5, "render.destination", "Output folder changed during review.");
+    const Fd directory(openat(output_root.parent_fd.value, output_root.name.c_str(),
+                              O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+    struct stat dir_stat {};
+    if (!directory || fstat(directory.value, &dir_stat) != 0 ||
+        !same_inode(dir_stat, *output_root.directory_identity))
+        fail(5, "render.destination", "Output folder changed during review.");
     Fd output(openat(directory.value, temp_name.c_str(),
                      O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644));
     if (!output)
         fail(5, "render.destination", "Cannot create temporary comparison index.html.");
+    struct stat new_index {};
     try {
         write_all(output.value, html, 5);
         if (fsync(output.value) != 0)
             fail(5, "render.destination", "Cannot flush comparison index.html.");
+        if (fstat(output.value, &new_index) != 0 || !S_ISREG(new_index.st_mode))
+            fail(5, "render.destination", "Cannot inspect temporary comparison index.html.");
     } catch (...) {
         (void)unlinkat(directory.value, temp_name.c_str(), 0);
         throw;
     }
-    if (renameat(directory.value, temp_name.c_str(), directory.value, "index.html") != 0) {
-        (void)unlinkat(directory.value, temp_name.c_str(), 0);
-        fail(5, "render.destination", "Cannot publish comparison index.html.");
+    struct stat current_index {};
+    const auto stat_rc = fstatat(directory.value, "index.html", &current_index, AT_SYMLINK_NOFOLLOW);
+    if (output_root.index_identity) {
+        if (stat_rc != 0 || !S_ISREG(current_index.st_mode) || current_index.st_nlink != 1 ||
+            !same_file(current_index, *output_root.index_identity)) {
+            (void)unlinkat(directory.value, temp_name.c_str(), 0);
+            fail(5, "render.destination", "Comparison index.html changed during review.");
+        }
+        if (renameat(directory.value, temp_name.c_str(), directory.value, "index.html") != 0) {
+            (void)unlinkat(directory.value, temp_name.c_str(), 0);
+            fail(5, "render.destination", "Cannot publish comparison index.html.");
+        }
+    } else {
+        if (stat_rc == 0 || errno != ENOENT) {
+            (void)unlinkat(directory.value, temp_name.c_str(), 0);
+            fail(5, "render.destination", "Comparison index.html appeared during review.");
+        }
+#if defined(__APPLE__)
+        if (renameatx_np(directory.value, temp_name.c_str(), directory.value, "index.html",
+                         RENAME_EXCL) != 0) {
+#else
+        if (syscall(SYS_renameat2, directory.value, temp_name.c_str(), directory.value,
+                    "index.html", RENAME_NOREPLACE) != 0) {
+#endif
+            (void)unlinkat(directory.value, temp_name.c_str(), 0);
+            fail(5, "render.destination", "Comparison index.html appeared during review.");
+        }
     }
+    // Re-read metadata after rename because rename updates st_ctime on the published inode.
+    if (fstat(output.value, &new_index) != 0 || !S_ISREG(new_index.st_mode))
+        fail(5, "render.destination", "Cannot inspect published comparison index.html.");
+    output_root.index_identity = new_index;
 #endif
 }
 
@@ -2274,7 +2363,7 @@ SingleAvatarOutcome run_single_avatar_review(ReviewOptions options, const fs::pa
         PrivateRoot staging;
         PrivateRoot workspace;
         options.workspace = workspace.path;
-        copy_local_inputs(options, pinned_motion_dir);
+        copy_local_inputs(options, deadline, pinned_motion_dir);
 
         auto plan = run_review_preparation(options, options.local() ? fs::path{} : canonical_project,
                                            staging.path, deadline);
@@ -2534,7 +2623,7 @@ SingleAvatarOutcome run_single_avatar_review(ReviewOptions options, const fs::pa
         const auto html = build_review_html(review);
         destination.add("index.html", html);
 
-        verify_local_inputs(options);
+        verify_local_inputs(options, deadline);
         if (!options.local()) {
             const auto& proof = plan.at("proof");
             const auto& fence = plan.at("fence");
@@ -2649,7 +2738,7 @@ NativeRenderResult run_native_review(const std::vector<std::string>& command,
         // Batch mode: pin shared --motion files once so every avatar uses identical clip bytes.
         PrivateRoot motion_workspace;
         if (!options.motion_files.empty())
-            pin_local_motions(options.motion_files, motion_workspace.path);
+            pin_local_motions(options.motion_files, motion_workspace.path, deadline);
 
         Json batch_page_avatars = Json::array();
         Json batch_json_avatars = Json::array();
@@ -2777,13 +2866,13 @@ NativeRenderResult run_native_review(const std::vector<std::string>& command,
             // interruption later in the batch preserves earlier results and their page, while
             // a completely failed batch never replaces a previous comparison page.
             if (succeeded_count > 0) {
-                write_batch_index_atomic(output_root.path, make_batch_page(false));
+                write_batch_index_atomic(output_root, make_batch_page(false));
                 output_root.keep = true;
             }
         }
 
         if (was_interrupted && succeeded_count > 0) {
-            write_batch_index_atomic(output_root.path, make_batch_page(true));
+            write_batch_index_atomic(output_root, make_batch_page(true));
             output_root.keep = true;
         }
 
@@ -2792,7 +2881,7 @@ NativeRenderResult run_native_review(const std::vector<std::string>& command,
             {{"preset", "humanoid-review"},
              {"mode", "batch"},
              {"output", path_text(output_root.path)},
-             {"page", path_text(index_path)},
+             {"page", succeeded_count > 0 ? Json(path_text(index_path)) : Json::null()},
              {"temporary", output_root.temporary},
              {"keepFrames", options.keep_frames},
              {"interrupted", was_interrupted},
@@ -2827,7 +2916,11 @@ NativeRenderResult run_native_review(const std::vector<std::string>& command,
                       path_text(output_root.path);
             for (const auto& line : summary_lines)
                 message += "\n" + line;
-            message += "\nComparison page: " + path_text(index_path) + "\n" + summary_error;
+            if (succeeded_count > 0)
+                message += "\nComparison page: " + path_text(index_path);
+            else if (output_root.had_previous_index)
+                message += "\nPrevious comparison page preserved: " + path_text(index_path);
+            message += "\n" + summary_error;
         } else {
             envelope["exitCode"] = 0;
             envelope["success"] = true;

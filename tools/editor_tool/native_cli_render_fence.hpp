@@ -94,9 +94,10 @@ inline void reject_destination_sources(const Target& destination, const fs::path
                 c = static_cast<char>(c - 'A' + 'a');
 #endif
         const auto generic = relative.generic_u8string();
-        if (first == "project.yaml" || first == "records" || first == "assets" || first == "i18n" ||
-            first == "shaders" || first == "support" || first == ".noveltea" || first == ".git" ||
-            revisions.contains(std::string(generic.begin(), generic.end())))
+        if (first == "project.yaml" || first == "traits.yaml" || first == "editor.yaml" ||
+            first == "typography.yaml" || first == "records" || first == "assets" ||
+            first == "i18n" || first == "shaders" || first == "support" || first == ".noveltea" ||
+            first == ".git" || revisions.contains(std::string(generic.begin(), generic.end())))
             fail(5, "render.destination", "Output aliases an authored source or Project cache.");
     }
     // Replacing a folder deletes everything in it, so it must not contain the Project or a source.

@@ -506,8 +506,15 @@ def verify_batch_review(cli, vrm_path, travel_vrma, tmp, empty, expected_skipped
     upper_vrm.write_bytes(vrm_path.read_bytes())
     lower_vrm.write_bytes(vrm_path.read_bytes())
     run_cli(cli, ["review", upper_vrm, lower_vrm], cwd=empty, code=2)
+    for left_name, right_name in (("\u212a.vrm", "k.vrm"), ("\u01c4.vrm", "\u01c6.vrm")):
+        left_vrm = upper_dir / left_name
+        right_vrm = lower_dir / right_name
+        left_vrm.write_bytes(vrm_path.read_bytes())
+        right_vrm.write_bytes(vrm_path.read_bytes())
+        run_cli(cli, ["review", left_vrm, right_vrm], cwd=empty, code=2)
 
-    # Symlink ancestors and Project shaders/support/.git folders are refused with exit 5.
+    # Symlink ancestors and Project shaders/support/.git folders and reserved root files are
+    # refused with exit 5 without creating them.
     real_parent = tmp / "real-parent"
     real_parent.mkdir()
     sym_parent = tmp / "sym-parent"
@@ -523,27 +530,124 @@ def verify_batch_review(cli, vrm_path, travel_vrma, tmp, empty, expected_skipped
         code=5,
     )
     assert not (guard_proj / "shaders" / "out").exists()
+    for reserved_file in ("typography.yaml", "traits.yaml", "editor.yaml"):
+        target = guard_proj / reserved_file
+        if target.exists():
+            target.unlink()
+        run_cli(
+            cli,
+            ["--project", guard_proj, "review", alpha_vrm, "--output-dir", target],
+            cwd=empty,
+            code=5,
+        )
+        assert not target.exists(), f"Should not create reserved path {reserved_file}"
 
-    # Completely failed batch preserves an existing recognized comparison page byte-for-byte.
+    # Completely failed batch with no prior page reports page=null and omits comparison page text.
+    empty_failed_out = tmp / "failed-no-page"
+    failed_no_page = run_cli(
+        cli,
+        ["review", tmp / "missing-a.vrm", tmp / "missing-b.vrm", "--output-dir", empty_failed_out],
+        cwd=empty,
+        code=4,
+    )
+    assert failed_no_page["review"]["page"] is None, failed_no_page["review"]
+    failed_no_page_text = subprocess.run(
+        [str(cli), "review", str(tmp / "missing-a.vrm"), str(tmp / "missing-b.vrm"),
+         "--output-dir", str(empty_failed_out)],
+        cwd=str(empty), env={**os.environ, "NOVELTEA_NO_DAEMON": "1"},
+        capture_output=True, text=True, timeout=60,
+    )
+    assert failed_no_page_text.returncode == 4
+    assert "Comparison page:" not in failed_no_page_text.stderr
+    assert "Comparison page:" not in failed_no_page_text.stdout
+
+    # Completely failed batch preserves an existing recognized comparison page byte-for-byte
+    # and identifies it as preserved rather than newly generated.
     prev_batch = tmp / "prev-batch"
     prev_batch.mkdir()
     prev_index = prev_batch / "index.html"
     prev_bytes = "<!--noveltea-batch-review--><html><body>previous</body></html>"
     prev_index.write_text(prev_bytes, encoding="utf-8")
-    run_cli(
+    failed_prev = run_cli(
         cli,
         ["review", tmp / "missing-a.vrm", tmp / "missing-b.vrm", "--output-dir", prev_batch],
         cwd=empty,
         code=4,
     )
     assert prev_index.read_text(encoding="utf-8") == prev_bytes
+    assert failed_prev["review"]["page"] is None, failed_prev["review"]
+    failed_prev_text = subprocess.run(
+        [str(cli), "review", str(tmp / "missing-a.vrm"), str(tmp / "missing-b.vrm"),
+         "--output-dir", str(prev_batch)],
+        cwd=str(empty), env={**os.environ, "NOVELTEA_NO_DAEMON": "1"},
+        capture_output=True, text=True, timeout=60,
+    )
+    assert failed_prev_text.returncode == 4
+    combined_prev = failed_prev_text.stdout + failed_prev_text.stderr
+    assert "Previous comparison page preserved:" in combined_prev, combined_prev
 
     # Review warnings from worker fallback propagate into review.json and index.html,
-    # and deleting traits.yaml during a Project review fails with exit 5 source drift.
+    # deleting traits.yaml during a Project review fails with exit 5 source drift,
+    # interrupted cleanup never removes a replacement file at a renamed output path,
+    # and batch index publication refuses to overwrite an unrelated index.html added mid-run.
     real_worker = cli.parent / "noveltea-engine-worker"
     if real_worker.is_file():
         fb_dir = tmp / "fallback-check"
         fb_dir.mkdir()
+        swap_out = tmp / "swap-cleanup-out"
+        swap_moved = tmp / "swap-cleanup-moved"
+        swap_wrapper = fb_dir / "swap-worker"
+        swap_wrapper.write_text(
+            f"#!{sys.executable}\n"
+            "import os, signal, subprocess, sys, time\n"
+            "from pathlib import Path\n"
+            f"out = Path({str(swap_out)!r})\n"
+            f"moved = Path({str(swap_moved)!r})\n"
+            "if out.is_dir() and not moved.exists():\n"
+            "    out.rename(moved)\n"
+            "    out.write_text('keep-me', encoding='utf-8')\n"
+            "    os.kill(os.getppid(), signal.SIGINT)\n"
+            "    time.sleep(5)\n"
+            "sys.exit(1)\n",
+            encoding="utf-8",
+        )
+        swap_wrapper.chmod(0o755)
+        run_cli(
+            cli,
+            ["review", vrm_path, "--output-dir", swap_out, "--width", 160,
+             "--height", 160, "--backend", "software"],
+            env={**os.environ, "NOVELTEA_ENGINE_WORKER": str(swap_wrapper)},
+            code=130,
+        )
+        assert swap_out.is_file() and swap_out.read_text(encoding="utf-8") == "keep-me"
+
+        hijack_out = tmp / "hijack-index-out"
+        hijack_out.mkdir()
+        hijack_flag = fb_dir / "hijack-done"
+        hijack_wrapper = fb_dir / "hijack-worker"
+        hijack_wrapper.write_text(
+            f"#!{sys.executable}\n"
+            "import subprocess, sys\n"
+            "from pathlib import Path\n"
+            f"flag = Path({str(hijack_flag)!r})\n"
+            f"index = Path({str(hijack_out / 'index.html')!r})\n"
+            f"rc = subprocess.run([{str(real_worker)!r}, *sys.argv[1:]]).returncode\n"
+            "if not flag.exists():\n"
+            "    flag.touch()\n"
+            "    index.write_text('<html><body>unrelated</body></html>', encoding='utf-8')\n"
+            "sys.exit(rc)\n",
+            encoding="utf-8",
+        )
+        hijack_wrapper.chmod(0o755)
+        run_cli(
+            cli,
+            ["review", alpha_vrm, beta_vrm, "--output-dir", hijack_out, "--width", 160,
+             "--height", 160, "--backend", "software"],
+            env={**os.environ, "NOVELTEA_ENGINE_WORKER": str(hijack_wrapper)},
+            code=5,
+        )
+        assert (hijack_out / "index.html").read_text(encoding="utf-8") == "<html><body>unrelated</body></html>"
+
         fb_flag = fb_dir / "failed-once"
         fb_wrapper = fb_dir / "worker"
         fb_wrapper.write_text(

@@ -193,7 +193,8 @@ public:
     // current time, so loading and readback never move the simulation.
     [[nodiscard]] static bool begin_continuous_capture(Engine& engine,
                                                        std::chrono::microseconds clip_start,
-                                                       bool lock_hips_horizontal = false);
+                                                       bool lock_hips_horizontal = false,
+                                                       bool retain_visual_model_poses = false);
     [[nodiscard]] static bool
     set_continuous_capture_orbit(Engine& engine, std::optional<Vec3> target, double yaw_radians);
     [[nodiscard]] static core::Diagnostics

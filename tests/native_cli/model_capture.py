@@ -594,6 +594,7 @@ def review_regressions(cli, project, root):
     subms_manifest = json.loads((subms_out / "capture.json").read_text())
     assert len(subms_manifest["frames"]) == 21, len(subms_manifest["frames"])
     assert abs(subms_manifest["frames"][-1]["timeMs"] - 2000.0) < 1e-9
+    assert subms_manifest["durationMs"] > subms_manifest["frames"][-1]["timeMs"], subms_manifest["durationMs"]
     assert "durationSeconds" not in subms_manifest["clip"]
 
 

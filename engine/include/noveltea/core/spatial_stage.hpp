@@ -2026,7 +2026,8 @@ struct WorldStageOutputFrame {
     const MountedStage& stage, const StageOutputSnapshot& output, Rect target_viewport,
     const StageDesiredState& desired, const StageEvaluationSamples& samples,
     const StageViewOverride* workspace_view = nullptr, const ModelSpringSampler* springs = nullptr,
-    const ModelDampingSampler* damping = nullptr, bool workspace_viewport = false);
+    const ModelDampingSampler* damping = nullptr, bool workspace_viewport = false,
+    bool retain_visual_model_poses = false);
 
 [[nodiscard]] Result<WorldStageOutputFrame, Diagnostics>
 evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,

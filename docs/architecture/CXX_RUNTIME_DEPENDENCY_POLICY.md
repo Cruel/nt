@@ -118,6 +118,7 @@ A tool that becomes linked into the runtime loses the exemption at once and need
 | Shader compiler in the `noveltea` CLI | bgfx shaderc with glslang and SPIRV-Cross | Built from the pinned bgfx source. vcpkg `bgfx[tools]` stays off, and no separate `shaderc` is shipped |
 | `tools/project_authoring/` | jsoncons with exceptions, libfyaml | The folder refuses to cross-compile. These targets rename the `jsoncons` namespace to `noveltea_authoring_jsoncons`, so that throwing and non-throwing templates cannot be merged by the linker. No private DOM type crosses the string and typed-result API |
 | `noveltea_model_preparation` | cgltf 1.15 | Host only. Players read the Prepared Model format instead |
+| `noveltea-native-cli` | utf8proc 2.12.0 (`cmake/NovelTeaUtf8proc.cmake`) | Pure C (MIT), host CLI only. Used for Unicode case folding and normalization in review output-folder collision preflight |
 | `noveltea_narrative` (`tools/narrative/`) | libfyaml, the shared non-throwing jsoncons setup | Linked only into the CLI. Expected failures are caught and returned as diagnostics |
 | `noveltea_cli_windows_pe` | LIEF, PE support only | Linked only into the CLI, to edit exported Windows programs |
 

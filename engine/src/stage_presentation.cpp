@@ -1672,7 +1672,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             auto evaluated = core::evaluate_world_output(
                 *stage, output, target_viewport, candidate->snapshot->desired,
                 candidate->ambient_samples.eval, nullptr, &spring_sampler, &damping_sampler,
-                workspace_viewport);
+                workspace_viewport, m_capture_visual_model_poses);
             if (!evaluated)
                 return Result::failure(std::move(evaluated).error());
             world = std::move(evaluated).value();
@@ -2664,7 +2664,8 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
         if (output.world) {
             auto geometry = core::evaluate_world_output(
                 *stage, *definition, target, snapshot.desired, evaluation, override_view,
-                &spring_sampler, &damping_sampler, sampled.workspace_viewport);
+                &spring_sampler, &damping_sampler, sampled.workspace_viewport,
+                m_capture_visual_model_poses);
             if (!geometry)
                 return Result::failure(std::move(geometry).error());
             output.world->geometry = std::move(geometry).value();
@@ -3153,7 +3154,8 @@ void StagePresentationBackend::set_focused_model_live(bool live)
 }
 
 bool StagePresentationBackend::begin_continuous_capture(std::chrono::microseconds clip_start,
-                                                        bool lock_hips_horizontal)
+                                                        bool lock_hips_horizontal,
+                                                        bool retain_visual_model_poses)
 {
     if (!m_fixed_sample || !set_focused_preview_sample_time(std::nullopt))
         return false;
@@ -3162,6 +3164,7 @@ bool StagePresentationBackend::begin_continuous_capture(std::chrono::microsecond
         return false;
     m_capture_orbit.reset();
     m_capture_orbit_base_cameras.clear();
+    m_capture_visual_model_poses = retain_visual_model_poses;
     frame->second->lock_focused_hips_horizontal = lock_hips_horizontal;
     set_focused_model_live(true);
     reset_model_springs();
@@ -3304,9 +3307,8 @@ StagePresentationBackend::focused_model_pose() const
             return prepared.nodes[index].local;
         resolve_state[index] = 1;
         const auto& local_mat = prepared.nodes[index].local;
-        const auto world_mat = parents[index]
-                                   ? core::multiply(self(self, *parents[index]), local_mat)
-                                   : local_mat;
+        const auto world_mat =
+            parents[index] ? core::multiply(self(self, *parents[index]), local_mat) : local_mat;
         resolved_models[index] = world_mat;
         resolve_state[index] = 2;
         return world_mat;
@@ -3318,11 +3320,11 @@ StagePresentationBackend::focused_model_pose() const
         const auto local_matrix = node_pose ? node_pose->local : prepared.nodes[i].local;
         const auto model_matrix = resolve_model_matrix(resolve_model_matrix, i);
         const auto local_trs =
-            node_pose ? (node_pose->local_trs ? node_pose->local_trs
-                                              : core::decompose_model_rest_matrix(local_matrix))
-                      : (prepared.nodes[i].rest_trs
-                             ? prepared.nodes[i].rest_trs
-                             : core::decompose_model_rest_matrix(local_matrix));
+            node_pose
+                ? (node_pose->local_trs ? node_pose->local_trs
+                                        : core::decompose_model_rest_matrix(local_matrix))
+                : (prepared.nodes[i].rest_trs ? prepared.nodes[i].rest_trs
+                                              : core::decompose_model_rest_matrix(local_matrix));
         const auto model_trs = core::decompose_model_rest_matrix(model_matrix);
         result.push_back(CapturedModelNodePose{
             .index = i,
@@ -3943,7 +3945,7 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
                         auto geometry = core::evaluate_world_output(
                             *stage, *definition, target, frame->snapshot->desired,
                             frame->ambient_samples.eval, nullptr, &spring_sampler, &damping_sampler,
-                            frame->workspace_viewport);
+                            frame->workspace_viewport, m_capture_visual_model_poses);
                         if (geometry) {
                             updated.emplace_back(index, std::move(geometry).value());
                         } else {
@@ -4096,7 +4098,8 @@ void StagePresentationBackend::sample_character_speech(const core::RuntimeClockU
                                         : Rect{0, 0, frame->viewport.width, frame->viewport.height};
                 auto geometry = core::evaluate_world_output(
                     *stage, output.world->definition, target, frame->snapshot->desired, evaluation,
-                    nullptr, &spring_sampler, &damping_sampler, frame->workspace_viewport);
+                    nullptr, &spring_sampler, &damping_sampler, frame->workspace_viewport,
+                    m_capture_visual_model_poses);
                 if (!geometry) {
                     core::append_diagnostics(m_diagnostics, std::move(geometry).error());
                     valid = false;

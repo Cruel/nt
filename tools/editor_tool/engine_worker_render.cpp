@@ -646,7 +646,7 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
         if (!fs::create_directory(private_root / "frames", error) || error)
             return fail(6, "render.private_write", "Cannot create private frame directory.");
         if (!EngineTooling::begin_continuous_capture(engine, tick_time(warmup_ticks),
-                                                     lock_hips_horizontal))
+                                                     lock_hips_horizontal, dump_pose))
             return fail(70, "render.capture_invariant", "Could not start continuous time.");
         Json hashes = Json::array();
         std::string pose_jsonl;
