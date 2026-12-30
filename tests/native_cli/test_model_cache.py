@@ -162,9 +162,17 @@ print(cache.ensure_model(json.loads(sys.argv[2]), pathlib.Path(sys.argv[3]),
             sleep.assert_called_once_with(4.0)
 
         bad_destination = Path(self.temp.name) / "vcpkg-downloads/bad.tar.gz"
-        with patch.object(vcpkg_fetch.urllib.request, "urlopen", return_value=io.BytesIO(b"bad")), \
+        bad_headers = Message()
+        bad_headers["Content-Type"] = "text/html"
+        bad_response = io.BytesIO(b"bad")
+        bad_response.status = 200
+        bad_response.headers = bad_headers
+        with patch.object(vcpkg_fetch.urllib.request, "urlopen", return_value=bad_response), \
                 patch.object(vcpkg_fetch.time, "sleep") as sleep:
-            with self.assertRaisesRegex(RuntimeError, "SHA-512 mismatch"):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                r"SHA-512 mismatch.*3 bytes, HTTP 200, Content-Type: text/html",
+            ):
                 vcpkg_fetch.fetch_asset(
                     "https://example.invalid/freetype.tar.gz", bad_destination, sha512)
             self.assertFalse(bad_destination.exists())

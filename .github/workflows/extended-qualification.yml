@@ -291,6 +291,7 @@ jobs:
           scope: linux-sanitize
           binary-scope: linux-sanitize
           read-only: "true"
+          binary-fallback-scope: linux-debug
 
       - name: Cache sanitizer embedded bgfx tool build
         uses: actions/cache/restore@v5

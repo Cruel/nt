@@ -64,6 +64,9 @@ def fetch_asset(url, destination, expected_sha512=None):
         for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
             try:
                 with urllib.request.urlopen(request, timeout=90) as source, temp_path.open("wb") as output:
+                    status = getattr(source, "status", None)
+                    headers = getattr(source, "headers", None)
+                    content_type = headers.get("Content-Type") if headers else None
                     while block := source.read(1024 * 1024):
                         output.write(block)
                     output.flush()
@@ -71,7 +74,15 @@ def fetch_asset(url, destination, expected_sha512=None):
                 if expected and expected != ALL_ZERO_SHA512:
                     actual = sha512_file(temp_path)
                     if actual != expected:
-                        raise RuntimeError(f"SHA-512 mismatch for {url}: {actual} != {expected}")
+                        details = [f"{temp_path.stat().st_size} bytes"]
+                        if status is not None:
+                            details.append(f"HTTP {status}")
+                        if content_type:
+                            details.append(f"Content-Type: {content_type}")
+                        raise RuntimeError(
+                            f"SHA-512 mismatch for {url} ({', '.join(details)}): "
+                            f"{actual} != {expected}"
+                        )
                 os.replace(temp_path, destination)
                 return destination
             except Exception as error:

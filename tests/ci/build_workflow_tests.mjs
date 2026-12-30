@@ -66,6 +66,20 @@ test('Extended Build authorization requires a trusted master Build run', () => {
   assert.doesNotMatch(source, /PREVIEW_BUILD_RUN_ID/);
 });
 
+test('read-only Extended Linux vcpkg jobs reuse the linux-debug binary cache fallback', () => {
+  for (const name of ['linux-cooperative', 'linux-sanitize']) {
+    const job = extendedWorkflow.match(
+      new RegExp(`^  ${name}:\\n[\\s\\S]*?(?=^  [\\w-]+:|$(?![\\s\\S]))`, 'm'),
+    )?.[0];
+    assert.ok(job, `Missing ${name}`);
+    assert.match(
+      job,
+      /uses:\s*\.\/\.github\/actions\/setup-linux-vcpkg[\s\S]*?read-only:\s*"true"[\s\S]*?binary-fallback-scope:\s*linux-debug/,
+      `${name} must fall back to the warm linux-debug vcpkg binary cache`,
+    );
+  }
+});
+
 test('Android metadata-only update fixtures preserve gameplay while changing the app version', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'noveltea-android-revisions-'));
   const generator = fileURLToPath(
