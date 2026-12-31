@@ -443,6 +443,9 @@ An image channel that controls how much light each part of the artwork contribut
 **Grid Deformation**:
 A visual change to the shape of subdivided artwork or a plane, controlled by a Stage Node's Deformation attachment. The underlying Input Region retains its undeformed shape.
 
+**Camera Selection**:
+The choice of which Camera on a mounted Stage supplies a particular Stage Output. Two outputs can select the same Camera and share its pose and lens.
+
 **Camera View**:
 The engine-owned framing and projection configuration (`Canvas2D`, `Orthographic3D`, or `Perspective3D`) of a `Camera` attachment whose spatial pose is derived solely from its owning Stage Node transform. It is normally static unless explicitly moved by a Presentation Operation or controller.
 

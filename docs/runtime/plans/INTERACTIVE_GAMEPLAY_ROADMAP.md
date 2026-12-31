@@ -1,7 +1,7 @@
 # Interactive Gameplay, Camera, Speech & 3D Exploration Roadmap
 
 **Status:** Active (Planned — next wave after the [Presentation Roadmap](../../rendering/plans/PRESENTATION_ROADMAP.md), which stays active until its remaining review passes finish and it is archived into `docs/archive/plans/`).
-**Last updated:** 2026-12-30
+**Last updated:** 2026-12-31
 **Target genres & use cases:** Visual novels plus 2.5D/3D *Phoenix Wright*-style courtroom & investigation games, *Myst*-style point-and-click adventures, and *Danganronpa* / *Hotel Dusk: Room 215* hybrid 3D exploration and trial sequences.
 
 ---
@@ -75,7 +75,7 @@ flowchart LR
 
 | Spec | Dependencies | Readiness | Core Focus |
 |---|---|---|---|
-| **1. Same-Stage Camera Choreography & Direct Stage Transform/FOV Easing** | None | Pre-grilling | Durable same-Stage camera switching & blending (`set-stage-camera`), durable commit-and-ease transforms / `lookAt` / FOV / zoom reusing ADR `0027` semantics, and rotation/FOV in pure `stage_presentation` resolve hooks. |
+| **1. Same-Stage Camera Choreography & Direct Stage Transform/FOV Easing** | None | Specced ([#1076](https://github.com/Cruel/nt/issues/1076), [ADR 0030](../../adr/0030-stage-camera-selection-and-direct-transform-easing.md)) | Per-output Camera Selection, synchronized Stage Node transform and lens easing, captured `lookAt`, continuous Camera inheritance and pure resolve hooks. |
 | **2. Spatial Controller Primitives, Kinematic `Collider`, 3D Input & Two-Way Controller ↔ RmlUi Channel** | None | Pre-grilling | World-space queries & projection (`world_position`/`rotation`/`matrix`, `world_to_screen`, `screen_to_ray`, `pick_at`), generalized `Collider` attachment + stateless `move_and_slide` / `overlap` / `raycast`, pointer lock & analog gamepad axes, and a two-way strictly `Disposable` data/event channel between `Stage Controller`s and RmlUi Layouts. |
 | **3A. Interactive Dialogue & Audio-Synced ActiveText** | None *(shares Voice playhead & prepared sidecar seam with **3B**)* | In progress (`#1049`, `#1050`–`#1053` merged, `#1054`–`#1063` open, ADR `0028`) | Mid-line Dialogue interrupts, payloads, branching continuations & testimony navigation; out-of-band displayed-grapheme point & span cues + `[say=...]` phonetic tag; optional `[0, 1]` expression weight; ActiveText reveal audio blips; prepared audio-to-text reveal timing track playback + waveform adjustment & canonical track import. |
 | **3B. Stylized 15-Viseme Lip-Sync & Expressive Avatar Polish** | Sequenced seams on `#1049` (`#1057`, `#1058`, `#1059`, `#1060`, `#1061`; `#1052` & `#1053` merged) | Specced (`#1064`, ADR `0029` — ticketing) | `model_limits::morph_targets` `64 → 256` per mesh (`4M` sparse deltas/model) + host-prepared blink-safe per-vertex `mouth_mask`; canonical 15-viseme / VRM-5 prepared lip-sync with decoupled zero-AI MFCC generator, waveform Viseme lane & Audio Asset Character audition; categorical Expression ↔ 15-viseme smooth mouth override, post-smoothing `PP` closure & `[0, 1]` VRM clamping; Twink-backed `Disposable` expression/gaze smoothing; customizable gaze weights, eye-only offsets & blink presets/triggers. |
@@ -91,17 +91,21 @@ flowchart LR
 
 **Primary Goals:**
 1. Switch and smoothly blend between multiple authored Cameras on the **same mounted Stage** without faking Room transitions or authoring $N^2$ pairwise `MotionTrack`s (supporting *Phoenix Wright* multi-camera courtrooms, *Danganronpa* circular trials, and *The Room* / *Myst* viewpoint shifts inside a single Room).
-2. Let Scenes, Dialogue cues, and gameplay Lua move, rotate, zoom, change FOV, or aim (`lookAt`) top-level Stage Nodes and Cameras directly—instantly or eased from the currently displayed pose—with full Save, Rollback, and Semantic Skip fidelity.
+2. Let Scenes, Dialogue cues, and gameplay Lua move, rotate, zoom, change FOV, or aim (`lookAt`) public Stage Nodes and Cameras at any depth directly—instantly or eased from the currently displayed pose—with full Save, Rollback, and Semantic Skip fidelity.
 3. Close the parity gap in pure `stage_presentation` resolve hooks (which currently expose `set_node_position` but not rotation, scale, zoom, or FOV).
 
 **Planned Scope:**
 - **Durable Same-Stage Camera Selection (`set-stage-camera`):**
-  - Target an output on a mounted Stage by presentation owner, mount slot, and output selector, switching its active Camera node via `cut` or finite `blend` (duration, easing, clock, skippable, await).
-  - Persist desired active camera overrides sparsely on Save File V1 (omitted when unchanged so `sc2:` hashes stay bit-identical for projects that do not use it).
+  - Address a mounted output by mount owner, slot and output selector. Choose the Camera Selection owner separately and switch via `cut` or finite `blend` (duration, easing, clock, skippable, await).
+  - Persist Camera Selection layers and the underlying inherited Camera and position compensation sparsely in Save File V1. Preserve `sc2:` hashes for unaffected Projects.
   - Reuse ADR `0027`'s commit-on-start pattern: desired state commits the target Camera immediately while `StageTransitionBackend` / `PresentationCoordinator` interpolates pose and lens visually from the currently displayed camera; passive Save leaves the blend running, while Load, Rollback, and Semantic Skip settle cleanly on the target Camera.
 - **Direct Stage Node Transform, Lens & `lookAt` Control:**
-  - Add Scene step + Dialogue cue + `noveltea.stages.*` Lua APIs (`set_transform`, `set_camera_lens`, and waiting variants where yielding is allowed) for durable instant or eased updates to position, rotation (or `lookAt` target node/world point), scale, camera zoom, and camera FOV.
-  - Extend pure `noveltea.stage_presentation` resolve hooks with rotation, scale, zoom, FOV, and active-camera selection.
+  - Add Scene step + Dialogue cue + `noveltea.stages.*` Lua APIs (`set_transform`, `set_camera_lens`, and waiting variants where yielding is allowed) for durable instant or eased updates to position, rotation (or `lookAt` target node/world point), scale, Canvas zoom, orthographic vertical size and perspective vertical FOV.
+  - Extend pure `noveltea.stage_presentation` resolve hooks with rotation, scale, projection-specific lens values and Camera Selection.
+  - Allow one transform patch to move a Camera and change its lens in sync. Gameplay Lua can query committed selection, transform and lens values.
+- **Authoring and acceptance**
+  - Share target, aim, lens and timing controls across Scene Events and Dialogue point cues. Support deterministic Scene preview where the source context is available. Keep integrated Dialogue playback in the separate Dialogue Editor revamp.
+  - Use a Camera Choreography Feature Lab station for live switching, moving rigs, independent feeds, Dialogue, picking, spatial sound, ambient motion and continuous Room handoff. Cover replacement, barriers and saved state in automation.
 
 **Existing Code Seams to Read Before Grilling:**
 - `docs/adr/0027-animated-composition-inputs-and-ambient-motion-entries.md` (commit-on-start easing & per-channel replacement precedent)
@@ -109,11 +113,7 @@ flowchart LR
 - `engine/include/noveltea/core/spatial_stage.hpp` (`StageOutput`, `StageDesiredState`, `MountedStage`), `engine/include/noveltea/core/feature_state.hpp`, `engine/include/noveltea/core/presentation_operation_contracts.hpp`
 - `engine/src/stage_transition.cpp`, `engine/src/stage_presentation.cpp`, `engine/src/runtime/runtime_executor.cpp`, `engine/src/script/lua/bind_runtime_capabilities.cpp`
 
-**Pre-Grilling Decision Frontier:**
-1. **Output addressing & cross-projection blends:** How should `set-stage-camera` address an output when a Stage has multiple viewports/surfaces (explicit output ID vs. default primary viewport), and what happens if a blend crosses `Perspective3D` ↔ `Orthographic3D` (snap to cut with diagnostic vs. matrix blend)?
-2. **Audio Listener & picking during camera blends:** Does the Stage's implicit `Audio Listener` follow the visually blended camera pose, and does gameplay picking follow the authoritative target camera (matching ADR `0005`/`0010`) or suppress during awaited blends?
-3. **Interaction with `MotionTrack` & `stage-motion`:** Lock exact replacement/precedence when an eased `set-stage-transform` targets a node that also carries an ambient or finite `stage-motion` track (including partial channel updates, e.g., easing only `rotation` while `position` stays untouched).
-4. **Dialogue cue scope:** Confirm whether `set-stage-camera` (or a lightweight camera cut/blend cue) should be exposed directly in Dialogue's cue vocabulary alongside `shake`/`punch`/`flash` so courtroom camera cuts can happen mid-sentence cleanly.
+**Design decisions:** Settled in [#1076](https://github.com/Cruel/nt/issues/1076) and [ADR 0030](../../adr/0030-stage-camera-selection-and-direct-transform-easing.md). The specification covers Camera Selection ownership, inherited position continuity, neutral blending and picking, one-time aim, synchronized transform and lens changes, Lua reads and writes, and Motion Track replacement.
 
 ---
 
