@@ -44,7 +44,8 @@ are already included. Playback and the Inspector must share it and must not reco
 **Listener.** Each mounted Stage has one, whatever its number of outputs. It is the Camera of the first
 visible viewport output in authored order; Render Surface feeds never listen. A Stage's `audioListener` names
 one of its own Nodes instead, which borrows that Camera's lens, or the Stage default. A Stage with no
-listener is silent, but its sounds keep playing. An unavailable `audioListener` also warns once per mount
+listener is silent, but its sounds keep playing. The implicit listener follows the drawn view, so it moves
+through a Camera Selection blend. An unavailable `audioListener` also warns once per mount
 (`runtime_audio.listener_unavailable`) and never falls back to a Camera.
 
 **Source.** A binding names one exact target, which admission resolves to an `AudioSpatialOrigin`

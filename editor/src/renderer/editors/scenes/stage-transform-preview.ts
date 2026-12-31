@@ -15,9 +15,9 @@ import { stageNodeTargets } from './StagePlaybackFields';
 
 export type StageTransformStep = Extract<SceneStepData, { type: 'set-stage-transform' }>;
 export type StageTransformChannel = 'position' | 'rotationDeg' | 'scale';
-type Vector = [number, number, number];
+export type Vector = [number, number, number];
 export type StageTransformValue = Record<StageTransformChannel, Vector>;
-type Rotation = [number, number, number, number];
+export type Rotation = [number, number, number, number];
 type Address = StageTransformStep['target']['address'];
 
 export const stageTransformChannels = ['position', 'rotationDeg', 'scale'] as const;
@@ -75,7 +75,7 @@ function authored(node: StageNodeData | undefined): StageTransformValue {
   };
 }
 
-function nodeChain(record: StageData | CompositionData, path: readonly string[]) {
+export function nodeChain(record: StageData | CompositionData, path: readonly string[]) {
   const chain: StageNodeData[] = [];
   let nodes: readonly StageNodeData[] = record.nodes;
   for (const id of path) {
@@ -97,7 +97,7 @@ export type StageAimProblem =
   | 'aimCollinearUp';
 
 /** The settled transform of every Node that the walk needs, keyed by its path. */
-type Settled = ReadonlyMap<string, StageTransformValue>;
+export type Settled = ReadonlyMap<string, StageTransformValue>;
 
 function settledTransform(node: StageNodeData, path: string, settled: Settled) {
   return { ...(settled.get(path) ?? authored(node)), pivot: node.transform?.pivot ?? [0, 0, 0] };
@@ -108,18 +108,18 @@ const identityAffine: Affine = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1], origi
 const add = (a: Vector, b: Vector): Vector => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const scaleBy = (a: Vector, s: number): Vector => [a[0] * s, a[1] * s, a[2] * s];
 const dot = (a: Vector, b: Vector) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: Vector, b: Vector): Vector => [
+export const cross = (a: Vector, b: Vector): Vector => [
   a[1] * b[2] - a[2] * b[1],
   a[2] * b[0] - a[0] * b[2],
   a[0] * b[1] - a[1] * b[0],
 ];
 const length = (a: Vector) => Math.hypot(...a);
-const unit = (a: Vector): Vector => scaleBy(a, 1 / length(a));
+export const unit = (a: Vector): Vector => scaleBy(a, 1 / length(a));
 const direction = (m: Affine, v: Vector): Vector =>
   add(add(scaleBy(m.x, v[0]), scaleBy(m.y, v[1])), scaleBy(m.z, v[2]));
 
 /** The world transform of the last Node, or null when a scale collapses an axis. */
-function worldOf(chain: readonly StageNodeData[], settled: Settled): Affine | null {
+export function worldOf(chain: readonly StageNodeData[], settled: Settled): Affine | null {
   let world = identityAffine;
   const path: string[] = [];
   for (const node of chain) {
@@ -236,13 +236,12 @@ export interface StageTransformEndpoints {
   problem?: StageAimProblem;
 }
 
-/** The settled transforms before and after a step, from the Stage and the earlier transform steps. */
-export function stageTransformEndpoints(
+/** The transform of every Node that the steps before this one changed, and a way to apply more. */
+export function settleStageTransforms(
   scene: SceneData,
-  step: StageTransformStep,
-  context: StageTransformContext,
-): StageTransformEndpoints {
-  // An aim depends on ancestors and on its target, so earlier steps on every Node count.
+  step: { id: string; owner: StageTransformStep['owner']; target: { slotId: string } },
+  context: Pick<StageTransformContext, 'canvas' | 'record'>,
+) {
   const settled = new Map<string, StageTransformValue>();
   const run = (event: StageTransformStep) => {
     const path = event.target.address.terminal;
@@ -266,6 +265,17 @@ export function stageTransformEndpoints(
     if (result && !result.problem)
       settled.set(event.target.address.terminal.join('/'), result.value);
   }
+  return { settled, run };
+}
+
+/** The settled transforms before and after a step, from the Stage and the earlier transform steps. */
+export function stageTransformEndpoints(
+  scene: SceneData,
+  step: StageTransformStep,
+  context: StageTransformContext,
+): StageTransformEndpoints {
+  // An aim depends on ancestors and on its target, so earlier steps on every Node count.
+  const { run } = settleStageTransforms(scene, step, context);
   const result = run(step);
   if (!result) {
     const base = authored(context.chain.at(-1));
@@ -302,7 +312,7 @@ const multiply = (a: Rotation, b: Rotation): Rotation => [
   a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
 ];
 
-function toRotation([x, y, z]: Vector): Rotation {
+export function toRotation([x, y, z]: Vector): Rotation {
   const half = (degrees: number) => (degrees * Math.PI) / 360;
   return multiply(
     multiply(
@@ -321,7 +331,7 @@ function axesOf([x, y, z, w]: Rotation) {
   };
 }
 
-function axesToDegrees({ x, y, z }: { x: Vector; y: Vector; z: Vector }): Vector {
+export function axesToDegrees({ x, y, z }: { x: Vector; y: Vector; z: Vector }): Vector {
   const degrees = (radians: number) => (radians * 180) / Math.PI;
   const pitch = Math.max(-1, Math.min(1, -z[1]));
   // Straight up or down, yaw and roll turn around one axis. Yaw takes all of it.
@@ -334,7 +344,7 @@ function axesToDegrees({ x, y, z }: { x: Vector; y: Vector; z: Vector }): Vector
   ];
 }
 
-function toDegrees([x, y, z, w]: Rotation): Vector {
+export function toDegrees([x, y, z, w]: Rotation): Vector {
   const degrees = (radians: number) => (radians * 180) / Math.PI;
   const pitch = Math.max(-1, Math.min(1, 2 * (w * x - y * z)));
   // Straight up or down, yaw and roll turn around one axis. Yaw takes all of it.
@@ -347,7 +357,7 @@ function toDegrees([x, y, z, w]: Rotation): Vector {
   ];
 }
 
-function turn(from: Rotation, to: Rotation, fraction: number): Rotation {
+export function turn(from: Rotation, to: Rotation, fraction: number): Rotation {
   const cosine = from.reduce((sum, value, index) => sum + value * to[index]!, 0);
   const sign = cosine < 0 ? -1 : 1;
   const angle = Math.acos(Math.min(1, Math.abs(cosine)));
@@ -470,6 +480,11 @@ export function coveringAmbientEntries(
   return covered;
 }
 
+/** Whether turning this Node also turns a child clip that no isolated Node carries. */
+export const turnsClip = (node: StageNodeData): boolean =>
+  !(node.flatten && node.flattenBounds) &&
+  (Boolean(node.compositing?.clip) || (node.children ?? []).some(turnsClip));
+
 export type StageTransformIssue = { channel: StageTransformChannel; code: string };
 
 /** Problems that the runtime reports when the step starts. */
@@ -493,15 +508,11 @@ export function stageTransformIssues(
     from.scale.some((value, axis) => !(value * to.scale[axis]! > 0))
   )
     issues.push({ channel: 'scale', code: 'scaleCrossesZero' });
-  const clips = (node: StageNodeData): boolean =>
-    Boolean(node.compositing?.clip && !(node.flatten && node.flattenBounds)) ||
-    // An isolated Node carries its clips along with its own frame.
-    (!(node.flatten && node.flattenBounds) && (node.children ?? []).some(clips));
   const angle = to.rotationDeg[2];
   if (
     context.canvas &&
     names('rotationDeg') &&
-    clips(context.chain.at(-1)!) &&
+    turnsClip(context.chain.at(-1)!) &&
     (step.durationMs > 0 ? angle !== from.rotationDeg[2] : angle % 90 !== 0)
   )
     issues.push({ channel: 'rotationDeg', code: 'clipNeedsIsolation' });

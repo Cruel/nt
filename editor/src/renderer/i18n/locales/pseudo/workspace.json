@@ -267,7 +267,9 @@
       "mount": "⟦No known Stage uses this slot. The runtime checks it.⟧",
       "output": "⟦No Stage in this slot has this output.⟧",
       "camera": "⟦No Stage in this slot has a public Camera at this path.⟧",
-      "selectionOwner": "⟦This owner cannot select a Camera on this mount.⟧"
+      "selectionOwner": "⟦This owner cannot select a Camera on this mount.⟧",
+      "projection": "⟦These Cameras have different projections, so the output cuts.⟧",
+      "clip": "⟦This blend turns a child clip away from the axes. Flatten the Node that owns the clip and give it bounds.⟧"
     }
   },
   "stageImpulse": {

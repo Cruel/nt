@@ -230,7 +230,11 @@ describe('SceneEditor', () => {
     wall.nodes = [
       {
         id: 'rig',
-        children: [{ id: 'wide', camera: lens }, { id: 'close', camera: lens }, { id: 'prop' }],
+        children: [
+          { id: 'wide', camera: lens },
+          { id: 'close', camera: lens, transform: { position: [100, 0, 0] } },
+          { id: 'prop' },
+        ],
       },
       { id: 'badge', composition: { $ref: { collection: 'compositions', id: 'badge' } } },
     ];
@@ -295,6 +299,16 @@ describe('SceneEditor', () => {
       expect(await screen.findByRole('option', { name })).toHaveAttribute('aria-disabled', 'true');
     await userEvent.click(screen.getByRole('option', { name: 'The Session' }));
     await waitFor(() => expect(current()).toMatchObject({ selectionOwner: 'runtime-session' }));
+
+    // The blend previews from the Stage's own Camera to the chosen one.
+    const duration = screen.getByLabelText('Easing duration (ms)');
+    fireEvent.change(duration, { target: { value: '400' } });
+    fireEvent.blur(duration);
+    await waitFor(() => expect(current()).toMatchObject({ durationMs: 400, await: false }));
+    fireEvent.change(await screen.findByLabelText('Preview time (ms)'), {
+      target: { value: '100' },
+    });
+    expect(screen.getByTestId('stage-camera-sample')).toHaveTextContent('25, 0, 0');
 
     await userEvent.click(screen.getByRole('switch', { name: "Clear this owner's selection" }));
     await waitFor(() => expect(current()).toMatchObject({ clear: true }));

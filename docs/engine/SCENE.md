@@ -193,7 +193,7 @@ The derived preview samples the lens from the authored Camera and the earlier st
 - **Target:** `owner` and `slotId` find the mounted Stage, as for `set-stage-transform`. `output` is a
   viewport ID or a surface name. Without it, the step targets the first authored viewport.
 - **Change:** exactly one of `camera`, a public Camera Node of that Stage, or `clear: true`, which removes
-  this selection owner's choice. The change is a cut.
+  this selection owner's choice. The change is a cut, unless `durationMs` is above 0.
 - **`selectionOwner`** sets how long the choice lasts, and which one wins. The default is `invocation`:
 
   | Value | Ends with | Mounts it accepts |
@@ -208,6 +208,17 @@ The derived preview samples the lens from the authored Camera and the earlier st
   order between owners.
 - **Equal and hidden choices:** choosing the Camera that already shows still saves the choice, so a later
   change underneath cannot replace it. A choice below the winning one is saved without a new picture.
+- **Blending:** the timing fields are those of
+  [eased Composition Inputs](#easing-composition-inputs). The choice is saved when the step starts. The
+  picture moves from the view on screen, also in the middle of another blend, to the live position, turn and
+  lens of the chosen Camera. A moving target Camera is followed. A new choice replaces only the blend of
+  its own output. `clear: true` blends to the choice underneath.
+- **No blend:** the step cuts and does not wait when the winning Camera stays the same, when nothing shows
+  the output, or while a Room navigation moves it. Perspective and orthographic Cameras also cut, with the
+  warning `spatial.camera_blend_projection_incompatible`. On Canvas, a blend that would turn an unflattened
+  child clip fails with `spatial.clip_requires_isolation`.
+- **During a blend:** clicks hit what the picture shows, and the Stage's sounds follow it. `await` does not
+  block input. `activeCamera` gaze uses the chosen Camera from the start.
 - An isolated Scene cannot reach a continuous Stage of the Room.
 
 ### Stage playback

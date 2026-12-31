@@ -931,6 +931,16 @@ const setStageCameraStepSchema = nativeOperation(
       .optional()
       .describe('A public Camera Node of the mounted Stage.'),
     clear: z.literal(true).optional().describe("Removes the selection owner's choice."),
+    durationMs: z
+      .number()
+      .int()
+      .nonnegative()
+      .default(0)
+      .describe('Blends this output from its displayed view. The new selection is saved at once.'),
+    easing: z.enum(sceneMaterialEasingValues).default('linear'),
+    clock: z.enum(['gameplay', 'unscaled']).default('gameplay'),
+    skippable: z.boolean().default(true),
+    await: z.boolean().default(false).describe('Waits until the blend ends.'),
   }).superRefine((value, ctx) => {
     if ((value.camera === undefined) === (value.clear === undefined))
       ctx.addIssue({
@@ -1531,6 +1541,11 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
         target: { slotId: 'default' },
         selectionOwner: 'invocation',
         camera: { compositionInstances: [], terminal: ['camera'] },
+        durationMs: 0,
+        easing: 'linear',
+        clock: 'gameplay',
+        skippable: true,
+        await: false,
       };
     case 'set-stage-light':
       return {

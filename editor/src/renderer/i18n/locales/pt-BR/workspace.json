@@ -267,7 +267,9 @@
       "mount": "Nenhum Stage conhecido usa este slot. O runtime faz a verificação.",
       "output": "Nenhum Stage neste slot tem esta saída.",
       "camera": "Nenhum Stage neste slot tem uma Camera pública neste caminho.",
-      "selectionOwner": "Este proprietário não pode selecionar uma Camera nesta montagem."
+      "selectionOwner": "Este proprietário não pode selecionar uma Camera nesta montagem.",
+      "projection": "Estas Cameras têm projeções diferentes, então a saída faz um corte.",
+      "clip": "Esta transição tira um recorte filho do alinhamento com os eixos. Achate o Node que tem o recorte e defina limites para ele."
     }
   },
   "stageImpulse": {

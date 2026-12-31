@@ -119,6 +119,15 @@ struct PendingDirectTransformOperation {
     std::optional<core::PresentationFlowCompletion> completion;
 };
 
+struct PendingCameraSelectionOperation {
+    core::StageOutputOperationTarget target;
+    std::chrono::milliseconds duration{0};
+    bool skippable = true;
+    core::LayoutClockDomain clock = core::LayoutClockDomain::Gameplay;
+    core::PresentationEasing easing = core::PresentationEasing::Linear;
+    std::optional<core::PresentationFlowCompletion> completion;
+};
+
 struct PendingStageMotionOperation {
     core::StageNodeOperationTarget target;
     core::MotionTrack track;
@@ -202,7 +211,7 @@ using PendingPresentationOperation =
                  PendingMaterialParameterOperation, PendingMotionOperation,
                  PendingDirectTransformOperation, PendingStageMotionOperation,
                  PendingCompositionInputOperation, PendingPlayVideoOperation,
-                 PendingSpatialCutOperation>;
+                 PendingCameraSelectionOperation, PendingSpatialCutOperation>;
 
 struct DialogueInterruptAdmission {
     core::ActiveDialogueInterrupt interrupt;

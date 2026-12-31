@@ -182,6 +182,9 @@ public:
     [[nodiscard]] bool
     stage_transform_change_visible(const core::StageNodeKey& key,
                                    const core::StageTransformChange& change) const;
+    // Whether the published picture shows this output. Without one, realization decides.
+    [[nodiscard]] bool stage_output_displayed(const core::StageMountKey& mount,
+                                              std::uint32_t output) const;
     void bind_services(RuntimeCommandGatewayServices* services) noexcept { m_services = services; }
     void bind_profile(RuntimeProfileProgression& profile) noexcept { m_profile = &profile; }
     void set_controller_precommit(bool active) noexcept { m_controller_precommit = active; }

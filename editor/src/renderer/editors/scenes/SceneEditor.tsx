@@ -5,6 +5,7 @@ import { StageMotionFields } from './StageMotionFields';
 import { StageCameraFields } from './StageCameraFields';
 import { stageCameraSlots } from './stage-camera-choices';
 import { CameraLensFields } from './StageLensFields';
+import { stageCameraPreview } from './stage-camera-preview';
 import { initialCameraLens, stageLensPreview } from './stage-lens-preview';
 import { StageTransformFields } from './StageTransformFields';
 import { stageTransformPreview, stageTransformTargets } from './stage-transform-preview';
@@ -822,6 +823,9 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
       ...(selected?.type === 'set-camera-lens' || selected?.type === 'set-stage-transform'
         ? { cameraLens: stageLensPreview(project, data, selected) }
         : {}),
+      ...(selected?.type === 'set-stage-camera'
+        ? { stageCamera: stageCameraPreview(project, data, selected) }
+        : {}),
     },
   };
 
@@ -1595,6 +1599,7 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                 key={selected.id}
                 project={project}
                 scene={data}
+                sceneId={sceneId}
                 step={selected}
                 replace={replaceStep}
               />

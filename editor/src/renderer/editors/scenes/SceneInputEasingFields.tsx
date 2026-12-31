@@ -10,7 +10,9 @@ import {
 
 type Step = Extract<
   SceneStepData,
-  { type: 'set-composition-inputs' | 'set-stage-transform' | 'set-camera-lens' }
+  {
+    type: 'set-composition-inputs' | 'set-stage-transform' | 'set-camera-lens' | 'set-stage-camera';
+  }
 >;
 
 export function SceneInputEasingFields<T extends Step>({

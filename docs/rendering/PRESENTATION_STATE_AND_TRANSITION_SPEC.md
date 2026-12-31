@@ -156,8 +156,21 @@ not.
 Which Camera a Stage output shows is separate from that view and from Node transforms. A
 [Camera Selection](../architecture/SPATIAL_STAGE_CONTRACTS.md#output-names-and-camera-selection) is keyed by
 selection owner, physical mount and output, and its owner can differ from the owner of the mount. Changing
-the winning selection publishes one cut. A write that leaves the winner as it was publishes nothing and
-starts no operation.
+the winning selection publishes one cut or one `CameraSelectionOperation`. A write that leaves the winner as
+it was publishes nothing and starts no operation.
+
+A `CameraSelectionOperation` animates one output's view. The target revision already holds the selection.
+
+- Its target is the physical mount and the output's authored index, so outputs blend and replace
+  independently. The index is live only and never saved.
+- `StageTransitionBackend` captures the neutral view of the source once, then evaluates the target Camera
+  each frame. Neutral means with ambient and finite motion, and without Controllers, Reactive Drivers and
+  emphasis. Reactive Drivers, shake, punch, focus and flash apply over the blended view.
+- The sample re-evaluates the retained output with a view override. The Stage is drawn once per output.
+- It completes at admission when the source or target has no realized output, the projection kinds differ,
+  both views are equal, or a Room Camera navigation owns the output.
+- A Room Camera navigation starts from the blended view and ends the blend as replaced. So does any later
+  revision that shows another Camera on the output.
 
 ### Material parameters
 

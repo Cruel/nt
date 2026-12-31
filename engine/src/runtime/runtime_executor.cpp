@@ -3341,12 +3341,38 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         return fault(execution_error(
                             "spatial.invalid_camera_selection_owner",
                             "This owner cannot select a Camera on the target Stage mount"));
+                    const auto& outputs =
+                        m_project.spatial()->stages.find(mount->stage)->second.outputs;
+                    const auto output = core::resolve_stage_output(outputs, value.output);
+                    const core::StageOutputOperationTarget target{
+                        mount->key, output ? static_cast<std::uint32_t>(output->index) : 0};
+                    const bool blends =
+                        value.duration_ms != 0 && !(fast_forward && value.skippable) && output &&
+                        m_gateway.stage_output_displayed(target.mount, target.output);
                     const core::SessionState source_state = m_state;
                     const auto source_room = m_room_presentation;
                     const auto changed = m_state.set_stage_camera(
                         m_project, *selection_owner, mount->key, value.output, value.camera);
                     if (!changed)
                         return fault(changed.error());
+                    if (blends && *changed.value_if()) {
+                        auto completion = advance_scene_for_presentation(frame->scene, step,
+                                                                         sequential, value.wait);
+                        if (!completion) {
+                            m_state = source_state;
+                            return fault(completion.error());
+                        }
+                        stage_pending_presentation(
+                            PendingCameraSelectionOperation{
+                                target, std::chrono::milliseconds{value.duration_ms},
+                                value.skippable, value.clock, value.easing, *completion.value_if()},
+                            source_state, source_room);
+                        return completion.value_if()->has_value()
+                                   ? std::optional<core::FlowRunOutcome>{core::FlowBlockedOutcome{
+                                         *m_state.blocker()}}
+                                   : std::optional<core::FlowRunOutcome>{
+                                         core::FlowPresentationBoundaryOutcome{}};
+                    }
                     if (auto advanced =
                             commit(frame->scene, step, {sequential, core::SceneStepReady{}})) {
                         m_state = source_state;

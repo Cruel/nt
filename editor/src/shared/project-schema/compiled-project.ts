@@ -2540,6 +2540,11 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
       terminal: z.array(id).min(1).max(128),
     }).optional(),
     clear: z.literal(true).optional(),
+    durationMs: z.number().int().nonnegative(),
+    easing: z.enum(['linear', 'ease-in', 'ease-out', 'ease-in-out']),
+    clock: z.enum(['gameplay', 'unscaled']),
+    skippable: z.boolean(),
+    await: z.boolean(),
   }),
   z.discriminatedUnion('mode', [
     strict({

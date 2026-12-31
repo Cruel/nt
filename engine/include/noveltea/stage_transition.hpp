@@ -99,9 +99,21 @@ private:
     };
     struct RoomCameraEffect {
         core::RetainedRoomCamera selection;
+        std::uint32_t output = 0;
         core::StageViewOverride source;
         std::optional<core::PreparedMotionTrack> track = std::nullopt;
         double track_duration_ms = 0;
+    };
+    // Starts at the neutral view on screen and lands on the live neutral view of `camera`.
+    struct CameraSelectionBlend {
+        core::StageOutputOperationTarget target;
+        core::StageOccurrenceId camera;
+        core::StageViewOverride source;
+    };
+    // Absent when the selection cuts. The advisory says why, if the author can change it.
+    struct PreparedCameraSelection {
+        std::optional<CameraSelectionBlend> blend = std::nullopt;
+        std::optional<core::Diagnostic> advisory = std::nullopt;
     };
     struct CameraFocus {
         core::compiled::WorldPresentationRect bounds;
@@ -169,7 +181,7 @@ private:
         std::variant<WholeStage, NodeBlend, CameraBlend, DirectTransformEase, CameraFocus,
                      CameraShake, CameraPunch, CameraFlash, core::LayoutOperationTarget,
                      PreparedStageMotion, SpriteTrackEffect, MaterialBlend, StageMotionEffect,
-                     CompositionInputEase, RoomCameraEffect>;
+                     CompositionInputEase, RoomCameraEffect, CameraSelectionBlend>;
     struct Active {
         core::PresentationOperationMetadata metadata;
         core::FinitePresentationOperationCommon common;
@@ -196,6 +208,28 @@ private:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     apply_room_camera_sample(const RealizedStageFrame& frame, RealizedStageOutput& output,
                              const core::StageViewOverride& view) const;
+    [[nodiscard]] static bool room_camera_owns(const RoomCameraEffect& effect,
+                                               const RealizedStageOutput& output) noexcept;
+    [[nodiscard]] static bool blends_output(const CameraSelectionBlend& blend,
+                                            const RealizedStageOutput& output) noexcept;
+    [[nodiscard]] core::Result<PreparedCameraSelection, core::Diagnostics>
+    prepare_camera_selection(const RealizedStageFrame& source, const RealizedStageFrame& target,
+                             const core::StageOutputOperationTarget& output) const;
+    // The view without Controllers, Reactive Drivers and temporary emphasis. The samples hold every
+    // finite operation of the Stage.
+    [[nodiscard]] static core::Result<core::StageViewOverride, core::Diagnostics>
+    neutral_camera_view(const RealizedStageFrame& frame, const RealizedStageOutput& output,
+                        core::StageMotionNodeSamples samples,
+                        const core::StageDesiredState& desired);
+    [[nodiscard]] static core::Result<core::StageViewOverride, core::Diagnostics>
+    camera_selection_sample(const CameraSelectionBlend& blend, const core::StageViewOverride& live,
+                            float progress);
+    // The neutral view on screen, inside any Camera animation that this output already plays.
+    [[nodiscard]] core::Result<core::StageViewOverride, core::Diagnostics>
+    displayed_camera_view(const RealizedStageFrame& frame, const RealizedStageOutput& output) const;
+    // The active blend of this output, if any.
+    [[nodiscard]] core::Result<std::optional<core::StageViewOverride>, core::Diagnostics>
+    active_selection_view(const RealizedStageFrame& frame, const RealizedStageOutput& output) const;
     [[nodiscard]] core::Result<CompositionInputEase, core::Diagnostics>
     prepare_input_ease(const RealizedStageFrame& source, const RealizedStageFrame& target,
                        const core::StageNodeOperationTarget& node,

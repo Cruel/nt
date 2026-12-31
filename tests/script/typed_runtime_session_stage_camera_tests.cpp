@@ -31,7 +31,8 @@ static jsoncons::json address(const char* camera)
 static jsoncons::json cue(const char* id, const char* camera, const char* fields = "{}")
 {
     auto result = parse(R"json({"kind":"set-stage-camera","owner":"active-room",
-        "target":{"slotId":"shared"},"selectionOwner":"invocation"})json");
+        "target":{"slotId":"shared"},"selectionOwner":"invocation","durationMs":0,
+        "easing":"linear","clock":"gameplay","skippable":true,"await":false})json");
     result["id"] = id;
     if (camera)
         result["camera"] = address(camera);
@@ -619,7 +620,9 @@ TEST_CASE("Loading rejects a Camera cue that can never run", "[spatial][camera][
         {R"json({"camera":{"compositionInstances":[["rig"]],"terminal":["wide"]}})json", "",
          inherited},
         {R"json({"clear":true})json", "", inherited},
-        {R"json({"durationMs":100})json", "", inherited},
+        {R"json({"durationMs":100,"easing":"ease-in","await":true})json", nullptr, inherited},
+        {R"json({"durationMs":-1})json", "", inherited},
+        {R"json({"easing":"bounce"})json", "", inherited},
     }));
     CAPTURE(row.fields);
     auto document = load_document("comprehensive.json");
@@ -636,6 +639,81 @@ TEST_CASE("Loading rejects a Camera cue that can never run", "[spatial][camera][
     CHECK(std::ranges::any_of(decoded.error(), [&](const auto& item) {
         return std::string_view{row.code}.empty() || item.code == row.code;
     }));
+}
+
+TEST_CASE("A Scene Camera cue commits at the start and blends only a picture that changes",
+          "[spatial][camera][runtime]")
+{
+    Player player([](auto& document) {
+        stages(document);
+        auto& shared = document["stages"][document["stages"].size() - 3];
+        shared["outputs"][2]["target"]["visible"] = false;
+        shared["nodes"][0]["controller"] =
+            parse(R"json({"script":{"kind":"script","id":"rig-controller"}})json");
+        document["resources"]["scripts"].push_back(parse(
+            R"json({"id":"rig-controller","source":{"kind":"inline-lua","source":"return {}"}})json"));
+        add_scene(
+            document, "shot",
+            steps({pause("ready"),
+                   cue("hidden", "close", R"json({"target":{"slotId":"shared","output":"inset"},
+                       "durationMs":500,"await":true})json"),
+                   pause("covered"), cue("frame", "close", R"json({"durationMs":500})json"),
+                   cue("same", "close", R"json({"durationMs":500,"await":true})json"),
+                   pause("framed"),
+                   cue("feed", "side", R"json({"target":{"slotId":"shared","output":"shared-feed"},
+                       "durationMs":300,"clock":"unscaled","easing":"ease-out"})json"),
+                   pause("fed"), cue("release", nullptr, R"json({"durationMs":800,"await":true,
+                       "skippable":false})json"),
+                   pause("last")}));
+    });
+    player.start();
+    const auto blends = [&] {
+        std::vector<core::CameraSelectionOperation> result;
+        for (const auto& operation : player.fixture.presentation.presentation_operations)
+            if (const auto* blend = operation.template get_if<core::CameraSelectionOperation>())
+                result.push_back(*blend);
+        return result;
+    };
+    const auto proceed = [&] {
+        player.send(core::ContinueInput{});
+        player.send(core::AdvanceTimeInput{std::chrono::milliseconds{1}});
+    };
+    const auto can_save = [&] {
+        return player.fixture.session->checkpoint_service().readiness().can_capture();
+    };
+    player.play("shot");
+    // Nothing shows the inset, so its new Camera neither blends nor waits.
+    proceed();
+    CHECK(shown(*player.published) == "wide wide close");
+    CHECK(blends().empty());
+    REQUIRE(player.state().blocker());
+    CHECK(std::holds_alternative<core::InputFlowBlocker>(*player.state().blocker()));
+
+    proceed();
+    CHECK(shown(*player.published) == "wide close close");
+    REQUIRE(blends().size() == 1); // The repeated selection is idle.
+    CHECK(blends()[0].target == core::StageOutputOperationTarget{shared_mount(), 1});
+    CHECK_FALSE(blends()[0].completion);
+    CHECK(can_save());
+
+    proceed();
+    REQUIRE(blends().size() == 2);
+    CHECK(blends()[1].target.output == 0);
+    CHECK(blends()[1].common.clock == core::LayoutClockDomain::UnscaledPresentation);
+    CHECK(blends()[1].common.easing == core::PresentationEasing::EaseOut);
+    CHECK(can_save());
+
+    // An awaited clear commits the Camera underneath and holds the Scene.
+    proceed();
+    REQUIRE(blends().size() == 3);
+    const auto release = blends()[2];
+    CHECK(shown(*player.published) == "side wide close");
+    CHECK_FALSE(release.common.skippable);
+    CHECK_FALSE(can_save());
+    REQUIRE(release.completion);
+    player.send(core::CompletePresentationInput{release.common.id, release.completion->owner,
+                                                release.completion->blocker});
+    CHECK(can_save());
 }
 
 } // namespace noveltea::script::test

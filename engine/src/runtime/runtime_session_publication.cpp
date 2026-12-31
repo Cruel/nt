@@ -112,6 +112,12 @@ std::optional<core::PresentationOperation> materialize_operation(
                     transform_common.easing = value.easing;
                     return core::DirectTransformOperation{transform_common, value.target,
                                                           value.write, value.completion};
+                } else if constexpr (std::is_same_v<T, PendingCameraSelectionOperation>) {
+                    auto blend_common = common;
+                    blend_common.clock = value.clock;
+                    blend_common.easing = value.easing;
+                    return core::CameraSelectionOperation{blend_common, value.target,
+                                                          value.completion};
                 } else if constexpr (std::is_same_v<T, PendingStageMotionOperation>) {
                     auto motion_common = common;
                     motion_common.clock = value.clock;

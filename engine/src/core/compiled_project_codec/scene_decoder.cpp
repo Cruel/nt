@@ -3245,7 +3245,8 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
             timing->duration_ms, timing->easing, timing->clock, timing->skippable, timing->wait}};
     }
     if (*kind == "set-stage-camera") {
-        if (!SCENE_FIELDS("camera", "clear", "owner", "selectionOwner", "target"))
+        if (!SCENE_FIELDS("await", "camera", "clear", "clock", "durationMs", "easing", "owner",
+                          "selectionOwner", "skippable", "target"))
             return std::nullopt;
         const auto* owner_value = decoder.member(value, "owner", pointer);
         const auto* selection_value = decoder.member(value, "selectionOwner", pointer);
@@ -3266,7 +3267,8 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
         auto slot = slot_value ? decoder.id<StageMountSlotId>(*slot_value,
                                                               pointer_child(target_path, "slotId"))
                                : std::nullopt;
-        if (!owner || !selection || !slot)
+        const auto timing = decode_stage_ease_timing(decoder, value, pointer);
+        if (!owner || !selection || !slot || !timing)
             return std::nullopt;
         std::optional<StageOutputId> output;
         if (const auto* output_value = json_access::member(*target_value, "output")) {
@@ -3297,7 +3299,8 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
         }
         return SceneInstruction{SetStageCameraInstruction{
             std::move(*id), std::move(condition), *owner, std::move(*slot), std::move(output),
-            *selection, std::move(camera)}};
+            *selection, std::move(camera), timing->duration_ms, timing->easing, timing->clock,
+            timing->skippable, timing->wait}};
     }
     if (*kind == "stage-motion") {
         const auto* mode_value = decoder.member(value, "mode", pointer);

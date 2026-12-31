@@ -75,6 +75,12 @@ struct StageChannelOperationTarget {
     PresentationOperationId id;
     auto operator<=>(const StageChannelOperationTarget&) const = default;
 };
+// One output of a physical mount. The position is live only and never saved.
+struct StageOutputOperationTarget {
+    StageMountKey mount;
+    std::uint32_t output = 0; // StageOutputSnapshot::authored_index.
+    auto operator<=>(const StageOutputOperationTarget&) const = default;
+};
 struct EnvironmentMotionOperationTarget {
     PresentationEnvironmentInstanceId environment;
     PresentationOwner owner;
@@ -103,7 +109,8 @@ using MotionOperationTarget =
 using FinitePresentationOperationTarget =
     std::variant<WholeStageOperationTarget, StageNodeOperationTarget, CameraOperationTarget,
                  LayoutOperationTarget, MaterialParameterOperationTarget,
-                 CinematicVideoOperationTarget, StageChannelOperationTarget>;
+                 CinematicVideoOperationTarget, StageChannelOperationTarget,
+                 StageOutputOperationTarget>;
 
 using PresentationEasing = compiled::TransitionEasing;
 
@@ -303,6 +310,15 @@ struct DirectTransformOperation {
     bool operator==(const DirectTransformOperation&) const = default;
 };
 
+// Blends one output's picture toward the Camera that its target revision already selects. It starts
+// at the neutral view on screen at admission.
+struct CameraSelectionOperation {
+    FinitePresentationOperationCommon common;
+    StageOutputOperationTarget target;
+    std::optional<PresentationFlowCompletion> completion;
+    bool operator==(const CameraSelectionOperation&) const = default;
+};
+
 struct StageMotionOperation {
     FinitePresentationOperationCommon common;
     StageNodeOperationTarget target;
@@ -392,7 +408,7 @@ using AuthoredPresentationOperationVariant =
                  CharacterGestureOperation, PlayMotionOperation, TransitionMotionOperation,
                  LayoutFinitePresentationOperation, MaterialParameterTransitionOperation,
                  DirectTransformOperation, StageMotionOperation, CompositionInputOperation,
-                 PlayVideoOperation>;
+                 CameraSelectionOperation, PlayVideoOperation>;
 
 struct AuthoredPresentationOperation {
     AuthoredPresentationOperationVariant value;
@@ -513,6 +529,10 @@ struct CameraFiniteEffect {
         effect;
     bool operator==(const CameraFiniteEffect&) const = default;
 };
+struct CameraSelectionFiniteEffect {
+    StageOutputOperationTarget target;
+    bool operator==(const CameraSelectionFiniteEffect&) const = default;
+};
 struct LayoutFiniteEffect {
     LayoutOperationTarget target;
     bool operator==(const LayoutFiniteEffect&) const = default;
@@ -568,7 +588,8 @@ struct CinematicPlaybackTerminal {
 // clock are independent of the feature-specific sample.
 using FinitePresentationEffect =
     std::variant<WholeStageFiniteEffect, StageNodeFiniteEffect, CameraFiniteEffect,
-                 LayoutFiniteEffect, MaterialParameterFiniteEffect, CinematicVideoFiniteEffect>;
+                 LayoutFiniteEffect, MaterialParameterFiniteEffect, CinematicVideoFiniteEffect,
+                 CameraSelectionFiniteEffect>;
 struct FinitePresentationOperation {
     FinitePresentationOperationCommon common;
     FinitePresentationEffect effect;

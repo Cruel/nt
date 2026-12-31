@@ -5957,6 +5957,7 @@ private:
                                                std::is_same_v<T, MaterialParameterInstruction> ||
                                                std::is_same_v<T, StageMotionInstruction> ||
                                                std::is_same_v<T, SetStageTransformInstruction> ||
+                                               std::is_same_v<T, SetStageCameraInstruction> ||
                                                std::is_same_v<T, TransitionGroupInstruction>)
                                 return std::holds_alternative<ImmediateWait>(value.wait);
                             else if constexpr (std::is_same_v<T, AudioCueInstruction>)

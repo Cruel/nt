@@ -868,10 +868,11 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     composition_scene.write_text(camera_scene)
     envelope('--project', str(spatial), 'validate')
     envelope('--project', str(spatial), 'fmt')
-    for name in ('selectionOwner', 'output', 'clear'):
+    for name in ('selectionOwner', 'output', 'clear', 'durationMs', 'easing', 'await'):
         assert name not in composition_scene.read_text(), composition_scene.read_text()
     composition_scene.write_text(camera_scene.replace(
-        'camera: {compositionInstances: [], terminal: [camera]}', 'clear: true'))
+        'camera: {compositionInstances: [], terminal: [camera]}', 'clear: true\n      durationMs: 400\n'
+        '      easing: ease-out\n      clock: unscaled\n      skippable: false\n      await: true'))
     envelope('--project', str(spatial), 'validate')
     for old, new in [
         ('terminal: [camera]}', 'terminal: [camera]}\n      clear: true'),
@@ -880,6 +881,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
         ('compositionInstances: []', 'compositionInstances: [[prop]]'),
         ('{slotId: world}', '{slotId: world, output: missing}'),
         ('{slotId: world}', '{slotId: world}\n      selectionOwner: runtime-session'),
+        ('{slotId: world}', '{slotId: world}\n      durationMs: -1'),
     ]:
         assert old in camera_scene
         composition_scene.write_text(camera_scene.replace(old, new))

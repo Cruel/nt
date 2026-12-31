@@ -2370,6 +2370,22 @@ bool RuntimeCommandGateway::stage_transform_change_visible(
     });
 }
 
+bool RuntimeCommandGateway::stage_output_displayed(const core::StageMountKey& mount,
+                                                   std::uint32_t output) const
+{
+    const auto* snapshot = m_services ? &m_services->controller_stage_snapshot() : nullptr;
+    if (!snapshot)
+        return true;
+    const auto found = std::ranges::find_if(snapshot->outputs, [&](const auto& candidate) {
+        return candidate.stage == mount && candidate.authored_index == output;
+    });
+    if (found == snapshot->outputs.end())
+        return true;
+    if (const auto* viewport = std::get_if<core::ViewportOutput>(&found->target))
+        return viewport->visible;
+    return core::displayed_stage_mounts(*snapshot).contains(mount);
+}
+
 core::Result<bool, core::Diagnostics>
 RuntimeCommandGateway::set_composition_inputs(const core::StageId& stage, core::StageNodePath path,
                                               const CompositionInputArguments& arguments,

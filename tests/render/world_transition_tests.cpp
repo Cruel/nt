@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <numbers>
+#include <string>
 #include <utility>
 
 using namespace noveltea;
@@ -1072,6 +1074,357 @@ TEST_CASE("Retained Room Camera blends render the destination Stage once with ea
     facts = transitions.take_acknowledgements();
     REQUIRE(facts.size() == 1);
     CHECK(std::holds_alternative<BackendOperationCompleted>(facts.front().fact));
+}
+
+namespace {
+// One continuous Stage with a viewport and a monitor feed that select Cameras on their own.
+struct CameraSelectionFixture {
+    EmptyWorldResources resources;
+    std::uint16_t surface = 0;
+    // Canvas feeds draw to color surfaces and World outputs to depth surfaces.
+    StagePresentationBackend::SurfaceAllocator allocate = [this](Rect) {
+        ++surface;
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(
+                RetainedRenderSurface{{surface, surface}, {100, 100}}));
+    };
+    StagePresentationBackend stages{resources, allocate, allocate};
+    StageTransitionBackend transitions{stages};
+    StageId stage_id = id<StageId>("shared");
+    StageMountKey key = continuous_stage_mount_key(stage_id);
+    SpatialDefinitions definitions;
+    StageDesiredState desired;
+    StageOccurrences occurrences;
+    std::uint64_t revision = 0;
+    std::uint64_t operation = 0;
+    std::chrono::microseconds now{0};
+
+    CameraSelectionFixture(StageSpace space, const CameraProjection& wide,
+                           const CameraProjection& close, const CameraProjection& other)
+    {
+        const auto camera = [](const char* name, const CameraProjection& projection, Vec3 position,
+                               Vec3 rotation) {
+            StageNode node{.id = id<StageNodeId>(name)};
+            node.transform.position = position;
+            node.transform.rotation = euler_yxz_degrees(rotation);
+            node.attachments.emplace_back(Camera{projection});
+            return node;
+        };
+        const Vec3 turn = space == StageSpace::Canvas2D ? Vec3{0, 0, 90} : Vec3{0, 90, 0};
+        StageNode rig{.id = id<StageNodeId>("rig")};
+        rig.children = {camera("close", close, {8, 0, 0}, turn)};
+        definitions.stages.emplace(
+            stage_id,
+            Stage{stage_id,
+                  space,
+                  {camera("wide", wide, {}, {}), rig, camera("other", other, {0, 4, 0}, {})},
+                  {{address("wide"), ViewportOutput{}},
+                   {address("wide"), SurfaceOutput{id<RenderSurfaceId>("monitor")}}},
+                  {},
+                  StageContinuity::Continuous});
+        publish();
+        advance(0);
+    }
+    static StageNodeAddress address(std::string_view name)
+    {
+        if (name == "close")
+            return {{}, {id<StageNodeId>("rig"), id<StageNodeId>("close")}};
+        return {{}, {id<StageNodeId>(std::string(name).c_str())}};
+    }
+    Stage& stage() { return definitions.stages.at(stage_id); }
+    void publish()
+    {
+        REQUIRE(occurrences.recompose(definitions, {{key, stage_id}}));
+        REQUIRE(occurrences.bind_desired(desired));
+        const auto published =
+            stages.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                             PresentationSnapshotRevision::from_number(++revision), {100, 100});
+        if (!published)
+            FAIL(published.error().front().code << ": " << published.error().front().message);
+    }
+    void select(std::uint32_t output, std::string_view camera)
+    {
+        stage().outputs[output].camera = address(camera);
+        publish();
+    }
+    // Selects and blends. A failure leaves the old operations running.
+    Result<void, Diagnostics> blend(std::uint32_t output, std::string_view camera)
+    {
+        select(output, camera);
+        ++operation;
+        return transitions.realize_candidate(
+            stage_delivery(targeted_delivery(
+                operation, CameraSelectionOperation{common(operation, revision - 1, revision),
+                                                    {key, output},
+                                                    std::nullopt})),
+            *stages.frame(), occurrences_snapshot(), {});
+    }
+    RuntimePresentationSnapshot occurrences_snapshot() const
+    {
+        RuntimePresentationSnapshot result;
+        result.revision = PresentationSnapshotRevision::from_number(revision);
+        return result;
+    }
+    void advance(std::int64_t milliseconds)
+    {
+        RuntimeClockUpdate clocks;
+        clocks.gameplay_delta = std::chrono::milliseconds{milliseconds};
+        now += clocks.gameplay_delta;
+        clocks.gameplay_time = now;
+        transitions.advance(clocks);
+        stages.realize(clocks);
+    }
+    std::vector<RealizedStageOutput> outputs() const
+    {
+        auto sampled = transitions.compose(PresentationSnapshotRevision::from_number(revision));
+        REQUIRE(sampled);
+        return std::move(sampled).value();
+    }
+    StageViewOverride view(std::uint32_t index) const
+    {
+        for (const auto& output : outputs())
+            if (output.authored_index == index)
+                return output.world ? StageViewOverride{output.world->geometry.projection,
+                                                        output.world->geometry.camera_world}
+                                    : StageViewOverride{output.geometry.projection,
+                                                        output.geometry.camera_world};
+        FAIL("The output is not realized");
+        return {};
+    }
+    float x(std::uint32_t index) const { return view(index).world[12]; }
+    // How each operation went since the last call, such as "2 running".
+    std::vector<std::string> facts()
+    {
+        std::vector<std::string> result;
+        for (const auto& item : transitions.take_acknowledgements()) {
+            const auto number =
+                std::to_string(std::get<PresentationOperationId>(item.operation).number());
+            if (std::holds_alternative<BackendOperationRunning>(item.fact))
+                result.push_back(number + " running");
+            else if (std::holds_alternative<BackendOperationReplaced>(item.fact))
+                result.push_back(number + " replaced");
+            else if (const auto* done = std::get_if<BackendOperationCompleted>(&item.fact))
+                result.push_back(number + " completed" +
+                                 (done->advisory ? " " + done->advisory->code : ""));
+        }
+        return result;
+    }
+};
+using Facts = std::vector<std::string>;
+} // namespace
+
+TEST_CASE("Camera Selection blends interrupt from the picture and land on a moving Camera",
+          "[spatial][stage-backend][camera]")
+{
+    const auto check = [](StageSpace space, const CameraProjection& wide,
+                          const CameraProjection& close, const CameraProjection& middle) {
+        CameraSelectionFixture stage(space, wide, close, wide);
+        REQUIRE(stage.blend(0, "close"));
+        CHECK(stage.facts() == Facts{"1 running"});
+        CHECK(stage.x(0) == Catch::Approx(0).margin(1e-4));
+        stage.advance(50);
+        const auto half = stage.view(0);
+        CHECK(half.world[12] == Catch::Approx(4));
+        const auto pose = camera_world_pose(half.world);
+        REQUIRE(pose);
+        const auto turned =
+            euler_yxz_degrees(space == StageSpace::Canvas2D ? Vec3{0, 0, 45} : Vec3{0, 45, 0});
+        CHECK(std::abs(pose->rotation.w) == Catch::Approx(std::abs(turned.w)));
+        CHECK(half.projection == middle);
+        // The feed keeps its own Camera, and one Stage draws both.
+        CHECK(stage.x(1) == Catch::Approx(0).margin(1e-4));
+        CHECK(stage.outputs().size() == 2);
+
+        // The rig moves during the blend, so the view follows to where it now is.
+        stage.desired[{stage.key, {{}, {id<StageNodeId>("rig")}}}].position = Vec3{10, 0, 0};
+        stage.publish();
+        CHECK(stage.x(0) == Catch::Approx(9));
+
+        // A new shot starts where the picture is, and the feed blends on its own.
+        REQUIRE(stage.blend(0, "other"));
+        CHECK(stage.x(0) == Catch::Approx(9));
+        REQUIRE(stage.blend(1, "close"));
+        stage.advance(50);
+        CHECK(stage.x(0) == Catch::Approx(4.5));
+        CHECK(stage.x(1) == Catch::Approx(9));
+        CHECK(stage.facts() == Facts{"2 running", "3 running"});
+        // A cut ends only the blend of its own output.
+        stage.select(0, "wide");
+        CHECK(stage.x(0) == Catch::Approx(0).margin(1e-4));
+        CHECK(stage.facts() == Facts{"2 replaced"});
+        stage.advance(50);
+        CHECK(stage.x(1) == Catch::Approx(18));
+        CHECK(stage.facts() == Facts{"3 completed"});
+    };
+    SECTION("Perspective")
+    {
+        check(StageSpace::World3D, Perspective3D{40, 1, 100}, Perspective3D{80, 1, 100},
+              Perspective3D{60, 1, 100});
+    }
+    SECTION("Orthographic")
+    {
+        check(StageSpace::World3D, Orthographic3D{4, 1, 100}, Orthographic3D{8, 1, 100},
+              Orthographic3D{6, 1, 100});
+    }
+    SECTION("Canvas")
+    {
+        check(StageSpace::Canvas2D, Canvas2D{{100, 100}, 1, 100}, Canvas2D{{100, 100}, 3, 100},
+              Canvas2D{{100, 100}, 2, 100});
+    }
+}
+
+TEST_CASE("Camera Selection blends that cannot show settle, and unsafe ones change nothing",
+          "[spatial][stage-backend][camera]")
+{
+    SECTION("different projections cut with a diagnostic")
+    {
+        CameraSelectionFixture stage(StageSpace::World3D, Perspective3D{40, 1, 100},
+                                     Perspective3D{80, 1, 100}, Orthographic3D{4, 1, 100});
+        REQUIRE(stage.blend(0, "close"));
+        stage.advance(50);
+        (void)stage.facts();
+        REQUIRE(stage.blend(0, "other"));
+        CHECK(stage.facts() ==
+              Facts{"2 running", "2 completed spatial.camera_blend_projection_incompatible"});
+        CHECK(std::holds_alternative<Orthographic3D>(stage.view(0).projection));
+        CHECK_FALSE(stage.transitions.has_targeted_operations());
+    }
+    SECTION("a hidden viewport settles while its Stage's feed blends")
+    {
+        CameraSelectionFixture stage(StageSpace::World3D, Perspective3D{40, 1, 100},
+                                     Perspective3D{80, 1, 100}, Perspective3D{40, 1, 100});
+        // A second viewport keeps the mount on screen.
+        std::get<ViewportOutput>(stage.stage().outputs[0].target).visible = false;
+        stage.stage().outputs.push_back({stage.address("wide"), ViewportOutput{}});
+        stage.publish();
+        const auto surfaces = stage.surface;
+        REQUIRE(stage.blend(0, "close"));
+        CHECK(stage.facts() == Facts{"1 running", "1 completed"});
+        CHECK(stage.outputs().size() == 2);
+        REQUIRE(stage.blend(1, "close"));
+        stage.advance(50);
+        CHECK(stage.x(1) == Catch::Approx(4));
+        CHECK(stage.surface - surfaces <= 4); // The same two outputs per revision.
+    }
+    SECTION("a turn that would tilt a child clip is refused, even between aligned ends")
+    {
+        const CameraProjection lens = Canvas2D{{100, 100}, 1, 100};
+        CameraSelectionFixture stage(StageSpace::Canvas2D, lens, lens, lens);
+        StageNode frame{.id = id<StageNodeId>("frame")};
+        frame.attachments.emplace_back(Compositing{.clip = Rect{0, 0, 10, 10}});
+        stage.stage().nodes.push_back(frame);
+        stage.publish();
+        REQUIRE(stage.blend(0, "other"));
+        stage.advance(50);
+        const auto refused = stage.blend(0, "close");
+        REQUIRE_FALSE(refused);
+        CHECK(refused.error().front().code == "spatial.clip_requires_isolation");
+        // The host drops a refused revision. The blend before it goes on.
+        stage.select(0, "other");
+        CHECK(stage.view(0).world[13] == Catch::Approx(2));
+    }
+}
+
+TEST_CASE("Camera Selection blends drive the listener, take emphasis and yield to navigation",
+          "[spatial][stage-backend][camera]")
+{
+    const CameraProjection lens = Canvas2D{{100, 100}, 1, 100};
+    CameraSelectionFixture stage(StageSpace::Canvas2D, lens, lens, lens);
+    REQUIRE(stage.blend(0, "close"));
+    REQUIRE(stage.blend(1, "other"));
+    stage.advance(50);
+    const auto listener = [&] {
+        const auto outputs = stage.outputs();
+        const auto frame = stage_acoustic_frame(*stage.stages.frame(), outputs, {});
+        REQUIRE(frame.mounts.size() == 1);
+        REQUIRE(frame.mounts[0].view);
+        return frame.mounts[0].view->camera_world[12];
+    };
+    CHECK(listener() == Catch::Approx(4));
+
+    SECTION("emphasis composes over the view and stays out of the next source")
+    {
+        const auto punch = [&](std::uint64_t number) {
+            return stage.transitions.realize(stage_delivery(targeted_delivery(
+                number, CameraPunchOperation{common(number, stage.revision, stage.revision),
+                                             {},
+                                             {-10, 0},
+                                             0,
+                                             0,
+                                             std::nullopt})));
+        };
+        REQUIRE(punch(10));
+        stage.advance(25);
+        const float emphasis = 10 * std::sin(std::numbers::pi_v<float> / 4);
+        CHECK(stage.x(0) == Catch::Approx(6 + emphasis));
+        stage.operation = 20;
+        REQUIRE(stage.blend(0, "wide"));
+        stage.advance(75);
+        CHECK(stage.x(0) == Catch::Approx(1.5)); // A quarter of the neutral 6 is left.
+    }
+    SECTION("a Room navigation starts at the blended view and owns the output")
+    {
+        const auto source = stage.revision;
+        (void)stage.facts();
+        stage.select(0, "other");
+        const auto owner = std::bit_cast<FlowFrameId>(std::uint64_t{4});
+        const auto blocker = std::bit_cast<PresentationFlowBlockerHandle>(std::uint64_t{5});
+        REQUIRE(stage.transitions.realize(stage_delivery(targeted_delivery(
+            30, RoomNavigationTransitionOperation{
+                    .common = common(30, source, stage.revision),
+                    .target = {.source_room = id<RoomId>("a"), .target_room = id<RoomId>("b")},
+                    .kind = compiled::TransitionKind::CameraBlend,
+                    .color = std::nullopt,
+                    .completion = {owner, blocker},
+                    .camera_stage = stage.stage_id}))));
+        CHECK(stage.x(0) == Catch::Approx(4));
+        CHECK(stage.facts() == Facts{"30 running", "1 replaced"});
+        stage.advance(50);
+        CHECK(stage.x(0) == Catch::Approx(2));
+        // A selection during the navigation commits, settles and stays under it.
+        REQUIRE(stage.blend(0, "close"));
+        const auto facts = stage.facts();
+        CHECK(std::ranges::count(facts, "3 completed") == 1);
+        CHECK(stage.x(0) == Catch::Approx(6));
+        stage.advance(50);
+        CHECK(stage.x(0) == Catch::Approx(8));
+    }
+}
+
+TEST_CASE("Input hits what a Camera Selection blend shows, through a pause and Skip",
+          "[spatial][stage-backend][camera]")
+{
+    const CameraProjection lens = Canvas2D{{100, 100}, 1, 100};
+    CameraSelectionFixture stage(StageSpace::Canvas2D, lens, lens, lens);
+    StageNode door{.id = id<StageNodeId>("door")};
+    // Only a view about halfway to "other" has this band under the point.
+    door.canvas_bounds = Rect{-100, 1, 200, 2};
+    door.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("hit"),
+                                              .shape = Rect{-100, 1, 200, 2},
+                                              .alpha_mask = std::nullopt,
+                                              .canvas_bounds_linked = true});
+    stage.stage().nodes.push_back(door);
+    stage.publish();
+    const auto hits = [&] {
+        stage.stages.set_input_sample(stage.outputs());
+        return stage.stages.pick({50, 0.5f}).has_value();
+    };
+    CHECK_FALSE(hits());
+    REQUIRE(stage.blend(0, "other"));
+    CHECK_FALSE(hits());
+    stage.advance(50);
+    CHECK(hits());
+
+    RuntimeClockUpdate paused;
+    paused.gameplay_paused = true;
+    paused.unscaled_presentation_delta = std::chrono::milliseconds{50};
+    stage.transitions.advance(paused);
+    CHECK(stage.view(0).world[13] == Catch::Approx(2));
+
+    stage.transitions.skip_operation(PresentationOperationId::from_number(1));
+    CHECK_FALSE(stage.transitions.has_targeted_operations());
+    CHECK(stage.view(0).world[13] == Catch::Approx(4));
+    CHECK_FALSE(hits());
 }
 
 TEST_CASE("Retained Room Camera Track owns Camera motion and Skip restores the destination",

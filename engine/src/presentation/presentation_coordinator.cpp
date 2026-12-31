@@ -178,6 +178,23 @@ normalize(const DirectTransformOperation& operation)
          .completion = completion_target(operation.completion)});
 }
 
+Result<PresentationOperationMetadata, Diagnostics>
+normalize(const CameraSelectionOperation& operation)
+{
+    auto valid = validate_finite_common(operation.common.id, operation.common.duration,
+                                        operation.common.clock, operation.common.revisions,
+                                        operation.common.easing, true);
+    if (!valid)
+        return Result<PresentationOperationMetadata, Diagnostics>::failure(valid.error());
+    return Result<PresentationOperationMetadata, Diagnostics>::success(
+        {.operation = operation.common.id,
+         .sequence = PresentationOperationSequence::from_number(1),
+         .owner = PresentationOperationOwner::GameplayRuntime,
+         .checkpoint_class =
+             operation.completion ? CheckpointClass::CausalBarrier : CheckpointClass::Disposable,
+         .completion = completion_target(operation.completion)});
+}
+
 Result<PresentationOperationMetadata, Diagnostics> normalize(const StageMotionOperation& operation)
 {
     auto valid = validate_finite_common(operation.common.id, operation.common.duration,

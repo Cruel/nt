@@ -608,6 +608,7 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
         for (const auto* name : {"camera", "clear"})
             if (step.contains(name))
                 result[name] = step.at(name);
+        lower_stage_ease_timing(result, step);
     } else if (type == "stage-motion") {
         result["owner"] = step.at("owner");
         result["target"] = step.at("target");

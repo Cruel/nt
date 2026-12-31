@@ -20,7 +20,7 @@ export interface StageCameraSlot {
   cameras: Map<string, StageCameraAddress>;
 }
 
-const outputName = (output: NonNullable<StageData['outputs']>[number]) =>
+export const stageCameraOutputName = (output: NonNullable<StageData['outputs']>[number]) =>
   output.target.kind === 'surface' ? output.target.surface : output.id;
 
 /** Every known Stage mount that a Camera step with this owner can address, by slot. */
@@ -40,7 +40,7 @@ export function stageCameraSlots(
     if (!slot.stages.includes(record)) {
       slot.stages.push(record);
       for (const output of record.outputs ?? []) {
-        const name = outputName(output);
+        const name = stageCameraOutputName(output);
         if (name && !slot.outputs.includes(name)) slot.outputs.push(name);
         slot.hasViewport ||= output.target.kind === 'viewport';
       }

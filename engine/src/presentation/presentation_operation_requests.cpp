@@ -63,6 +63,8 @@ FinitePresentationOperation lower_finite_operation(const AuthoredPresentationOpe
                         RasterMotionPlayback{value.motion, value.playback, value.target_motion}}};
             else if constexpr (std::is_same_v<T, DirectTransformOperation>)
                 return {value.common, StageNodeFiniteEffect{value.target, value.write}};
+            else if constexpr (std::is_same_v<T, CameraSelectionOperation>)
+                return {value.common, CameraSelectionFiniteEffect{value.target}};
             else if constexpr (std::is_same_v<T, StageMotionOperation>)
                 return {value.common,
                         StageNodeFiniteEffect{value.target, StageMotionTrackPlayback{

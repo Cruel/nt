@@ -2166,6 +2166,11 @@ struct SetStageCameraInstruction {
     CameraSelectionOwner selection_owner = CameraSelectionOwner::Invocation;
     // Absent clears the selection owner's layer.
     std::optional<StageNodeAddress> camera;
+    std::uint64_t duration_ms = 0;
+    TransitionEasing easing = TransitionEasing::Linear;
+    LayoutClockDomain clock = LayoutClockDomain::Gameplay;
+    bool skippable = true;
+    PresentationInstructionWait wait = ImmediateWait{};
 };
 struct SetStageLightInstruction {
     SceneStepId id;

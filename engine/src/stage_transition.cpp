@@ -755,13 +755,18 @@ StageTransitionBackend::prepare_room_camera(const RealizedStageFrame& source,
             return {output.world->geometry.projection, output.world->geometry.camera_world};
         return {output.geometry.projection, output.geometry.camera_world};
     };
-    const auto source_pose = core::camera_world_pose(view(*from).world);
+    auto displayed = active_selection_view(source, *from);
+    if (!displayed)
+        return Result::failure(std::move(displayed).error());
+    // A Camera Selection blend that the navigation interrupts hands over its current view.
+    const auto start = displayed.value().value_or(view(*from));
+    const auto source_pose = core::camera_world_pose(start.world);
     const auto target_pose = core::camera_world_pose(view(*to).world);
     if (source_pose && target_pose && source_pose->rotation != target_pose->rotation)
         if (const auto* stage = mounted(target, to->geometry.stage);
             stage && core::rotates_canvas_clip(*stage, to->geometry.camera))
             return Result::failure({turned_clip_diagnostic()});
-    RoomCameraEffect prepared{selection.value(), view(*from)};
+    RoomCameraEffect prepared{selection.value(), to->authored_index, start};
     if (!core::camera_world_pose(prepared.source.world) ||
         !core::camera_world_pose(view(*to).world))
         return Result::failure({diagnostic("room_navigation.camera_pose_invalid",
@@ -848,6 +853,188 @@ StageTransitionBackend::room_camera_sample(const RealizedStageFrame& frame,
                                        "Retained Camera blend could not sample compatible poses")});
 }
 
+bool StageTransitionBackend::room_camera_owns(const RoomCameraEffect& effect,
+                                              const RealizedStageOutput& output) noexcept
+{
+    if (output.surface_id || effect.selection.stage != output.geometry.stage)
+        return false;
+    // A selection made during the navigation changes only where it lands.
+    const auto& projection = output.world ? output.world->geometry.projection
+                                          : core::CameraProjection{output.geometry.projection};
+    return effect.selection.target_camera == output.geometry.camera ||
+           (effect.output == output.authored_index &&
+            effect.source.projection.index() == projection.index());
+}
+
+bool StageTransitionBackend::blends_output(const CameraSelectionBlend& blend,
+                                           const RealizedStageOutput& output) noexcept
+{
+    return blend.target.mount == output.geometry.stage &&
+           blend.target.output == output.authored_index && blend.camera == output.geometry.camera;
+}
+
+core::Result<core::StageViewOverride, core::Diagnostics>
+StageTransitionBackend::neutral_camera_view(const RealizedStageFrame& frame,
+                                            const RealizedStageOutput& output,
+                                            StageMotionNodeSamples samples,
+                                            const core::StageDesiredState& desired)
+{
+    using Result = core::Result<core::StageViewOverride, core::Diagnostics>;
+    const auto* stage = mounted(frame, output.geometry.stage);
+    const auto definition = std::ranges::find_if(frame.snapshot->outputs, [&](const auto& item) {
+        return item.stage == output.geometry.stage && item.authored_index == output.authored_index;
+    });
+    if (stage && definition != frame.snapshot->outputs.end()) {
+        samples.eval.controllers.clear();
+        samples.eval.disposable.clear();
+        core::resolve_stage_input_motion(*stage, samples);
+        const auto evaluated = core::evaluate_stage(*stage, desired, samples.eval);
+        if (!evaluated)
+            return Result::failure(evaluated.error());
+        const auto camera = std::ranges::find(evaluated.value(), definition->camera,
+                                              &core::EvaluatedStageNode::occurrence);
+        if (camera != evaluated.value().end())
+            if (auto lens = core::sample_camera_lens(*stage, *definition, samples.eval,
+                                                     camera->transform.world))
+                return Result::success({lens->projection, lens->world});
+    }
+    return Result::failure({diagnostic("spatial.invalid_camera_selection",
+                                       "A Camera Selection blend lost its Camera")});
+}
+
+core::Result<core::StageViewOverride, core::Diagnostics>
+StageTransitionBackend::camera_selection_sample(const CameraSelectionBlend& blend,
+                                                const core::StageViewOverride& live, float t)
+{
+    using Result = core::Result<core::StageViewOverride, core::Diagnostics>;
+    if (t >= 1)
+        return Result::success(live);
+    if (t <= 0)
+        return Result::success(blend.source);
+    const auto from = core::camera_world_pose(blend.source.world);
+    const auto to = core::camera_world_pose(live.world);
+    const auto projection =
+        core::interpolate_camera_projection(blend.source.projection, live.projection, t);
+    if (from && to && projection)
+        if (const auto pose =
+                core::evaluate_transform(*from, {}, interpolate_transform(*from, *to, t), {}))
+            return Result::success({*projection, pose->world});
+    return Result::failure({diagnostic("spatial.camera_blend_pose_invalid",
+                                       "A Camera Selection blend has an invalid Camera pose")});
+}
+
+core::Result<std::optional<core::StageViewOverride>, core::Diagnostics>
+StageTransitionBackend::active_selection_view(const RealizedStageFrame& frame,
+                                              const RealizedStageOutput& output) const
+{
+    using Result = core::Result<std::optional<core::StageViewOverride>, core::Diagnostics>;
+    const auto found = std::ranges::find_if(m_active, [&](const auto& active) {
+        const auto* blend = std::get_if<CameraSelectionBlend>(&active.effect);
+        return blend && blends_output(*blend, output);
+    });
+    const auto* stage = found == m_active.end() ? nullptr : mounted(frame, output.geometry.stage);
+    if (!stage)
+        return Result::success(std::nullopt);
+    auto samples = frame.ambient_samples;
+    auto desired = frame.snapshot->desired;
+    for (const auto& active : m_active)
+        if (auto sampled = accumulate_finite(frame, *stage, active, samples, desired); !sampled)
+            return Result::failure(std::move(sampled).error());
+    const auto live = neutral_camera_view(frame, output, std::move(samples), desired);
+    if (!live)
+        return Result::failure(live.error());
+    auto view = camera_selection_sample(std::get<CameraSelectionBlend>(found->effect), live.value(),
+                                        progress(*found));
+    if (!view)
+        return Result::failure(std::move(view).error());
+    return Result::success(std::move(view).value());
+}
+
+core::Result<core::StageViewOverride, core::Diagnostics>
+StageTransitionBackend::displayed_camera_view(const RealizedStageFrame& frame,
+                                              const RealizedStageOutput& output) const
+{
+    using Result = core::Result<core::StageViewOverride, core::Diagnostics>;
+    auto blended = active_selection_view(frame, output);
+    if (!blended)
+        return Result::failure(std::move(blended).error());
+    if (blended.value())
+        return Result::success(std::move(*blended.value()));
+    if (!output.world)
+        for (const auto& active : m_active)
+            if (const auto* pan = std::get_if<CameraBlend>(&active.effect))
+                return camera_view_override(
+                    output, interpolate_camera(pan->source, pan->target, progress(active)));
+    auto samples = frame.ambient_samples;
+    auto desired = frame.snapshot->desired;
+    if (const auto* stage = mounted(frame, output.geometry.stage))
+        for (const auto& active : m_active)
+            if (auto sampled = accumulate_finite(frame, *stage, active, samples, desired); !sampled)
+                return Result::failure(std::move(sampled).error());
+    return neutral_camera_view(frame, output, std::move(samples), desired);
+}
+
+core::Result<StageTransitionBackend::PreparedCameraSelection, core::Diagnostics>
+StageTransitionBackend::prepare_camera_selection(
+    const RealizedStageFrame& source, const RealizedStageFrame& target,
+    const core::StageOutputOperationTarget& selected) const
+{
+    using Result = core::Result<PreparedCameraSelection, core::Diagnostics>;
+    const auto realized = [&](const RealizedStageFrame& frame) -> const RealizedStageOutput* {
+        const auto found = std::ranges::find_if(frame.outputs, [&](const auto& output) {
+            return output.geometry.stage == selected.mount &&
+                   output.authored_index == selected.output;
+        });
+        return found == frame.outputs.end() ? nullptr : &*found;
+    };
+    const auto* before = realized(source);
+    const auto* after = realized(target);
+    // Nothing shows this output, or a Room navigation already moves it.
+    if (!before || !after || std::ranges::any_of(m_active, [&](const auto& active) {
+            const auto* room = std::get_if<RoomCameraEffect>(&active.effect);
+            return room && room_camera_owns(*room, *after);
+        }))
+        return Result::success({});
+    auto from = displayed_camera_view(source, *before);
+    if (!from)
+        return Result::failure(std::move(from).error());
+
+    auto samples = target.ambient_samples;
+    auto desired = target.snapshot->desired;
+    const auto* stage = mounted(target, selected.mount);
+    if (stage)
+        for (const auto& active : m_active)
+            if (auto sampled = accumulate_finite(target, *stage, active, samples, desired);
+                !sampled)
+                return Result::failure(std::move(sampled).error());
+    const auto to = neutral_camera_view(target, *after, std::move(samples), desired);
+    if (!to)
+        return Result::failure(to.error());
+    if (from.value().projection.index() != to.value().projection.index()) {
+        auto advisory = diagnostic("spatial.camera_blend_projection_incompatible",
+                                   "A Camera Selection cannot blend between perspective and "
+                                   "orthographic Cameras, so it cuts");
+        advisory.severity = core::ErrorSeverity::Warning;
+        return Result::success({.advisory = std::move(advisory)});
+    }
+    const auto from_pose = core::camera_world_pose(from.value().world);
+    const auto to_pose = core::camera_world_pose(to.value().world);
+    if (!from_pose || !to_pose)
+        return Result::failure({diagnostic("spatial.camera_blend_pose_invalid",
+                                           "A Camera Selection blend has an invalid Camera pose")});
+    const auto turned = [&] {
+        // Opposite quaternions are one orientation.
+        const auto &a = from_pose->rotation, &b = to_pose->rotation;
+        return std::abs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w) < 1 - 1e-6f;
+    };
+    if (turned() && core::rotates_canvas_clip(*stage, after->geometry.camera))
+        return Result::failure({turned_clip_diagnostic()});
+    if (from.value().world == to.value().world && from.value().projection == to.value().projection)
+        return Result::success({});
+    return Result::success(
+        {.blend = CameraSelectionBlend{selected, after->geometry.camera, std::move(from).value()}});
+}
+
 core::Result<void, core::Diagnostics>
 StageTransitionBackend::apply_room_camera_sample(const RealizedStageFrame& frame,
                                                  RealizedStageOutput& output,
@@ -923,6 +1110,17 @@ bool StageTransitionBackend::replaced(const Active& active) const
             return std::ranges::all_of(ease->write.set, lost) &&
                    std::ranges::all_of(ease->write.clear, lost);
         });
+    if (const auto* blend = std::get_if<CameraSelectionBlend>(&active.effect)) {
+        const auto output = std::ranges::find_if(frame->outputs, [&](const auto& candidate) {
+            return candidate.geometry.stage == blend->target.mount &&
+                   candidate.authored_index == blend->target.output;
+        });
+        return output == frame->outputs.end() || !blends_output(*blend, *output) ||
+               std::ranges::any_of(m_active, [&](const auto& other) {
+                   const auto* room = std::get_if<RoomCameraEffect>(&other.effect);
+                   return room && room_camera_owns(*room, *output);
+               });
+    }
     const auto* motion = std::get_if<StageMotionEffect>(&active.effect);
     // A marker-only track has no channel to lose.
     if (!motion || motion->channels.empty())
@@ -1360,33 +1558,46 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
     auto domain = core::operation_target(*request);
     std::optional<core::Diagnostics> preparation_failure;
     std::optional<RoomCameraEffect> prepared_room_camera;
+    std::optional<CameraSelectionBlend> prepared_selection;
+    // The target revision already shows the result, so the operation starts and completes at once.
+    const auto settle_cut = [&](std::optional<core::Diagnostic> advisory) {
+        if (admit) {
+            auto admitted = admit();
+            if (!admitted)
+                return admitted;
+        }
+        for (auto it = m_active.begin(); it != m_active.end();) {
+            if (it->target == domain) {
+                (void)clock(it->common.clock).cancel(it->tween);
+                it = m_active.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        update_whole_stage();
+        acknowledge(delivery.metadata, core::BackendOperationRunning{});
+        acknowledge(delivery.metadata, core::BackendOperationCompleted{std::move(advisory)});
+        return Result::success();
+    };
     // A camera policy that cannot retain a compatible Stage is a Cut, not
     // cancellation or a failed Room switch. Admission remains transactional.
     if (const auto* whole = std::get_if<core::WholeStageFiniteEffect>(&request->effect);
         whole && core::compiled::is_room_camera_transition(whole->kind)) {
         auto prepared = prepare_room_camera(*source, *target, *whole);
         if (!prepared) {
-            if (admit) {
-                auto admitted = admit();
-                if (!admitted)
-                    return admitted;
-            }
             auto advisory = std::move(prepared).error().front();
             advisory.severity = core::ErrorSeverity::Warning;
-            for (auto it = m_active.begin(); it != m_active.end();) {
-                if (it->target == domain) {
-                    (void)clock(it->common.clock).cancel(it->tween);
-                    it = m_active.erase(it);
-                } else {
-                    ++it;
-                }
-            }
-            update_whole_stage();
-            acknowledge(delivery.metadata, core::BackendOperationRunning{});
-            acknowledge(delivery.metadata, core::BackendOperationCompleted{std::move(advisory)});
-            return Result::success();
+            return settle_cut(std::move(advisory));
         }
         prepared_room_camera = std::move(prepared).value();
+    }
+    if (const auto* selection = std::get_if<core::CameraSelectionFiniteEffect>(&request->effect)) {
+        auto prepared = prepare_camera_selection(*source, *target, selection->target);
+        if (!prepared)
+            return Result::failure(std::move(prepared).error());
+        if (!prepared.value().blend)
+            return settle_cut(std::move(prepared).value().advisory);
+        prepared_selection = std::move(prepared).value().blend;
     }
     const auto prepare_effect = [&](const auto& value) -> std::optional<Effect> {
         using T = std::decay_t<decltype(value)>;
@@ -1675,6 +1886,8 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
     // visitors in optimized DevTools builds. Only the two subdomains need
     // variant visitation; Material preparation is an ordinary typed call.
     auto effect = [&]() -> std::optional<Effect> {
+        if (prepared_selection)
+            return std::move(*prepared_selection);
         if (const auto* value = std::get_if<core::WholeStageFiniteEffect>(&request->effect))
             return prepare_effect(*value);
         if (const auto* value = std::get_if<core::StageNodeFiniteEffect>(&request->effect))
@@ -1995,7 +2208,8 @@ std::vector<core::PresentationSnapshotRevision> StageTransitionBackend::active_r
     for (const auto& active : m_active) {
         const auto revisions = active.common.revisions;
         for (const auto revision : {revisions.source, revisions.target}) {
-            if (std::holds_alternative<RoomCameraEffect>(active.effect) &&
+            if ((std::holds_alternative<RoomCameraEffect>(active.effect) ||
+                 std::holds_alternative<CameraSelectionBlend>(active.effect)) &&
                 revision == revisions.source && revision != revisions.target)
                 continue;
             if (std::ranges::find(result, revision) == result.end())
@@ -2171,6 +2385,20 @@ StageTransitionBackend::sample_active_world_outputs(
             return Result::failure(std::move(prepared).error());
         pending_transform = std::move(prepared).value();
     }
+    std::optional<core::StageOutputOperationTarget> pending_output;
+    std::optional<CameraSelectionBlend> pending_blend;
+    if (const auto* selection =
+            finite ? std::get_if<core::CameraSelectionFiniteEffect>(&finite->effect) : nullptr) {
+        const auto* source = m_stages.frame(finite->common.revisions.source);
+        if (!source)
+            return Result::failure({diagnostic("stage.transition_revision_missing",
+                                               "Camera Selection blend lost its predecessor")});
+        auto prepared = prepare_camera_selection(*source, candidate, selection->target);
+        if (!prepared)
+            return Result::failure(std::move(prepared).error());
+        pending_output = selection->target;
+        pending_blend = std::move(prepared).value().blend;
+    }
     const bool has_stage_motion =
         pending_track || pending_ease || pending_transform ||
         std::ranges::any_of(m_active, [](const auto& active) {
@@ -2178,35 +2406,15 @@ StageTransitionBackend::sample_active_world_outputs(
                    std::holds_alternative<DirectTransformEase>(active.effect) ||
                    std::holds_alternative<CompositionInputEase>(active.effect);
         });
-    auto outputs = candidate.outputs;
-    for (auto& output : outputs) {
-        std::optional<core::StageViewOverride> room_view;
-        for (const auto& active : m_active) {
-            const auto* camera = std::get_if<RoomCameraEffect>(&active.effect);
-            if (!camera || output.surface_id || camera->selection.stage != output.geometry.stage ||
-                camera->selection.target_camera != output.geometry.camera)
-                continue;
-            auto view = room_camera_sample(candidate, output, *camera, progress(active));
-            if (!view)
-                return Result::failure(std::move(view).error());
-            room_view = view.value();
-            auto sampled = apply_room_camera_sample(candidate, output, view.value());
-            if (!sampled)
-                return Result::failure(std::move(sampled).error());
-        }
-        if (!output.world || !has_stage_motion)
-            continue;
-        const auto* stage = mounted(candidate, output.geometry.stage);
-        const auto* camera = stage ? node(*stage, output.geometry.camera) : nullptr;
-        if (!camera)
-            continue;
-        StageMotionNodeSamples samples = candidate.ambient_samples;
-        auto desired = candidate.snapshot->desired;
+    using Sampled = core::Result<bool, core::Diagnostics>;
+    // Every finite operation at this instant, with the pending one at its start.
+    const auto accumulate = [&](const core::MountedStage* stage, StageMotionNodeSamples& samples,
+                                core::StageDesiredState& desired) -> Sampled {
         bool has_motion = false;
         for (const auto& active : m_active) {
             auto sampled = accumulate_finite(candidate, *stage, active, samples, desired);
             if (!sampled)
-                return Result::failure(std::move(sampled).error());
+                return Sampled::failure(std::move(sampled).error());
             has_motion |= sampled.value();
         }
         if (pending_track) {
@@ -2214,7 +2422,7 @@ StageTransitionBackend::sample_active_world_outputs(
                 auto prepared = core::prepare_mounted_motion_track(
                     *stage, target->occurrence, pending_track->track_kind, pending_track->track);
                 if (!prepared)
-                    return Result::failure(std::move(prepared).error());
+                    return Sampled::failure(std::move(prepared).error());
                 const StageMotionEffect motion{.target = node_effect->target,
                                                .resolved_key = target->key,
                                                .track = pending_track->track,
@@ -2226,7 +2434,7 @@ StageTransitionBackend::sample_active_world_outputs(
                     accumulate_stage_motion(candidate, *stage, motion,
                                             finite->common.revisions.source, 0, samples, desired);
                 if (!sampled)
-                    return Result::failure(std::move(sampled).error());
+                    return Sampled::failure(std::move(sampled).error());
                 has_motion = true;
             }
         }
@@ -2236,9 +2444,72 @@ StageTransitionBackend::sample_active_world_outputs(
             auto sampled = accumulate_transform_ease(candidate, *stage, *pending_transform, 0,
                                                      samples, desired);
             if (!sampled)
-                return Result::failure(std::move(sampled).error());
+                return Sampled::failure(std::move(sampled).error());
             has_motion |= sampled.value();
         }
+        return Sampled::success(has_motion);
+    };
+    auto outputs = candidate.outputs;
+    for (auto& output : outputs) {
+        std::optional<core::StageViewOverride> camera_view;
+        for (const auto& active : m_active) {
+            const auto* camera = std::get_if<RoomCameraEffect>(&active.effect);
+            if (!camera || !room_camera_owns(*camera, output))
+                continue;
+            auto view = room_camera_sample(candidate, output, *camera, progress(active));
+            if (!view)
+                return Result::failure(std::move(view).error());
+            camera_view = view.value();
+            auto sampled = apply_room_camera_sample(candidate, output, view.value());
+            if (!sampled)
+                return Result::failure(std::move(sampled).error());
+        }
+        if (!camera_view) {
+            const auto matches = [&](const Active& active) {
+                const auto* blend = std::get_if<CameraSelectionBlend>(&active.effect);
+                return blend && blends_output(*blend, output);
+            };
+            const auto running = std::ranges::find_if(m_active, matches);
+            const bool pending_here = pending_output &&
+                                      pending_output->mount == output.geometry.stage &&
+                                      pending_output->output == output.authored_index;
+            if (pending_here) {
+                if (pending_blend)
+                    camera_view = pending_blend->source;
+            } else if (const auto* stage = running == m_active.end()
+                                               ? nullptr
+                                               : mounted(candidate, output.geometry.stage)) {
+                auto samples = candidate.ambient_samples;
+                auto desired = candidate.snapshot->desired;
+                if (auto sampled = accumulate(stage, samples, desired); !sampled)
+                    return Result::failure(std::move(sampled).error());
+                const auto live =
+                    neutral_camera_view(candidate, output, std::move(samples), desired);
+                if (!live)
+                    return Result::failure(live.error());
+                auto view = camera_selection_sample(std::get<CameraSelectionBlend>(running->effect),
+                                                    live.value(), progress(*running));
+                if (!view)
+                    return Result::failure(std::move(view).error());
+                camera_view = std::move(view).value();
+            }
+            if (camera_view)
+                if (auto sampled = apply_room_camera_sample(candidate, output, *camera_view);
+                    !sampled)
+                    return Result::failure(std::move(sampled).error());
+        }
+        if (!output.world || !has_stage_motion)
+            continue;
+        const auto* stage = mounted(candidate, output.geometry.stage);
+        const auto* camera = stage ? node(*stage, output.geometry.camera) : nullptr;
+        if (!camera)
+            continue;
+        StageMotionNodeSamples samples = candidate.ambient_samples;
+        auto desired = candidate.snapshot->desired;
+        auto accumulated = accumulate(stage, samples, desired);
+        if (!accumulated)
+            return Result::failure(std::move(accumulated).error());
+        const bool has_motion = accumulated.value();
         if (has_motion) {
             core::resolve_stage_input_motion(*stage, samples);
             const Rect target_rect =
@@ -2246,7 +2517,7 @@ StageTransitionBackend::sample_active_world_outputs(
                                   : Rect{0, 0, candidate.viewport.width, candidate.viewport.height};
             auto geometry =
                 core::evaluate_world_output(*stage, output.world->definition, target_rect, desired,
-                                            samples.eval, room_view ? &*room_view : nullptr);
+                                            samples.eval, camera_view ? &*camera_view : nullptr);
             if (!geometry)
                 return Result::failure(std::move(geometry).error());
             output.world->geometry = std::move(geometry).value();
@@ -2292,12 +2563,11 @@ StageTransitionBackend::initial_candidate_outputs(
         // Realization will emit the typed fallback advisory and settle Cut.
         if (!prepared)
             return Result::success(candidate.outputs);
-        outputs = candidate.outputs;
-        for (auto& output : outputs) {
-            const auto& selection = prepared.value().selection;
-            if (output.surface_id || selection.stage != output.geometry.stage ||
-                selection.target_camera != output.geometry.camera)
+        for (std::size_t index = 0; index < outputs.size(); ++index) {
+            auto& output = outputs[index];
+            if (!room_camera_owns(prepared.value(), output))
                 continue;
+            output = candidate.outputs[index];
             auto view = room_camera_sample(candidate, output, prepared.value(), 0);
             if (!view)
                 return Result::failure(std::move(view).error());
@@ -2323,16 +2593,22 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
         const auto* current_stage = mounted(*current, output.geometry.stage);
         if (!current_stage)
             continue;
-        std::optional<core::StageViewOverride> room_view;
+        std::optional<core::StageViewOverride> camera_view;
         for (const auto& active : m_active) {
             const auto* camera = std::get_if<RoomCameraEffect>(&active.effect);
-            if (!camera || output.surface_id || camera->selection.stage != output.geometry.stage ||
-                camera->selection.target_camera != output.geometry.camera)
+            if (!camera || !room_camera_owns(*camera, output))
                 continue;
             auto sampled = room_camera_sample(*current, output, *camera, progress(active));
             if (!sampled)
                 return Result::failure(std::move(sampled).error());
-            room_view = std::move(sampled).value();
+            camera_view = std::move(sampled).value();
+        }
+        const bool room_navigates = camera_view.has_value();
+        if (!room_navigates) {
+            auto blended = active_selection_view(*current, output);
+            if (!blended)
+                return Result::failure(std::move(blended).error());
+            camera_view = std::move(blended).value();
         }
         const auto accumulate_stage_motions = [&](StageMotionNodeSamples& merged_samples,
                                                   core::StageDesiredState& effective_desired)
@@ -2457,7 +2733,7 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                                                                   current->viewport.height};
                 auto geometry = core::evaluate_world_output(
                     *current_stage, output.world->definition, target_rect, effective_desired,
-                    merged_samples.eval, room_view ? &*room_view : nullptr);
+                    merged_samples.eval, camera_view ? &*camera_view : nullptr);
                 if (!geometry)
                     return Result::failure(std::move(geometry).error());
                 output.world->geometry = std::move(geometry).value();
@@ -2481,8 +2757,8 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                 sample_material_blends();
                 continue;
             }
-            if (room_view) {
-                auto sampled = apply_room_camera_sample(*current, output, *room_view);
+            if (camera_view) {
+                auto sampled = apply_room_camera_sample(*current, output, *camera_view);
                 if (!sampled)
                     return Result::failure(std::move(sampled).error());
                 sample_material_blends();
@@ -2491,17 +2767,17 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
             sample_material_blends();
             continue;
         }
-        if (room_view) {
-            auto sampled = apply_room_camera_sample(*current, output, *room_view);
+        if (camera_view) {
+            auto sampled = apply_room_camera_sample(*current, output, *camera_view);
             if (!sampled)
                 return Result::failure(std::move(sampled).error());
         }
         auto items = draws(output);
-        std::optional<core::StageViewOverride> active_view_override = room_view;
+        std::optional<core::StageViewOverride> active_view_override = camera_view;
         // Camera features are sampled before node blend effects so every draw
         // shares the same output geometry.
         for (const auto& active : m_active) {
-            if (room_view)
+            if (room_navigates)
                 break;
             const float t = progress(active);
             std::optional<core::compiled::CameraView> view;
@@ -2513,6 +2789,9 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                 projection.zoom,
                 std::atan2(world[1], world[0]) * 180.0 / std::numbers::pi};
             if (const auto* blend = std::get_if<CameraBlend>(&active.effect)) {
+                // The Camera Selection blend already started from this view.
+                if (camera_view)
+                    continue;
                 view = interpolate_camera(blend->source, blend->target, t);
             } else {
                 const auto envelope = std::sin(std::numbers::pi_v<double> * t);
