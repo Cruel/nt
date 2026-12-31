@@ -885,7 +885,8 @@ NativeMessageProjection lower_authoring_messages(const Json& project, bool focus
                     entry["arguments"] = original.at("arguments");
                 if (translation->contains("pattern"))
                     entry["pattern"] = lower_pattern(translation->at("pattern"));
-                if (translation->contains("dialogueCues"))
+                // Focused projects omit Dialogues, leaving no source cues for placements to match.
+                if (translation->contains("dialogueCues") && !messages.at(id).cues.is_null())
                     entry["dialogueCues"] =
                         source_ordered_cues(messages.at(id).cues, translation->at("dialogueCues"));
                 entries.push_back(std::move(entry));
