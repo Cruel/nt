@@ -1091,7 +1091,7 @@ function SegmentRows({
                     : 0)
               }
               remove={
-                segment.children.length > 1
+                segment.children.length > 1 || (!path.length && segment.type !== 'stagger')
                   ? () =>
                       change((old) =>
                         'children' in old

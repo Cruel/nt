@@ -141,9 +141,17 @@ export const motionSegmentSchema: z.ZodType<MotionSegmentData> = z
   )
   .meta({ title: 'MotionSegment' });
 
+/** A marker-only track has an empty root group. Native validation requires its markers. */
+const markerOnlyRoot = strict({
+  type: z.enum(['sequence', 'parallel']),
+  durationMs: timeMs,
+  children: z.array(motionSegmentSchema).max(0),
+});
+const root: z.ZodType<MotionSegmentData> = z.union([motionSegmentSchema, markerOnlyRoot]);
+
 const trackFields = {
   durationMs: timeMs,
-  root: motionSegmentSchema,
+  root,
   loop: z.enum(['once', 'loop', 'ping-pong']).optional(),
   blend: z.enum(['replace', 'additive']).optional(),
   playbackRate: finite.positive().max(64).optional(),

@@ -85,6 +85,9 @@ define the typed domain boundary.
   gameplay-routable `signal` names (`null` for visual-only annotations); compiled
   integer payloads retain their signed 64-bit type and floating payloads retain
   double precision. Pure pose evaluation and static scrub never dispatch signals.
+- A marker-only track animates nothing. Its root is a `sequence` or `parallel` with `children: []`,
+  and it needs at least one marker. No other group may be empty. Direct changes cannot take it over,
+  so it ends by completion, Skip, cancellation or a `stage-motion` on the same target.
 
 Defaults are once playback, replace blend, rate 1, gameplay clock, local oscillation
 space, zero phase offset, and linear easing. The domain rejects invalid time, rate,

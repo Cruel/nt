@@ -276,6 +276,21 @@ describe('canonical Motion Track edits', () => {
     ).toMatchObject({ blend: 'replace', durationMs: 150 });
   });
 
+  it('empties the root group only while the track has a marker', () => {
+    const track = {
+      ...createInlineTrack('cue', ['hero']),
+      root: { type: 'parallel' as const, durationMs: 500, children: [] },
+    };
+    expect(() => normalizeTrack(track)).toThrow('requires a marker');
+    const cue = normalizeTrack({ ...track, markers: [{ name: 'hit', timeMs: 400 }] });
+    expect(cue).toMatchObject({ durationMs: 500, root: { type: 'parallel', children: [] } });
+    expect(extractTrackLanes(cue.root)).toEqual([]);
+    expect(() => normalizeTrack(updateMarker(cue, 0, null))).toThrow('requires a marker');
+    expect(() =>
+      normalizeTrack({ ...cue, root: { type: 'sequence', durationMs: 500, children: [cue.root] } }),
+    ).toThrow();
+  });
+
   it('rejects duplicate marker names and supports typed primitive payloads', () => {
     const track = createInlineTrack('move', ['hero']);
     const next = updateMarker(track, null, { name: 'hit', timeMs: 10, payload: true });

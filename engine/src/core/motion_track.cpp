@@ -214,6 +214,7 @@ struct Schedule {
     Diagnostics errors;
     std::size_t segments = 0, keyframes = 0;
     MotionBlend blend;
+    bool has_markers = false;
 
     bool fail(std::string code, std::string message)
     {
@@ -334,9 +335,13 @@ struct Schedule {
                     }
                     return add({channel, start, end, nullptr, &body});
                 } else {
-                    if (body.children.empty())
+                    if (body.children.empty()) {
+                        if (!std::is_same_v<T, MotionStagger> && depth == 1 && has_markers)
+                            return true;
                         return fail("motion.invalid_group",
-                                    "A Motion Track group requires children");
+                                    "Only the root sequence or parallel group of a Motion Track "
+                                    "with markers may omit children");
+                    }
                     std::int64_t offset = 0;
                     if constexpr (std::is_same_v<T, MotionStagger>) {
                         if (!valid_time(body.step_ms) || body.targets.size() > 64 ||
@@ -410,6 +415,7 @@ Schedule schedule_track(const MotionTrack& track)
             return schedule;
         }
     }
+    schedule.has_markers = !track.markers.empty();
     schedule.walk(track.root, 0, 1);
     return schedule;
 }

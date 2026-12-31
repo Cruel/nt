@@ -573,6 +573,29 @@ TEST_CASE("Finite Motion marker queries preserve authored ties and forward-only 
     CHECK(collect_motion_marker_crossings(motion, 100, 0, false).empty());
 }
 
+TEST_CASE("Only a root group with markers may have no channels", "[motion-track]")
+{
+    for (const auto& root : {MotionSegment{100, MotionSequence{}}, {100, MotionParallel{}}}) {
+        auto motion = track(root);
+        CHECK_FALSE(validate_motion_track(motion));
+        motion.markers = {{100, "end", {}, "signal"}, {0, "start", {}, "signal"}};
+        REQUIRE(validate_motion_track(motion));
+        CHECK(motion_track_channels(motion).value().empty());
+        const auto sample = evaluate_motion_track(motion, 50);
+        REQUIRE(sample);
+        CHECK(sample.value().channels.empty());
+        const auto crossings = collect_motion_marker_crossings(motion, 0, 100, true);
+        REQUIRE(crossings.size() == 2);
+        CHECK(crossings[0].authored_index == 1);
+        CHECK(crossings[1].authored_index == 0);
+
+        motion.root = {100, MotionSequence{{root}}};
+        CHECK_FALSE(validate_motion_track(motion));
+        motion.root = {100, MotionStagger{}};
+        CHECK_FALSE(validate_motion_track(motion));
+    }
+}
+
 TEST_CASE("Prepared Motion definitions isolate instances and survive authored edits",
           "[motion-track]")
 {

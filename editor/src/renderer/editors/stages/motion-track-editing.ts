@@ -224,6 +224,8 @@ function validateTimeline(track: InlineTrack, validTargets?: readonly Target[]) 
   let frames = 0;
   const writers: { channel: string; start: number; end: number }[] = [];
   const names = new Set<string>();
+  if ('children' in track.root && !track.root.children.length && !track.markers?.length)
+    throw new Error('A Motion Track without segments requires a marker.');
   for (const marker of track.markers ?? []) {
     if (names.has(marker.name) || marker.timeMs > track.durationMs || !marker.name.trim())
       throw new Error('Marker names must be unique and times must be within the track.');

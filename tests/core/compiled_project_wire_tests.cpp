@@ -2139,6 +2139,17 @@ TEST_CASE("Compiled Motion Tracks decode standalone and inline channels strictly
     invalid = decode_compiled_project(document);
     REQUIRE_FALSE(invalid);
     CHECK(has_code(invalid.error(), "compiled_project.unknown_field"));
+
+    // A marker-only track has an empty root group, and needs its markers.
+    document["motionTracks"][0] = track;
+    document["motionTracks"][0]["root"] =
+        noveltea::core::json_access::parse(R"({"type":"parallel","durationMs":1000,"children":[]})")
+            .value();
+    REQUIRE(decode_compiled_project(document));
+    document["motionTracks"][0].erase("markers");
+    invalid = decode_compiled_project(document);
+    REQUIRE_FALSE(invalid);
+    CHECK(has_code(invalid.error(), "motion.invalid_group"));
 }
 
 TEST_CASE("compiled Material integers preserve the exact float-backed ABI boundary")

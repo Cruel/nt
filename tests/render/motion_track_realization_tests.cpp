@@ -1038,6 +1038,65 @@ TEST_CASE("Semantic Skip after a partial takeover delivers the remaining markers
     }
 }
 
+TEST_CASE("A marker-only track outlives direct changes until a track replaces it or Skip ends it",
+          "[stage-transition][motion-track][causal-barrier]")
+{
+    ChannelTakeoverFixture fixture;
+    using Fixture = ChannelTakeoverFixture;
+    using enum StageNodeChannel;
+    // Authored out of order: delivery follows the timeline.
+    fixture.track(
+        {}, {Fixture::marker(900, "c"), Fixture::marker(100, "a"), Fixture::marker(600, "b")});
+    fixture.advance(200);
+    CHECK(fixture.signals() == Signals{"a"});
+
+    // Every direct channel of the target and of a descendant changes, at once and eased.
+    (void)fixture.write(
+        fixture.actor,
+        {.position = Vec3{30, 0, 0}, .rotation = Quaternion{}, .scale = Vec3{2, 2, 1}},
+        {Position, Rotation, Scale});
+    REQUIRE(fixture.publish());
+    fixture.ease(fixture.limb, {.position = Vec3{40, 0, 0}}, {Position});
+    fixture.advance(100);
+    CHECK(fixture.picture().actor == near_value(30));
+    CHECK(fixture.signals().empty());
+    CHECK(fixture.ended().empty());
+    CHECK(fixture.barriers() == 1);
+
+    SECTION("natural completion")
+    {
+        fixture.advance(700);
+        CHECK(fixture.signals() == Signals{"b", "c"});
+        CHECK(fixture.ended().at(1) == "completed");
+        CHECK(fixture.barriers() == 0);
+    }
+    SECTION("Skip")
+    {
+        // The coordinator settles a Skip. The backend only delivers its markers.
+        const auto operation = PresentationOperationId::from_number(1);
+        REQUIRE(fixture.coordinator.skip(operation));
+        fixture.transitions.skip_operation(operation);
+        CHECK(fixture.signals() == Signals{"b", "c"});
+        CHECK(fixture.barriers() == 0);
+        fixture.advance(1000);
+        CHECK(fixture.signals().empty());
+    }
+    SECTION("replacement by a track on the same target")
+    {
+        const bool animated = GENERATE(true, false);
+        CAPTURE(animated);
+        fixture.track(animated ? std::vector{Fixture::tint()} : std::vector<MotionSegment>{},
+                      {Fixture::marker(500, "next")});
+        CHECK(fixture.barriers() == 1);
+        fixture.advance(1000);
+        CHECK(fixture.signals() == Signals{"next"});
+        const auto ended = fixture.ended();
+        CHECK_FALSE(ended.contains(1));
+        CHECK(ended.at(4) == "completed");
+        CHECK(fixture.barriers() == 0);
+    }
+}
+
 TEST_CASE("Losing the last channel releases the wait on a track once",
           "[stage-transition][motion-track][causal-barrier]")
 {

@@ -338,6 +338,39 @@ TEST_CASE("Tracks and direct changes write per-channel serials that no Save File
     CHECK(restored.value().stage_channel_writes().empty());
 }
 
+TEST_CASE("A committed marker-only track starts in a Scene and commits no values",
+          "[motion-track][runtime]")
+{
+    jsoncons::json steps = jsoncons::json::array();
+    wait_step(steps, "ready");
+    steps.push_back(core::json_access::parse(R"({
+        "id":"cue","kind":"stage-motion","mode":"once","owner":"invocation",
+        "target":{"slotId":"main","address":{"compositionInstances":[],"terminal":["a"]}},
+        "track":{"kind":"record","id":"cue-track"},"persistence":"commit",
+        "await":false,"skippable":true,"playbackRate":1,"clock":"gameplay"
+    })")
+                        .value());
+    wait_step(steps, "last");
+    Fixture fixture("minimal.json", {}, [&](auto& document) {
+        mount_badges(document, steps);
+        document["motionTracks"] = core::json_access::parse(R"([{
+          "id":"cue-track","durationMs":100,"loop":"once","blend":"replace",
+          "markers":[{"timeMs":50,"name":"hit","signal":"cue.hit"}],
+          "root":{"type":"sequence","durationMs":100,"children":[]}
+        }])")
+                                       .value();
+    });
+    send(fixture, core::StartRuntimeInput{});
+    send(fixture, core::ContinueInput{});
+    CHECK(std::ranges::count_if(
+              fixture.presentation.presentation_operations, [](const auto& operation) {
+                  return operation.template get_if<core::StageMotionOperation>() != nullptr;
+              }) == 1);
+    const auto& state = fixture.session->presentation_state();
+    CHECK(state.stage_desired_state().empty());
+    CHECK(state.stage_channel_writes().empty());
+}
+
 TEST_CASE("Resolve hooks set inputs between the mount value and the saved override",
           "[composition][runtime][lua]")
 {
