@@ -386,7 +386,7 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
   const project = isAuthoringProjectView(projectDocument) ? projectDocument : null;
   const record = dialogueId && project ? project.dialogues[dialogueId] : null;
   const parsedData = parseDialogueData(record?.data);
-  const { data, commit, commitChecked, feedback } = useDialogueEditorFields(
+  const { data, commit, commitChecked, renameIdentity, feedback } = useDialogueEditorFields(
     dialogueId,
     tab.id,
     parsedData ?? defaultDialogueData(record?.label ?? dialogueId ?? 'Dialogue'),
@@ -903,38 +903,17 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
     );
   }
 
-  async function renameSegment(
-    block: DialogueSequenceBlockData,
-    oldId: string,
-    newId: string,
-  ): Promise<boolean> {
-    const ids = data.blocks.flatMap((candidate) =>
-      candidate.type === 'sequence' ? candidate.segments.map((segment) => segment.id) : [],
-    );
+  async function renameSegment(oldId: string, newId: string): Promise<boolean> {
     if (newId === oldId) return true;
-    if (!isValidEntityId(newId) || ids.includes(newId)) return false;
-    const renamedBlock = {
-      ...block,
-      segments: block.segments.map((segment) =>
-        segment.id === oldId ? { ...segment, id: newId } : segment,
-      ),
-    };
-    const accepted = await commitChecked(
-      {
-        ...data,
-        blocks: data.blocks.map((candidate) =>
-          candidate.id === block.id ? renamedBlock : candidate,
-        ),
-      },
-      'Rename dialogue segment',
-      [
-        {
-          fromPrefix: `/dialogues/${activeDialogueId}/data/blocks/@${block.id}/segments/@${oldId}`,
-          toPrefix: `/dialogues/${activeDialogueId}/data/blocks/@${block.id}/segments/@${newId}`,
-        },
-      ],
-    );
+    const accepted = await renameIdentity(oldId, newId);
     if (accepted) setSelectedSegmentId(newId);
+    return accepted;
+  }
+
+  async function renameCue(segmentId: string, oldId: string, newId: string): Promise<boolean> {
+    if (newId === oldId) return true;
+    const accepted = await renameIdentity(segmentId, newId, oldId);
+    if (accepted) setSelectedCueId(newId);
     return accepted;
   }
 
@@ -2113,7 +2092,7 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                     'id',
                   ]}
                   value={activeSegment.id}
-                  onCommit={(nextId) => renameSegment(activeBlock, activeSegment.id, nextId)}
+                  onCommit={(nextId) => renameSegment(activeSegment.id, nextId)}
                 />
               </Label>
               <Label>
@@ -2590,8 +2569,22 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                       >
                         <div className="grid gap-2 @3xl:grid-cols-[1fr_7rem_7rem_7rem_auto]">
                           <Label>
-                            Cue ID / kind
-                            <Input value={`${cue.id} · ${cue.kind}`} readOnly />
+                            Cue ID ({cue.kind})
+                            <SemanticIdInput
+                              collection="dialogues"
+                              recordId={activeDialogueId}
+                              pathParts={[
+                                'blocks',
+                                '@' + activeBlock.id,
+                                'segments',
+                                '@' + activeSegment.id,
+                                'cues',
+                                '@' + cue.id,
+                                'id',
+                              ]}
+                              value={cue.id}
+                              onCommit={(nextId) => renameCue(activeSegment.id, cue.id, nextId)}
+                            />
                           </Label>
                           <Label>
                             Start

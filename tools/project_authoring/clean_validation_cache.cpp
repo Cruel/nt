@@ -229,6 +229,8 @@ std::string source_path_for_owner(std::string_view owner)
         return std::string(owner) + ".yaml";
     if (owner.starts_with("i18n/"))
         return std::string(owner);
+    if (owner.starts_with("speech/"))
+        return std::string(owner) + ".json";
     if (owner.starts_with("layouts/"))
         return "records/" + std::string(owner) + "/layout.yaml";
     if (owner.find('/') != std::string_view::npos)

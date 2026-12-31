@@ -1467,7 +1467,8 @@ export class NativeEditorSessionController {
       const impacts = [] as Array<{ file: string; path: string; comment: string; kind: 'deleted' }>;
       for (const [owner, fields] of Object.entries(options.structuralPathsByOwner)) {
         const match = /^([a-z]+)\/([a-z][a-z0-9-]*)$/u.exec(owner);
-        if (!match || !fields.includes('/')) continue;
+        // Speech Sidecars are JSON, so they have no comments to lose.
+        if (!match || match[1] === 'speech' || !fields.includes('/')) continue;
         const relative =
           match[1] === 'layouts'
             ? `records/layouts/${match[2]}/layout.yaml`

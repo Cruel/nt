@@ -13,6 +13,7 @@ import {
   editorProjectStateFromProject,
   mergeEditorProjectState,
   setLoadedEditorProjectState,
+  acknowledgeSavedHistory,
 } from '@/workbench/project-editor-state';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
 import type {
@@ -49,6 +50,7 @@ import { useProjectStore } from './project-store';
 import {
   RECORD_SAVE_UNIT_COLLECTIONS,
   recordSaveUnitId,
+  focusedSaveUnitId,
   resolveSaveUnitForTab,
   sourceIdFromSaveUnitId,
   sourceSaveUnitId,
@@ -355,6 +357,7 @@ async function commitSelectedNativeSaveUnits(
             .getState()
             .markSaved({ document: persisted, nativeDirtyOwnerPaths: saved.dirtyOwnerPaths });
         }
+        acknowledgeSavedHistory(selectedIds);
         setLoadedEditorProjectState(workingEditorState);
         useProjectStore.getState().markEditorMetadataPersisted(workingEditorState);
         acknowledged.remainingDirtySaveUnitIds = uniqueSorted([
@@ -447,7 +450,9 @@ export async function saveActiveSaveUnit(
       ? resolveSaveUnitForTab(tab, initialProjectState.document)
       : undefined;
   const saveUnitId =
-    explicitSaveUnitId ?? (resolution?.status === 'savable' ? resolution.descriptor.id : null);
+    explicitSaveUnitId ??
+    (tab ? focusedSaveUnitId() : null) ??
+    (resolution?.status === 'savable' ? resolution.descriptor.id : null);
   if (saveUnitId) await flushSpeculativeGestures(new Set([saveUnitId]));
   const projectState = useProjectStore.getState();
   const unresolvedFields = unresolvedNativeFieldOwners();
@@ -513,7 +518,7 @@ export async function saveActiveSaveUnit(
       remainingDirtySaveUnitIds,
     };
   }
-  if (!saveUnitId || resolution?.status === 'non-content') {
+  if (!saveUnitId) {
     return {
       success: true,
       status: 'nothing-to-save',

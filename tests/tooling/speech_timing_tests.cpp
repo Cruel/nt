@@ -1,3 +1,5 @@
+#include "room_session.hpp"
+#include "source_authority.hpp"
 #include "speech_semantics.hpp"
 #include "speech_timing_generator.hpp"
 
@@ -6,8 +8,13 @@
 #include <jsoncons/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
+#include <memory>
 #include <numbers>
 #include <string>
 #include <vector>
@@ -441,4 +448,255 @@ TEST_CASE("the draft generator follows speech, silence and every script without 
 
     const SpeechAudio silence{16000, std::vector<float>(16000, 0.0F)};
     CHECK(generator->generate({silence, text, 0, {}}).empty());
+}
+
+namespace {
+
+// A copied Project with one voiced Dialogue and no timing yet.
+struct ProjectFixture {
+    std::filesystem::path root;
+    std::string recording_fingerprint;
+
+    ProjectFixture()
+    {
+        static int serial = 0;
+        root = std::filesystem::temp_directory_path() /
+               ("noveltea-speech-session-" +
+                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" +
+                std::to_string(++serial));
+        std::filesystem::copy(NOVELTEA_SPEECH_TEST_PROJECT, root,
+                              std::filesystem::copy_options::recursive);
+        write("assets/audio/hello.wav", "not decoded by validation");
+        recording_fingerprint = exact_source_revision(read("assets/audio/hello.wav"));
+        write("records/assets/hello.yaml", R"(id: hello
+label: Hello
+data:
+  kind: audio
+  source: {type: project-file, path: assets/audio/hello.wav}
+  mimeType: audio/wav
+  extension: .wav
+  byteSize: 25
+  imageMetadata: null
+)");
+        write("records/dialogues/talk.yaml", R"(id: talk
+label: Talk
+data:
+  displayName: Talk
+  entryBlockId: start
+  blocks:
+    - id: start
+      type: sequence
+      label: Start
+      segments:
+        - id: line
+          type: line
+          text: {text: "Hello there.", markup: active-text}
+          cues:
+            - {id: voice, kind: voice, asset: hello, position: {start: 0, order: 0}, pausePolicy: owner, gain: 1, pan: 0, skipBehavior: stop}
+)");
+    }
+    ~ProjectFixture()
+    {
+        std::error_code ignored;
+        std::filesystem::remove_all(root, ignored);
+    }
+    ProjectFixture(const ProjectFixture&) = delete;
+    ProjectFixture& operator=(const ProjectFixture&) = delete;
+
+    void write(const std::string& path, std::string_view bytes) const
+    {
+        std::filesystem::create_directories((root / path).parent_path());
+        std::ofstream(root / path, std::ios::binary) << bytes;
+    }
+    [[nodiscard]] std::string read(const std::string& path) const
+    {
+        std::ifstream input(root / path, std::ios::binary);
+        return {std::istreambuf_iterator<char>(input), {}};
+    }
+    [[nodiscard]] bool exists(const std::string& path) const
+    {
+        return std::filesystem::exists(root / path);
+    }
+    [[nodiscard]] std::unique_ptr<ProjectSession> open() const
+    {
+        std::string error;
+        auto session = ProjectSession::open_editor(root, error);
+        INFO(error);
+        REQUIRE(session);
+        return session;
+    }
+    [[nodiscard]] Json sidecar(int first_marker_ms = 100) const
+    {
+        SpeechSidecar value{recording_fingerprint, 2000, {}};
+        value.tracks.push_back(
+            {{"talk", "line", "voice", "en"},
+             "xxh3-128:" + std::string(32, '1'),
+             "xxh3-128:" + std::string(32, '2'),
+             {{static_cast<std::uint32_t>(first_marker_ms), 0, true}, {900, 6, false}}});
+        return Json::parse(canonical_speech_sidecar(value));
+    }
+};
+
+RoomSessionResult apply(ProjectSession& session, std::vector<RoomPatch> patches)
+{
+    auto result = session.patch(session.working_revision(), patches);
+    INFO(result.error);
+    REQUIRE(result.accepted);
+    return result;
+}
+
+RoomSessionResult save(ProjectSession& session, const std::vector<std::string>& units)
+{
+    const auto paths = session.resolve_save_units(units);
+    std::vector<std::string> owners;
+    std::map<std::string, std::vector<std::string>> selected;
+    for (const auto& [owner, fields] : paths)
+        if (session.record_snapshot(owner) || session.deleted_record_revision(owner)) {
+            owners.push_back(owner);
+            selected.emplace(owner, fields);
+        }
+    return session.save_owners(session.working_revision(), owners, false,
+                               TransactionDecision::KeepComments, selected);
+}
+
+bool dirty(const ProjectSession& session, const std::string& owner)
+{
+    const auto record = session.record_snapshot(owner);
+    return record && record->dirty;
+}
+
+using Op = RoomPatch::Operation;
+
+} // namespace
+
+TEST_CASE("a Speech Sidecar is its own Save unit in an open Project")
+{
+    const ProjectFixture project;
+    auto session = project.open();
+    const auto asset_before = project.read("records/assets/hello.yaml");
+
+    // The first sidecar and its Asset declaration reach the disk together.
+    apply(*session, {{Op::Add, "/speech/hello", project.sidecar().to_string()},
+                     {Op::Add, "/assets/hello/data/speechSidecar", "true"}});
+    REQUIRE(dirty(*session, "speech/hello"));
+    REQUIRE_FALSE(project.exists("speech/hello.json"));
+    const auto created = save(*session, {"speech:hello", "record:assets:hello"});
+    INFO(created.error);
+    REQUIRE(created.accepted);
+    REQUIRE(project.read("speech/hello.json") ==
+            canonical_speech_sidecar(*parse_speech_sidecar(project.sidecar().to_string()).sidecar));
+    REQUIRE(project.read("records/assets/hello.yaml") != asset_before);
+    REQUIRE_FALSE(session->snapshot().dirty);
+
+    // Saving timing leaves an unrelated edit of the same Asset unsaved, and the reverse.
+    apply(*session, {{Op::Replace, "/assets/hello/label", "\"Greeting\""},
+                     {Op::Replace, "/speech/hello/revealTimingTracks",
+                      project.sidecar(150).at("revealTimingTracks").to_string()}});
+    const auto asset_saved = project.read("records/assets/hello.yaml");
+    const auto timing = save(*session, {"speech:hello"});
+    INFO(timing.error);
+    REQUIRE(timing.accepted);
+    REQUIRE(Json::parse(project.read("speech/hello.json")) == project.sidecar(150));
+    REQUIRE(project.read("records/assets/hello.yaml") == asset_saved);
+    REQUIRE(dirty(*session, "assets/hello"));
+    REQUIRE_FALSE(dirty(*session, "speech/hello"));
+
+    // Timing that breaks the contract stays as working content but cannot be saved.
+    const auto saved = project.read("speech/hello.json");
+    apply(*session, {{Op::Replace, "/speech/hello/recording/durationMs", "0"}});
+    REQUIRE_FALSE(save(*session, {"speech:hello"}).accepted);
+    REQUIRE(project.read("speech/hello.json") == saved);
+    REQUIRE_FALSE(
+        session->patch(session->working_revision(), {{Op::Replace, "/speech/hello", "[]"}})
+            .accepted);
+}
+
+TEST_CASE("renaming an Audio Asset and its Speech Sidecar is one reversible change")
+{
+    const ProjectFixture project;
+    project.write("speech/hello.json", project.sidecar().to_string());
+    auto asset = project.read("records/assets/hello.yaml");
+    project.write("records/assets/hello.yaml", asset + "  speechSidecar: true\n");
+    auto session = project.open();
+    REQUIRE(session->inspect_record("assets/hello").accepted);
+    auto renamed = Json::parse(session->record_snapshot("assets/hello")->source_json);
+    const auto original = renamed;
+    renamed["id"] = "greeting";
+    const auto cue = std::string("/dialogues/talk/data/blocks/0/segments/0/cues/0/asset");
+    const auto move = [&](const std::string& from, const std::string& to, const Json& record) {
+        const auto sidecar = Json::parse(project.read("speech/" + from + ".json"));
+        apply(*session,
+              {{Op::Remove, "/speech/" + from, ""},
+               {Op::Add, "/speech/" + to, sidecar.to_string()},
+               {Op::Remove, "/assets/" + from, ""},
+               {Op::Add, "/assets/" + to, record.to_string()},
+               {Op::Replace, cue, R"({"$ref":{"collection":"assets","id":")" + to + R"("}})"}});
+        const auto result =
+            save(*session, {"speech:" + from, "speech:" + to, "record:assets:" + from,
+                            "record:assets:" + to, "record:dialogues:talk"});
+        INFO(result.error);
+        REQUIRE(result.accepted);
+        REQUIRE_FALSE(project.exists("speech/" + from + ".json"));
+        REQUIRE(Json::parse(project.read("speech/" + to + ".json")) == project.sidecar());
+        REQUIRE_FALSE(session->snapshot().dirty);
+    };
+    move("hello", "greeting", renamed);
+    move("greeting", "hello", original);
+}
+
+TEST_CASE("Speech Sidecar conflicts and recovery cover the whole recording")
+{
+    const ProjectFixture project;
+    project.write("speech/hello.json", project.sidecar().to_string());
+    auto session = project.open();
+    const auto edited = project.sidecar(150).at("revealTimingTracks").to_string();
+    apply(*session, {{Op::Replace, "/speech/hello/revealTimingTracks", edited}});
+    const auto working = *session->record_snapshot("speech/hello");
+
+    // A different field changed on disk, but it describes the same recording.
+    auto external = project.sidecar();
+    external["recording"]["durationMs"] = 3000;
+    project.write("speech/hello.json", external.to_string());
+    (void)session->observe_sources();
+    REQUIRE(session->reconcile_owner("speech/hello").accepted);
+    REQUIRE(session->record_snapshot("speech/hello")->conflicting_paths ==
+            std::vector<std::string>{"/"});
+    REQUIRE_FALSE(save(*session, {"speech:hello"}).accepted);
+    REQUIRE(Json::parse(project.read("speech/hello.json")) == external);
+    REQUIRE(session->use_disk(session->working_revision(), "speech/hello").accepted);
+    REQUIRE(Json::parse(session->record_snapshot("speech/hello")->source_json) == external);
+
+    // The recovery evidence of a crashed editor restores the edit on the unchanged file.
+    project.write("speech/hello.json", project.sidecar().to_string());
+    auto reopened = project.open();
+    const auto recovered = reopened->recover_owner(reopened->working_revision(), "speech/hello",
+                                                   working.disk_source_revision,
+                                                   working.baseline_json, working.source_json);
+    INFO(recovered.error);
+    REQUIRE(recovered.accepted);
+    REQUIRE(dirty(*reopened, "speech/hello"));
+    const auto saved = save(*reopened, {"speech:hello"});
+    INFO(saved.error);
+    REQUIRE(saved.accepted);
+    REQUIRE(Json::parse(project.read("speech/hello.json")) == project.sidecar(150));
+}
+
+TEST_CASE("the editor document carries saved and unsaved timing")
+{
+    const ProjectFixture project;
+    project.write("speech/hello.json", project.sidecar().to_string());
+    project.write("speech/broken.json", "{");
+    auto session = project.open();
+    const auto document = [&](bool editor) {
+        const auto prepared = session->prepare_complete_working(session->working_revision(), {},
+                                                                false, false, editor);
+        INFO(prepared.error);
+        REQUIRE(prepared.accepted);
+        return Json::parse(prepared.complete_project_json);
+    };
+    REQUIRE_FALSE(document(true).at("speech").contains("broken"));
+    apply(*session, {{Op::Replace, "/speech/hello/revealTimingTracks",
+                      project.sidecar(150).at("revealTimingTracks").to_string()}});
+    REQUIRE(document(true).at("speech").at("hello") == project.sidecar(150));
+    REQUIRE_FALSE(document(false).contains("speech"));
 }

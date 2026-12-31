@@ -180,4 +180,9 @@ export type RevealTimingMarker = z.infer<typeof revealTimingMarkerSchema>;
 export type RevealTimingTrack = z.infer<typeof revealTimingTrackSchema>;
 export type SpeechSidecar = z.infer<typeof speechSidecarSchema>;
 
+/** The native Project Session owner of one sidecar, `speech/<audio-asset-id>`. */
+export function isSpeechOwner(owner: string): boolean {
+  return /^speech\/[a-z][a-z0-9-]*$/u.test(owner);
+}
+
 export const speechSidecarPath = (audioAssetId: string) => `speech/${audioAssetId}.json`;

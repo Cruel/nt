@@ -177,7 +177,7 @@ export function restoreSaveUnitPatchesFromSaved(
   );
 }
 
-function restorePathPatchesFromSaved(
+export function restorePathPatchesFromSaved(
   path: JsonPointer,
   currentDocument: JsonValue,
   savedDocument: JsonValue | null,

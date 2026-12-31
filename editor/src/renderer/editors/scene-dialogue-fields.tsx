@@ -608,6 +608,20 @@ export function useDialogueEditorFields(
           onError: setCommandError,
         })
       : Promise.resolve(false);
+  // Speech Sidecars and translations name these IDs too, so the command works on the whole Project.
+  const renameIdentity = async (segmentId: string, nextId: string, cueId?: string) => {
+    if (!id) return false;
+    const result = await projectEdits.execute(() => ({
+      type: cueId ? 'dialogue.renameCue' : 'dialogue.renameSegment',
+      payload: { dialogueId: id, segmentId, nextId, ...(cueId ? { cueId } : {}) },
+      originSaveUnitId: recordSaveUnitId('dialogues', id),
+      persistencePolicy: 'manual-save' as const,
+    }));
+    setCommandError(
+      result.ok ? null : (result.diagnostics[0]?.message ?? 'Native structural edit rejected.'),
+    );
+    return result.ok;
+  };
   return {
     data,
     feedback: (
@@ -627,6 +641,7 @@ export function useDialogueEditorFields(
     ) => {
       void commitChecked(next, label, moves);
     },
+    renameIdentity,
     commitChecked,
   };
 }

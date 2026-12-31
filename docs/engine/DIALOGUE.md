@@ -280,7 +280,8 @@ before replacing `/dialogues/{id}/data`. Native validation checks graph rules an
 The Dialogue editor supports:
 
 - creation, selection, type replacement, deletion, and safe stable-ID rename for blocks;
-- dense Sequence transcript editing and safe segment-ID rename;
+- dense Sequence transcript editing and safe segment-ID and cue-ID rename, which also updates
+  [speech timing](ASSET.md#speech-timing) and translated cue positions;
 - child Scene target/input/UI-policy editing and Handoff payload/condition editing;
 - ordered Choice edge creation, editing, reordering, deletion, and safe edge-ID rename;
 - typed text-source, Character, Condition, shared Gameplay Command, show-once, logging, autosave, and completion fields;

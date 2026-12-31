@@ -14,7 +14,7 @@ import {
   type JsonPointer,
 } from './json-pointer';
 import { cloneJsonValue, type JsonValue } from './json-value';
-import { recordSaveUnitId, SAVE_UNIT_IDS } from './save-unit-registry';
+import { recordSaveUnitId, SAVE_UNIT_IDS, speechSaveUnitId } from './save-unit-registry';
 import type { SaveUnitId } from './save-unit-types';
 
 export type UnsafeRebasePolicy = 'reject-command' | 'convert-to-manual-save';
@@ -219,6 +219,16 @@ function entityRenameRemap(payload: unknown): AutoCommitIdentityRemap[] {
       fromSaveUnitId: `record:${collection}:${fromId}`,
       toSaveUnitId: `record:${collection}:${toId}`,
     },
+    ...(collection === 'assets'
+      ? [
+          {
+            fromPath: `/speech/${escape(fromId)}`,
+            toPath: `/speech/${escape(toId)}`,
+            fromSaveUnitId: speechSaveUnitId(fromId),
+            toSaveUnitId: speechSaveUnitId(toId),
+          },
+        ]
+      : []),
   ];
 }
 

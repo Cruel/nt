@@ -15,6 +15,8 @@ import { cloneJsonValue, type JsonValue } from './json-value';
 import { diffJsonDocuments } from './project-external-reconciliation';
 import { rebaseRecoveryOverlays } from './project-recovery-rebase';
 import { isAuthoringCollectionKey } from '../../shared/project-schema/authoring-collections';
+import { isSpeechOwner } from '../../shared/project-schema/authoring-speech';
+import { speechSaveUnitId } from './save-unit-registry';
 
 type Source = {
   source: unknown;
@@ -56,10 +58,11 @@ const localizationFileRoots: Record<string, readonly string[]> = {
 
 export { nativeOwnersForChangedSources } from '../../shared/native-external-source-owners';
 
-function diskPath(owner: string): string {
+export function nativeOwnerDiskPath(owner: string): string {
   if (owner === 'project' || owner === 'editor' || owner === 'traits' || owner === 'typography')
     return `${owner}.yaml`;
   if (owner.startsWith('i18n/')) return owner;
+  if (isSpeechOwner(owner)) return `${owner}.json`;
   if (owner.startsWith('layouts/')) return `records/${owner}/layout.yaml`;
   return `records/${owner}.yaml`;
 }
@@ -156,6 +159,7 @@ export function nativeSaveUnitForPath(path: string): string {
   if (segments[1] === 'localization') return 'project:localization';
   if (segments[1] === 'traits') return 'collection:traits';
   if (segments[1] === 'typography') return 'project:typography';
+  if (segments[1] === 'speech' && segments[2]) return speechSaveUnitId(segments[2]);
   if (segments[1] === 'export') return 'project:platform-export-profiles';
   if (segments.length > 2 && segments[1] && segments[2] && isAuthoringCollectionKey(segments[1]))
     return `record:${segments[1]}:${segments[2]}`;
@@ -251,7 +255,9 @@ export function projectNativeExternalResult(input: {
         conflictingPaths: [...new Set([...(previous?.conflictingPaths ?? []), path])].sort(),
         externalFileRevisions: {
           ...previous?.externalFileRevisions,
-          [diskPath(conflict.owner)]: conflict.revision as `xxh3-128:${string}` | 'absent',
+          [nativeOwnerDiskPath(conflict.owner)]: conflict.revision as
+            | `xxh3-128:${string}`
+            | 'absent',
         },
       };
       conflicts.set(unit, newConflict);

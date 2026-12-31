@@ -22,7 +22,11 @@ import {
   selectDraftEntriesForTab,
   useDraftDirtyStore,
 } from './draft-dirty-store';
-import { getTabDirtyState, restoreSaveUnitPatchesFromSaved } from './dirty-state';
+import {
+  getTabDirtyState,
+  restorePathPatchesFromSaved,
+  restoreSaveUnitPatchesFromSaved,
+} from './dirty-state';
 import { projectNativeExternalResult } from '@/project/native-external-projection';
 import { MUTATION_SURFACE_ATTRIBUTIONS } from '@/project/save-unit-registry';
 import { saveActiveSaveUnit } from '@/project/project-save-coordinator';
@@ -35,9 +39,9 @@ import {
   mergeEditorProjectState,
   setLoadedEditorProjectState,
 } from './project-editor-state';
-import type { JsonPointer } from '@/project/json-pointer';
+import { buildJsonPointer, type JsonPointer } from '@/project/json-pointer';
 import { useWorkbenchStore } from './workbench-store';
-import { tabCloseRequiresDirtyPrompt } from './close-guard-store';
+import { speechSaveUnitsClosing, tabCloseRequiresDirtyPrompt } from './close-guard-store';
 import { selectPendingSaveUnitIds, usePendingInputStore } from './pending-input-store';
 
 export function DirtyCloseDialog() {
@@ -95,9 +99,10 @@ export function DirtyCloseDialog() {
     () => new Set(pendingClose?.tabIds ?? []),
     [pendingClose?.tabIds],
   );
-  const dirtyTabStates = pendingDirtyStates.filter(
-    (entry) => entry.dirty.dirty && tabCloseRequiresDirtyPrompt(entry.tab.id, requestedTabIds),
+  const dirtyTabStates = pendingDirtyStates.filter((entry) =>
+    tabCloseRequiresDirtyPrompt(entry.tab.id, requestedTabIds),
   );
+  const speechSaveUnitIds = pendingClose ? speechSaveUnitsClosing(requestedTabIds) : [];
   const draftOnlyTabIds = new Set(
     dirtyTabStates
       .filter(
@@ -159,8 +164,9 @@ export function DirtyCloseDialog() {
         ...new Set(
           dirtyTabStates
             .filter(({ tab: dirtyTab }) => !draftOnlyTabIds.has(dirtyTab.id))
-            .map(({ dirty }) => dirty.saveUnitId)
-            .filter((saveUnitId): saveUnitId is string => Boolean(saveUnitId)),
+            .map(({ dirty }) => (dirty.dirty ? dirty.saveUnitId : null))
+            .filter((saveUnitId): saveUnitId is string => Boolean(saveUnitId))
+            .concat(speechSaveUnitIds),
         ),
       ];
       for (const saveUnitId of saveUnitIds) {
@@ -243,7 +249,7 @@ export function DirtyCloseDialog() {
       const latest = useProjectStore.getState();
       const latestRecovery = buildCurrentEditorRecoveryState();
       const patches = dirtyTabStates.flatMap(({ tab: dirtyTab, dirty }) => {
-        if (draftOnlyTabIds.has(dirtyTab.id)) return [];
+        if (draftOnlyTabIds.has(dirtyTab.id) || !dirty.dirty) return [];
         if (dirty.saveUnitId && restoredSaveUnitIds.has(dirty.saveUnitId)) return [];
         if (dirty.saveUnitId) restoredSaveUnitIds.add(dirty.saveUnitId);
         const recoveryPaths = dirty.saveUnitId
@@ -258,6 +264,16 @@ export function DirtyCloseDialog() {
           recoveryPaths ?? [],
         );
       });
+      for (const saveUnitId of speechSaveUnitIds) {
+        restoredSaveUnitIds.add(saveUnitId);
+        patches.push(
+          ...restorePathPatchesFromSaved(
+            buildJsonPointer(['speech', saveUnitId.slice('speech:'.length)]),
+            latest.document!,
+            latest.savedDocument,
+          ),
+        );
+      }
       const discardUsingNativeDisk = async (): Promise<boolean> => {
         for (const saveUnitId of restoredSaveUnitIds) {
           const result = await useCommandStore.getState().useNativeDiskUnitAsync(
@@ -389,9 +405,9 @@ export function DirtyCloseDialog() {
     }
   };
 
-  const hasPersistentDirty = dirtyTabStates.some(
-    (entry) => entry.dirty.persistentDirty || entry.dirty.pendingInputDirty,
-  );
+  const hasPersistentDirty =
+    speechSaveUnitIds.length > 0 ||
+    dirtyTabStates.some((entry) => entry.dirty.persistentDirty || entry.dirty.pendingInputDirty);
   const hasDraftDirty = dirtyTabStates.some((entry) => entry.dirty.draftDirty);
   const onlyTabLocalDraftResolution =
     dirtyTabStates.length > 0 &&

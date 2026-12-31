@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isSpeechOwner } from '../project-schema/authoring-speech';
 
 /** Same-build editor-local projection, not a Project Workspace format or recovery authority. */
 export const WORKING_SOURCE_ROOT = '.noveltea/editor/working';
@@ -52,6 +53,7 @@ export function isWorkingSourceOwner(sourcePath: string): boolean {
   if (['project.yaml', 'traits.yaml', 'editor.yaml', 'typography.yaml'].includes(sourcePath))
     return true;
   if (localizationOwners.has(sourcePath)) return true;
+  if (/^speech\/[a-z][a-z0-9-]*\.json$/.test(sourcePath)) return true;
   if (/^i18n\/(locales|assets)\/[^/]+\.yaml$/.test(sourcePath)) return true;
   const record = /^records\/([^/]+)\/([^/]+)\.yaml$/.exec(sourcePath);
   if (record && record[1] !== 'layouts' && recordCollections.has(record[1]!)) return true;
@@ -67,6 +69,7 @@ export function workingSourceForNativeOwner(nativeOwner: string): string | null 
   if (nativeOwner === 'typography') return 'typography.yaml';
   if (nativeOwner === 'editor') return 'editor.yaml';
   if (isWorkingSourceOwner(nativeOwner)) return nativeOwner;
+  if (isSpeechOwner(nativeOwner)) return `${nativeOwner}.json`;
   const record = /^([^/]+)\/([^/]+)$/.exec(nativeOwner);
   if (!record || !recordCollections.has(record[1]!)) return null;
   const path =

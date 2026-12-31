@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { isSpeechOwner } from '../../shared/project-schema/authoring-speech';
 import { decodeStructuredYaml } from '../../shared/project-workspace/structured-yaml-source';
 import { assertWorkspaceYamlReferences } from '../../shared/project-workspace/workspace-reference-source';
 import {
@@ -49,6 +50,8 @@ function sourceOwner(sourcePath: string): string {
   if (sourcePath === 'editor.yaml') return 'editor';
   if (sourcePath === 'traits.yaml') return 'traits';
   if (sourcePath === 'typography.yaml') return 'typography';
+  const speech = /^(speech\/[^/]+)\.json$/.exec(sourcePath);
+  if (speech) return speech[1]!;
   const record = /^records\/([^/]+)\/([^/]+)\.yaml$/.exec(sourcePath);
   if (record && record[1] !== 'layouts') return `${record[1]}/${record[2]}`;
   const layout = /^records\/layouts\/([^/]+)\/layout\.yaml$/.exec(sourcePath);
@@ -329,7 +332,8 @@ export async function planOfflineWorkingSourceImport(
         continue;
       }
       const text = checkpoint.textSources[owner];
-      if (text || !sourcePath.endsWith('.yaml')) {
+      const speech = isSpeechOwner(owner);
+      if (text || (!speech && !sourcePath.endsWith('.yaml'))) {
         if (
           !text ||
           !baseline ||
@@ -361,8 +365,11 @@ export async function planOfflineWorkingSourceImport(
         warn(sourcePath, 'No matching acknowledged native owner baseline for this agent edit.');
         continue;
       }
-      const previous = decodeStructuredYaml(baseline.toString('utf8'));
-      const agent = decodeStructuredYaml(new TextDecoder('utf-8', { fatal: true }).decode(current));
+      const decode = speech
+        ? (source: string): unknown => JSON.parse(source)
+        : decodeStructuredYaml;
+      const previous = decode(baseline.toString('utf8'));
+      const agent = decode(new TextDecoder('utf-8', { fatal: true }).decode(current));
       if (!mapping(previous) || !mapping(agent) || !mapping(evidence.working)) {
         warn(sourcePath, 'Working YAML has an invalid root or native checkpoint evidence.');
         continue;
@@ -373,7 +380,7 @@ export async function planOfflineWorkingSourceImport(
       }
       // Do not let the normalized editor patch writer silently compact a
       // noncanonical reference introduced by an external physical YAML edit.
-      assertWorkspaceYamlReferences(sourcePath, agent);
+      if (!speech) assertWorkspaceYamlReferences(sourcePath, agent);
       const agentDiff = diffs(previous, agent);
       const nativeDiff = diffs(previous, native.source);
       const nativeEdits = nativeDiff.filter((edit) =>

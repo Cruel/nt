@@ -4335,7 +4335,7 @@ bool ProjectSession::advance_semantic_graph_owners(const std::set<std::string>& 
         if (owner == "project" || owner == "traits" || owner == "editor" ||
             owner.starts_with("i18n/"))
             fixed.insert(owner);
-        else
+        else if (!owner.starts_with("speech/")) // Sidecars add no graph nodes.
             structural.insert(owner);
     }
     if (fixed.empty())

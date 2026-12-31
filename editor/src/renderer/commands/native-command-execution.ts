@@ -83,6 +83,9 @@ function authoritativeSource(
   } else if ((family === 'editor' || family === 'traits') && segments.length > 1) {
     owner = family;
     relative = buildJsonPointer(segments.slice(1));
+  } else if (family === 'speech' && segments.length >= 2) {
+    owner = `${family}/${segments[1]}`;
+    relative = segments.length === 2 ? '/' : buildJsonPointer(segments.slice(2));
   } else if (isAuthoringCollectionKey(family) && segments.length >= 2) {
     owner = `${family}/${segments[1]}`;
     relative = buildJsonPointer(segments.slice(2));
@@ -122,7 +125,11 @@ export function assertNativeProjection(
     // A native root Remove can cancel an unborn record. No record source
     // remains to inspect; require an explicit affected-owner acknowledgment
     // and verify the projected collection no longer contains the ID.
-    if (patch.op === 'remove' && segments.length === 2 && isAuthoringCollectionKey(segments[0])) {
+    if (
+      patch.op === 'remove' &&
+      segments.length === 2 &&
+      (segments[0] === 'speech' || isAuthoringCollectionKey(segments[0]))
+    ) {
       const owner = `${segments[0]}/${segments[1]}`;
       if (
         acknowledged.affectedRecords.includes(owner) &&

@@ -801,14 +801,30 @@ SpeechPreparation prepare_speech(SpeechProject& project, const std::string& audi
     return result;
 }
 
+bool rename_speech_dialogue(SpeechSidecar& sidecar, std::string_view from, std::string_view to)
+{
+    bool changed = false;
+    for (auto& track : sidecar.tracks)
+        if (track.key.dialogue == from) {
+            track.key.dialogue = to;
+            changed = true;
+        }
+    return changed;
+}
+
 std::string canonical_speech_sidecar(const SpeechSidecar& sidecar)
 {
-    auto tracks = sidecar.tracks;
-    std::ranges::sort(tracks, {}, &SpeechTrack::key);
+    auto sorted = sidecar;
+    std::ranges::sort(sorted.tracks, {}, &SpeechTrack::key);
+    return speech_sidecar_text(sorted);
+}
+
+std::string speech_sidecar_text(const SpeechSidecar& sidecar)
+{
     Json result = Json::object();
     result["recording"] = write_recording(sidecar.recording);
     auto authored = Json::array();
-    for (const auto& track : tracks) {
+    for (const auto& track : sidecar.tracks) {
         Json entry = Json::object();
         entry["dialogue"] = track.key.dialogue;
         entry["line"] = track.key.line;

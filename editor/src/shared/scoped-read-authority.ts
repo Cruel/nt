@@ -82,6 +82,7 @@ export function physicalPathRequiredBySemanticPaths(
     }
     const record = /^\/([^/]+)\/([^/]+)/u.exec(semanticPath);
     if (record) {
+      if (record[1] === 'speech' && path === `speech/${record[2]}.json`) return true;
       const stem = `records/${record[1]}/${record[2]}`;
       if (path === `${stem}.yaml` || path === `${stem}.json`) return true;
       if (

@@ -291,6 +291,8 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   [/^\/assets\/\*\/data\/imageMetadata\//, OWNER],
   [/^\/assets\/\*\/data\/audioLoop\//, OWNER],
   [/^\/assets\/\*\/data\/speechSidecar$/, OWNER],
+  // Timing names Dialogues but adds no graph edge; Speech Sidecar diagnostics check those names.
+  [/^\/speech\//, NONE],
   [/^\/assets\/\*\/data\/videoEncoding(?:\/|$)/, OWNER],
   [/^\/assets\/\*\/data\/videoSubtitles(?:\/|$)/, OWNER],
   [/^\/assets\/\*\/data\/videoMarkers(?:\/|$)/, OWNER],
@@ -2006,6 +2008,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     scripts: 'ed763f32',
     sessionStages: '664fb502',
     settings: '9abfe215',
+    speech: '04143d3c',
     stages: 'c5191a5b',
     tests: '776de8de',
     traits: '371bbceb',

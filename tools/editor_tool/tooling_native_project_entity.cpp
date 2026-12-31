@@ -8,6 +8,7 @@
 #include "../project_authoring/room_session.hpp"
 #include "../project_authoring/source_analysis.hpp"
 #include "../project_authoring/source_authority.hpp"
+#include "../project_authoring/speech_semantics.hpp"
 #include "../project_authoring/yaml_codec.hpp"
 #include "../project_authoring/yaml_transaction.hpp"
 
@@ -909,6 +910,58 @@ Json relocate_or_remove(const Json& request, ProjectSession& session,
                                    .edits = {},
                                    .create_source = current_source,
                                    .erase = false});
+        }
+    }
+    // A Speech Sidecar belongs to its Audio Asset, and its tracks name Dialogues.
+    if (family == "assets") {
+        const auto sidecar = speech_sidecar_path(id);
+        if (std::filesystem::is_regular_file(root / sidecar)) {
+            const auto bytes = read_text(root / sidecar);
+            targets.push_back({.path = sidecar,
+                               .expected_revision = exact_source_revision(bytes),
+                               .baseline_source = bytes,
+                               .edits = {},
+                               .create_source = std::nullopt,
+                               .erase = true});
+            if (rename)
+                targets.push_back({.path = speech_sidecar_path(to_id),
+                                   .expected_revision = "absent",
+                                   .baseline_source = "",
+                                   .edits = {},
+                                   .create_source = bytes,
+                                   .erase = false});
+        }
+    } else if (family == "dialogues" && rename) {
+        for (const auto& file : session.file_inventory()) {
+            if (speech_sidecar_asset(file.path).empty() ||
+                !std::filesystem::is_regular_file(root / file.path))
+                continue;
+            const auto bytes = read_text(root / file.path);
+            auto parsed = parse_speech_sidecar(bytes);
+            if (!parsed.sidecar) {
+                if (bytes.find("\"" + id + "\"") != std::string::npos)
+                    return failure("Repair the invalid Speech Sidecar before this rename: " +
+                                   file.path);
+                continue;
+            }
+            const bool names_target =
+                std::ranges::any_of(parsed.sidecar->tracks, [&](const auto& track) {
+                    return track.key.dialogue == to_id;
+                });
+            if (!rename_speech_dialogue(*parsed.sidecar, id, to_id))
+                continue;
+            // Those tracks are broken references. Joining them would attach unrelated timing.
+            if (names_target)
+                return failure("Repair the Speech Sidecar timing that already names '" + to_id +
+                               "' before this rename: " + file.path);
+            targets.push_back({.path = file.path,
+                               .expected_revision = exact_source_revision(bytes),
+                               .baseline_source = bytes,
+                               .edits = {},
+                               .create_source = std::nullopt,
+                               .raw_text_source = speech_sidecar_text(*parsed.sidecar)});
+            reference_repairs.insert("/speech/" +
+                                     pointer_segment(speech_sidecar_asset(file.path)));
         }
     }
     Json plan_writes = Json::array(), plan_deletes = Json::array();

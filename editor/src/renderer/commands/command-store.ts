@@ -264,7 +264,7 @@ function nativeStructuralOwners(patches: readonly JsonPatchOperation[]): Record<
       if (!target) throw new Error(`Unsupported native localization owner: ${patch.path}`);
       owner = target.owner;
       relative = target.relative;
-    } else if (isAuthoringCollectionKey(family) && segments.length >= 2) {
+    } else if ((family === 'speech' || isAuthoringCollectionKey(family)) && segments.length >= 2) {
       owner = `${family}/${segments[1]}`;
       relative = segments.length === 2 ? '/' : buildJsonPointer(segments.slice(2));
     } else if (family === 'editor' || family === 'traits' || family === 'typography') {

@@ -786,6 +786,8 @@ target_link_libraries(noveltea_speech_timing_tests PRIVATE
     noveltea_jsoncons
     Catch2::Catch2WithMain
 )
+target_compile_definitions(noveltea_speech_timing_tests PRIVATE
+    NOVELTEA_SPEECH_TEST_PROJECT="${CMAKE_SOURCE_DIR}/editor/src/renderer/test/fixtures/project-compiler-cli/minimal-project")
 noveltea_apply_policy_warnings(noveltea_speech_timing_tests)
 catch_discover_tests(noveltea_speech_timing_tests TEST_PREFIX "noveltea_speech_timing::")
 

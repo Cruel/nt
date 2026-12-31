@@ -116,7 +116,9 @@ export function patchOwner(path: string): string {
   if (path.startsWith('/editor/')) return 'editor';
   if (path.startsWith('/traits/')) return 'traits';
   const match = /^\/([^/]+)\/([^/]+)(?:\/|$)/.exec(path);
-  return match && isAuthoringCollectionKey(match[1]) ? `${match[1]}/${match[2]}` : 'project';
+  return match && (match[1] === 'speech' || isAuthoringCollectionKey(match[1]))
+    ? `${match[1]}/${match[2]}`
+    : 'project';
 }
 
 function overlaps(a: string, b: string): boolean {

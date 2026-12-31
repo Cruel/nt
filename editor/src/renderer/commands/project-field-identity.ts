@@ -10,6 +10,7 @@ import {
   RECORD_SAVE_UNIT_COLLECTIONS,
   SAVE_UNIT_IDS,
   recordSaveUnitId,
+  speechSaveUnitId,
 } from '@/project/save-unit-registry';
 
 /** A field owner is independent of the tab currently presenting it. */
@@ -32,6 +33,7 @@ export function fieldSaveUnitForPath(path: string): string | null {
   if (PROJECT_SETTINGS_OWNED_PATHS.some((root) => under(path, root)))
     return PROJECT_SETTINGS_SAVE_UNIT_ID;
   if (under(path, '/typography')) return SAVE_UNIT_IDS.typography;
+  if (segments[0] === 'speech' && segments[1]) return speechSaveUnitId(segments[1]);
   if (
     segments[0] === 'editor' &&
     segments[1] === 'tags' &&

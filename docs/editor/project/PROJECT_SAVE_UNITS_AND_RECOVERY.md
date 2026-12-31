@@ -16,6 +16,7 @@ same Room share one unit and one unsaved state.
 | `project:settings` | Project settings; the exact paths are in `PROJECT_SETTINGS_OWNED_PATHS` |
 | `project:platform-export-profiles` | `/export/runtime` and `/export/profiles` |
 | `project:localization`, `project:typography`, `project:chapters`, `project:tags` | The content each name says |
+| `speech:<audio-asset-id>` | The [Speech Sidecar](../../engine/ASSET.md#speech-timing) of one recording, shared by the Dialogue Editor and the Audio Asset Editor |
 | `source-file:<path>` | One Lua, RML, RCSS or Shader file |
 | `workflow:*`, `structure:*` | Where a change came from, for changes made outside an editor tab |
 | `tool:*` | Nothing. The tab has no Project content |
@@ -29,6 +30,10 @@ renderer decides that mapping.
   rejected. Changes made outside an editor tab take both from `MUTATION_SURFACE_ATTRIBUTIONS`.
 - When a command also changes another record, that part belongs to the other record's unit. The parts form one
   **atomic group** and are saved together or not at all.
+- An atomic group lasts until it is saved. After that, its units can be saved separately again. Undoing a saved group
+  makes a new unsaved change that is again saved as a whole.
+- Saving the first timing of a recording also saves its `speechSidecar` declaration, and renaming a Line or cue also
+  saves the timing and translations that name it. Each is one command, so each is one atomic group.
 - An Interactable Instance has no unit of its own. Its edit belongs to the Room, Interactable or Project settings
   editor that made it.
 - A unit is unsaved when its content differs from the saved document or recovery has an entry for it. Tab flags and
@@ -56,7 +61,7 @@ Typing must appear at once, before the native session has accepted it. `projectE
 
 | Action | Behavior |
 | --- | --- |
-| **Save** (`Ctrl+S`) | Saves the active tab's unit and its atomic group |
+| **Save** (`Ctrl+S`) | Saves the unit under focus and its atomic group. That is the active tab's unit, unless focus is in a view marked `data-save-unit`, such as a waveform |
 | **Save All** | Saves every unit it can. Blocked units stay unsaved |
 | **Autosave** | Saves `project:settings` and `project:platform-export-profiles` shortly after an accepted edit |
 | **Structural commands** | Create, rename, delete and import [save at once](PROJECT_STRUCTURAL_COMMAND_PERSISTENCE.md) |
@@ -150,6 +155,7 @@ Rules for changing this code:
 - Closing one of several views of a unit asks nothing, unless that view has its own unapplied draft.
 - Closing the last view of an unsaved unit asks **Save**, **Don't Save** or **Cancel**. Don't Save first waits for edits
   already on their way, then restores the unit's saved content everywhere it applied, including `editor.yaml` metadata.
+- A Dialogue tab and an Audio Asset tab are both views of the recording's `speech:` unit, besides their own unit.
 - If sending the last edits fails, the tab stays open.
 - A Hotspot Focus draft belongs to its tab. It is applied only if the image, its revision and the Hotspot mode still
   match. Otherwise it is kept as unresolved work, not placed on the new image.
@@ -169,6 +175,7 @@ Rules for changing this code:
 In `editor/src/renderer/test/`:
 
 - `save-unit-registry.test.ts`, `project-save-coordinator.test.ts`: ownership, Save, Save All and atomic groups
+- `speech-save-unit.test.tsx`: Speech Sidecars, and the renames that change several units
 - `native-dirty-recovery.test.ts`, `editor-project-recovery.test.ts`: checkpoints, damage and reopening
 - `native-save-integration-608.test.ts`: Save, recovery and conflicts with the real native addon
 

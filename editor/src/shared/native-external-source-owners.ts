@@ -1,4 +1,5 @@
 import { isAuthoringCollectionKey } from './project-schema/authoring-collections';
+import { isSpeechOwner } from './project-schema/authoring-speech';
 
 /** Map physical observer hints to the native structured reconciliation lane.
  * The native owner, not this mapping, admits the actual disk bytes. */
@@ -14,8 +15,11 @@ export function nativeOwnersForChangedSources(paths: readonly string[]): string[
     else if (/^i18n\/(?:locales|assets)\/[^/]+\.yaml$/.test(path)) owners.add(path);
     else {
       const layout = /^records\/layouts\/([^/]+)\/layout\.yaml$/.exec(path);
+      const speech = /^(speech\/[^/]+)\.json$/.exec(path);
       const record = /^records\/([^/]+)\/([^/]+)\.yaml$/.exec(path);
-      if (layout) owners.add(`layouts/${layout[1]}`);
+      if (speech) {
+        if (isSpeechOwner(speech[1]!)) owners.add(speech[1]!);
+      } else if (layout) owners.add(`layouts/${layout[1]}`);
       else if (record && isAuthoringCollectionKey(record[1]))
         owners.add(`${record[1]}/${record[2]}`);
     }

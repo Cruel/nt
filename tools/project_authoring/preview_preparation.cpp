@@ -1,4 +1,5 @@
 #include "room_session.hpp"
+#include "speech_semantics.hpp"
 #include "validation_work_instrumentation.hpp"
 #include "working_validation_error.hpp"
 
@@ -194,6 +195,8 @@ ProjectSession::prepare_working(std::uint64_t expected_revision, std::string_vie
                 changed.insert_or_assign("typography", Json::null());
                 continue;
             }
+            if (owner.starts_with("speech/"))
+                continue; // Not part of the prepared Project document.
             const auto separator = owner.find('/');
             const auto family = owner.substr(0, separator);
             const auto id = owner.substr(separator + 1);
@@ -205,6 +208,8 @@ ProjectSession::prepare_working(std::uint64_t expected_revision, std::string_vie
             prepared.source_revisions.emplace(relative, session->snapshot().disk_source_revision);
         }
         for (const auto& [owner, session] : records_) {
+            if (owner.starts_with("speech/"))
+                continue;
             const auto state = session->snapshot();
             const auto separator = owner.find('/');
             const auto family = owner.substr(0, separator);
@@ -627,6 +632,19 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
         // allowing runtime consumers to verify without a TypeScript baseline.
         for (const auto& [relative, revision] : *physical)
             prepared.source_revisions.insert_or_assign(relative, revision);
+        // Only the editor edits timing in its Project document. An invalid file stays out of it and
+        // is reported by validation, but an unsaved edit is never dropped.
+        if (editor_projection)
+            for (const auto& sidecar : speech_sidecar_sources()) {
+                if (!records_.contains("speech/" + sidecar.asset) &&
+                    !parse_speech_sidecar(sidecar.bytes).sidecar)
+                    continue;
+                if (!overlaid)
+                    overlaid = complete;
+                if (!overlaid->contains("speech"))
+                    overlaid->insert_or_assign("speech", Json::object());
+                (*overlaid)["speech"].insert_or_assign(sidecar.asset, Json::parse(sidecar.bytes));
+            }
         std::set<std::string> runtime_assets;
         const auto& projected = overlaid ? *overlaid : complete;
         collect_runtime_asset_references(projected, "", runtime_assets);
@@ -767,7 +785,8 @@ ProjectSession::working_validation_generation(std::uint64_t expected_revision,
         owners.insert(owner);
     std::set<std::string> collections;
     for (const auto& owner : owners) {
-        if (owner.starts_with("i18n/") || deleted_records_.contains(owner))
+        if (owner.starts_with("i18n/") || owner.starts_with("speech/") ||
+            deleted_records_.contains(owner))
             continue;
         const auto separator = owner.find('/');
         const bool fixed = owner == "traits" || owner == "editor" || owner == "typography";

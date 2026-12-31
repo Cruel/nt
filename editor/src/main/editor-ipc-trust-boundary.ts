@@ -848,7 +848,10 @@ export const nativeProjectReconcileArgumentsSchema = z.tuple([
       .string()
       .max(128)
       .regex(
-        new RegExp(`^(?:${[...authoringCollectionKeys, 'i18n'].join('|')})/[a-z][a-z0-9-]*$`, 'u'),
+        new RegExp(
+          `^(?:${[...authoringCollectionKeys, 'i18n', 'speech'].join('|')})/[a-z][a-z0-9-]*$`,
+          'u',
+        ),
       ),
   ]),
 ]);

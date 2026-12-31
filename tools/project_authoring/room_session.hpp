@@ -22,6 +22,8 @@
 
 namespace noveltea::authoring {
 
+struct SpeechSidecarSource;
+
 struct RoomPatch {
     enum class Operation {
         Add,
@@ -137,6 +139,11 @@ public:
     static std::unique_ptr<RoomSession>
     stage_new_localization_source(const std::filesystem::path& project_root,
                                   std::string_view relative_path);
+    static std::unique_ptr<RoomSession>
+    open_speech_source(const std::filesystem::path& project_root, std::string audio_asset,
+                       std::string& error);
+    static std::unique_ptr<RoomSession>
+    stage_new_speech_source(const std::filesystem::path& project_root, std::string audio_asset);
 
     RoomSessionSnapshot snapshot() const;
     RoomSessionResult patch(std::uint64_t expected_working_revision,
@@ -183,6 +190,7 @@ private:
     bool is_traits_ = false;
     bool is_typography_ = false;
     bool is_localization_ = false;
+    bool is_speech_ = false; // strict JSON, unlike every other source
     bool is_map_ = false;
     std::string record_family_ = "rooms";
     std::string validation_contract_;
@@ -667,6 +675,8 @@ private:
     void reindex_asset_consumers(std::string_view asset_id);
     ValidationResult validate_working_localization() const;
     void append_text_source_diagnostics(RoomSessionSnapshot& state) const;
+    // Every Speech Sidecar with its working content, sorted by Audio Asset.
+    std::vector<SpeechSidecarSource> speech_sidecar_sources() const;
     void append_speech_diagnostics(
         RoomSessionSnapshot& state,
         const std::function<std::optional<std::string>(std::string_view, std::string_view)>&

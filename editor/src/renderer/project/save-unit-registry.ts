@@ -205,6 +205,43 @@ export function structuralSaveUnitId(collection: string): SaveUnitId {
   return `structure:${collection}`;
 }
 
+/** The timing of one recording. Every Dialogue Line and the Audio Asset Editor share this unit. */
+export function speechSaveUnitId(audioAssetId: string): SaveUnitId {
+  return `speech:${audioAssetId}`;
+}
+
+/** The unit of the last focused view inside the active tab. A view that edits another unit than its
+ * tab, such as a waveform, marks its root element with `data-save-unit`. */
+export function focusedSaveUnitId(): SaveUnitId | null {
+  if (typeof document === 'undefined') return null;
+  const owner = document.activeElement?.closest<HTMLElement>('[data-save-unit]');
+  return owner?.dataset.saveUnit || null;
+}
+
+/** Speech Sidecars that a tab presents besides its own Save unit. */
+export function speechSaveUnitsForTab(
+  tab: WorkbenchTab,
+  projects: readonly (JsonValue | null)[],
+): SaveUnitId[] {
+  const id = tab.resource?.entityId;
+  if (!id || (tab.editorType !== 'asset-detail' && tab.editorType !== 'dialogue-detail')) return [];
+  const units = new Set<SaveUnitId>();
+  for (const project of projects) {
+    const speech = (project as { speech?: Record<string, unknown> } | null)?.speech ?? {};
+    for (const [asset, sidecar] of Object.entries(speech)) {
+      const tracks = (sidecar as { revealTimingTracks?: unknown } | null)?.revealTimingTracks;
+      if (
+        tab.editorType === 'asset-detail'
+          ? asset === id
+          : Array.isArray(tracks) &&
+            tracks.some((track: { dialogue?: unknown } | null) => track?.dialogue === id)
+      )
+        units.add(speechSaveUnitId(asset));
+    }
+  }
+  return [...units].sort();
+}
+
 export function sourceSaveUnitId(sourceId: string): SaveUnitId {
   return `source-file:${sourceId}`;
 }

@@ -262,6 +262,68 @@ describe('native working-source publisher (#625)', () => {
     }
   });
 
+  it('reconciles agent-edited speech timing as one JSON owner', async () => {
+    const { root } = await fixture();
+    const publisher = new NativeWorkingSourcePublisher(200, hash, exchange);
+    const timing = (timeMs: number) => ({
+      recording: { fingerprint: `xxh3-128:${'0'.repeat(32)}`, durationMs: 1000 },
+      revealTimingTracks: [{ dialogue: 'intro', markers: [{ timeMs, grapheme: 0 }] }],
+    });
+    try {
+      const disk = JSON.stringify(timing(0));
+      await mkdir(path.join(root, 'speech'));
+      await writeFile(path.join(root, 'speech/voice.json'), disk);
+      const diskRevision = hash(Buffer.from(disk));
+      const checkpoint = emptyCheckpoint();
+      checkpoint.ownerEvidence = {
+        'speech/voice': { diskRevision, baseline: timing(0), working: timing(50) },
+      };
+      const published = {
+        ...snapshot(),
+        recordSnapshots: {
+          'speech/voice': {
+            ...state('Working', 'Saved', diskRevision),
+            source: timing(50),
+            baseline: timing(0),
+            normalized: timing(50),
+          },
+        },
+      } as unknown as Snapshot;
+      publisher.schedule(root, 'project-1', published, checkpoint);
+      await publisher.flush();
+      const file = workingPath(root, 'files/speech/voice.json');
+      expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(timing(50));
+
+      await writeFile(file, JSON.stringify(timing(75)));
+      const imported = await planOfflineWorkingSourceImport(
+        root,
+        'project-1',
+        published,
+        checkpoint,
+        hash,
+      );
+      expect(imported).toMatchObject({
+        obstructed: false,
+        changes: [
+          {
+            owner: 'speech/voice',
+            patches: [
+              {
+                op: 'replace',
+                path: '/speech/voice/revealTimingTracks',
+                value: timing(75).revealTimingTracks,
+              },
+            ],
+            conflicts: [],
+          },
+        ],
+      });
+    } finally {
+      await publisher.cancel();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('preserves damaged, renamed and symlinked agent files instead of importing unknown evidence', async () => {
     const { root, revision } = await fixture();
     try {

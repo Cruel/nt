@@ -12,6 +12,7 @@ import {
   defaultAuthoringLocalization,
   authoringLocalizationSchema,
 } from './authoring-localization';
+import { speechSidecarSchema } from './authoring-speech';
 import { authoredMessageRefSchema, traitDefinitionSchema } from './authoring-properties';
 import { layoutStateShapeSchema } from './authoring-layouts';
 import { authoringCollectionSchemas } from './authoring-records';
@@ -94,6 +95,8 @@ export const authoringProjectSchema = z
     prefetchHints: z.record(entityIdSchema, prefetchHintSchema).default({}),
     traits: z.record(entityIdSchema, traitDefinitionSchema).default({}),
     typography: authoringTypographySchema.optional(),
+    // Editor-only working content of `speech/<audio-asset-id>.json`. Packages use the files.
+    speech: z.record(entityIdSchema, speechSidecarSchema).optional(),
     inventories: nativeOperation(
       'project.canonical-inventory',
       z

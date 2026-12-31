@@ -81,7 +81,11 @@ import { CandidateRepairReadyDialog } from '@/project/CandidateRepairReadyDialog
 import { useRepairPromptStore } from '@/project/repair-prompt-store';
 import { selectProjectDirty, useProjectStore } from '@/project/project-store';
 import { useManualSaveDirty } from '@/project/manual-save-state';
-import { MUTATION_SURFACE_ATTRIBUTIONS, resolveSaveUnitForTab } from '@/project/save-unit-registry';
+import {
+  MUTATION_SURFACE_ATTRIBUTIONS,
+  focusedSaveUnitId,
+  resolveSaveUnitForTab,
+} from '@/project/save-unit-registry';
 import { usePreferencesStore } from '@/stores/preferences-store';
 import { usePreviewManagerStore } from '@/preview/preview-manager-store';
 import { buildProjectTree, useWorkspaceStore } from '@/stores/workspace-store';
@@ -1971,12 +1975,10 @@ export function WorkspacePage() {
       const resolution = activeTab
         ? resolveSaveUnitForTab(activeTab, useProjectStore.getState().document)
         : null;
-      if (resolution?.status === 'savable')
-        await flushSpeculativeGestures(new Set([resolution.descriptor.id]));
-      if (
-        resolution?.status === 'savable' &&
-        !(await flushNativeFields(resolution.descriptor.id))
-      ) {
+      const saveUnitId =
+        focusedSaveUnitId() ?? (resolution?.status === 'savable' ? resolution.descriptor.id : null);
+      if (saveUnitId) await flushSpeculativeGestures(new Set([saveUnitId]));
+      if (saveUnitId && !(await flushNativeFields(saveUnitId))) {
         const message = t('projectField.savePending');
         setProjectSaveError(message);
         setStatusMessage(message);
@@ -2015,7 +2017,10 @@ export function WorkspacePage() {
       }
       await flushStructuralCommandPersistence();
       await settleProjectEditorMetadataWrites();
-      return publishSaveResult(await saveActiveSaveUnit(), 'Saved active item');
+      return publishSaveResult(
+        await saveActiveSaveUnit(saveUnitId ?? undefined),
+        'Saved active item',
+      );
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Save failed';
       setProjectSaveError(message);

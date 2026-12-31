@@ -2,13 +2,14 @@ import { useCommandStore } from '@/commands/command-store';
 import { getJsonAtPointer, hasJsonAtPointer, parseJsonPointer } from '@/project/json-pointer';
 import { applyJsonPatch, type JsonPatchOperation } from '@/project/json-patch';
 import { diffJsonDocuments } from '@/project/project-external-reconciliation';
-import { nativeExternalOwnerPath } from '@/project/native-external-projection';
+import { nativeExternalOwnerPath, nativeOwnerDiskPath } from '@/project/native-external-projection';
 import { cloneJsonValue, jsonValuesEqual, toJsonValue, type JsonValue } from '@/project/json-value';
 import {
   PROJECT_SETTINGS_SAVE_UNIT_ID,
   SAVE_UNIT_IDS,
   recordSaveUnitId,
   resolveSaveUnitForTab,
+  speechSaveUnitId,
 } from '@/project/save-unit-registry';
 import { useProjectStore } from '@/project/project-store';
 import { nativePathIsDirty } from '@/project/native-dirty-index';
@@ -78,6 +79,7 @@ function contentSaveUnitForPath(path: string): string {
     return PROJECT_SETTINGS_SAVE_UNIT_ID;
   if (root === 'properties') return 'project:properties';
   if (root === 'localization') return SAVE_UNIT_IDS.localization;
+  if (root === 'speech' && segments[1]) return speechSaveUnitId(segments[1]);
   if (root === 'editor') {
     if (segments[1] === 'chapters') return SAVE_UNIT_IDS.projectChapters;
     if (segments[1] === 'tags') return SAVE_UNIT_IDS.projectTags;
@@ -349,14 +351,7 @@ export function adoptNativeRecoveredProject(
   }
   for (const [owner, conflict] of Object.entries(nativeConflicts)) {
     const prefix = nativeExternalOwnerPath(owner);
-    const file =
-      owner === 'project' || owner === 'editor' || owner === 'traits'
-        ? `${owner}.yaml`
-        : owner.startsWith('i18n/')
-          ? owner
-          : owner.startsWith('layouts/')
-            ? `records/${owner}/layout.yaml`
-            : `records/${owner}.yaml`;
+    const file = nativeOwnerDiskPath(owner);
     for (const relative of conflict.paths) {
       const path = relative === '/' ? prefix || '/' : `${prefix}${relative}`;
       const unit =
@@ -452,6 +447,46 @@ function canonicalRecoveryRoots(paths: readonly string[]): string[] {
   return roots;
 }
 
+type AtomicGroupPaths = Map<string, Set<string>>;
+
+/** Atomic groups whose effect the files contain. History alone cannot tell: a saved group no longer
+ * binds later edits of its units, and an undone one still has to be saved as a whole. */
+let savedAtomicGroups: { projectInstanceId: string | null; groups: Map<string, AtomicGroupPaths> } =
+  { projectInstanceId: null, groups: new Map() };
+
+function currentSavedAtomicGroups(): ReadonlyMap<string, AtomicGroupPaths> {
+  const { projectInstanceId } = useProjectStore.getState();
+  if (savedAtomicGroups.projectInstanceId !== projectInstanceId)
+    savedAtomicGroups = { projectInstanceId, groups: new Map() };
+  return savedAtomicGroups.groups;
+}
+
+function appliedAtomicGroups(): Map<string, AtomicGroupPaths> {
+  const { history } = useCommandStore.getState();
+  const result = new Map<string, AtomicGroupPaths>();
+  for (const entry of history.entries.slice(0, history.cursor + 1)) {
+    if (!entry.atomicTransactionGroupId || entry.persistencePolicy === 'auto-commit') continue;
+    const units = result.get(entry.atomicTransactionGroupId) ?? new Map<string, Set<string>>();
+    for (const path of entry.affectedPaths) {
+      const unit = manualSaveUnitForHistoryPath(entry.originSaveUnitId, path);
+      units.set(unit, (units.get(unit) ?? new Set<string>()).add(path));
+    }
+    result.set(entry.atomicTransactionGroupId, units);
+  }
+  return result;
+}
+
+/** Record which atomic groups the files now contain. Call when a Save of these units succeeded. */
+export function acknowledgeSavedHistory(saveUnitIds: ReadonlySet<string>): void {
+  const applied = appliedAtomicGroups();
+  const groups = new Map(currentSavedAtomicGroups());
+  const selected = (units: AtomicGroupPaths) => [...units.keys()].some((id) => saveUnitIds.has(id));
+  for (const [groupId, units] of groups)
+    if (!applied.has(groupId) && selected(units)) groups.delete(groupId);
+  for (const [groupId, units] of applied) if (selected(units)) groups.set(groupId, units);
+  savedAtomicGroups = { projectInstanceId: savedAtomicGroups.projectInstanceId, groups };
+}
+
 function buildRecoveryEntries(): EditorProjectState['recovery'] {
   const projectState = useProjectStore.getState();
   const current = projectState.document;
@@ -480,6 +515,7 @@ function buildRecoveryEntries(): EditorProjectState['recovery'] {
   }
 
   const history = useCommandStore.getState().history;
+  const savedGroups = currentSavedAtomicGroups();
   const autoCommitOwnedPaths = new Set<string>();
   for (const [index, entry] of history.entries.slice(0, history.cursor + 1).entries()) {
     // Auto-commit history is already reflected in savedDocument once persistence succeeds.
@@ -498,7 +534,7 @@ function buildRecoveryEntries(): EditorProjectState['recovery'] {
       attributedSaveUnitIds.add(saveUnitId);
     }
     for (const saveUnitId of attributedSaveUnitIds) {
-      if (entry.atomicTransactionGroupId) {
+      if (entry.atomicTransactionGroupId && !savedGroups.has(entry.atomicTransactionGroupId)) {
         const groups = atomicGroupsByUnit.get(saveUnitId) ?? new Set<string>();
         groups.add(entry.atomicTransactionGroupId);
         atomicGroupsByUnit.set(saveUnitId, groups);
@@ -510,6 +546,19 @@ function buildRecoveryEntries(): EditorProjectState['recovery'] {
     }
   }
   sequence += Math.max(0, history.cursor + 1);
+  const applied = appliedAtomicGroups();
+  for (const [groupId, unitPaths] of savedGroups) {
+    if (applied.has(groupId)) continue;
+    // Undone after its Save, so the files still hold the whole group and it must revert together.
+    for (const [saveUnitId, paths] of unitPaths) {
+      const owned = pathsByUnit.get(saveUnitId) ?? new Set<string>();
+      for (const path of paths) owned.add(path);
+      pathsByUnit.set(saveUnitId, owned);
+      const groups = atomicGroupsByUnit.get(saveUnitId) ?? new Set<string>();
+      groups.add(groupId);
+      atomicGroupsByUnit.set(saveUnitId, groups);
+    }
+  }
 
   const workbench = useWorkbenchStore.getState();
   for (const tab of Object.values(workbench.tabsById)) {

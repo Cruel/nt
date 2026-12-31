@@ -12,6 +12,10 @@ import { useProjectStore } from '../project/project-store';
 import { nativeLocalizationTarget } from '../commands/native-command-execution';
 import { fixturePatchAck } from './patch-ack-fixture';
 
+/** Records and Speech Sidecars each have a file of their own. */
+const ownsRecordFile = (root: string | undefined) =>
+  root === 'speech' || isAuthoringCollectionKey(root);
+
 const defaultSession = '11111111-1111-4111-8111-111111111111';
 
 /** Hold the first native acknowledgment at the IPC boundary while allowing
@@ -87,7 +91,7 @@ export function admitNativeRendererCommandFixture(
       const owner =
         collection === 'localization'
           ? (nativeLocalizationTarget(path)?.owner ?? 'project')
-          : isAuthoringCollectionKey(collection) && segments.length > 1
+          : ownsRecordFile(collection) && segments.length > 1
             ? `${collection}/${segments[1]}`
             : collection === 'traits' || collection === 'editor' || collection === 'typography'
               ? collection
@@ -145,7 +149,7 @@ export function admitNativeRendererCommandFixture(
           const collection = segments[0];
           return collection === 'localization'
             ? (nativeLocalizationTarget(path)?.owner ?? 'project')
-            : isAuthoringCollectionKey(collection) && segments.length > 1
+            : ownsRecordFile(collection) && segments.length > 1
               ? `${collection}/${segments[1]}`
               : collection === 'traits' || collection === 'editor' || collection === 'typography'
                 ? collection

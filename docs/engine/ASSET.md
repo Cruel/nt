@@ -99,6 +99,8 @@ languages can use one recording, and each has its own timing track.
 - A stale track stays in the file for editing and is left out of the game with a warning. A Voice Cue's
   [`revealSync`](DIALOGUE.md) can make current timing a requirement.
 - A declared file that is missing or malformed fails validation. A file without a declaration is only a warning.
+- Renaming the Asset, Dialogue, Line or Voice Cue updates the tracks and keeps their fingerprints, markers and
+  locks. IDs changed by hand in the files are reported as broken references and never guessed.
 - `noveltea speech generate` drafts tracks without a trained model. It finds speech by loudness and spreads the
   spoken text over it. Another aligner can replace it behind `SpeechTimingGenerator`.
 

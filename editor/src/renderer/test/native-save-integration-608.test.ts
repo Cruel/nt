@@ -638,6 +638,79 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
     }
   }, 120_000);
 
+  it('saves, recovers and reconciles a Speech Sidecar through the real native owner', async () => {
+    const root = await disposableProject();
+    const sessions = new ActiveProjectSessionService();
+    let controller = nativeHarness(sessions);
+    const asset = 'music-loop';
+    const file = path.join(root, `speech/${asset}.json`);
+    const timing = (durationMs: number) => ({
+      recording: { fingerprint: `xxh3-128:${'0'.repeat(32)}`, durationMs },
+      revealTimingTracks: [],
+    });
+    const read = async () => JSON.parse(await readFile(file, 'utf8')) as unknown;
+    try {
+      const first = await admit(root, sessions, controller);
+      const created = await controller.applyRevisionedPatches(first.id, first.revision, [
+        { op: 'add', path: `/assets/${asset}/data/speechSidecar`, value: true },
+        { op: 'add', path: `/speech/${asset}`, value: timing(1000) },
+      ]);
+      expect(created.accepted, created.error).toBe(true);
+      const saved = await controller.saveUnit(
+        first.id,
+        created.workingRevision,
+        [`record:assets:${asset}`, `speech:${asset}`],
+        { comments: 'keep' },
+      );
+      expect(saved.accepted, saved.error).toBe(true);
+      expect(await read()).toEqual(timing(1000));
+
+      // Unsaved timing survives a restart, and the file keeps its saved content.
+      const edited = await controller.applyRevisionedPatches(
+        first.id,
+        saved.snapshot.workingRevision,
+        [{ op: 'replace', path: `/speech/${asset}/recording/durationMs`, value: 2000 }],
+      );
+      expect(edited.accepted, edited.error).toBe(true);
+      await controller.flushWorkingSources(first.id);
+      await controller.disposeAndWait();
+      sessions.closeActiveProject();
+      controller = nativeHarness(sessions);
+      const reopened = await admit(root, sessions, controller);
+      expect(controller.recoveredContentProject()?.speech?.[asset]).toEqual(timing(2000));
+      expect(await read()).toEqual(timing(1000));
+
+      // Another program rewrites the recording's file: the whole recording conflicts.
+      await writeFile(file, JSON.stringify(timing(3000)));
+      const conflicted = await controller.reconcile(
+        reopened.id,
+        reopened.revision,
+        `speech/${asset}`,
+      );
+      expect(conflicted.accepted, conflicted.error).toBe(true);
+      const refused = await controller.saveUnit(
+        reopened.id,
+        conflicted.snapshot.workingRevision,
+        `speech:${asset}`,
+        { comments: 'keep' },
+      );
+      expect(refused.accepted).toBe(false);
+      expect(await read()).toEqual(timing(3000));
+      const adopted = await controller.useDiskUnit(
+        reopened.id,
+        conflicted.snapshot.workingRevision,
+        `speech:${asset}`,
+      );
+      expect(adopted.accepted, adopted.error).toBe(true);
+      const working = await controller.currentWorkingProject(reopened.id);
+      expect(working.speech?.[asset]).toEqual(timing(3000));
+    } finally {
+      await controller.disposeAndWait();
+      sessions.dispose();
+      await removeDisposableProject(root);
+    }
+  }, 120_000);
+
   it('reopens an unchanged working projection without inventing an agent conflict', async () => {
     const root = await disposableProject();
     const sessions = new ActiveProjectSessionService();

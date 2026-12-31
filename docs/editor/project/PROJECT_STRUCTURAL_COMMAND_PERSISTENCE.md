@@ -55,6 +55,10 @@ Commands run one at a time. Another command, Undo or Redo is refused while one i
   copies are moved to trash. Files that existed before the command stay in place.
 - A forced delete does not rewrite the references that remain.
 - A rename moves local recovery data from the old ID to the new one.
+- Renaming an Audio Asset moves `speech/<id>.json`, and deleting one removes it. Renaming a Dialogue rewrites the
+  timing tracks that name it in every recording. Timing that already names the new ID blocks the rename.
+- Renaming a Line or a cue is not a structural command. It is an [atomic group](PROJECT_SAVE_UNITS_AND_RECOVERY.md) of
+  unsaved edits: `dialogue.renameSegment` or `dialogue.renameCue`.
 - YAML comments that would be lost need the user's approval. Cancel rolls the command back and is not an error.
 - The CLI commands `noveltea entity create`, `rename` and `delete` use the same transaction writer.
 

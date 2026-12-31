@@ -20,7 +20,9 @@ import {
   useConfigurationAutosaveStatus,
 } from '@/project/project-configuration-autosave';
 import { useWorkbenchStore } from './workbench-store';
-import { resolveSaveUnitForTab } from '@/project/save-unit-registry';
+import { resolveSaveUnitForTab, speechSaveUnitsForTab } from '@/project/save-unit-registry';
+import { jsonValuesEqual, type JsonValue } from '@/project/json-value';
+import type { WorkbenchTab } from './workbench-types';
 import { selectPendingSaveUnitIds, usePendingInputStore } from './pending-input-store';
 import { currentTabRecoveryDirtySaveUnitIds } from './project-editor-state';
 
@@ -61,6 +63,30 @@ export function hasRemainingViewForSaveUnit(
   });
 }
 
+/** Unsaved timing whose last view is among the closing tabs. */
+export function speechSaveUnitsClosing(requestedTabIds: ReadonlySet<string>): string[] {
+  const { tabsById } = useWorkbenchStore.getState();
+  const { document, savedDocument } = useProjectStore.getState();
+  const units = (tab: WorkbenchTab) => speechSaveUnitsForTab(tab, [document, savedDocument]);
+  const read = (value: JsonValue | null, unit: string) =>
+    (value as { speech?: Record<string, JsonValue> } | null)?.speech?.[
+      unit.slice('speech:'.length)
+    ];
+  const remaining = new Set(
+    Object.values(tabsById).flatMap((tab) => (requestedTabIds.has(tab.id) ? [] : units(tab))),
+  );
+  return [
+    ...new Set([...requestedTabIds].flatMap((id) => (tabsById[id] ? units(tabsById[id]!) : []))),
+  ].filter((unit) => {
+    if (remaining.has(unit)) return false;
+    const current = read(document, unit);
+    const saved = read(savedDocument, unit);
+    return current === undefined || saved === undefined
+      ? current !== saved
+      : !jsonValuesEqual(current, saved);
+  });
+}
+
 export function tabCloseRequiresDirtyPrompt(
   tabId: string,
   requestedTabIds: ReadonlySet<string>,
@@ -69,6 +95,12 @@ export function tabCloseRequiresDirtyPrompt(
   const tab = workbench.tabsById[tabId];
   if (!tab) return false;
   const project = useProjectStore.getState();
+  if (
+    speechSaveUnitsForTab(tab, [project.document, project.savedDocument]).some((unit) =>
+      speechSaveUnitsClosing(requestedTabIds).includes(unit),
+    )
+  )
+    return true;
   const draftStore = useDraftDirtyStore.getState();
   const draftDirtyByTabId = selectDraftDirtyByTabId(draftStore);
   // Ordinary tab-local drafts need an explicit resolution even when a sibling

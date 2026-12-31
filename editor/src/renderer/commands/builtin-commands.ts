@@ -39,7 +39,12 @@ import {
 } from '@/project/archetype-operations';
 import { replaceCharacterDataPatches } from '@/project/character-operations';
 import { replaceInteractableDataPatches } from '@/project/interactable-operations';
-import { replaceDialogueDataPatches } from '@/project/dialogue-operations';
+import {
+  renameDialogueCuePatches,
+  renameDialogueSegmentPatches,
+  replaceDialogueDataPatches,
+} from '@/project/dialogue-operations';
+import { removeSpeechSidecarPatches } from '@/project/speech-operations';
 import { replaceRoomDataPatches } from '@/project/room-operations';
 import { extractInlineStagePatches } from '@/project/room-stage-operations';
 import {
@@ -551,9 +556,13 @@ export const entityDeleteRecordCommand: CommandHandler = ({
   if (plan.status !== 'ready') {
     return { patches: [], diagnostics: [{ severity: 'error', message: plan.reason }] };
   }
+  const patches: JsonPatchOperation[] = [
+    ...plan.plan.patches,
+    ...(collection === 'assets' ? removeSpeechSidecarPatches(document, parsed.value.entityId) : []),
+  ];
   return {
-    patches: [...plan.plan.patches],
-    affectedPaths: plan.plan.patches.map((patch) => patch.path),
+    patches,
+    affectedPaths: patches.map((patch) => patch.path),
     diagnostics: plan.plan.warnings.map((message) => ({ severity: 'warning' as const, message })),
   };
 };
@@ -748,6 +757,12 @@ const dialogueReplaceDataSchema = z.object({
   data: z.unknown(),
   semanticOwnerMoves: z.array(semanticOwnerMoveSchema).optional(),
 });
+const dialogueRenameSegmentSchema = z.object({
+  dialogueId: entityIdSchema,
+  segmentId: entityIdSchema,
+  nextId: entityIdSchema,
+});
+const dialogueRenameCueSchema = dialogueRenameSegmentSchema.extend({ cueId: entityIdSchema });
 const roomReplaceDataSchema = z.object({ roomId: entityIdSchema, data: z.unknown() });
 const roomAddInteractableOccurrenceSchema = z.object({
   roomId: entityIdSchema,
@@ -1230,9 +1245,13 @@ export const assetDeleteAssetCommand: CommandHandler = ({
     if (plan.status !== 'ready') {
       return { patches: [], diagnostics: [{ severity: 'error', message: plan.reason }] };
     }
+    const patches: JsonPatchOperation[] = [
+      ...plan.plan.patches,
+      ...removeSpeechSidecarPatches(document, parsed.assetId),
+    ];
     return {
-      patches: [...plan.plan.patches],
-      affectedPaths: plan.plan.patches.map((patch) => patch.path),
+      patches,
+      affectedPaths: patches.map((patch) => patch.path),
       diagnostics: plan.plan.warnings.map((message) => ({ severity: 'warning' as const, message })),
     };
   });
@@ -1303,6 +1322,16 @@ export const interactableReplaceDataCommand: CommandHandler = ({ document, paylo
 export const dialogueReplaceDataCommand: CommandHandler = ({ document, payload }) =>
   parseEntityCommand(dialogueReplaceDataSchema, payload, (parsed) =>
     replaceDialogueDataPatches(document, parsed),
+  );
+
+export const dialogueRenameSegmentCommand: CommandHandler = ({ document, payload }) =>
+  parseEntityCommand(dialogueRenameSegmentSchema, payload, (parsed) =>
+    renameDialogueSegmentPatches(document, parsed),
+  );
+
+export const dialogueRenameCueCommand: CommandHandler = ({ document, payload }) =>
+  parseEntityCommand(dialogueRenameCueSchema, payload, (parsed) =>
+    renameDialogueCuePatches(document, parsed),
   );
 
 export const roomReplaceDataCommand: CommandHandler = ({ document, payload }) =>
@@ -1649,6 +1678,8 @@ export function createBuiltinCommandHandlers(): Record<string, CommandHandler> {
     'character.replaceData': characterReplaceDataCommand,
     'interactable.replaceData': interactableReplaceDataCommand,
     'dialogue.replaceData': dialogueReplaceDataCommand,
+    'dialogue.renameSegment': dialogueRenameSegmentCommand,
+    'dialogue.renameCue': dialogueRenameCueCommand,
     'room.replaceData': roomReplaceDataCommand,
     'room.extractInlineStage': roomExtractInlineStageCommand,
     'room.addInteractableOccurrence': roomAddInteractableOccurrenceCommand,
@@ -1759,6 +1790,10 @@ export function labelForCommand(type: string): string {
       return 'Update interactable';
     case 'dialogue.replaceData':
       return 'Update dialogue';
+    case 'dialogue.renameSegment':
+      return 'Rename dialogue segment';
+    case 'dialogue.renameCue':
+      return 'Rename dialogue cue';
     case 'room.replaceData':
       return 'Update room';
     case 'room.extractInlineStage':

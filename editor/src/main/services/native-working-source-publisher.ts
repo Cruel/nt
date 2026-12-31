@@ -630,12 +630,14 @@ export class NativeWorkingSourcePublisher {
         throw new Error(`Agent edited accepted working source again: ${owner}`);
       const bytes = item.source
         ? Buffer.from(
-            encodeStructuredYaml(
-              item.source,
-              adoptedText
-                ? new TextDecoder('utf-8', { fatal: true }).decode(adoptedText)
-                : savedText,
-            ),
+            owner.startsWith('speech/')
+              ? `${JSON.stringify(item.source, null, 2)}\n`
+              : encodeStructuredYaml(
+                  item.source,
+                  adoptedText
+                    ? new TextDecoder('utf-8', { fatal: true }).decode(adoptedText)
+                    : savedText,
+                ),
           )
         : item.bytes;
       let diskRevision = item.diskRevision;

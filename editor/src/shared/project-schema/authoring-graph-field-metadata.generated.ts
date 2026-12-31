@@ -11248,6 +11248,17 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/settings/video/maxResolution/preset',
   '/settings/video/maxResolution/width',
   '/settings/video/quality',
+  '/speech/*/recording/durationMs',
+  '/speech/*/recording/fingerprint',
+  '/speech/*/revealTimingTracks/*/dialogue',
+  '/speech/*/revealTimingTracks/*/displayFingerprint',
+  '/speech/*/revealTimingTracks/*/line',
+  '/speech/*/revealTimingTracks/*/markers/*/grapheme',
+  '/speech/*/revealTimingTracks/*/markers/*/locked',
+  '/speech/*/revealTimingTracks/*/markers/*/timeMs',
+  '/speech/*/revealTimingTracks/*/spokenFingerprint',
+  '/speech/*/revealTimingTracks/*/textLocale',
+  '/speech/*/revealTimingTracks/*/voiceCue',
   '/stages/*/data/audioListener/compositionInstances/*/*',
   '/stages/*/data/audioListener/terminal/*',
   '/stages/*/data/cast/*/appearanceId',
@@ -13712,7 +13723,7 @@ export const GRAPH_FIELD_EFFECT_CODES =
   'oooooooooonyonoooooooooooooooooooooooooonnooonoooooooooooooooooooooooonnnnnnnnnnnnnnnoooooooooonnnnooooonnoooooonooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooonnoooooonoooo' +
   'onnnooooooooooooooooonnoooooooooonnnnnooooooooonnsnnnnooooooooooonnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnoooooooooooooooooo' +
-  'oooooooooooooooooooonnnnnnoooonnonooonoooooooooonnnnnnoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooonnnnnnoooonnonooonoooooooooonnnnnnooooooooooooooooooooooooooooooooonnnnnnnnnnnoooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
@@ -13721,18 +13732,18 @@ export const GRAPH_FIELD_EFFECT_CODES =
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooonynoonnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn' +
-  'nnnnnnnnnnnnnnnnnnnnnnnononnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnsnnnnn' +
-  'nnnnoooooooooonooonnooooooooononnnnnnnnnnnnnnnnnnnnooooooooooonnnnnyonnooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooonynoonnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn' +
+  'nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnononnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn' +
+  'nnnnnsnnnnnnnnnoooooooooonooonnooooooooononnnnnnnnnnnnnnnnnnnnooooooooooonnnnnyonnoooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonnonnno' +
-  'yonnsssssssssovsnnssssssssnoooooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooooosoooooooooooooonoooooooooo' +
-  'oooooooonooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooosooooooooooooooooooooonooooooooooooooooooooooooooooooooooooooooooooooooooonooooooooooooooooooooooooooooooooooooooo' +
-  'ooosssssssssovssnooooooooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonnnnooooooooo' +
+  'ooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooosooooooooooooooooooooooooooooooooooooooooooooooonyon';
+  'oooonnonnnoyonnsssssssssovsnnssssssssnoooooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooooosoooooooooooooo' +
+  'noooooooooooooooooonoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooosooooooooooooooooooooonooooooooooooooooooooooooooooooooooooooooooooooooooonoooooooooooooooooooooooooooo' +
+  'oooooooooooooosssssssssovssnooooooooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonn' +
+  'nnoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooonyon';
 export const GENERATED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>> = Object.freeze({
   animations: 'bd5627ba',
   archetypes: '20458452',
@@ -13763,6 +13774,7 @@ export const GENERATED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>
   scripts: 'ed763f32',
   sessionStages: '664fb502',
   settings: '9abfe215',
+  speech: '04143d3c',
   stages: 'c5191a5b',
   tests: '776de8de',
   traits: '371bbceb',
@@ -13802,6 +13814,7 @@ export const REVIEWED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>>
   scripts: 'ed763f32',
   sessionStages: '664fb502',
   settings: '9abfe215',
+  speech: '04143d3c',
   stages: 'c5191a5b',
   tests: '776de8de',
   traits: '371bbceb',

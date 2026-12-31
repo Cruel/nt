@@ -140,6 +140,12 @@ struct ParsedSpeechSidecar {
 [[nodiscard]] bool current_viseme_track(const SpeechSidecar& sidecar, std::string_view recording);
 // Track order, key order and spacing shared by every writer.
 [[nodiscard]] std::string canonical_speech_sidecar(const SpeechSidecar& sidecar);
+// The same layout in the authored track order. An open Project edits tracks by position, so its
+// Save must not reorder them.
+[[nodiscard]] std::string speech_sidecar_text(const SpeechSidecar& sidecar);
+// Moves the tracks of a renamed Dialogue. Fingerprints, markers and locks do not name it. Returns
+// whether any track changed.
+bool rename_speech_dialogue(SpeechSidecar& sidecar, std::string_view from, std::string_view to);
 
 // Reads Voice Cues, effective text and recordings of one admitted Project. Both validation and
 // host preparation use it, so they agree on which tracks are current.

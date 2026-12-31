@@ -43,6 +43,34 @@ namespace noveltea::authoring {
 namespace {
 using Json = jsoncons::ojson;
 std::string pointer_token(std::string_view token);
+bool is_id(std::string_view id) noexcept;
+
+// `speech/<audio-asset-id>` owns the Speech Sidecar of one Audio Asset.
+constexpr std::string_view speech_owner_prefix = "speech/";
+
+bool speech_owner(std::string_view owner)
+{
+    return owner.starts_with(speech_owner_prefix) &&
+           is_id(owner.substr(speech_owner_prefix.size()));
+}
+
+std::string speech_owner_path(std::string_view owner)
+{
+    return speech_sidecar_path(owner.substr(speech_owner_prefix.size()));
+}
+
+// The bytes a Save writes. Working content that is not a valid sidecar yet has no such form, but
+// validation still has to locate its problems.
+std::string speech_working_text(std::string_view working_json, bool& valid)
+{
+    const auto parsed = parse_speech_sidecar(working_json);
+    valid = parsed.sidecar.has_value();
+    if (valid)
+        return speech_sidecar_text(*parsed.sidecar);
+    std::string text;
+    Json::parse(working_json).dump_pretty(text);
+    return text + "\n";
+}
 
 std::string read_bytes(const std::filesystem::path& path)
 {
@@ -2040,6 +2068,51 @@ RoomSessionSnapshot ProjectSession::validate_working_project()
 #endif
 }
 
+std::unique_ptr<RoomSession>
+RoomSession::open_speech_source(const std::filesystem::path& project_root, std::string audio_asset,
+                                std::string& error)
+{
+    try {
+        if (!is_id(audio_asset))
+            throw std::runtime_error("Invalid Speech Sidecar owner.");
+        const auto path = project_root / speech_sidecar_path(audio_asset);
+        auto bytes = admitted_bytes(path);
+        std::string source_json;
+        try {
+            source_json = Json::parse(bytes).to_string();
+        } catch (const std::exception& exception) {
+            throw std::runtime_error("Invalid Speech Sidecar JSON: " +
+                                     std::string(exception.what()));
+        }
+        if (!source_json.starts_with('{'))
+            throw std::runtime_error("A Speech Sidecar must be a JSON object.");
+        auto result = std::unique_ptr<RoomSession>(new RoomSession(
+            path, std::move(audio_asset), std::move(bytes), std::move(source_json)));
+        result->is_speech_ = true;
+        result->record_family_ = "speech";
+        error.clear();
+        return result;
+    } catch (const std::exception& exception) {
+        error = exception.what();
+        return nullptr;
+    }
+}
+
+std::unique_ptr<RoomSession>
+RoomSession::stage_new_speech_source(const std::filesystem::path& project_root,
+                                     std::string audio_asset)
+{
+    if (!is_id(audio_asset))
+        throw std::runtime_error("Invalid Speech Sidecar owner.");
+    const auto path = project_root / speech_sidecar_path(audio_asset);
+    auto result =
+        std::unique_ptr<RoomSession>(new RoomSession(path, std::move(audio_asset), "", "{}"));
+    result->disk_revision_ = "absent";
+    result->is_speech_ = true;
+    result->record_family_ = "speech";
+    return result;
+}
+
 bool RoomSession::has_working_source_changes() const
 {
     return disk_revision_ == "absent" ||
@@ -2053,7 +2126,11 @@ const YamlSourceResult& RoomSession::working_yaml_source() const
         working_yaml_cache_->patches == unsaved_patches_)
         return working_yaml_cache_->result;
     YamlSourceResult edited;
-    if (disk_revision_ == "absent")
+    if (is_speech_) {
+        bool valid = false;
+        edited = open_yaml_source(
+            working_json_ == disk_json_ ? disk_source_ : speech_working_text(working_json_, valid));
+    } else if (disk_revision_ == "absent")
         edited = open_yaml_source(working_json_);
     else if (working_json_ == disk_json_)
         edited = open_yaml_source(disk_source_);
@@ -2234,6 +2311,12 @@ void locate_working_diagnostic_sources(std::vector<Diagnostic>& diagnostics,
                         relative = family == "layouts" ? "records/" + owner + "/layout.yaml"
                                                        : "records/" + owner + ".yaml";
                 }
+            } else if (family == "speech" && split != std::string::npos) {
+                const auto end = issue.path.find('/', split + 1);
+                owner = issue.path.substr(1, end == std::string::npos ? end : end - 1);
+                local = end == std::string::npos ? "" : issue.path.substr(end);
+                if (relative.empty() && speech_owner(owner))
+                    relative = speech_owner_path(owner);
             } else if (family == "editor" || family == "traits" || family == "typography") {
                 owner = family;
                 local = split == std::string::npos ? "" : issue.path.substr(split);
@@ -3546,6 +3629,14 @@ RoomSessionSnapshot ProjectSession::snapshot_with_dirty_count(std::size_t* dirty
             validation_work_.rechecked_contribution_owners.insert(owner);
 #endif
         }
+        if (speech_owner(owner)) {
+            // append_speech_diagnostics() reports sidecars together with their references.
+            const bool dirty = session->snapshot().dirty;
+            if (dirty_count && dirty)
+                ++*dirty_count;
+            state.dirty |= dirty;
+            continue;
+        }
         const auto owner_diagnostic_start = state.diagnostics.size();
         const bool preceding_valid = state.valid;
         state.valid = true;
@@ -4607,6 +4698,29 @@ void ProjectSession::append_text_source_diagnostics(RoomSessionSnapshot& state) 
     }
 }
 
+std::vector<SpeechSidecarSource> ProjectSession::speech_sidecar_sources() const
+{
+    std::vector<SpeechSidecarSource> result;
+    std::error_code error;
+    if (std::filesystem::is_directory(root_ / speech_directory, error))
+        for (const auto& entry : std::filesystem::directory_iterator(root_ / speech_directory)) {
+            const auto path = entry.path().lexically_relative(root_).generic_string();
+            const auto asset = speech_sidecar_asset(path);
+            const auto owner = std::string(speech_owner_prefix) + asset;
+            if (asset.empty() || records_.contains(owner) || deleted_records_.contains(owner))
+                continue;
+            if (const auto* verified = source_authority_->verified_source(path))
+                result.push_back({asset, verified->bytes});
+            else if (std::filesystem::is_regular_file(root_ / path, error))
+                result.push_back({asset, read_bytes(root_ / path)});
+        }
+    for (auto record = records_.lower_bound(std::string(speech_owner_prefix));
+         record != records_.end() && speech_owner(record->first); ++record)
+        result.push_back({record->second->room_id_, record->second->working_json_});
+    std::ranges::sort(result, {}, &SpeechSidecarSource::asset);
+    return result;
+}
+
 void ProjectSession::append_speech_diagnostics(
     RoomSessionSnapshot& state,
     const std::function<std::optional<std::string>(std::string_view, std::string_view)>& resolve)
@@ -4622,16 +4736,7 @@ void ProjectSession::append_speech_diagnostics(
     };
     SpeechValidationInput input;
     std::error_code error;
-    if (std::filesystem::is_directory(root_ / speech_directory, error))
-        for (const auto& entry : std::filesystem::directory_iterator(root_ / speech_directory)) {
-            const auto path = entry.path().lexically_relative(root_).generic_string();
-            const auto asset = speech_sidecar_asset(path);
-            if (asset.empty())
-                continue;
-            if (auto bytes = read(path))
-                input.sidecars.push_back({asset, std::move(*bytes)});
-        }
-    std::ranges::sort(input.sidecars, {}, &SpeechSidecarSource::asset);
+    input.sidecars = speech_sidecar_sources();
 
     // Look at the source text first, so that a Project without timing normalizes no extra record.
     const auto mentioning = [&](const std::string& family, std::string_view field) {
@@ -5889,6 +5994,12 @@ ProjectSession::resolve_save_units(const std::vector<std::string>& save_unit_ids
             if (family == "traits")
                 add("traits", "/");
             add("editor", "/recordMetadata/" + family);
+        } else if (unit.starts_with("speech:")) {
+            const auto owner =
+                std::string(speech_owner_prefix) + unit.substr(sizeof("speech:") - 1);
+            if (!speech_owner(owner))
+                throw std::runtime_error("Invalid native speech Save unit.");
+            add(owner, "/");
         } else if (unit == "project:typography") {
             add("typography", "/");
         } else if (unit == "project:localization") {
@@ -6003,7 +6114,8 @@ RoomSessionResult ProjectSession::inspect_record(std::string_view owner)
         const auto family = name.substr(0, slash);
         const auto id = slash == std::string::npos ? std::string() : name.substr(slash + 1);
         if (name != "editor" && name != "traits" && name != "typography" &&
-            !name.starts_with("i18n/") && (!record_contracts().contains(family) || !is_id(id))) {
+            !name.starts_with("i18n/") && !speech_owner(name) &&
+            (!record_contracts().contains(family) || !is_id(id))) {
             result.error = "Unsupported native record owner.";
         } else if (deleted_records_.contains(name)) {
             result.error = "Record has a pending native structural deletion: " + name;
@@ -6016,8 +6128,10 @@ RoomSessionResult ProjectSession::inspect_record(std::string_view owner)
         } else if (name != "editor" && name != "traits" && name != "typography" &&
                    !name.starts_with("i18n/") &&
                    !std::filesystem::exists(
-                       root_ / "records" / family /
-                       (family == "layouts" ? id + "/layout.yaml" : id + ".yaml"))) {
+                       speech_owner(name)
+                           ? root_ / speech_owner_path(name)
+                           : root_ / "records" / family /
+                                 (family == "layouts" ? id + "/layout.yaml" : id + ".yaml"))) {
             // A missing record is an ordinary read result, not a failure that
             // requires opening a stream and throwing through the native CLI.
             // In particular, the macOS installed ScriptC host terminates when
@@ -6030,7 +6144,8 @@ RoomSessionResult ProjectSession::inspect_record(std::string_view owner)
                           : name == "typography" ? RoomSession::open_typography_source(root_, error)
                           : name.starts_with("i18n/")
                               ? RoomSession::open_localization_source(root_, name, error)
-                              : RoomSession::open_record(root_, family, id, error);
+                          : speech_owner(name) ? RoomSession::open_speech_source(root_, id, error)
+                                               : RoomSession::open_record(root_, family, id, error);
             if (!record)
                 result.error = error;
             else {
@@ -6090,9 +6205,10 @@ RoomSessionResult ProjectSession::reconcile_owner(std::string_view owner)
             (name.starts_with("i18n/locales/") || name.starts_with("i18n/assets/")) &&
             name.ends_with(".yaml") &&
             name.find("/", sizeof("i18n/locales/") - 1) == std::string::npos;
-        if (optional_record || optional_locale || name == "typography") {
+        if (optional_record || optional_locale || name == "typography" || speech_owner(name)) {
             const auto path =
-                optional_record
+                speech_owner(name) ? root_ / speech_owner_path(name)
+                : optional_record
                     ? (family == "layouts" ? root_ / "records" / family / id / "layout.yaml"
                                            : root_ / "records" / family / (id + ".yaml"))
                     : root_ / (name == "typography" ? "typography.yaml" : name);
@@ -6220,6 +6336,10 @@ RoomSessionResult ProjectSession::recover_owner(std::uint64_t revision, std::str
                 staged = source_revision_or_absent(root_ / name) == "absent"
                              ? RoomSession::stage_new_localization_source(root_, name)
                              : RoomSession::open_localization_source(root_, name, error);
+            else if (speech_owner(name))
+                staged = source_revision_or_absent(root_ / speech_owner_path(name)) == "absent"
+                             ? RoomSession::stage_new_speech_source(root_, id)
+                             : RoomSession::open_speech_source(root_, id, error);
             else if (record_contracts().contains(family) && is_id(id)) {
                 if (source_revision_or_absent(family == "layouts"
                                                   ? root_ / "records" / family / id / "layout.yaml"
@@ -6236,7 +6356,7 @@ RoomSessionResult ProjectSession::recover_owner(std::uint64_t revision, std::str
                                          error);
         }
         if (!staged->is_project_ && !staged->is_editor_ && !staged->is_traits_ &&
-            !staged->is_typography_ && !staged->is_localization_ &&
+            !staged->is_typography_ && !staged->is_localization_ && !staged->is_speech_ &&
             ((old_disk_revision != "absent" &&
               (!base.contains("id") || base.at("id") != staged->room_id_)) ||
              !local.contains("id") || local.at("id") != staged->room_id_))
@@ -6877,11 +6997,14 @@ ProjectSession::save_owners(std::uint64_t revision, const std::vector<std::strin
                 if (std::filesystem::exists(session->source_path()) ||
                     std::filesystem::is_symlink(session->source_path()))
                     throw std::runtime_error("WORKSPACE_REVISION_CONFLICT: " + source_path);
-                projected.emplace(owner, Json::parse(state.source_json));
                 YamlTransactionTarget creation;
                 creation.path = source_path;
                 creation.expected_revision = "absent";
-                creation.create_source = state.source_json;
+                bool valid_speech = false;
+                creation.create_source = session->is_speech_
+                                             ? speech_working_text(state.source_json, valid_speech)
+                                             : state.source_json;
+                projected.emplace(owner, Json::parse(*creation.create_source));
                 targets.push_back(std::move(creation));
                 if (owner.starts_with("scripts/")) {
                     const auto path = owner + ".lua";
@@ -6976,6 +7099,17 @@ ProjectSession::save_owners(std::uint64_t revision, const std::vector<std::strin
             validation->working_json_ = target.to_string();
             if (!valid_with_staged_source(owner, validation->snapshot()))
                 throw std::runtime_error("Cannot save invalid working source: " + owner);
+            if (session->is_speech_) {
+                bool valid_speech = false;
+                YamlTransactionTarget sidecar;
+                sidecar.path = session->source_path().lexically_relative(root_).generic_string();
+                sidecar.expected_revision = session->disk_revision_;
+                sidecar.baseline_source = session->disk_source_;
+                sidecar.raw_text_source = speech_working_text(target.to_string(), valid_speech);
+                projected.emplace(owner, Json::parse(*sidecar.raw_text_source));
+                targets.push_back(std::move(sidecar));
+                continue;
+            }
             source_diff(&base, &target, "", session->unsaved_patches_, edits);
             projected.emplace(owner, std::move(target));
             targets.push_back({session->source_path().lexically_relative(root_).generic_string(),
@@ -7337,8 +7471,8 @@ ProjectSession::save_owners(std::uint64_t revision, const std::vector<std::strin
                 (target.path.starts_with("assets/") || target.path.starts_with("support/") ||
                  target.path.starts_with("scripts/") || target.path.starts_with("shaders/") ||
                  target.path.starts_with("records/") || target.path.starts_with("i18n/") ||
-                 target.path == "traits.yaml" || target.path == "editor.yaml" ||
-                 target.path == "typography.yaml"))
+                 target.path.starts_with("speech/") || target.path == "traits.yaml" ||
+                 target.path == "editor.yaml" || target.path == "typography.yaml"))
                 validation_pending_source_revisions_.insert_or_assign(target.path,
                                                                       target.after_revision);
         for (const auto& target : prepared.targets)
@@ -7567,6 +7701,8 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
                 path = root_ / "typography.yaml";
             else if (owner.starts_with("i18n/") && tracked_fragment(owner))
                 path = root_ / owner;
+            else if (speech_owner(owner))
+                path = root_ / speech_owner_path(owner);
             else {
                 const auto slash = owner.find('/');
                 if (slash == std::string::npos)
@@ -7745,6 +7881,55 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
             const auto first = operation.path.find('/', 1);
             const auto family =
                 operation.path.substr(1, first == std::string::npos ? first : first - 1);
+            if (family == "speech" && first != std::string::npos) {
+                const auto field = operation.path.find('/', first + 1);
+                const bool whole = field == std::string::npos;
+                const auto owner = operation.path.substr(1, whole ? field : field - 1);
+                const auto asset = owner.substr(speech_owner_prefix.size());
+                auto it = staged.find(owner);
+                if (it == staged.end()) {
+                    std::string error;
+                    auto sidecar = whole && operation.operation == RoomPatch::Operation::Add &&
+                                           source_revision_or_absent(
+                                               root_ / speech_sidecar_path(asset)) == "absent"
+                                       ? RoomSession::stage_new_speech_source(root_, asset)
+                                       : RoomSession::open_speech_source(root_, asset, error);
+                    if (!sidecar)
+                        throw std::runtime_error("Cannot admit " + owner + ": " + error);
+                    it = staged.emplace(owner, std::move(sidecar)).first;
+                }
+                auto& sidecar = *it->second;
+                if (source_revision_or_absent(sidecar.source_path()) != sidecar.disk_revision_)
+                    throw std::runtime_error("External source conflict for " + owner);
+                if (whole && operation.operation == RoomPatch::Operation::Remove) {
+                    if (sidecar.disk_revision_ != "absent")
+                        staged_deletions.emplace(owner, sidecar.clone());
+                    staged.erase(it);
+                    continue;
+                }
+                auto next = Json::parse(sidecar.working_json_);
+                if (whole) {
+                    next = Json::parse(operation.value_json);
+                    if (operation.operation == RoomPatch::Operation::Add &&
+                        sidecar.disk_revision_ != "absent" && !staged_deletions.contains(owner))
+                        throw std::runtime_error("Speech Sidecar already exists: " + owner);
+                } else {
+                    auto relative = operation;
+                    relative.path = operation.path.substr(field);
+                    apply_patch(next, relative);
+                }
+                if (!next.is_object())
+                    throw std::runtime_error("A Speech Sidecar must be a JSON object.");
+                if (staged_deletions.contains(owner))
+                    staged_deletions.erase(owner);
+                sidecar.working_json_ = next.to_string();
+                sidecar.unsaved_patches_.clear();
+                const auto baseline = Json::parse(sidecar.disk_json_);
+                json_delta(&baseline, &next, "", sidecar.unsaved_patches_);
+                ++sidecar.working_revision_;
+                sidecar.snapshot_cache_.reset();
+                continue;
+            }
             if (!record_contracts().contains(family) && family != "editor" && family != "traits") {
                 // The remaining top-level paths must belong to the admitted
                 // manifest; a record-family edit must never become an unknown
@@ -8355,7 +8540,7 @@ RoomSessionSnapshot RoomSession::snapshot() const
         // diagnostics; a local semantic error still blocks native Save.
     }
     if (result.accepted && !is_project_ && !is_editor_ && !is_traits_ && !is_typography_ &&
-        validation_contract_.empty()) {
+        !is_speech_ && validation_contract_.empty()) {
         const auto local =
             validate_room_map_local(is_map_ ? "maps" : "rooms", result.effective_json);
         state.valid = local.accepted;
@@ -8366,6 +8551,7 @@ RoomSessionSnapshot RoomSession::snapshot() const
     }
     const auto value = Json::parse(working_json_);
     if (!is_project_ && !is_editor_ && !is_traits_ && !is_typography_ && !is_localization_ &&
+        !is_speech_ &&
         (!value.is_object() || !value.contains("id") || !value.at("id").is_string() ||
          value.at("id").as<std::string>() != room_id_)) {
         state.valid = false;
@@ -8412,6 +8598,11 @@ RoomSession::validate_source(std::string_view source_json,
         return validate_yaml_source("WorkspaceManifest", source_json, "project.yaml");
     if (is_editor_)
         return validate_record("WorkspaceTrackedEditor", source_json);
+    if (is_speech_) {
+        auto parsed = parse_speech_sidecar(source_json);
+        return {parsed.sidecar.has_value(), parsed.sidecar ? std::string(source_json) : "",
+                std::move(parsed.diagnostics)};
+    }
     if (record_family_ == "interactables")
         return validate_interactable_source(source_json);
     if (record_family_ == "dialogues")
@@ -8791,8 +8982,10 @@ RoomSessionResult RoomSession::reconcile_disk()
         const auto base = Json::parse(disk_json_);
         const auto local = Json::parse(working_json_);
         const auto external = Json::parse(opened.source_json);
+        if (is_speech_)
+            (void)Json::parse(latest_source); // YAML is not a Speech Sidecar.
         if (!external.is_object() ||
-            (!is_project_ && !is_editor_ && !is_traits_ && !is_typography_ &&
+            (!is_project_ && !is_editor_ && !is_traits_ && !is_typography_ && !is_speech_ &&
              (!external.contains("id") || external.at("id") != room_id_)))
             return result(false, "External source ID or structure is invalid.");
         std::vector<RoomPatch> local_diff;
@@ -8805,6 +8998,11 @@ RoomSessionResult RoomSession::reconcile_disk()
             json_delta(&base, &external, "", external_diff);
         Json merged = local_diff.empty() ? external : local;
         std::vector<std::string> collisions;
+        // Markers and fingerprints describe one recording together. Never join two versions.
+        if (is_speech_ && !external_diff.empty()) {
+            collisions.push_back("/");
+            external_diff.clear();
+        }
         for (const auto& change : external_diff) {
             if (std::any_of(local_diff.begin(), local_diff.end(), [&](const RoomPatch& mine) {
                     return paths_overlap(change.path, mine.path);

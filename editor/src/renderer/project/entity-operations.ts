@@ -44,6 +44,7 @@ import {
   type ReferenceIndex,
   type ReferenceUsage,
 } from '../../shared/project-schema/authoring-references';
+import { moveSpeechSidecarPatches, renameSpeechTracksPatches } from './speech-operations';
 import type { JsonPatchOperation } from './json-patch';
 import { preserveStructuredMessageIdentityPatches } from './structured-message-operations';
 
@@ -504,6 +505,21 @@ export function renameEntityIdPatches(
     payload.toId,
   ]);
   const metadata = admittedProject.editor?.recordMetadata?.[payload.collection]?.[payload.fromId];
+  const speech =
+    payload.collection === 'assets'
+      ? moveSpeechSidecarPatches(admittedProject, payload.fromId, payload.toId)
+      : payload.collection === 'dialogues'
+        ? renameSpeechTracksPatches(
+            admittedProject,
+            { dialogue: payload.fromId },
+            { dialogue: payload.toId },
+          )
+        : null;
+  if (speech?.diagnostics.length) return speech;
+  for (const patch of speech?.patches ?? []) {
+    patches.push(patch);
+    affectedPaths.push(patch.path);
+  }
   if (metadata) {
     patches.push({ op: 'add', path: newMetadataPath, value: toJsonValue(metadata) });
     patches.push({ op: 'remove', path: oldMetadataPath });

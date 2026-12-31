@@ -281,6 +281,32 @@ data:
         packaged, found = package("all-stale")
         assert not packaged and "speech.visemes.stale" in found, found
 
+        # Renames move the timing with its recording and Dialogue, and keep it current.
+        write_dialogue(policy="required")
+        run("speech", "generate", "hello", "--replace")
+        run("speech", "generate-visemes", "hello")
+        run("validate")
+        timing = json.loads(sidecar.read_text(encoding="utf-8"))
+        run("entity", "rename", "assets", "hello", "greeting")
+        moved = root / "speech/greeting.json"
+        assert not sidecar.exists() and json.loads(moved.read_text(encoding="utf-8")) == timing
+        run("entity", "rename", "dialogues", "talk", "chat")
+        expected = json.loads(json.dumps(timing).replace('"dialogue": "talk"',
+                                                         '"dialogue": "chat"'))
+        assert expected != timing
+        assert json.loads(moved.read_text(encoding="utf-8")) == expected
+        assert not codes(run("validate"))
+        run("entity", "rename", "dialogues", "chat", "talk")
+        run("entity", "rename", "assets", "greeting", "hello")
+        assert json.loads(sidecar.read_text(encoding="utf-8")) == timing and not moved.exists()
+        assert not codes(run("validate"))
+
+        # A reference broken by hand is reported and never repaired by a guess.
+        broken = json.loads(json.dumps(timing).replace('"line": "line"', '"line": "gone"'))
+        sidecar.write_text(json.dumps(broken), encoding="utf-8")
+        assert "speech.track.reference" in codes(run("validate", code=4))
+        assert json.loads(sidecar.read_text(encoding="utf-8")) == broken
+
         # Broken declared data fails validation and packaging.
         write_dialogue()
         sidecar.write_text("{", encoding="utf-8")

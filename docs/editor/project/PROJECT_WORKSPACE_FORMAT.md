@@ -71,6 +71,9 @@ are invalid. In memory the value is expanded, so diagnostics and patches point t
   again. CLI commands report the lost comments instead of asking.
 - Renaming a record keeps its source, comments, Layout files and `editor.yaml` metadata. Old IDs mentioned in
   comments are reported, not rewritten. A duplicate starts without comments.
+- A Speech Sidecar is rewritten as a whole, with its tracks in the order of the working content. It has no comments to
+  keep. In the editor's document it is `/speech/<audio-asset-id>`; a file that is not valid is left out there and
+  reported.
 - Undo of a delete restores the original source, comments included. Comments in the current file win.
 
 Revisions, the writer lock and transactions are described in
