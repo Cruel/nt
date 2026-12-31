@@ -85,11 +85,13 @@ recording timeline.
   - `voice`: eligible unpaused Voice only (`0` when absent).
   - `text`: ignores Voice/Viseme Tracks (`textActivity` only).
   - `always`: legacy line-long `actor.speaking`.
-  - Temporary playhead unavailability falls back cleanly to per-occurrence RMS without stranding;
-    backward seeks sample the new timestamp directly; `textLocale` recording swaps re-resolve
-    `.ntsp`; interruption or EOF ends track sampling and lets `speakingPresence` release smoothly;
-    gameplay pause freezes Character mouth animation even when a Voice uses `pausePolicy: unscaled`
-    (matching `CHARACTER.md`).
+  - Temporary playhead timestamp unavailability (for example during a pending seek or missing
+    backend position) keeps the occurrence eligible with its `start_sequence` and falls back
+    cleanly to that exact occurrence's per-occurrence `rms` without switching to another Voice or
+    dropping to text; backward seeks sample the new timestamp directly; `textLocale` recording
+    swaps re-resolve `.ntsp`; interruption or EOF ends track sampling and lets `speakingPresence`
+    release smoothly; gameplay pause freezes Character mouth animation even when a Voice uses
+    `pausePolicy: unscaled` (matching `CHARACTER.md`).
   - **Load, Rollback, Semantic Skip, and unmount** do not restore audio decoder timestamps (per
     ADR 0028); they reset live mouth animation and `speakingPresence` immediately to neutral (`0`).
     Only explicit **deterministic scrub / Audio Asset audition** (opt-in audition mode on
@@ -126,10 +128,11 @@ Character Expression to lock or freeze speech:
   asymmetric Twink `SmoothDamp` (**`35 ms` onset** on non-`sil` speech, **`150 ms` release
   hangover** on `sil`/silence) so resting Expression mouths return smoothly between phrases.
   Character Expression model overrides support `mouthPolicy: override` (default — smoothly attenuates
-  Expression mouth vertices/morphs via `speakingPresence` regardless of raw VRM `overrideMouth: block`)
-  and `mouthPolicy: blend` (retains subtle Expression mouth deltas underneath visemes while still
-  multiplying them by `(1 - closure)` on `PP` closures). Raw non-Character `Model` occurrences
-  retain strict VRM 1.0 `overrideMouth` semantics per ADR 0017.
+  Expression mouth vertices/morphs by `max(speakingPresence, closure)` regardless of raw VRM
+  `overrideMouth: block`, so forced `PP` closure overrides even an incomplete `35 ms` onset
+  envelope on `sil → PP → aa`) and `mouthPolicy: blend` (retains subtle Expression mouth deltas
+  underneath visemes while still multiplying them by `(1 - closure)` on `PP` closures). Raw
+  non-Character `Model` occurrences retain strict VRM 1.0 `overrideMouth` semantics per ADR 0017.
 - **Stage 5 composition order, `[0, 1]` VRM clamping & `blinkPolicy`:** Compose Stage 5 visual
   morphs in deterministic order: (1) Character Expression morphs attenuated by `mouthOverride` /
   `mouth_mask`, (2) Speech Mouth Layer visemes, (3) automatic blink, (4) clamp accumulated VRM
