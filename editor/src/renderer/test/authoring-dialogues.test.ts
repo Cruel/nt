@@ -325,6 +325,40 @@ describe('authoring dialogues schema', () => {
     expect(serializeDialogueCueMarkup(parsed.text, parsed.cues)).toBe(source);
   });
 
+  it('validates and round-trips [say] pronunciation markup consistently with ActiveText', () => {
+    const source =
+      'Hello [say="Doctor"][b]Dr.[/b][/say] [say="a[b]c \\"q\\" \\\\s"]X[/say] [[say="lit"]]y[[/say]]';
+    const parsed = parseDialogueCueMarkup(source);
+    expect(parsed.diagnostics).toEqual([]);
+    expect(parsed.text).toBe('Hello Dr. X [say="lit"]y[/say]');
+    expect(serializeDialogueCueMarkup(parsed.text, parsed.cues)).toBe(source);
+
+    for (const invalid of [
+      '[say=""]Dr.[/say]',
+      '[say=Doctor]Dr.[/say]',
+      '[say="Doctor]Dr.[/say]',
+      '[say="Doctor" extra]Dr.[/say]',
+      '[say="a\\nb"]x[/say]',
+      '[say]x[/say]',
+      '[say="Doctor"]Dr.',
+      'Dr.[/say]',
+      '[say="a"]x [say="b"]y[/say][/say]',
+      '[say="a"][b]x[/say][/b]',
+      '[say="a"]x[pause 200ms]y[/say]',
+      '[say="a"]x[wait]y[/say]',
+      '[say="a"]x[fast]y[/say]',
+      '[say="a"]x[nw][/say]',
+      '[say="a"]x[page]y[/say]',
+      '[say="a"]x[icon=coin]y[/say]',
+    ]) {
+      expect(parseDialogueCueMarkup(invalid).diagnostics.length, invalid).toBeGreaterThan(0);
+    }
+
+    expect(
+      parseDialogueCueMarkup('[say="Doctor"]Dr.[/say]', { staticText: true }).diagnostics.length,
+    ).toBeGreaterThan(0);
+  });
+
   it('retains malformed source markup as an actionable invalid cue', () => {
     const parsed = parseDialogueCueMarkup('Hello [nt-cue id=broken]');
     expect(parsed.text).toBe('Hello ');

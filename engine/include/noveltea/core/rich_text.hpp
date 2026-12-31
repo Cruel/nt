@@ -91,6 +91,34 @@ struct RichTextIcon {
     bool operator==(const RichTextIcon&) const = default;
 };
 
+struct RichTextPronunciation {
+    std::uint32_t span_id = 0;
+    std::string text;
+    bool operator==(const RichTextPronunciation&) const = default;
+};
+
+struct SpokenTextRange {
+    std::size_t begin = 0;
+    std::size_t end = 0;
+    bool operator==(const SpokenTextRange&) const = default;
+};
+
+struct SpokenTextSpan {
+    SpokenTextRange spoken_bytes{};
+    SpokenTextRange spoken_graphemes{};
+    SpokenTextRange display_graphemes{};
+    bool is_override = false;
+    bool operator==(const SpokenTextSpan&) const = default;
+};
+
+struct SpokenTextProjection {
+    std::string spoken_text;
+    std::size_t spoken_grapheme_count = 0;
+    std::size_t display_grapheme_count = 0;
+    std::vector<SpokenTextSpan> spans;
+    bool operator==(const SpokenTextProjection&) const = default;
+};
+
 [[nodiscard]] RichTextColor icon_tint(const RichTextIcon& icon, RichTextColor current);
 
 inline constexpr std::string_view kRichTextIconPlaceholder = "\xef\xbf\xbc";
@@ -105,6 +133,7 @@ struct RichTextRun {
     bool new_group = false;
     bool start_on_new_line = false;
     std::optional<RichTextIcon> icon;
+    std::optional<RichTextPronunciation> pronunciation;
 };
 
 struct RichTextPageBreak {
@@ -146,6 +175,10 @@ struct RichTextTimelineItem {
 
 [[nodiscard]] RichTextDocument parse_rich_text(std::string_view text,
                                                const RichTextParseOptions& options = {});
+[[nodiscard]] SpokenTextProjection extract_spoken_text(const RichTextDocument& document,
+                                                       std::string_view language = "und");
+[[nodiscard]] SpokenTextProjection extract_spoken_text(std::string_view text,
+                                                       std::string_view language = "und");
 void append_rich_text_icon_assets(std::set<AssetId>& assets, std::string_view text);
 [[nodiscard]] std::string strip_rich_text_tags(std::string_view text);
 [[nodiscard]] std::string escape_rich_text_literal(std::string_view text);

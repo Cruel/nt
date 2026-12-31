@@ -8,6 +8,7 @@
 #include <type_traits>
 
 #include <fast_float/fast_float.h>
+#include <graphemebreak.h>
 
 namespace noveltea::core {
 namespace {
@@ -18,7 +19,92 @@ struct Span {
     std::vector<RichTextMaterialAttribute> attributes;
     float number = 1.0f;
     bool absolute_speed = false;
+    std::uint32_t say_span_id = 0;
+    bool emitted_in_say = false;
 };
+
+std::size_t grapheme_count(std::string_view value, std::string_view language)
+{
+    if (value.empty())
+        return 0;
+    static const bool initialized = [] {
+        init_graphemebreak();
+        return true;
+    }();
+    (void)initialized;
+    std::vector<char> breaks(value.size(), GRAPHEMEBREAK_NOBREAK);
+    const std::string lang = language.empty() ? std::string("und") : std::string(language);
+    set_graphemebreaks_utf8(reinterpret_cast<const utf8_t*>(value.data()), value.size(),
+                            lang.c_str(), breaks.data());
+    std::size_t count = 1;
+    for (std::size_t offset = 1; offset < value.size(); ++offset) {
+        if ((static_cast<unsigned char>(value[offset]) & 0xc0u) == 0x80u)
+            continue;
+        if (breaks[offset - 1] == GRAPHEMEBREAK_BREAK)
+            ++count;
+    }
+    return count;
+}
+
+bool parse_say_operand(std::string_view input, std::size_t open_bracket, std::size_t& close_bracket,
+                       std::string& operand, std::string& error)
+{
+    operand.clear();
+    std::size_t pos = open_bracket + 5; // right after "[say="
+    if (pos >= input.size() || input[pos] != '"') {
+        error = "[say] operand must be double-quoted";
+        close_bracket = input.find(']', pos);
+        return false;
+    }
+    ++pos;
+    bool has_error = false;
+    while (pos < input.size()) {
+        const char ch = input[pos];
+        if (ch == '\\') {
+            if (pos + 1 >= input.size()) {
+                error = "unclosed quote in [say] tag";
+                close_bracket = std::string_view::npos;
+                return false;
+            }
+            const char next = input[pos + 1];
+            if (next == '"' || next == '\\') {
+                operand.push_back(next);
+            } else {
+                if (!has_error)
+                    error = "unknown escape in [say] operand";
+                has_error = true;
+            }
+            pos += 2;
+        } else if (ch == '"') {
+            ++pos;
+            if (pos >= input.size()) {
+                error = "unterminated [say] tag";
+                close_bracket = std::string_view::npos;
+                return false;
+            }
+            if (input[pos] != ']') {
+                if (!has_error)
+                    error = "unexpected characters after [say] operand";
+                close_bracket = input.find(']', pos);
+                return false;
+            }
+            close_bracket = pos;
+            if (has_error)
+                return false;
+            if (operand.empty()) {
+                error = "[say] operand must not be empty";
+                return false;
+            }
+            return true;
+        } else {
+            operand.push_back(ch);
+            ++pos;
+        }
+    }
+    error = "unclosed quote in [say] tag";
+    close_bracket = std::string_view::npos;
+    return false;
+}
 
 bool valid_id(std::string_view value)
 {
@@ -239,6 +325,11 @@ RichTextRun make_run(std::string text, const std::vector<Span>& stack,
         } else if (span.name == "speed") {
             run.speed = span.number;
             run.absolute_speed = span.absolute_speed;
+        } else if (span.name == "say") {
+            run.pronunciation = RichTextPronunciation{
+                .span_id = span.say_span_id,
+                .text = span.value,
+            };
         }
     }
     return run;
@@ -261,7 +352,17 @@ RichTextDocument parse_rich_text(std::string_view input, const RichTextParseOpti
     std::string buffer;
     bool new_group = true;
     bool no_wait = false;
+    std::uint32_t next_say_span_id = 1;
 
+    const auto in_say_span = [&]() {
+        return std::any_of(stack.begin(), stack.end(),
+                           [](const auto& active) { return active.name == "say"; });
+    };
+    const auto mark_say_emitted = [&]() {
+        for (auto& active : stack)
+            if (active.name == "say")
+                active.emitted_in_say = true;
+    };
     const auto flush = [&](bool force = false) {
         if (buffer.empty() && !force)
             return;
@@ -269,6 +370,7 @@ RichTextDocument parse_rich_text(std::string_view input, const RichTextParseOpti
         run.new_group = new_group;
         document.plain_text += run.text;
         document.runs.push_back(std::move(run));
+        mark_say_emitted();
         buffer.clear();
         new_group = false;
     };
@@ -307,6 +409,33 @@ RichTextDocument parse_rich_text(std::string_view input, const RichTextParseOpti
             continue;
         }
 
+        if (input.substr(i + 1).starts_with("say=")) {
+            std::size_t end = std::string_view::npos;
+            std::string operand;
+            std::string error;
+            const bool valid = parse_say_operand(input, i, end, operand, error);
+            if (options.static_text) {
+                invalid(i, "Pronunciation tags are not permitted in static text");
+            } else if (no_wait) {
+                invalid(i, "tag after [nw]");
+            } else if (in_say_span()) {
+                invalid(i, "nested [say] span");
+            } else if (!valid) {
+                invalid(i, std::move(error));
+            } else {
+                flush();
+                Span say_span;
+                say_span.name = "say";
+                say_span.value = std::move(operand);
+                say_span.say_span_id = next_say_span_id++;
+                stack.push_back(std::move(say_span));
+            }
+            if (end == std::string_view::npos)
+                break;
+            i = end + 1;
+            continue;
+        }
+
         const auto end = input.find(']', i + 1);
         if (end == std::string_view::npos) {
             invalid(i, "unterminated tag");
@@ -324,51 +453,68 @@ RichTextDocument parse_rich_text(std::string_view input, const RichTextParseOpti
             if (stack.empty() || stack.back().name != tag.substr(1)) {
                 invalid(i, "unmatched or misnested closing tag");
             } else {
-                flush();
+                const bool empty_say = stack.back().name == "say" && !stack.back().emitted_in_say;
+                flush(empty_say);
                 stack.pop_back();
             }
         } else if (no_wait) {
             invalid(i, "tag after [nw]");
         } else if (tag.starts_with("icon=")) {
-            auto icon = parse_icon(tag.substr(5));
-            if (!icon) {
-                invalid(i, "invalid icon asset or attributes");
+            if (in_say_span()) {
+                invalid(i, "[icon] is not permitted inside [say]");
             } else {
-                if (options.validate_reference)
-                    if (auto reason = options.validate_reference("icon", icon->asset_id.text(), {}))
-                        invalid(i, std::move(*reason));
-                flush();
-                auto run = make_run(std::string(kRichTextIconPlaceholder), stack, options);
-                run.icon = std::move(icon);
-                run.new_group = new_group;
-                document.plain_text += run.text;
-                document.runs.push_back(std::move(run));
-                new_group = false;
+                auto icon = parse_icon(tag.substr(5));
+                if (!icon) {
+                    invalid(i, "invalid icon asset or attributes");
+                } else {
+                    if (options.validate_reference)
+                        if (auto reason =
+                                options.validate_reference("icon", icon->asset_id.text(), {}))
+                            invalid(i, std::move(*reason));
+                    flush();
+                    auto run = make_run(std::string(kRichTextIconPlaceholder), stack, options);
+                    run.icon = std::move(icon);
+                    run.new_group = new_group;
+                    document.plain_text += run.text;
+                    document.runs.push_back(std::move(run));
+                    mark_say_emitted();
+                    new_group = false;
+                }
             }
         } else if (tag == "wait" || tag == "fast" || tag == "nw") {
-            flush();
-            beat(tag == "wait"   ? RichTextBeat::Wait
-                 : tag == "fast" ? RichTextBeat::Fast
-                                 : RichTextBeat::NoWait);
-            no_wait = tag == "nw";
-        } else if (tag == "page" || tag.starts_with("page ") || tag.starts_with("pause ")) {
-            const bool page = tag.starts_with("page");
-            auto operands = tag.substr(page ? 4 : 6);
-            const auto time = take_word(operands);
-            const auto lock = take_word(operands);
-            const auto extra = take_word(operands);
-            const auto ms = time.empty() && tag == "page" ? std::optional<int>{0} : duration(time);
-            if (!ms || !extra.empty() || (!lock.empty() && (page || lock != "lock"))) {
-                invalid(i, "invalid page/pause duration or lock");
-            } else if (page) {
-                flush(document.runs.empty() ||
-                      (!document.page_breaks.empty() &&
-                       document.page_breaks.back().run_index == document.runs.size()));
-                document.page_breaks.push_back({document.runs.size(), *ms});
-                new_group = true;
+            if (in_say_span()) {
+                invalid(i, "pacing tags are not permitted inside [say]");
             } else {
                 flush();
-                beat(lock.empty() ? RichTextBeat::Pause : RichTextBeat::LockedPause, *ms);
+                beat(tag == "wait"   ? RichTextBeat::Wait
+                     : tag == "fast" ? RichTextBeat::Fast
+                                     : RichTextBeat::NoWait);
+                no_wait = tag == "nw";
+            }
+        } else if (tag == "page" || tag.starts_with("page ") || tag.starts_with("pause ")) {
+            const bool page = tag.starts_with("page");
+            if (in_say_span()) {
+                invalid(i, page ? "[page] breaks are not permitted inside [say]"
+                                : "pacing tags are not permitted inside [say]");
+            } else {
+                auto operands = tag.substr(page ? 4 : 6);
+                const auto time = take_word(operands);
+                const auto lock = take_word(operands);
+                const auto extra = take_word(operands);
+                const auto ms =
+                    time.empty() && tag == "page" ? std::optional<int>{0} : duration(time);
+                if (!ms || !extra.empty() || (!lock.empty() && (page || lock != "lock"))) {
+                    invalid(i, "invalid page/pause duration or lock");
+                } else if (page) {
+                    flush(document.runs.empty() ||
+                          (!document.page_breaks.empty() &&
+                           document.page_breaks.back().run_index == document.runs.size()));
+                    document.page_breaks.push_back({document.runs.size(), *ms});
+                    new_group = true;
+                } else {
+                    flush();
+                    beat(lock.empty() ? RichTextBeat::Pause : RichTextBeat::LockedPause, *ms);
+                }
             }
         } else {
             std::string error;
@@ -412,6 +558,88 @@ RichTextDocument parse_rich_text(std::string_view input, const RichTextParseOpti
 
 std::string strip_rich_text_tags(std::string_view text) { return parse_rich_text(text).plain_text; }
 
+SpokenTextProjection extract_spoken_text(const RichTextDocument& document,
+                                         std::string_view language)
+{
+    SpokenTextProjection result;
+    std::size_t display_cursor = 0;
+    std::size_t spoken_grapheme_cursor = 0;
+
+    for (std::size_t i = 0; i < document.runs.size();) {
+        const auto& run = document.runs[i];
+        if (run.beat != RichTextBeat::None) {
+            ++i;
+            continue;
+        }
+        if (run.pronunciation) {
+            const auto span_id = run.pronunciation->span_id;
+            const std::string& spoken = run.pronunciation->text;
+            const std::size_t display_begin = display_cursor;
+            while (i < document.runs.size() && document.runs[i].pronunciation &&
+                   document.runs[i].pronunciation->span_id == span_id) {
+                if (document.runs[i].beat == RichTextBeat::None) {
+                    display_cursor +=
+                        document.runs[i].icon ? 1 : grapheme_count(document.runs[i].text, language);
+                }
+                ++i;
+            }
+            const std::size_t spoken_byte_begin = result.spoken_text.size();
+            result.spoken_text += spoken;
+            const std::size_t spoken_byte_end = result.spoken_text.size();
+            const std::size_t spoken_grapheme_begin = spoken_grapheme_cursor;
+            spoken_grapheme_cursor += grapheme_count(spoken, language);
+            result.spans.push_back(SpokenTextSpan{
+                .spoken_bytes = {spoken_byte_begin, spoken_byte_end},
+                .spoken_graphemes = {spoken_grapheme_begin, spoken_grapheme_cursor},
+                .display_graphemes = {display_begin, display_cursor},
+                .is_override = true,
+            });
+            continue;
+        }
+        if (run.icon) {
+            display_cursor += 1;
+            ++i;
+            continue;
+        }
+        if (run.text.empty()) {
+            ++i;
+            continue;
+        }
+        const std::size_t display_begin = display_cursor;
+        const std::size_t display_len = grapheme_count(run.text, language);
+        display_cursor += display_len;
+        const std::size_t spoken_byte_begin = result.spoken_text.size();
+        result.spoken_text += run.text;
+        const std::size_t spoken_byte_end = result.spoken_text.size();
+        const std::size_t spoken_grapheme_begin = spoken_grapheme_cursor;
+        spoken_grapheme_cursor += display_len;
+
+        if (!result.spans.empty() && !result.spans.back().is_override &&
+            result.spans.back().spoken_bytes.end == spoken_byte_begin &&
+            result.spans.back().display_graphemes.end == display_begin) {
+            result.spans.back().spoken_bytes.end = spoken_byte_end;
+            result.spans.back().spoken_graphemes.end = spoken_grapheme_cursor;
+            result.spans.back().display_graphemes.end = display_cursor;
+        } else {
+            result.spans.push_back(SpokenTextSpan{
+                .spoken_bytes = {spoken_byte_begin, spoken_byte_end},
+                .spoken_graphemes = {spoken_grapheme_begin, spoken_grapheme_cursor},
+                .display_graphemes = {display_begin, display_cursor},
+                .is_override = false,
+            });
+        }
+        ++i;
+    }
+    result.spoken_grapheme_count = spoken_grapheme_cursor;
+    result.display_grapheme_count = display_cursor;
+    return result;
+}
+
+SpokenTextProjection extract_spoken_text(std::string_view text, std::string_view language)
+{
+    return extract_spoken_text(parse_rich_text(text), language);
+}
+
 void append_rich_text_icon_assets(std::set<AssetId>& assets, std::string_view text)
 {
     if (text.find("[icon=") == std::string_view::npos)
@@ -443,7 +671,9 @@ RichTextDocument diff_room_description(std::string_view previous, std::string_vi
     // The legacy description diff reconstructs plain runs and cannot represent
     // object identity. Keep the original structured runs when icons are present.
     if (prev_plain.empty() || curr_plain == prev_plain || !document.diagnostics.empty() ||
-        std::ranges::any_of(document.runs, [](const auto& run) { return run.icon.has_value(); }))
+        std::ranges::any_of(document.runs, [](const auto& run) {
+            return run.icon.has_value() || run.pronunciation.has_value();
+        }))
         return document;
 
     std::size_t prefix = 0;

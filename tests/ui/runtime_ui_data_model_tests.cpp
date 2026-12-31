@@ -1016,3 +1016,85 @@ TEST_CASE("RmlUi callbacks validate argument domains and reject disallowed conte
     CHECK(sink.shell_commands[0].holds<core::RequestLoadShellSlotCommand>());
     CHECK(sink.shell_commands[1].holds<core::SetRuntimePlayerPreferenceShellCommand>());
 }
+
+TEST_CASE(
+    "TextLog and Dialogue Window strip [say] pronunciation markup while keeping plain literal")
+{
+    using namespace noveltea;
+    test::RuntimeUiLifecycleFixture fixture;
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    RuntimeUiGameplayValues values{.revision = 1};
+    const auto dialogue_id = core::DialogueId::create("intro").value();
+    const core::DialogueWindowEntry active_entry{
+        .sequence = 1,
+        .record_id = dialogue_id,
+        .item_id = "first",
+        .markup = core::TextMarkup::ActiveText,
+        .raw_text = R"(Hello [say="Doctor"][b]Dr.[/b][/say]!)",
+    };
+    const core::DialogueWindowEntry plain_entry{
+        .sequence = 2,
+        .record_id = dialogue_id,
+        .item_id = "second",
+        .markup = core::TextMarkup::Plain,
+        .raw_text = R"([say="Doctor"]Dr.[/say])",
+    };
+    values.view.text_log.entries = {
+        {.kind = core::TextLogEntryKind::Line,
+         .origin = core::SystemTextLogOrigin{},
+         .text = active_entry.raw_text,
+         .markup = active_entry.markup},
+        {.kind = core::TextLogEntryKind::Line,
+         .origin = core::SystemTextLogOrigin{},
+         .text = plain_entry.raw_text,
+         .markup = plain_entry.markup},
+    };
+    values.view.dialogue = core::DialogueView{
+        .frame = std::bit_cast<core::FlowFrameId>(std::uint64_t{1}),
+        .dialogue = dialogue_id,
+        .window_entries = {{active_entry, active_entry.raw_text, false},
+                           {plain_entry, plain_entry.raw_text, false}},
+    };
+    REQUIRE(ui.apply_gameplay_ui_values(values));
+    constexpr auto document = R"RML(<rml><head></head><body data-model="noveltea">
+        <div id="log-active" data-rml="gameplay.text_log.entries[0].body_rml"></div>
+        <div id="log-plain" data-rml="gameplay.text_log.entries[1].body_rml"></div>
+        <div id="win-active" data-rml="gameplay.dialogue.window_entries[0].body_rml"></div>
+        <div id="win-plain" data-rml="gameplay.dialogue.window_entries[1].body_rml"></div>
+        </body></rml>)RML";
+    REQUIRE(ui.load_document_from_memory_for_layout(
+        "say-history", document, "preview://say-history.rml", true,
+        policy(core::PresentationPlane::GameUi, core::LayoutClockDomain::Gameplay,
+               core::LayoutInputMode::Normal),
+        1, core::MountedLayoutOwner::Gameplay));
+    ui.begin_frame({});
+    auto* driver = ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
+    REQUIRE(driver);
+    for (const auto* id : {"log-active", "win-active"}) {
+        auto* el = driver->element("say-history", id);
+        REQUIRE(el);
+        const auto rml = el->GetInnerRML();
+        CHECK(rml.find("Doctor") == std::string::npos);
+        CHECK(rml.find("[say") == std::string::npos);
+        CHECK(rml.find("nt-active-text__run--bold") != std::string::npos);
+        std::string plain;
+        bool in_tag = false;
+        for (const char ch : rml) {
+            if (ch == '<')
+                in_tag = true;
+            else if (ch == '>')
+                in_tag = false;
+            else if (!in_tag)
+                plain.push_back(ch);
+        }
+        CHECK(plain == "Hello\xC2\xA0"
+                       "Dr.!");
+    }
+    for (const auto* id : {"log-plain", "win-plain"}) {
+        auto* el = driver->element("say-history", id);
+        REQUIRE(el);
+        const auto rml = el->GetInnerRML();
+        CHECK(rml.find(R"([say=&quot;Doctor&quot;]Dr.[/say])") != std::string::npos);
+    }
+}
