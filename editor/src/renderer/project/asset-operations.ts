@@ -392,6 +392,10 @@ export function reimportAssetPatches(
     ...(current.kind === 'audio' && payload.asset.kind === 'audio' && current.audioLoop
       ? { audioLoop: current.audioLoop }
       : {}),
+    // Timing made for the old recording stays editable and is reported as stale.
+    ...(current.kind === 'audio' && payload.asset.kind === 'audio' && current.speechSidecar
+      ? { speechSidecar: current.speechSidecar }
+      : {}),
     ...(current.kind === 'video' && payload.asset.kind === 'video'
       ? {
           ...(current.videoEncoding ? { videoEncoding: current.videoEncoding } : {}),

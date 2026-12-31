@@ -1,4 +1,5 @@
 #include "room_session.hpp"
+#include "speech_semantics.hpp"
 #include "yaml_text_projection.hpp"
 #include "diagnostic_location_index.hpp"
 #include "working_diagnostic_locations.hpp"
@@ -1273,7 +1274,7 @@ std::optional<std::vector<ProjectFile>> inventory_project(const std::filesystem:
                 files.push_back({relative, ProjectFileKind::TrackedSource});
             }
         } else if (relative.starts_with("scripts/") || relative.starts_with("shaders/") ||
-                   relative.starts_with("assets/")) {
+                   relative.starts_with("assets/") || !speech_sidecar_asset(relative).empty()) {
             files.push_back({relative, ProjectFileKind::ProjectSource});
         } else {
             files.push_back({relative, ProjectFileKind::UntrackedFile});
@@ -4214,6 +4215,8 @@ RoomSessionSnapshot ProjectSession::snapshot_with_dirty_count(std::size_t* dirty
         state.diagnostics.insert(state.diagnostics.end(), locales.diagnostics.begin(),
                                  locales.diagnostics.end());
     }
+    if (localization_cache_->accepted)
+        append_speech_diagnostics(state, resolve_record);
     // Optional Typography is a Project root, not a record collection. Check
     // its cross-owner references in the same global semantic generation as
     // localization and Material dependencies, including an unsaved deletion.
@@ -4602,6 +4605,89 @@ void ProjectSession::append_text_source_diagnostics(RoomSessionSnapshot& state) 
             }
         }
     }
+}
+
+void ProjectSession::append_speech_diagnostics(
+    RoomSessionSnapshot& state,
+    const std::function<std::optional<std::string>(std::string_view, std::string_view)>& resolve)
+    const
+{
+    const auto read = [&](const std::string& path) -> std::optional<std::string> {
+        if (const auto* verified = source_authority_->verified_source(path))
+            return verified->bytes;
+        std::error_code error;
+        if (!std::filesystem::is_regular_file(root_ / path, error))
+            return std::nullopt;
+        return read_bytes(root_ / path);
+    };
+    SpeechValidationInput input;
+    std::error_code error;
+    if (std::filesystem::is_directory(root_ / speech_directory, error))
+        for (const auto& entry : std::filesystem::directory_iterator(root_ / speech_directory)) {
+            const auto path = entry.path().lexically_relative(root_).generic_string();
+            const auto asset = speech_sidecar_asset(path);
+            if (asset.empty())
+                continue;
+            if (auto bytes = read(path))
+                input.sidecars.push_back({asset, std::move(*bytes)});
+        }
+    std::ranges::sort(input.sidecars, {}, &SpeechSidecarSource::asset);
+
+    // Look at the source text first, so that a Project without timing normalizes no extra record.
+    const auto mentioning = [&](const std::string& family, std::string_view field) {
+        std::set<std::string> result;
+        const auto directory = root_ / "records" / family;
+        const auto prefix = family + "/";
+        if (std::filesystem::is_directory(directory, error))
+            for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+                const auto id = entry.path().stem().string();
+                if (entry.path().extension() != ".yaml" || records_.contains(prefix + id) ||
+                    deleted_records_.contains(prefix + id))
+                    continue;
+                const auto bytes = read("records/" + prefix + id + ".yaml");
+                if (bytes && bytes->find(field) != std::string::npos)
+                    result.insert(id);
+            }
+        for (auto record = records_.lower_bound(prefix);
+             record != records_.end() && record->first.starts_with(prefix); ++record)
+            if (!deleted_records_.contains(record->first) &&
+                record->second->snapshot().source_json.find(field) != std::string::npos)
+                result.insert(record->first.substr(prefix.size()));
+        return result;
+    };
+    std::map<std::string, std::string> recordings;
+    for (const auto& id : mentioning("assets", "speechSidecar"))
+        if (const auto record = resolve("assets", id)) {
+            const auto data = Json::parse(*record).at("data");
+            if (!data.contains("speechSidecar"))
+                continue;
+            input.declared_assets.insert(id);
+            recordings.emplace(id, data.at("source").at("path").as<std::string>());
+        }
+    input.dialogues = mentioning("dialogues", "revealSync");
+    if (input.sidecars.empty() && input.declared_assets.empty() && input.dialogues.empty())
+        return;
+    input.recording_fingerprint = [&](const std::string& asset) {
+        const auto& path = recordings.at(asset);
+        const auto* revisions = source_authority_->scoped_revisions_view();
+        const auto physical = revisions ? revisions->find(path) : decltype(revisions->end()){};
+        const bool known = revisions && physical != revisions->end();
+        if (const auto cached = speech_recordings_.find(path);
+            known && cached != speech_recordings_.end() && cached->second.first == physical->second)
+            return cached->second.second;
+        std::error_code missing;
+        if (!std::filesystem::is_regular_file(root_ / path, missing))
+            return std::string{}; // The Asset check reports a missing file.
+        auto fingerprint = exact_source_revision(read_bytes(root_ / path));
+        if (known)
+            speech_recordings_.insert_or_assign(path, std::pair{physical->second, fingerprint});
+        return fingerprint;
+    };
+    SpeechProject project(localization_cache_->effective_json, resolve);
+    const auto speech = validate_project_speech(project, input);
+    state.valid &= speech.accepted;
+    state.diagnostics.insert(state.diagnostics.end(), speech.diagnostics.begin(),
+                             speech.diagnostics.end());
 }
 
 std::map<std::string, std::string> ProjectSession::staged_layout_text_sources() const

@@ -11,6 +11,7 @@
 #include "native_cli_media.hpp"
 #include "native_cli_render.hpp"
 #include "native_cli_review.hpp"
+#include "native_cli_speech.hpp"
 #include "native_cli_platform.hpp"
 #include "native_cli_test_catalog.hpp"
 #include "native_cli_working_view.hpp"
@@ -663,7 +664,7 @@ Json cache_input_paths(const std::filesystem::path& root, bool tests,
                 paths.insert(relative);
         }
     }
-    for (const auto& directory : {"records", "scripts", "i18n"}) {
+    for (const auto& directory : {"records", "scripts", "i18n", "speech"}) {
         const auto base = root / directory;
         std::error_code error;
         const auto status = std::filesystem::symlink_status(base, error);
@@ -690,6 +691,7 @@ Json cache_input_paths(const std::filesystem::path& root, bool tests,
                            (extension == ".yaml" || extension == ".json" || extension == ".lua" ||
                             extension == ".rcss" || extension == ".rml")) ||
                           (std::string_view(directory) == "scripts" && extension == ".lua") ||
+                          (std::string_view(directory) == "speech" && extension == ".json") ||
                           (std::string_view(directory) == "i18n" &&
                            (extension == ".yaml" || extension == ".json")))))
                 paths.insert(relative);
@@ -3098,6 +3100,10 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
     if (args.command.front() == "review") {
         const auto result =
             run_native_review(args.command, args.project, project_root(args.project));
+        return emit(json_access::parse_ordered(result.envelope).value(), args.json, result.message);
+    }
+    if (args.command.front() == "speech") {
+        const auto result = run_native_speech(args.command, project_root(args.project));
         return emit(json_access::parse_ordered(result.envelope).value(), args.json, result.message);
     }
     const char* disabled_daemon = std::getenv("NOVELTEA_NO_DAEMON");

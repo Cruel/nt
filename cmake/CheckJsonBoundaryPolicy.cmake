@@ -112,6 +112,7 @@ set(approved_source_paths
     "tools/editor_tool/native_cli.cpp"
     "tools/editor_tool/native_cli_render.cpp"
     "tools/editor_tool/native_cli_review.cpp"
+    "tools/editor_tool/native_cli_speech.cpp"
     # Host-only external process, CLI command and HTTP JSON protocol adapters.
     "tools/editor_tool/native_cli_daemon.cpp"
     "tools/editor_tool/native_cli_agent.cpp"

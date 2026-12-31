@@ -1,6 +1,7 @@
 #include "noveltea/core/compiled_package.hpp"
 
 #include "noveltea/core/package_export.hpp"
+#include "noveltea/core/prepared_speech.hpp"
 #include "noveltea/core/rich_text.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/render/shader_manifest.hpp"
@@ -672,6 +673,15 @@ Result<LoadedCompiledPackage, Diagnostics> assemble_compiled_package(
                      project.localization().audio_locales, [&](const std::string& locale) {
                          return project.find_asset_realization(asset.id, locale) == &asset;
                      }));
+            if (asset.kind == compiled::AssetKind::Audio) {
+                const auto speech_path = prepared_speech_path(asset.id.text());
+                if (asset.speech_timing != declared.contains(speech_path) ||
+                    (asset.speech_timing && prepared_speech_path_for_audio(path) != speech_path))
+                    add_assembly_error(diagnostics, "runtime_package.invalid_speech_timing",
+                                       "Speech timing does not match Audio Asset '" +
+                                           asset.id.text() + "'.",
+                                       "/resources/assets");
+            }
             if (source_path_required && !declared.contains(path))
                 add_assembly_error(diagnostics, "runtime_package.missing_asset",
                                    "Gameplay asset '" + asset.id.text() +

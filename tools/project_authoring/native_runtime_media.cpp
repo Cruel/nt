@@ -3350,4 +3350,62 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
     }
 }
 
+std::vector<float> decode_mono_audio(const fs::path& source, std::uint32_t sample_rate,
+                                     const MediaPreparationOptions& options)
+{
+    fs::path stage;
+    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+    for (int attempt = 0; attempt < 32 && stage.empty(); ++attempt) {
+        const auto candidate =
+            fs::temp_directory_path() /
+            ("noveltea-speech-" + std::to_string(nonce) + "-" + std::to_string(attempt));
+        if (fs::create_directory(candidate))
+            stage = candidate;
+    }
+    if (stage.empty())
+        throw VideoError("Unable to reserve a staging directory for speech audio.");
+    struct Cleanup {
+        fs::path path;
+        ~Cleanup()
+        {
+            std::error_code ignored;
+            fs::remove_all(path, ignored);
+        }
+    } cleanup{stage};
+    const auto version = run_ffmpeg({"-version"}, stage, options.cancelled, options).stdout_text;
+    if (!version.starts_with("ffmpeg version 9.0.1"))
+        throw VideoError("Speech timing requires NovelTea's pinned FFmpeg 9.0.1 (ffmpeg-r3).");
+    const auto decoded = stage / "speech.pcm";
+    (void)run_ffmpeg({"-hide_banner",
+                      "-nostdin",
+                      "-y",
+                      "-xerror",
+                      "-i",
+                      runtime_path_to_utf8(source),
+                      "-map",
+                      "0:a:0",
+                      "-vn",
+                      "-sn",
+                      "-dn",
+                      "-ar",
+                      std::to_string(sample_rate),
+                      "-ac",
+                      "1",
+                      "-c:a",
+                      "pcm_s16le",
+                      "-f",
+                      "s16le",
+                      runtime_path_to_utf8(decoded)},
+                     stage, options.cancelled, options, false, decoded);
+    const auto bytes = read(decoded, options.max_encoded_output_bytes);
+    std::vector<float> samples(bytes.size() / 2);
+    for (std::size_t index = 0; index < samples.size(); ++index) {
+        const auto low = static_cast<unsigned char>(bytes[index * 2]);
+        const auto high = static_cast<unsigned char>(bytes[index * 2 + 1]);
+        samples[index] =
+            static_cast<float>(static_cast<std::int16_t>(low | (high << 8))) / 32768.0f;
+    }
+    return samples;
+}
+
 } // namespace noveltea::cli

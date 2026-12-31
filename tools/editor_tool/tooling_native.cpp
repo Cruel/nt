@@ -5,6 +5,7 @@
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/core/prepared_model_codec.hpp>
 #include <noveltea/core/prepared_model_paths.hpp>
+#include <noveltea/core/prepared_speech.hpp>
 #include <noveltea/core/model_ozz_evaluator.hpp>
 #include <noveltea/core/player_profile_repository.hpp>
 #include <noveltea/core/editor_playback_expectations.hpp>
@@ -380,6 +381,13 @@ Result<HeadlessRuntimeInput, Diagnostics> make_headless_running_game_input(
             continue;
         entries.push_back(Json::object({{"path", package_path}, {"size", 0}}));
         files.push_back({package_path, 0, std::nullopt});
+        if (asset.speech_timing &&
+            (!export_paths ||
+             export_paths->contains(prepared_speech_path(asset.id.text())))) {
+            const auto speech_path = prepared_speech_path(asset.id.text());
+            entries.push_back(Json::object({{"path", speech_path}, {"size", 0}}));
+            files.push_back({speech_path, 0, std::nullopt});
+        }
     }
 
     for (const auto& locale : decoded_project.value_if()->localization().locales) {

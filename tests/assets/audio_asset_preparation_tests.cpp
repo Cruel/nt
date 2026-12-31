@@ -2,6 +2,7 @@
 
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/audio/audio_system.hpp"
+#include "noveltea/core/prepared_speech.hpp"
 #include "noveltea/jobs/cooperative_job_executor.hpp"
 #include "noveltea/jobs/inline_job_executor.hpp"
 #include "noveltea/jobs/sdl_thread_pool_job_executor.hpp"
@@ -595,6 +596,72 @@ TEST_CASE("Stored package audio streams without whole-entry AssetBlob residency"
         audio.shutdown();
     }
     shutdown(executor);
+}
+
+TEST_CASE("Voice requests carry packaged speech timing in the audio lease")
+{
+    auto speech = core::PreparedSpeech::create(
+        {1}, 1000, {{{"talk", "line", "voice", "en"}, {2}, {3}, 4, {{0, 0}, {900, 4}}}});
+    REQUIRE(speech);
+    auto encoded = core::encode_prepared_speech(*speech.value_if());
+    REQUIRE(encoded);
+    std::vector<std::uint8_t> container;
+    for (const auto byte : *encoded.value_if())
+        container.push_back(std::to_integer<std::uint8_t>(byte));
+    auto damaged = container;
+    damaged.pop_back();
+
+    struct Case {
+        const char* name;
+        std::vector<std::uint8_t> container;
+        AudioClipKind kind;
+        assets::AssetRequestState state;
+        bool timed;
+    };
+    const std::vector<Case> cases{
+        {"timed voice", container, AudioClipKind::Voice, assets::AssetRequestState::Ready, true},
+        {"untimed voice", {}, AudioClipKind::Voice, assets::AssetRequestState::Ready, false},
+        {"sound effect", damaged, AudioClipKind::Sfx, assets::AssetRequestState::Ready, false},
+        {"damaged timing", damaged, AudioClipKind::Voice, assets::AssetRequestState::Failed, false},
+    };
+    for (const auto& test : cases) {
+        CAPTURE(test.name);
+        jobs::InlineJobExecutor executor;
+        core::AssetTelemetryRecorder telemetry(128);
+        auto residency = std::make_shared<assets::AssetResidencyManager>(
+            generous_budget(), &telemetry, executor.mode());
+        {
+            auto source = std::make_shared<assets::MemoryAssetSource>();
+            source->add("assets/.prepared-audio/hello.wav", silent_pcm_wav(1));
+            if (!test.container.empty())
+                source->add("assets/.prepared-audio/hello/speech.ntsp", test.container);
+            assets::AssetManager manager;
+            manager.mount("project", source);
+            AudioSystem audio(make_miniaudio_backend({.enable_device = false}));
+            REQUIRE(audio.initialize(manager, execution_config(executor)));
+            manager.bind_audio_loader(&audio);
+            REQUIRE(manager.configure_async_requests(executor, residency, &telemetry));
+            auto requested =
+                manager.request_audio({.path = "project:/assets/.prepared-audio/hello.wav",
+                                       .mode = AudioLoadMode::Stream,
+                                       .kind = test.kind},
+                                      assets::AssetRequestReason::Demand);
+            REQUIRE(requested);
+            auto handle = std::move(requested).value();
+            REQUIRE(drive_until(executor, [&] { return handle.state() == test.state; }));
+            if (test.state == assets::AssetRequestState::Ready) {
+                auto lease = std::move(handle).take_ready();
+                REQUIRE(lease);
+                const auto& timing = (*lease)->speech;
+                REQUIRE(static_cast<bool>(timing) == test.timed);
+                if (timing)
+                    CHECK(*timing == *speech.value_if());
+            }
+            manager.bind_audio_loader(nullptr);
+            audio.shutdown();
+        }
+        shutdown(executor);
+    }
 }
 
 TEST_CASE("Long-form audio rejects non-seekable package entries with typed diagnostics")

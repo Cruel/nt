@@ -2,12 +2,92 @@
 
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/assets/asset_request_orchestrator.hpp"
+#include "noveltea/core/prepared_speech.hpp"
+
+#include "../assets/asset_preparation_io.hpp"
 
 #include <algorithm>
 #include <cstdio>
+#include <memory>
+#include <span>
 #include <utility>
 
 namespace noveltea {
+namespace {
+
+// Loads the speech timing of a recording before the recording itself, so one lease holds both and
+// broken timing fails the request like a broken recording.
+class TimedVoicePreparationTask final : public assets::AssetPreparationTask<assets::AudioAsset> {
+public:
+    TimedVoicePreparationTask(
+        const assets::AssetManager& assets, std::string path,
+        std::unique_ptr<assets::AssetPreparationTask<assets::AudioAsset>> audio)
+        : m_read(assets, std::move(path), "speech.prepare", core::prepared_speech_max_bytes),
+          m_audio(std::move(audio))
+    {
+    }
+
+    [[nodiscard]] assets::ResidencyCost estimated_cost_on_owner() const noexcept override
+    {
+        auto cost = m_audio->estimated_cost_on_owner();
+        // The decoded tracks take about as much memory as the file.
+        cost.prepared_cpu_bytes += m_read.uncompressed_bytes();
+        return cost;
+    }
+    [[nodiscard]] bool reservation_update_required_on_owner() const noexcept override
+    {
+        return m_audio->reservation_update_required_on_owner();
+    }
+    void reservation_update_granted_on_owner() noexcept override
+    {
+        m_audio->reservation_update_granted_on_owner();
+    }
+    [[nodiscard]] assets::AssetCacheState cache_state_for_next_step() const noexcept override
+    {
+        return m_speech ? m_audio->cache_state_for_next_step() : assets::AssetCacheState::Reading;
+    }
+    [[nodiscard]] assets::AssetPreparationTelemetry telemetry_on_owner() const noexcept override
+    {
+        return m_audio->telemetry_on_owner();
+    }
+
+    [[nodiscard]] jobs::JobStepOutcome step(jobs::JobContext& context) noexcept override
+    {
+        if (m_speech)
+            return m_audio->step(context);
+        const auto read = m_read.step(context);
+        if (!m_read.ready())
+            return read;
+        auto speech = core::decode_prepared_speech(std::as_bytes(std::span(m_read.bytes())));
+        if (!speech) {
+            auto diagnostic = std::move(speech).error();
+            diagnostic.source_path = m_read.path();
+            return {.status = jobs::JobStepStatus::Failed, .diagnostics = {std::move(diagnostic)}};
+        }
+        m_speech = std::make_shared<const core::PreparedSpeech>(std::move(*speech.value_if()));
+        (void)m_read.take_bytes();
+        return {.status = jobs::JobStepStatus::Yielded, .diagnostics = {}};
+    }
+
+    [[nodiscard]] core::Result<assets::PreparedAsset<assets::AudioAsset>, core::Diagnostics>
+    finalize_on_owner() noexcept override
+    {
+        auto prepared = m_audio->finalize_on_owner();
+        if (auto* asset = prepared.value_if()) {
+            asset->asset.speech = m_speech;
+            asset->cost.prepared_cpu_bytes += m_speech ? m_speech->retained_bytes() : 0;
+        }
+        return prepared;
+    }
+
+private:
+    assets::detail::IncrementalAssetRead m_read;
+    std::unique_ptr<assets::AssetPreparationTask<assets::AudioAsset>> m_audio;
+    std::shared_ptr<const core::PreparedSpeech> m_speech;
+};
+
+} // namespace
+
 namespace {
 
 float clamp_volume(float value)
@@ -87,7 +167,15 @@ AudioSystem::create_audio_preparation_task(const assets::AudioAssetRequest& requ
 {
     if (!m_backend || !m_initialized || m_assets == nullptr)
         return {};
-    return m_backend->create_audio_preparation_task(*m_assets, request);
+    auto task = m_backend->create_audio_preparation_task(*m_assets, request);
+    if (!task || request.kind != AudioClipKind::Voice)
+        return task;
+    // Package admission rejects a declared container that is missing, so absence means no timing.
+    auto speech = core::prepared_speech_path_for_audio(request.path);
+    if (!speech || !m_assets->exists(*speech))
+        return task;
+    return std::make_unique<TimedVoicePreparationTask>(*m_assets, std::move(*speech),
+                                                       std::move(task));
 }
 
 AudioVoiceHandle AudioSystem::play_clip(AudioClipHandle clip, AudioPlaybackDesc desc)

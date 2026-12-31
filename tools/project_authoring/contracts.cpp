@@ -157,6 +157,7 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "audio.stage-video",
                                                    "asset.attachment-path",
                                                    "asset.validate",
+                                                   "speech.sidecar",
                                                    "character.blink-range",
                                                    "character.blink-target",
                                                    "hotspot.bounds",
@@ -1135,6 +1136,40 @@ class Validator {
                                       path + "/slots/" + std::to_string(i) + "/" + field +
                                           "/source/text",
                                       "Slot text");
+        } else if (id == "speech.sidecar") {
+            if (!value || !value->is_object())
+                return;
+            const auto duration = value->at("recording").at("durationMs").as<double>();
+            const auto& tracks = value->at("revealTimingTracks");
+            std::set<std::vector<std::string>> identities;
+            for (std::size_t i = 0; i < tracks.size(); ++i) {
+                const auto& track = tracks.at(i);
+                const auto track_path = path + "/revealTimingTracks/" + std::to_string(i);
+                std::vector<std::string> identity;
+                for (const auto* field : {"dialogue", "line", "voiceCue", "textLocale"})
+                    identity.push_back(track.at(field).as<std::string>());
+                if (!identities.insert(std::move(identity)).second)
+                    issue(errors, track_path, "semantic." + id,
+                          "Two timing tracks have the same Dialogue, Line, Voice Cue and locale.");
+                const auto& markers = track.at("markers");
+                for (std::size_t at = 0; at < markers.size(); ++at) {
+                    const auto marker_path = track_path + "/markers/" + std::to_string(at);
+                    const auto time = markers.at(at).at("timeMs").as<double>();
+                    const auto grapheme = markers.at(at).at("grapheme").as<double>();
+                    if (time > duration)
+                        issue(errors, marker_path + "/timeMs", "semantic." + id,
+                              "A marker is after the end of the recording.");
+                    if (at == 0)
+                        continue;
+                    const auto previous_time = markers.at(at - 1).at("timeMs").as<double>();
+                    const auto previous_grapheme = markers.at(at - 1).at("grapheme").as<double>();
+                    if (time < previous_time || grapheme < previous_grapheme ||
+                        (time == previous_time && grapheme == previous_grapheme))
+                        issue(errors, marker_path, "semantic." + id,
+                              "Marker times and graphemes cannot decrease, and one of them must "
+                              "advance.");
+                }
+            }
         } else if (id == "asset.validate") {
             if (!value || !value->is_object())
                 return;
@@ -1221,6 +1256,9 @@ class Validator {
                     issue(errors, path + "/audioLoop/endMs", "semantic." + id,
                           "Audio loop end exceeds cached duration.");
             }
+            if (data.contains("speechSidecar") && data.at("kind") != "audio")
+                issue(errors, path + "/speechSidecar", "semantic." + id,
+                      "Only audio Assets may own a Speech Sidecar.");
             if (data.contains("videoEncoding") && data.at("kind") != "video")
                 issue(errors, path + "/videoEncoding", "semantic." + id,
                       "Only video Assets may have video encoding settings.");

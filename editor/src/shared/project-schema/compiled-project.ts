@@ -3157,6 +3157,7 @@ export const assetResourceSchema = z
       path: z.string().min(1),
       localized: z.array(localizedAssetRealizationSchema).optional(),
       audioLoop: audioLoopRangeSchema.refine((range) => range.startMs < range.endMs).optional(),
+      speechTiming: z.boolean().optional(),
     }),
   ])
   .refine(

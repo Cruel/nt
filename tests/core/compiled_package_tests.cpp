@@ -772,6 +772,44 @@ TEST_CASE("runtime package retains source audio for explicit voice-only Source r
     }
 }
 
+TEST_CASE("runtime package requires speech timing exactly where the project declares it")
+{
+    struct Case {
+        const char* path;
+        bool declared;
+        bool present;
+        bool accepted;
+    };
+    const auto test = GENERATE(Case{"assets/.prepared-audio/voice.ogg", true, true, true},
+                               Case{"assets/audio/voice.ogg", false, false, true},
+                               Case{"assets/.prepared-audio/voice.ogg", true, false, false},
+                               Case{"assets/.prepared-audio/voice.ogg", false, true, false},
+                               Case{"assets/audio/voice.ogg", true, true, false});
+    CAPTURE(test.path, test.declared, test.present);
+    auto document = read_json("minimal");
+    jsoncons::json asset = jsoncons::json::object({{"id", "voice"},
+                                                   {"kind", "audio"},
+                                                   {"path", test.path},
+                                                   {"aliases", jsoncons::json::array()}});
+    if (test.declared)
+        asset["speechTiming"] = true;
+    document["resources"]["assets"].push_back(asset);
+    auto project = decode_compiled_project(document, "speech-timing-package.json");
+    REQUIRE(project);
+    auto manifest_document = package_manifest_for(project.value(), false);
+    if (test.present)
+        manifest_document["entries"].push_back(jsoncons::json::object(
+            {{"path", "assets/.prepared-audio/voice/speech.ntsp"}, {"size", 10}}));
+    auto manifest = decode_runtime_package_manifest(manifest_document);
+    REQUIRE(manifest);
+    auto files = inventory_for(manifest.value());
+    const auto assembled = assemble_compiled_package(
+        std::move(project).value(), std::move(manifest).value(), std::nullopt, std::move(files));
+    REQUIRE(static_cast<bool>(assembled) == test.accepted);
+    if (!test.accepted)
+        CHECK(has_code(assembled.error(), "runtime_package.invalid_speech_timing"));
+}
+
 TEST_CASE("compiled package validates every localized ActiveText Material occurrence")
 {
     auto document = read_json("minimal");

@@ -50,6 +50,7 @@ export const nativeOperationCatalog = {
   'spatial.model-node-visibility-count': 'refinement',
   'spatial.model-playback-command': 'refinement',
   'spatial.controller': 'refinement',
+  'speech.sidecar': 'refinement',
   // World3D Light and Stage tone-mapping scope share the existing activity-scope
   // check; Light bounds and runtime patches have separate native refinements.
   'spatial.activity-scope': 'refinement',

@@ -4,6 +4,7 @@
 #include "tooling_native_c.h"
 #include "../project_authoring/room_session.hpp"
 #include "../project_authoring/source_authority.hpp"
+#include "../project_authoring/speech_semantics.hpp"
 #include "../project_authoring/yaml_codec.hpp"
 
 #include <noveltea/core/player_bootstrap.hpp>
@@ -163,7 +164,8 @@ bool pinned_canonical_path(std::string_view path)
            path == "typography.yaml" ||
            (path.starts_with("records/") && (path.ends_with(".yaml") || path.ends_with(".lua") ||
                                              path.ends_with(".rml") || path.ends_with(".rcss"))) ||
-           (path.starts_with("i18n/") && path.ends_with(".yaml")) || path.starts_with("scripts/");
+           (path.starts_with("i18n/") && path.ends_with(".yaml")) || path.starts_with("scripts/") ||
+           !speech_sidecar_asset(path).empty();
 }
 
 void project_paths(const Json& effective, const ProjectSession* session,
@@ -181,7 +183,8 @@ void project_paths(const Json& effective, const ProjectSession* session,
         for (const auto& source : session->file_inventory()) {
             if (source.kind == ProjectFileKind::TrackedSource ||
                 (source.kind == ProjectFileKind::ProjectSource &&
-                 source.path.starts_with("scripts/")))
+                 (source.path.starts_with("scripts/") ||
+                  !speech_sidecar_asset(source.path).empty())))
                 files.insert(source.path);
         }
     } else if (pinned_revisions) {
@@ -198,7 +201,7 @@ void project_paths(const Json& effective, const ProjectSession* session,
         for (const auto* name : {"project.yaml", "editor.yaml", "traits.yaml", "typography.yaml"})
             if (std::filesystem::is_regular_file(root / name))
                 observed.insert(name);
-        for (const auto* directory : {"records", "i18n", "scripts"}) {
+        for (const auto* directory : {"records", "i18n", "scripts", "speech"}) {
             const auto base = root / directory;
             if (!std::filesystem::exists(base))
                 continue;

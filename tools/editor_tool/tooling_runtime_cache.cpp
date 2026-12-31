@@ -316,6 +316,9 @@ bool discovery_contract_matches(const Json& scopes)
                        {"excludedPrefixes", Json::array()}}),
          Json::object({{"root", "i18n"},
                        {"extensions", Json::array({".yaml", ".json"})},
+                       {"excludedPrefixes", Json::array()}}),
+         Json::object({{"root", "speech"},
+                       {"extensions", Json::array({".json"})},
                        {"excludedPrefixes", Json::array()}})});
     return scopes == expected;
 }
@@ -857,6 +860,9 @@ Json probe_authoring(const Json& request)
                        {"excludedPrefixes", Json::array()}}),
          Json::object({{"root", "shaders"},
                        {"extensions", Json::array({".sc", ".sh", ".inc", ".glsl", ".h"})},
+                       {"excludedPrefixes", Json::array()}}),
+         Json::object({{"root", "speech"},
+                       {"extensions", Json::array({".json"})},
                        {"excludedPrefixes", Json::array()}})});
     if (canonical_discovery_scopes(manifest["discoveryScopes"]) !=
         canonical_discovery_scopes(scopes))
@@ -1334,6 +1340,9 @@ Json publish_runtime(const Json& request)
                        {"excludedPrefixes", Json::array()}}),
          Json::object({{"root", "i18n"},
                        {"extensions", Json::array({".yaml", ".json"})},
+                       {"excludedPrefixes", Json::array()}}),
+         Json::object({{"root", "speech"},
+                       {"extensions", Json::array({".json"})},
                        {"excludedPrefixes", Json::array()}})});
     if (!discovery_matches(root, scopes, runtime_paths) || test_files(root) != test_paths)
         return fail("discovery-inputs-changed");

@@ -1,0 +1,314 @@
+#include "speech_semantics.hpp"
+#include "speech_timing_generator.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <jsoncons/json.hpp>
+
+#include <cmath>
+#include <functional>
+#include <numbers>
+#include <string>
+#include <vector>
+
+using namespace noveltea::authoring;
+using Json = jsoncons::ojson;
+
+namespace {
+
+const std::string recording = "xxh3-128:" + std::string(32, 'a');
+const std::string other_recording = "xxh3-128:" + std::string(32, 'b');
+
+// One Dialogue with one voiced Line. The French locale has its own recording and text.
+struct Fixture {
+    std::string text = "Hello there, friend.";
+    std::string markup = "active-text";
+    std::string french = "Bonjour mon ami.";
+    std::string cue = R"("position":{"start":0,"order":0},"gain":1,"pan":0)";
+    std::string sync;
+    bool french_voice = true;
+
+    [[nodiscard]] SpeechProject project() const
+    {
+        const std::string message = "message-hello";
+        auto localization = Json::parse(R"({
+            "sourceLocale":"en","defaultLocale":"en","audioLocales":["ja"],
+            "locales":{"en":{"supported":true,"parentLocale":null},
+                       "en-GB":{"supported":true,"parentLocale":"en"},
+                       "fr":{"supported":true,"parentLocale":null}},
+            "structuredMessageIds":{},"messages":{},"translations":{"fr":{}},"assets":{"fr":{}}})");
+        Json entry =
+            Json::parse(R"({"dialogueCues":[{"id":"voice","position":{"start":0,"order":0}}]})");
+        entry["text"] = french;
+        localization["translations"]["fr"][message] = entry;
+        if (french_voice)
+            localization["assets"]["fr"]["hello"] =
+                Json::parse(R"({"asset":{"$ref":{"collection":"assets","id":"hello-fr"}}})");
+        Json dialogue = Json::parse(
+            R"({"id":"talk","data":{"blocks":[{"id":"start","type":"sequence","segments":[
+                {"id":"line","type":"line","text":{"source":{"kind":"localized","key":"hello"}},
+                 "cues":[{"id":"voice","kind":"voice",
+                          "asset":{"$ref":{"collection":"assets","id":"hello"}},)" +
+            cue + sync + "}]}]}]}}");
+        dialogue["data"]["blocks"][0]["segments"][0]["text"]["markup"] = markup;
+        Json named = Json::parse(R"({"kind":"named","key":"hello"})");
+        named["source"] = text;
+        localization["messages"][message] = named;
+        std::string record;
+        dialogue.dump(record);
+        return SpeechProject(
+            localization.to_string(), [record](std::string_view family, std::string_view id) {
+                return family == "dialogues" && id == "talk" ? std::optional(record) : std::nullopt;
+            });
+    }
+};
+
+SpeechRealization realize(const Fixture& fixture, const std::string& locale = "en")
+{
+    auto project = fixture.project();
+    std::string error;
+    auto result = project.realize(project.voice_cues("talk").at(0), locale, error);
+    INFO(error);
+    REQUIRE(result);
+    return *result;
+}
+
+SpeechSidecar sidecar(const Fixture& fixture, const std::string& locale = "en")
+{
+    const auto text = realize(fixture, locale);
+    return {recording,
+            1000,
+            {{{"talk", "line", "voice", locale},
+              text.display_fingerprint,
+              text.spoken_fingerprint,
+              {{0, 0}, {900, 12}}}}};
+}
+
+SpeechTrackState state(const Fixture& fixture, const SpeechSidecar& timing,
+                       const std::string& current_recording = recording)
+{
+    auto project = fixture.project();
+    return project.inspect("hello", timing, timing.tracks.at(0), current_recording).state;
+}
+
+std::vector<std::string> codes(const Fixture& fixture,
+                               const std::vector<std::pair<std::string, SpeechSidecar>>& files,
+                               bool* accepted = nullptr)
+{
+    SpeechValidationInput input;
+    for (const auto& [asset, value] : files) {
+        input.sidecars.push_back({asset, canonical_speech_sidecar(value)});
+        input.declared_assets.insert(asset);
+    }
+    input.dialogues.insert("talk");
+    input.recording_fingerprint = [](const std::string&) { return recording; };
+    auto project = fixture.project();
+    const auto result = validate_project_speech(project, input);
+    if (accepted)
+        *accepted = result.accepted;
+    std::vector<std::string> found;
+    for (const auto& issue : result.diagnostics)
+        found.push_back(issue.code);
+    return found;
+}
+
+SpeechRealization plain(std::string text)
+{
+    Fixture fixture;
+    fixture.text = std::move(text);
+    fixture.markup = "plain";
+    return realize(fixture);
+}
+
+// Loud from 200 to 900 ms and from 1400 to 2000 ms.
+SpeechAudio two_phrases()
+{
+    SpeechAudio audio{16000, std::vector<float>(16000 * 5 / 2, 0.0F)};
+    for (std::size_t index = 0; index < audio.samples.size(); ++index) {
+        const auto ms = index / 16;
+        if ((ms >= 200 && ms < 900) || (ms >= 1400 && ms < 2000))
+            audio.samples[index] = 0.4F * std::sin(static_cast<float>(index) * 2.0F *
+                                                   std::numbers::pi_v<float> * 180.0F / 16000.0F);
+    }
+    return audio;
+}
+
+} // namespace
+
+TEST_CASE("speech timing goes stale only when the recording, text or pronunciation changes")
+{
+    const Fixture original{.text = R"~(Hello [say="hero"]H.R.[/say], friend.)~"};
+    const auto timing = sidecar(original);
+    struct Case {
+        const char* name;
+        std::function<void(Fixture&)> edit;
+        SpeechTrackState expected;
+    };
+    const std::vector<Case> cases{
+        {"nothing", [](Fixture&) {}, SpeechTrackState::Current},
+        {"formatting",
+         [](Fixture& f) { f.text = R"~([b]Hello[/b] [say="hero"]H.R.[/say], [i]friend[/i].)~"; },
+         SpeechTrackState::Current},
+        {"point commands",
+         [](Fixture& f) { f.text = R"~(Hello [pause 2s][say="hero"]H.R.[/say], friend.)~"; },
+         SpeechTrackState::Current},
+        {"mix",
+         [](Fixture& f) { f.cue = R"("position":{"start":0,"order":3},"gain":0.2,"pan":-1)"; },
+         SpeechTrackState::Current},
+        {"displayed words",
+         [](Fixture& f) { f.text = R"~(Hello [say="hero"]H.R.[/say], friends.)~"; },
+         SpeechTrackState::TextChanged},
+        {"pronunciation",
+         [](Fixture& f) { f.text = R"~(Hello [say="heroine"]H.R.[/say], friend.)~"; },
+         SpeechTrackState::PronunciationChanged},
+        {"span",
+         [](Fixture& f) { f.cue = R"("position":{"start":0,"end":5,"order":0},"gain":1,"pan":0)"; },
+         SpeechTrackState::TextChanged},
+    };
+    for (const auto& test : cases) {
+        CAPTURE(test.name);
+        auto edited = original;
+        test.edit(edited);
+        CHECK(state(edited, timing) == test.expected);
+    }
+    CHECK(state(original, timing, other_recording) == SpeechTrackState::RecordingChanged);
+
+    auto broken = timing;
+    broken.tracks[0].key.line = "removed";
+    CHECK(state(original, broken) == SpeechTrackState::BrokenReference);
+    auto outside = timing;
+    outside.tracks[0].markers[1].grapheme = 500;
+    CHECK(state(original, outside) == SpeechTrackState::OutOfRange);
+}
+
+TEST_CASE("Voice sync policy requires timing for intended language pairs only")
+{
+    using Codes = std::vector<std::string>;
+    const Fixture automatic;
+    Fixture required;
+    required.sync = R"(,"revealSync":{"policy":"required"})";
+    auto stale = sidecar(required);
+    stale.tracks[0].display_fingerprint = other_recording;
+    bool accepted = false;
+
+    CHECK(codes(automatic, {}, &accepted) == Codes{});
+    CHECK(codes(automatic, {{"hello", stale}}, &accepted) == Codes{"speech.track.stale"});
+    CHECK(accepted);
+
+    CHECK(codes(required, {}, &accepted) ==
+          Codes{"speech.required.missing", "speech.required.missing"});
+    CHECK_FALSE(accepted);
+    CHECK(codes(required, {{"hello", sidecar(required)}, {"hello-fr", sidecar(required, "fr")}},
+                &accepted) == Codes{});
+    CHECK(accepted);
+    CHECK(codes(required, {{"hello", stale}, {"hello-fr", sidecar(required, "fr")}}, &accepted) ==
+          Codes{"speech.track.stale", "speech.required.stale"});
+    CHECK_FALSE(accepted);
+
+    // French text over the English recording is a pair of languages nobody asked to time.
+    required.french_voice = false;
+    CHECK(codes(required, {{"hello", sidecar(required)}}) == Codes{});
+    required.sync =
+        R"(,"revealSync":{"policy":"required","languagePairs":[{"voiceLocale":"en","textLocale":"fr"}]})";
+    CHECK(codes(required, {{"hello", sidecar(required)}}) == Codes{"speech.required.missing"});
+    required.sync =
+        R"(,"revealSync":{"policy":"auto","languagePairs":[{"voiceLocale":"xx","textLocale":"fr"}]})";
+    CHECK(codes(required, {}) == Codes{"speech.required.locale"});
+}
+
+TEST_CASE("prepared speech holds current tracks for the packaged locales")
+{
+    Fixture fixture;
+    auto timing = sidecar(fixture);
+    const auto prepare = [&](const SpeechSidecar& value, std::vector<std::string> locales) {
+        auto project = fixture.project();
+        return prepare_speech(project, "hello", value, recording, locales);
+    };
+    // British English inherits the English text, so it gets the same track.
+    const auto prepared = prepare(timing, {"en", "en-GB", "fr"});
+    REQUIRE(prepared.speech);
+    REQUIRE(prepared.speech->reveal_tracks().size() == 2);
+    CHECK(prepared.speech->find_reveal_track({"talk", "line", "voice", "en-GB"}));
+    CHECK(prepared.speech->recording() == speech_digest(recording));
+    CHECK_FALSE(prepare(timing, {"fr"}).speech);
+
+    auto stale = timing;
+    stale.tracks[0].display_fingerprint = other_recording;
+    const auto omitted = prepare(stale, {"en"});
+    CHECK_FALSE(omitted.speech);
+    REQUIRE(omitted.diagnostics.size() == 1);
+    CHECK(omitted.diagnostics[0].severity == "warning");
+
+    fixture.sync = R"(,"revealSync":{"policy":"off"})";
+    CHECK_FALSE(prepare(timing, {"en"}).speech);
+}
+
+TEST_CASE("Speech Sidecars are strict JSON")
+{
+    auto text = canonical_speech_sidecar(sidecar({}));
+    CHECK(parse_speech_sidecar(text).sidecar);
+    CHECK(parse_speech_sidecar(text).sidecar == sidecar({}));
+    CHECK_FALSE(
+        parse_speech_sidecar("recording: {durationMs: 1}\nrevealTimingTracks: []\n").sidecar);
+    CHECK_FALSE(parse_speech_sidecar("// note\n" + text).sidecar);
+    CHECK_FALSE(parse_speech_sidecar(text + "{}").sidecar);
+    CHECK_FALSE(parse_speech_sidecar("").sidecar);
+    auto duplicate = sidecar({});
+    duplicate.tracks.push_back(SpeechTrack(duplicate.tracks[0]));
+    CHECK_FALSE(parse_speech_sidecar(canonical_speech_sidecar(duplicate)).sidecar);
+    auto backwards = sidecar({});
+    backwards.tracks[0].markers[0].time_ms = 950;
+    CHECK_FALSE(parse_speech_sidecar(canonical_speech_sidecar(backwards)).sidecar);
+}
+
+TEST_CASE("the draft generator follows speech, silence and every script without a model")
+{
+    const auto generator = make_energy_speech_timing_generator();
+    const auto audio = two_phrases();
+    CHECK(audio.duration_ms() == 2500);
+    const std::vector<std::string> texts{
+        "Hello there, my friend.",
+        // Japanese and Thai, which put no spaces between words.
+        "\xe3\x81\x93\xe3\x82\x93\xe3\x81\xab\xe3\x81\xa1\xe3\x81\xaf\xe3\x80\x81"
+        "\xe5\x8f\x8b\xe9\x81\x94\xe3\x81\xae\xe7\x9a\x86\xe3\x81\x95\xe3\x82\x93\xe3\x80\x82",
+        "\xe0\xb8\xaa\xe0\xb8\xa7\xe0\xb8\xb1\xe0\xb8\xaa\xe0\xb8\x94\xe0\xb8\xb5"
+        "\xe0\xb8\x84\xe0\xb8\xa3\xe0\xb8\xb1\xe0\xb8\x9a\xe0\xb9\x80\xe0\xb8\x9e"
+        "\xe0\xb8\xb7\xe0\xb9\x88\xe0\xb8\xad\xe0\xb8\x99",
+    };
+    const auto check = [&](const std::vector<SpeechTimingMarker>& markers,
+                           const SpeechRealization& text) {
+        REQUIRE(markers.size() >= 3);
+        for (std::size_t index = 1; index < markers.size(); ++index) {
+            CHECK(markers[index - 1].time_ms <= markers[index].time_ms);
+            CHECK(markers[index - 1].grapheme <= markers[index].grapheme);
+        }
+        CHECK(markers.front().time_ms >= 150);
+        CHECK(markers.back().time_ms <= 2100);
+        CHECK(markers.back().grapheme == text.units.size());
+    };
+    for (const auto& source : texts) {
+        CAPTURE(source);
+        const auto text = plain(source);
+        const auto markers = generator->generate({audio, text, 0, {}});
+        check(markers, text);
+        CHECK(markers == generator->generate({audio, text, 0, {}}));
+    }
+
+    const auto text = plain(texts[0]);
+    const std::vector<SpeechTimingMarker> locked{{700, 12, true}, {1500, 13, true}};
+    const auto partial = generator->generate({audio, text, 0, locked});
+    check(partial, text);
+    for (const auto& marker : locked)
+        CHECK(std::ranges::find(partial, marker) != partial.end());
+
+    // A `[say]` phrase is timed by how it sounds, but shows its own letters.
+    const auto alias =
+        realize({.text = R"~(Ask [say="a very long pronunciation"]Dr.[/say] Lee now.)~"});
+    const auto spoken = generator->generate({audio, alias, 0, {}});
+    check(spoken, alias);
+    for (const auto& marker : spoken)
+        CHECK_FALSE((marker.grapheme > 4 && marker.grapheme < 7));
+
+    const SpeechAudio silence{16000, std::vector<float>(16000, 0.0F)};
+    CHECK(generator->generate({silence, text, 0, {}}).empty());
+}

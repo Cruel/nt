@@ -2,6 +2,7 @@
 
 #include "contracts.hpp"
 #include "source_authority.hpp"
+#include "speech_semantics.hpp"
 #include "validation_work_instrumentation.hpp"
 
 #include <jsoncons/json.hpp>
@@ -558,8 +559,9 @@ fs::path safe_source_path(const fs::path& root, std::string_view relative)
         std::regex(
             R"(^(?:records/layouts/|\.noveltea/trash/layouts/)[a-z][a-z0-9]*(?:-[a-z0-9]+)*/layout\.(rml|rcss|lua)$)"));
     const bool admitted_text_path =
-        (relative.starts_with("scripts/") || relative.starts_with("assets/")) &&
-        (relative.ends_with(".lua") || relative.ends_with(".rml") || relative.ends_with(".rcss"));
+        !speech_sidecar_asset(relative).empty() ||
+        ((relative.starts_with("scripts/") || relative.starts_with("assets/")) &&
+         (relative.ends_with(".lua") || relative.ends_with(".rml") || relative.ends_with(".rcss")));
     if (!path_safe(relative) ||
         (relative.starts_with(".noveltea/") && !relative.starts_with(".noveltea/trash/assets/") &&
          !layout_text && !staged_asset) ||
@@ -986,7 +988,7 @@ YamlTransactionService::prepare(const std::vector<YamlTransactionTarget>& target
                     R"(^(?:records/layouts/|\.noveltea/trash/layouts/)[a-z][a-z0-9]*(?:-[a-z0-9]+)*/layout\.(rml|rcss|lua)$)"));
             const bool raw_text = target.raw_text_source.has_value();
             const bool admitted_text_path =
-                layout_text ||
+                layout_text || !speech_sidecar_asset(target.path).empty() ||
                 (target.path.starts_with("shaders/") && target.path.ends_with(".sc")) ||
                 ((target.path.starts_with("scripts/") || target.path.starts_with("assets/")) &&
                  (target.path.ends_with(".lua") || target.path.ends_with(".rml") ||

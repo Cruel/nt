@@ -415,8 +415,8 @@ describe('compact schema reference', () => {
     expect(scenes).toContain('Choice option effects use GameplayCommand shape');
 
     const dialogues = files['records/dialogues.md']!;
-    expect(dialogues).toContain('offset counts Unicode code points');
-    expect(dialogues).toContain('Positioned Dialogue cues currently require an inline text source');
+    expect(dialogues).toContain('start and end count displayed graphemes from zero');
+    expect(dialogues).toContain('Cues at one start need distinct order values');
     expect(dialogues).toContain('Sequence blocks admit at most one outgoing next edge');
 
     const verbs = files['records/verbs.md']!;

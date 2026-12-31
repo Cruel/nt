@@ -26,6 +26,7 @@
 
 namespace noveltea::core {
 class CompiledProject;
+class PreparedSpeech;
 } // namespace noveltea::core
 
 namespace noveltea::assets {
@@ -359,6 +360,8 @@ struct AudioAsset {
     std::string path;
     AudioLoadMode mode = AudioLoadMode::Auto;
     AudioClipKind kind = AudioClipKind::Auto;
+    // Prepared timing of a Voice recording, when it has any. Immutable and shared by the lease.
+    std::shared_ptr<const core::PreparedSpeech> speech = nullptr;
 };
 
 class FontAssetLoader {

@@ -81,6 +81,30 @@ and text, data and binary files are not localized.
 - A variant remembers the base file it was made for. If the base changes, the variant is outdated.
   **Use source intentionally** never is.
 
+## Speech timing
+
+An Audio Asset with `speechSidecar: true` owns `speech/<asset-id>.json`, its Speech Sidecar. The ID is that of
+the physical recording, so a French recording that replaces another Asset has its own file. Texts in several
+languages can use one recording, and each has its own track.
+
+- The file is strict JSON with the fingerprint and length of the recording and `revealTimingTracks`. A track
+  names a Dialogue, Line, Voice Cue and text locale. Each marker pairs a time in the recording with a displayed
+  position, counted from the start of the Voice Cue's span in the units of
+  [cue positions](DIALOGUE.md). `locked: true` marks a marker that an author corrected.
+- A track also stores a fingerprint of the displayed text and one of the spoken text. It goes stale when the
+  recording's bytes, the displayed text or a `[say]` pronunciation changes. Formatting, point commands, moved
+  Expressions, gain, pan, ducking and a renamed file do not matter. See
+  [ActiveText](../rendering/ACTIVE_TEXT.md) for `[say]`.
+- A stale track stays in the file for editing and is left out of the game with a warning. A Voice Cue's
+  [`revealSync`](DIALOGUE.md) can make current timing a requirement.
+- A declared file that is missing or malformed fails validation. A file without a declaration is only a warning.
+- `noveltea speech generate` drafts tracks without a trained model. It finds speech by loudness and spreads the
+  spoken text over it. Another aligner can replace it behind `SpeechTimingGenerator`.
+
+A game gets the current tracks as `speech.ntsp`, next to the packaged recording. The runtime reads it with the
+Voice, in the same request and lease, and never from the audio callback. See
+[Runtime packages](../runtime/PACKAGE_EXPORT.md). A focused preview does not carry speech timing.
+
 ## Attachments
 
 Any Asset can list supporting files in `data.attachments`: a distribution notice, an authoring source, a
@@ -138,6 +162,7 @@ the Asset ID and the staged path, so a preview can use a font without published 
 | Asset page | `editor/src/renderer/editors/assets/` |
 | Import, discovery, attachments, metadata | `asset-import-service.ts`, `project-asset-audit-service.ts`, `project-asset-attachment-service.ts` and `asset-metadata-inspection-service.ts` in `editor/src/main/services/` |
 | Import checks | `font-import-validation-service.ts` and `media-import-validation-service.ts`, in the same folder |
+| Speech timing | `authoring-speech.ts` in the schema folder; `speech_semantics.cpp` and `speech_timing_generator.cpp` in `tools/project_authoring/`; `engine/src/core/prepared_speech.cpp` |
 | Native references and compiling | `semantic_graph.cpp`, `native_runtime_artifact.cpp` and `native_runtime_physical.cpp` in `tools/project_authoring/` |
 
 ## Checking a change

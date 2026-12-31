@@ -1599,7 +1599,8 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const jsoncons::json
             value, pointer,
             {"aliases", "height", "id", "kind", "localized", "path", "sampling", "width"});
     } else if (*kind == AssetKind::Audio) {
-        decoder.object(value, pointer, {"aliases", "audioLoop", "id", "kind", "localized", "path"});
+        decoder.object(value, pointer,
+                       {"aliases", "audioLoop", "id", "kind", "localized", "path", "speechTiming"});
     } else if (*kind == AssetKind::Video) {
         decoder.object(value, pointer,
                        {"aliases", "cinematic", "directVideo", "id", "kind", "localized",
@@ -1725,6 +1726,14 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const jsoncons::json
         if (!parsed)
             return std::nullopt;
         stage_video_audio = *parsed;
+    }
+    bool speech_timing = false;
+    if (const auto* timing = json_access::member(value, "speechTiming");
+        timing && *kind == AssetKind::Audio) {
+        const auto parsed = decoder.boolean(*timing, pointer_child(pointer, "speechTiming"));
+        if (!parsed)
+            return std::nullopt;
+        speech_timing = *parsed;
     }
     std::vector<VideoSubtitleTrack> subtitles;
     if (const auto* subtitles_value = json_access::member(value, "subtitles");
@@ -1857,7 +1866,8 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const jsoncons::json
                          std::move(subtitles),
                          std::move(video_markers),
                          std::move(video_marker_overrides),
-                         stage_video_audio};
+                         stage_video_audio,
+                         speech_timing};
 }
 
 static std::optional<core::VideoAudio>

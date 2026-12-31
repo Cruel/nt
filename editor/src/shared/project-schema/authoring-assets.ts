@@ -249,6 +249,7 @@ export const assetDataSchema = withSchemaDocumentation(
         originalPath: z.string().optional(),
         imageMetadata: imageAssetMetadataSchema.nullable(),
         audioLoop: audioLoopRangeSchema.optional(),
+        speechSidecar: z.literal(true).optional(),
         videoEncoding: videoEncodingSettingsSchema.optional(),
         videoSubtitles: z.array(videoSubtitleTrackSchema).optional(),
         videoMarkers: z.array(videoPlaybackMarkerSchema).optional(),
@@ -328,6 +329,12 @@ export const assetDataSchema = withSchemaDocumentation(
             code: 'custom',
             path: ['videoEncoding'],
             message: 'Only video Assets may have video encoding settings.',
+          });
+        if (asset.speechSidecar && asset.kind !== 'audio')
+          context.addIssue({
+            code: 'custom',
+            path: ['speechSidecar'],
+            message: 'Only audio Assets may own a Speech Sidecar.',
           });
         if (asset.videoSubtitles !== undefined && asset.kind !== 'video')
           context.addIssue({
@@ -451,6 +458,7 @@ export const assetDataSchema = withSchemaDocumentation(
       'Every non-image Asset requires imageMetadata to be null.',
       'Model Assets use .glb, .gltf, .vrm or .vrma sources; modelBindings are model-only and ordinal selectors require a pinned sourceRevision.',
       'Optional audioLoop is audio-only: integer milliseconds, 0 <= startMs < endMs, within cached preview.durationSeconds when present.',
+      'Optional speechSidecar is audio-only and declares that speech/<asset-id>.json holds the timing tracks of this recording.',
       'Optional videoEncoding is video-only: quality override (low, medium, high, very-high, lossless) and maxResolution override (project, source, preset, or custom 1..8192).',
       'Optional videoSubtitles is video-only: unique locale associations referencing .srt or .vtt text Assets.',
       'Optional videoMarkers is video-only: named Playback Markers on the source timeline with unique non-reserved IDs (cannot be start or end).',

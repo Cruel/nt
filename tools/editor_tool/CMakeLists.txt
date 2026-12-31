@@ -338,6 +338,7 @@ add_executable(noveltea-native-cli EXCLUDE_FROM_ALL
     native_working_validation_worker.cpp native_working_runtime_artifacts.cpp
     native_cli_render.cpp
     native_cli_review.cpp
+    native_cli_speech.cpp
     native_cli_narrative_coverage.cpp
     native_cli_narrative_report.cpp
     native_cli_platform.cpp
@@ -926,6 +927,11 @@ if(BUILD_TESTING)
             "$<TARGET_FILE:noveltea-native-cli>" "${NOVELTEA_NATIVE_CLI_CERTIFY_FFMPEG}"
             "${NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY}")
     set_tests_properties(native_cli_audio_import_package PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180)
+    add_test(NAME native_cli_speech_timing
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/speech_timing.py"
+            "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}"
+            "${NOVELTEA_NATIVE_CLI_CERTIFY_FFMPEG}" "${NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY}")
+    set_tests_properties(native_cli_speech_timing PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
     set(_native_cli_cold_player "")
     if(NOVELTEA_BUILD_PLAYER)
         set(_native_cli_cold_player "$<TARGET_FILE:noveltea-player>")

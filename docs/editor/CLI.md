@@ -50,6 +50,7 @@ In `tools/editor_tool/`:
 - `native_working_validation_worker.cpp`: checks unsaved editor changes for the editor
 - `headless_presentation_runtime.cpp`: Stage and movie playheads for both [Test runners](../engine/TEST.md#playback)
 - `native_cli_render*`, `native_cli_review*`, `native_cli_capture_contract.hpp`, `engine_worker_render.cpp`: `render`, `capture`, `review`
+- `native_cli_speech.cpp`: `speech`, which works on saved files without the daemon or the engine
 - `native_cli_platform*.cpp`: Player templates and platform export
 - `native_cli_comfyui*.cpp`, `native_cli_agent.cpp`, `native_cli_media.cpp`: those commands
 - `shader_compiler.cpp`, `font_coverage_tool.cpp`, `tooling_runtime_cache.cpp`: shared tools

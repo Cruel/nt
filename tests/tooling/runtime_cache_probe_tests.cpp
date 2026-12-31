@@ -118,6 +118,9 @@ Json canonical_scopes()
                                  {"excludedPrefixes", Json::array()}}),
          jsoncons::json::object({{"root", "i18n"},
                                  {"extensions", Json::array({".yaml", ".json"})},
+                                 {"excludedPrefixes", Json::array()}}),
+         jsoncons::json::object({{"root", "speech"},
+                                 {"extensions", Json::array({".json"})},
                                  {"excludedPrefixes", Json::array()}})});
 }
 

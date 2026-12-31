@@ -133,6 +133,11 @@ speaker (including a block's default speaker). Set `speechSync: false` on a bark
 exclude it from Voice-based speaking and speech-reactive presentation; the cue's playback and
 completion policy are unchanged. Voice cues accept an optional nonnegative
 integer `startMs` initial playback offset; Sound Effect cues do not accept that field.
+A Voice cue's `revealSync` decides how its Line uses [speech timing](ASSET.md#speech-timing). With `policy: auto`,
+the default, current timing is used when it exists. `off` never uses it. `required` makes missing or stale timing
+a validation error, for each language that has text and a recording in that language. `languagePairs` adds pairs
+that differ, such as `{voiceLocale: en, textLocale: fr}`; no other combination is required. Playback never waits
+for timing or stops because of it.
 A Voice cue's `duck` flag (default true) decides whether it triggers the Project's voice ducking.
 The Voice cue inspector exposes the start offset as an undoable Playback start field.
 Sound Effect cues choose causal or disposable
