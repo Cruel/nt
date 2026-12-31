@@ -932,6 +932,11 @@ if(BUILD_TESTING)
             "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}"
             "${NOVELTEA_NATIVE_CLI_CERTIFY_FFMPEG}" "${NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY}")
     set_tests_properties(native_cli_speech_timing PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+    add_test(NAME native_cli_viseme_recordings
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/viseme_recordings.py"
+            "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}"
+            "${NOVELTEA_NATIVE_CLI_CERTIFY_FFMPEG}")
+    set_tests_properties(native_cli_viseme_recordings PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
     set(_native_cli_cold_player "")
     if(NOVELTEA_BUILD_PLAYER)
         set(_native_cli_cold_player "$<TARGET_FILE:noveltea-player>")

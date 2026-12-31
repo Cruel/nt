@@ -252,6 +252,7 @@ set(NOVELTEA_CONTENT_TEST_SOURCES
     core/package_export_storage_tests.cpp
     core/displayed_text_tests.cpp
     core/prepared_speech_tests.cpp
+    core/viseme_track_tests.cpp
     core/rich_text_tests.cpp
     core/runtime_user_settings_tests.cpp
     render/material_asset_tests.cpp
@@ -774,7 +775,9 @@ catch_discover_tests(noveltea_runtime_cache_probe_tests
     TEST_PREFIX "noveltea_runtime_cache::"
     PROPERTIES LABELS early-windows)
 
-add_executable(noveltea_speech_timing_tests tooling/speech_timing_tests.cpp)
+add_executable(noveltea_speech_timing_tests
+    tooling/speech_timing_tests.cpp
+    tooling/viseme_generator_tests.cpp)
 target_include_directories(noveltea_speech_timing_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/tools/project_authoring"
     "${CMAKE_SOURCE_DIR}/engine/include")

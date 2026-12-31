@@ -187,6 +187,9 @@ visual:
   displayed position. Do not write fingerprints by hand.
 - Run `noveltea speech generate <asset-id>` for a draft, `speech export` / `speech import` to use an outside
   aligner, and `speech validate` to check. Mark corrected markers `locked: true`; later drafts keep them.
+- The same file can hold one `visemeTrack` of mouth shapes for the whole recording. Run
+  `noveltea speech generate-visemes <asset-id>` for a draft, or `speech import <asset-id> <file> --visemes`. Mark
+  corrected keyframes `locked: true`. It goes stale only when the recording changes.
 - Editing the words, a `[say]` or the recording makes a track stale: a warning, and the track is left out. Set
   `revealSync: {policy: required}` on the Voice Cue to make that an error, or `off` to ignore timing.
 

@@ -18,7 +18,7 @@ A package is a ZIP file with safe relative paths:
 | Asset files and shader binaries | Only what the package needs |
 | `assets/.prepared-media/` | Prepared video, masks and movie sound, with their own `manifest.json` |
 | `assets/.prepared-audio/` | Seekable FLAC files prepared from Ogg and M4A Audio Assets |
-| `assets/.prepared-audio/<asset-id>/speech.ntsp` | Speech timing of the recording `<asset-id>.<extension>` beside that folder |
+| `assets/.prepared-audio/<asset-id>/speech.ntsp` | Speech timing and visemes of the recording `<asset-id>.<extension>` beside that folder |
 | `assets/.prepared-models/<asset-id>/` | `model.ntpm` and its images |
 | `licenses/` | Notices from the Project, listed in `licenses/index.json` |
 
@@ -26,11 +26,13 @@ A package is a ZIP file with safe relative paths:
 - `game` never contains the file list or shader data.
 - Prepared media and models are private data. They are not an authoring format, and authored records never name
   them.
-- An Audio Asset with speech timing has `speechTiming: true` in `game` and is always packaged under
-  `assets/.prepared-audio/`, even when it needed no conversion. Only current tracks for the packaged languages
-  are written, and none for a Voice Cue with `revealSync` set to `off`.
+- An Audio Asset with speech timing or visemes has `speechTiming: true` in `game` and is always packaged under
+  `assets/.prepared-audio/`, even when it needed no conversion. Only current timing for the packaged languages
+  is written, and none for a Voice Cue with `revealSync` set to `off`. A current Viseme Track is always written.
 - `speech.ntsp` starts with a version, its total size, the recording's identity and length, and a list of typed
-  sections. The reader rejects the whole file on any error in it.
+  sections: 1 for text timing and 2 for visemes. Each type appears at most once, in that order. A viseme keyframe
+  is a `uint32` time, a `uint32` count and that many pairs of `uint8` viseme ID (0 to 14) and `uint8` weight,
+  rounded from `weight * 255`. The reader rejects the whole file on any error in it.
 - Source videos, Speech Sidecars, raw glTF files and engine license notices do not belong in a package.
 
 ### Features

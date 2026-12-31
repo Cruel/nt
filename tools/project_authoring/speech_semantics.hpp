@@ -6,6 +6,7 @@
 #include <noveltea/core/text_content.hpp>
 #include <noveltea/core/rich_text.hpp>
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -79,19 +80,45 @@ struct SpeechTimingMarker {
     bool operator==(const SpeechTimingMarker&) const = default;
 };
 
+// The recording that timed data was made for.
+struct SpeechRecording {
+    std::string fingerprint;
+    std::uint32_t duration_ms = 0;
+    bool operator==(const SpeechRecording&) const = default;
+};
+
+using SpeechVisemeWeights = std::array<double, core::viseme_count>; // zero when absent
+
+struct SpeechVisemeKeyframe {
+    std::uint32_t time_ms = 0;
+    SpeechVisemeWeights weights{};
+    bool locked = false;
+    bool operator==(const SpeechVisemeKeyframe&) const = default;
+};
+
+struct SpeechVisemeTrack {
+    std::string generator;
+    // Set only when the track was made for another recording than the sidecar's, so it is stale.
+    std::optional<SpeechRecording> recording;
+    std::vector<SpeechVisemeKeyframe> keyframes;
+    bool operator==(const SpeechVisemeTrack&) const = default;
+};
+
 struct SpeechTrack {
     core::RevealTimingKey key;
     std::string display_fingerprint;
     std::string spoken_fingerprint;
     std::vector<SpeechTimingMarker> markers;
+    // Set only when the track was made for another recording than the sidecar's, so it is stale.
+    std::optional<SpeechRecording> recording = std::nullopt;
     bool operator==(const SpeechTrack&) const = default;
 };
 
 // The document at `speech/<audio-asset-id>.json`.
 struct SpeechSidecar {
-    std::string recording_fingerprint;
-    std::uint32_t duration_ms = 0;
+    SpeechRecording recording;
     std::vector<SpeechTrack> tracks;
+    std::optional<SpeechVisemeTrack> visemes = std::nullopt;
     bool operator==(const SpeechSidecar&) const = default;
 };
 
@@ -101,6 +128,14 @@ struct ParsedSpeechSidecar {
 };
 // Checks strict JSON and the sidecar contract.
 [[nodiscard]] ParsedSpeechSidecar parse_speech_sidecar(std::string_view bytes);
+// Points the sidecar at `recording` and keeps every track. Tracks of the former recording remember
+// it and become stale, and tracks already made for the new one become current again. Fails when the
+// same recording is given with a different length.
+[[nodiscard]] bool rebase_speech_recording(SpeechSidecar& sidecar, SpeechRecording recording);
+// Decoders disagree about the padding of compressed files by up to about one codec frame.
+[[nodiscard]] bool same_speech_duration(std::uint64_t left_ms, std::uint64_t right_ms);
+// Whether the Viseme Track belongs to this recording. An empty fingerprint is unknown.
+[[nodiscard]] bool current_viseme_track(const SpeechSidecar& sidecar, std::string_view recording);
 // Track order, key order and spacing shared by every writer.
 [[nodiscard]] std::string canonical_speech_sidecar(const SpeechSidecar& sidecar);
 
@@ -162,8 +197,9 @@ struct SpeechValidationInput {
 ValidationResult validate_project_speech(SpeechProject& project,
                                          const SpeechValidationInput& input);
 
-// The current tracks of a validated sidecar for the given text locales. A track is repeated for
-// each selected locale that inherits its text, so the player looks up its own active locale.
+// The current tracks of a validated sidecar for the given text locales. A timing track is repeated
+// for each selected locale that inherits its text, so the player looks up its own active locale.
+// The Viseme Track depends on the recording alone.
 struct SpeechPreparation {
     std::optional<core::PreparedSpeech> speech; // absent when no track is usable
     std::vector<Diagnostic> diagnostics;

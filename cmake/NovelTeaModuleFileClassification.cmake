@@ -72,6 +72,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/displayed_text.hpp
     engine/include/noveltea/core/transition_easing.hpp
     engine/include/noveltea/core/prepared_speech.hpp
+    engine/include/noveltea/core/viseme_track.hpp
     engine/include/noveltea/core/rich_text.hpp
     engine/include/noveltea/core/subtitles.hpp
     engine/include/noveltea/core/room_presentation_contracts.hpp
@@ -143,6 +144,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/src/core/dialogue_cues.cpp
     engine/src/core/displayed_text.cpp
     engine/src/core/prepared_speech.cpp
+    engine/src/core/viseme_track.cpp
     engine/src/core/displayed_text_map.cpp
     engine/src/core/rich_text.cpp
     engine/src/core/subtitles.cpp

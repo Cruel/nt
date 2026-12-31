@@ -187,10 +187,54 @@ data:
         assert "speech.sidecar.invalid" in codes(run("speech", "import", "hello", edited, code=4))
         run("speech", "import", "hello", code=2)
 
+        # Visemes share the file. They follow the recording alone, and never touch text timing.
+        timing = lambda: json.loads(sidecar.read_text(encoding="utf-8"))["revealTimingTracks"]
+        visemes = lambda: json.loads(sidecar.read_text(encoding="utf-8"))["visemeTrack"]
+        before = timing()
+        assert run("speech", "export", "hello")["visemes"] == {"status": "missing"}
+        planned = run("speech", "generate-visemes", "hello", "--dry-run")
+        assert planned["changed"] and sidecar.read_bytes() == kept
+        made = run("speech", "generate-visemes", "hello")
+        assert made["visemes"]["status"] == "current", made
+        assert made["sidecar"] == planned["sidecar"] and timing() == before
+        # JSON.stringify writes whole numbers without a fraction, so `1.0` must not appear.
+        text = sidecar.read_text(encoding="utf-8")
+        assert text == json.dumps(made["sidecar"], indent=2) + "\n"
+        assert '": 1.0' not in text and '"sil": 1' in text
+        assert not run("speech", "generate-visemes", "hello")["changed"]
+        run("speech", "validate", "hello")
+        document = run("speech", "export", "hello")["sidecar"]
+        assert not run("speech", "import", "hello", "-", stdin=json.dumps(document))["changed"]
+
+        chosen = document["visemeTrack"]["keyframes"][2]
+        chosen.update(weights={"PP": 1, "aa": 0.00001, "ou": 0.0000005}, locked=True)
+        # A track from another tool needs no timing, and does not remove any.
+        edited.write_text(json.dumps({**document, "revealTimingTracks": []}), encoding="utf-8")
+        assert "speech.loss" in codes(run("speech", "import", "hello", edited, code=5))
+        assert run("speech", "import", "hello", edited, "--visemes")["changed"]
+        assert timing() == before and chosen in visemes()["keyframes"]
+        assert '"aa": 0.00001,' in sidecar.read_text(encoding="utf-8")
+        assert '"ou": 5e-7' in sidecar.read_text(encoding="utf-8")
+        run("speech", "generate-visemes", "hello")
+        assert chosen in visemes()["keyframes"] and timing() == before
+        run("speech", "generate", "hello")
+        assert chosen in visemes()["keyframes"]
+        kept = sidecar.read_bytes()
+        refused(lambda d: d.pop("visemeTrack"), "speech.loss", 5)
+        refused(lambda d: next(k for k in d["visemeTrack"]["keyframes"] if k == chosen)
+                .pop("locked"), "speech.loss", 5)
+        refused(lambda d: d["visemeTrack"]["keyframes"][-1].update(timeMs=2501),
+                "speech.sidecar.invalid")
+        assert package("both") == (True, [])
+
         # `off` keeps the authored timing but packages none of it.
         write_dialogue(policy="off")
         run("validate")
-        assert package("off") == (False, [])
+        assert package("off") == (True, [])
+        document = json.loads(kept)
+        del document["visemeTrack"]
+        sidecar.write_text(json.dumps(document), encoding="utf-8")
+        assert package("off-alone") == (False, [])
 
         # Formatting keeps timing current. Edited words make it stale, and it stays editable.
         write_dialogue(text="[b]Hello[/b] there, my friend.")
@@ -215,6 +259,27 @@ data:
         run("validate")
         write_voice(renamed, pitch=240)
         assert "speech.required.stale" in codes(run("validate", code=4))
+
+        # Visemes for the new recording keep the timing of the former one, which stays stale.
+        write_dialogue(text="Hello there, my friends.")
+        former = json.loads(sidecar.read_text(encoding="utf-8"))
+        made = run("speech", "generate-visemes", "hello")["sidecar"]
+        assert made["recording"] != former["recording"]
+        assert made["revealTimingTracks"] == [
+            {**item, "recording": former["recording"]} for item in former["revealTimingTracks"]]
+        assert "speech.track.stale" in codes(run("speech", "validate", "hello"))
+        assert package("visemes-only") == (True, ["speech.track.stale"])
+        assert not run("speech", "import", "hello", "-", stdin=json.dumps(made))["changed"]
+        # New timing repairs its own track and leaves the visemes alone.
+        repaired = run("speech", "generate", "hello")["sidecar"]
+        assert repaired["visemeTrack"] == made["visemeTrack"]
+        assert "recording" not in repaired["revealTimingTracks"][0]
+        run("speech", "validate", "hello")
+        write_voice(renamed, pitch=200)
+        assert {"speech.visemes.stale", "speech.track.stale"} == set(codes(run("validate")))
+        assert run("speech", "export", "hello")["visemes"]["status"] == "recording-changed"
+        packaged, found = package("all-stale")
+        assert not packaged and "speech.visemes.stale" in found, found
 
         # Broken declared data fails validation and packaging.
         write_dialogue()

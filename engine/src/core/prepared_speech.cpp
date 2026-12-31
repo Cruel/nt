@@ -15,6 +15,7 @@ constexpr std::size_t k_header_bytes = 5 * 4 + sizeof(SpeechDigest);
 // Directory entry: section type, record count, offset, length.
 constexpr std::size_t k_directory_entry_bytes = 4 * 4;
 constexpr std::uint32_t k_reveal_timing_section = 1;
+constexpr std::uint32_t k_viseme_section = 2;
 
 Diagnostic malformed(std::string message)
 {
@@ -23,6 +24,7 @@ Diagnostic malformed(std::string message)
 
 class Writer {
 public:
+    void byte(std::uint8_t value) { m_bytes.push_back(static_cast<std::byte>(value)); }
     void word(std::uint32_t value)
     {
         for (unsigned shift = 0; shift != 32; shift += 8)
@@ -50,6 +52,14 @@ public:
     explicit Reader(std::span<const std::byte> bytes) : m_bytes(bytes) {}
 
     [[nodiscard]] std::size_t remaining() const { return m_bytes.size(); }
+    [[nodiscard]] bool byte(std::uint8_t& value)
+    {
+        if (m_bytes.empty())
+            return false;
+        value = std::to_integer<std::uint8_t>(m_bytes.front());
+        m_bytes = m_bytes.subspan(1);
+        return true;
+    }
     [[nodiscard]] bool word(std::uint32_t& value)
     {
         if (m_bytes.size() < 4)
@@ -117,6 +127,38 @@ std::optional<std::vector<RevealTimingTrack>> read_reveal_section(std::span<cons
     return reader.remaining() == 0 ? std::optional(std::move(tracks)) : std::nullopt;
 }
 
+// Each keyframe is its time, its weight count and that many (viseme, weight) byte pairs.
+std::optional<VisemeTrack> read_viseme_section(std::span<const std::byte> bytes,
+                                               std::uint32_t count)
+{
+    Reader reader(bytes);
+    VisemeTrack track;
+    if (count > viseme_track_max_keyframes || count > reader.remaining() / 8)
+        return std::nullopt;
+    track.keyframes.reserve(count);
+    for (std::uint32_t index = 0; index != count; ++index) {
+        std::uint32_t time_ms = 0;
+        std::uint32_t weights = 0;
+        if (!reader.word(time_ms) || !reader.word(weights) || weights > viseme_count)
+            return std::nullopt;
+        std::array<VisemeWeight, viseme_count> values;
+        for (std::uint32_t at = 0; at != weights; ++at) {
+            std::uint8_t viseme = 0;
+            if (!reader.byte(viseme) || viseme >= viseme_count || !reader.byte(values[at].weight))
+                return std::nullopt;
+            values[at].viseme = static_cast<Viseme>(viseme);
+        }
+        track.append(time_ms, std::span(values).first(weights));
+    }
+    return reader.remaining() == 0 ? std::optional(std::move(track)) : std::nullopt;
+}
+
+struct Section {
+    std::uint32_t type = 0;
+    std::uint32_t count = 0;
+    std::vector<std::byte> bytes;
+};
+
 } // namespace
 
 bool valid_reveal_timing_markers(std::span<const RevealTimingMarker> markers,
@@ -138,7 +180,8 @@ bool valid_reveal_timing_markers(std::span<const RevealTimingMarker> markers,
 
 DiagnosticResult<PreparedSpeech> PreparedSpeech::create(SpeechDigest recording,
                                                         std::uint32_t duration_ms,
-                                                        std::vector<RevealTimingTrack> tracks)
+                                                        std::vector<RevealTimingTrack> tracks,
+                                                        std::optional<VisemeTrack> visemes)
 {
     using Result = DiagnosticResult<PreparedSpeech>;
     if (duration_ms == 0 || duration_ms > prepared_speech_max_duration_ms)
@@ -156,7 +199,10 @@ DiagnosticResult<PreparedSpeech> PreparedSpeech::create(SpeechDigest recording,
         if (!valid_reveal_timing_markers(track.markers, duration_ms, track.display_length))
             return Result::failure(malformed("Timing markers are out of order or out of range."));
     }
-    return Result::success(PreparedSpeech(recording, duration_ms, std::move(tracks)));
+    if (visemes && !valid_viseme_track(*visemes, duration_ms))
+        return Result::failure(malformed("The viseme track is out of order or out of range."));
+    return Result::success(
+        PreparedSpeech(recording, duration_ms, std::move(tracks), std::move(visemes)));
 }
 
 const RevealTimingTrack*
@@ -173,6 +219,9 @@ std::size_t PreparedSpeech::retained_bytes() const noexcept
         result += track.key.dialogue.capacity() + track.key.line.capacity() +
                   track.key.voice_cue.capacity() + track.key.text_locale.capacity() +
                   track.markers.capacity() * sizeof(RevealTimingMarker);
+    if (m_visemes)
+        result += m_visemes->keyframes.capacity() * sizeof(VisemeKeyframe) +
+                  m_visemes->weights.capacity() * sizeof(VisemeWeight);
     return result;
 }
 
@@ -196,22 +245,47 @@ DiagnosticResult<std::vector<std::byte>> encode_prepared_speech(const PreparedSp
         if (section.bytes().size() > prepared_speech_max_bytes)
             break;
     }
-    const auto offset = k_header_bytes + k_directory_entry_bytes;
-    const auto total = offset + section.bytes().size();
+    std::vector<Section> sections;
+    if (!speech.reveal_tracks().empty() || !speech.viseme_track())
+        sections.push_back({k_reveal_timing_section,
+                            static_cast<std::uint32_t>(speech.reveal_tracks().size()),
+                            std::move(section.bytes())});
+    if (const auto* visemes = speech.viseme_track()) {
+        Writer writer;
+        for (const auto& keyframe : visemes->keyframes) {
+            writer.word(keyframe.time_ms);
+            writer.word(keyframe.weight_count);
+            for (const auto& value : std::span(visemes->weights)
+                                         .subspan(keyframe.first_weight, keyframe.weight_count)) {
+                writer.byte(static_cast<std::uint8_t>(value.viseme));
+                writer.byte(value.weight);
+            }
+        }
+        sections.push_back({k_viseme_section, static_cast<std::uint32_t>(visemes->keyframes.size()),
+                            std::move(writer.bytes())});
+    }
+    auto offset = k_header_bytes + sections.size() * k_directory_entry_bytes;
+    auto total = offset;
+    for (const auto& value : sections)
+        total += value.bytes.size();
     if (total > prepared_speech_max_bytes)
         return Result::failure(malformed("Prepared speech data is too large."));
     Writer output;
     output.word(k_magic);
     output.word(prepared_speech_version);
     output.word(static_cast<std::uint32_t>(total));
-    output.word(1);
+    output.word(static_cast<std::uint32_t>(sections.size()));
     output.word(speech.duration_ms());
     output.digest(speech.recording());
-    output.word(k_reveal_timing_section);
-    output.word(static_cast<std::uint32_t>(speech.reveal_tracks().size()));
-    output.word(static_cast<std::uint32_t>(offset));
-    output.word(static_cast<std::uint32_t>(section.bytes().size()));
-    output.bytes().insert(output.bytes().end(), section.bytes().begin(), section.bytes().end());
+    for (const auto& value : sections) {
+        output.word(value.type);
+        output.word(value.count);
+        output.word(static_cast<std::uint32_t>(offset));
+        output.word(static_cast<std::uint32_t>(value.bytes.size()));
+        offset += value.bytes.size();
+    }
+    for (const auto& value : sections)
+        output.bytes().insert(output.bytes().end(), value.bytes.begin(), value.bytes.end());
     return Result::success(std::move(output.bytes()));
 }
 
@@ -232,26 +306,37 @@ DiagnosticResult<PreparedSpeech> decode_prepared_speech(std::span<const std::byt
         sections > reader.remaining() / k_directory_entry_bytes)
         return Result::failure(malformed("The prepared speech header is invalid."));
 
-    std::optional<std::vector<RevealTimingTrack>> tracks;
+    std::vector<RevealTimingTrack> tracks;
+    std::optional<VisemeTrack> visemes;
+    std::uint32_t previous_type = 0;
     std::size_t expected_offset = k_header_bytes + sections * k_directory_entry_bytes;
     for (std::uint32_t index = 0; index != sections; ++index) {
         std::uint32_t type = 0;
         std::uint32_t count = 0;
         std::uint32_t offset = 0;
         std::uint32_t length = 0;
-        // Sections are contiguous, so neither overlaps nor unread bytes can occur.
+        // Sections are contiguous and in type order, so none can overlap, repeat or go unread.
         if (!reader.word(type) || !reader.word(count) || !reader.word(offset) ||
-            !reader.word(length) || type != k_reveal_timing_section || tracks ||
+            !reader.word(length) || type <= previous_type || type > k_viseme_section ||
             offset != expected_offset || length > bytes.size() - expected_offset)
             return Result::failure(malformed("The prepared speech directory is invalid."));
-        tracks = read_reveal_section(bytes.subspan(offset, length), count);
-        if (!tracks)
-            return Result::failure(malformed("A prepared timing track is invalid."));
+        const auto section = bytes.subspan(offset, length);
+        if (type == k_reveal_timing_section) {
+            auto read = read_reveal_section(section, count);
+            if (!read)
+                return Result::failure(malformed("A prepared timing track is invalid."));
+            tracks = std::move(*read);
+        } else {
+            visemes = read_viseme_section(section, count);
+            if (!visemes)
+                return Result::failure(malformed("The prepared viseme track is invalid."));
+        }
+        previous_type = type;
         expected_offset += length;
     }
     if (expected_offset != bytes.size())
         return Result::failure(malformed("Prepared speech has trailing data."));
-    return PreparedSpeech::create(recording, duration_ms, std::move(*tracks));
+    return PreparedSpeech::create(recording, duration_ms, std::move(tracks), std::move(visemes));
 }
 
 std::optional<std::string> prepared_speech_path_for_audio(std::string_view logical_audio_path)

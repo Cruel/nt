@@ -46,6 +46,7 @@ const witnesses = {
   'speech export': '../../tests/native_cli/speech_timing.py',
   'speech import': '../../tests/native_cli/speech_timing.py',
   'speech generate': '../../tests/native_cli/speech_timing.py',
+  'speech generate-visemes': '../../tests/native_cli/speech_timing.py',
   'speech validate': '../../tests/native_cli/speech_timing.py',
   'asset audit': 'certify-native-cli-project-routing.mjs',
   'asset inspect': '../../tests/native_cli/model_import.py',

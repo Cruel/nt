@@ -85,9 +85,10 @@ and text, data and binary files are not localized.
 
 An Audio Asset with `speechSidecar: true` owns `speech/<asset-id>.json`, its Speech Sidecar. The ID is that of
 the physical recording, so a French recording that replaces another Asset has its own file. Texts in several
-languages can use one recording, and each has its own track.
+languages can use one recording, and each has its own timing track.
 
-- The file is strict JSON with the fingerprint and length of the recording and `revealTimingTracks`. A track
+- The file is strict JSON with the fingerprint and length of the recording, `revealTimingTracks` and an optional
+  [`visemeTrack`](#visemes). A timing track
   names a Dialogue, Line, Voice Cue and text locale. Each marker pairs a time in the recording with a displayed
   position, counted from the start of the Voice Cue's span in the units of
   [cue positions](DIALOGUE.md). `locked: true` marks a marker that an author corrected.
@@ -100,6 +101,25 @@ languages can use one recording, and each has its own track.
 - A declared file that is missing or malformed fails validation. A file without a declaration is only a warning.
 - `noveltea speech generate` drafts tracks without a trained model. It finds speech by loudness and spreads the
   spoken text over it. Another aligner can replace it behind `SpeechTimingGenerator`.
+
+- When visemes or timing are made for a new recording, the other tracks stay in the file. Each then names its
+  former `recording`, which keeps it stale until it is made again or that recording returns.
+
+### Visemes
+
+`visemeTrack` holds the mouth shapes of the whole recording: the `generator` that made it and up to 32,768
+`keyframes`. Each has a `timeMs`, later than the one before, and `weights` above 0 and up to 1 for any of `sil`,
+`PP`, `FF`, `TH`, `DD`, `kk`, `CH`, `SS`, `nn`, `RR`, `aa`, `E`, `ih`, `oh` and `ou`. `locked: true` marks a
+corrected keyframe.
+
+- The track goes stale only when the recording's bytes change. Text, `[say]` and language never matter.
+- An absent viseme has weight 0. Weights change linearly between keyframes, two equal keyframes hold a shape,
+  and everything is 0 before the first and after the last. `sample_viseme_track` is the one implementation.
+- `noveltea speech generate-visemes` drafts the track from the sound without a trained model, behind
+  `VisemeGenerator`. It finds silence, hiss (`SS`, `CH`, `FF`), short closures (`PP`, `DD`, `kk`), nasal hum
+  (`nn`) and the five vowels. It never writes `TH` or `RR`, which sound too much like their neighbours.
+- Regeneration keeps locked keyframes. Where two locked keyframes follow each other directly, nothing is added
+  between them.
 
 A game gets the current tracks as `speech.ntsp`, next to the packaged recording. The runtime reads it with the
 Voice, in the same request and lease, and never from the audio callback. See
@@ -162,7 +182,7 @@ the Asset ID and the staged path, so a preview can use a font without published 
 | Asset page | `editor/src/renderer/editors/assets/` |
 | Import, discovery, attachments, metadata | `asset-import-service.ts`, `project-asset-audit-service.ts`, `project-asset-attachment-service.ts` and `asset-metadata-inspection-service.ts` in `editor/src/main/services/` |
 | Import checks | `font-import-validation-service.ts` and `media-import-validation-service.ts`, in the same folder |
-| Speech timing | `authoring-speech.ts` in the schema folder; `speech_semantics.cpp` and `speech_timing_generator.cpp` in `tools/project_authoring/`; `engine/src/core/prepared_speech.cpp` |
+| Speech timing | `authoring-speech.ts` in the schema folder; `speech_semantics.cpp`, `speech_timing_generator.cpp` and `viseme_generator.cpp` in `tools/project_authoring/`; `prepared_speech.cpp` and `viseme_track.cpp` in `engine/src/core/` |
 | Native references and compiling | `semantic_graph.cpp`, `native_runtime_artifact.cpp` and `native_runtime_physical.cpp` in `tools/project_authoring/` |
 
 ## Checking a change

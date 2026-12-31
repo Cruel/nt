@@ -1139,12 +1139,38 @@ class Validator {
         } else if (id == "speech.sidecar") {
             if (!value || !value->is_object())
                 return;
-            const auto duration = value->at("recording").at("durationMs").as<double>();
+            const auto& sidecar_recording = value->at("recording");
+            // A track made for another recording is measured against that one.
+            const auto recording_duration = [&](const auto& track, const std::string& track_path) {
+                if (!track.contains("recording"))
+                    return sidecar_recording.at("durationMs").template as<double>();
+                const auto& own = track.at("recording");
+                if (own.at("fingerprint") == sidecar_recording.at("fingerprint"))
+                    issue(errors, track_path + "/recording", "semantic." + id,
+                          "Name a recording only when it differs from the sidecar's.");
+                return own.at("durationMs").template as<double>();
+            };
+            if (value->contains("visemeTrack")) {
+                const auto& track = value->at("visemeTrack");
+                const auto duration = recording_duration(track, path + "/visemeTrack");
+                const auto& keyframes = track.at("keyframes");
+                for (std::size_t at = 0; at < keyframes.size(); ++at) {
+                    const auto time_path =
+                        path + "/visemeTrack/keyframes/" + std::to_string(at) + "/timeMs";
+                    const auto time = keyframes.at(at).at("timeMs").template as<double>();
+                    if (time > duration)
+                        issue(errors, time_path, "semantic." + id,
+                              "A keyframe is after the end of the recording.");
+                    if (at > 0 && time <= keyframes.at(at - 1).at("timeMs").template as<double>())
+                        issue(errors, time_path, "semantic." + id, "Keyframe times must increase.");
+                }
+            }
             const auto& tracks = value->at("revealTimingTracks");
             std::set<std::vector<std::string>> identities;
             for (std::size_t i = 0; i < tracks.size(); ++i) {
                 const auto& track = tracks.at(i);
                 const auto track_path = path + "/revealTimingTracks/" + std::to_string(i);
+                const auto duration = recording_duration(track, track_path);
                 std::vector<std::string> identity;
                 for (const auto* field : {"dialogue", "line", "voiceCue", "textLocale"})
                     identity.push_back(track.at(field).as<std::string>());

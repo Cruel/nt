@@ -9,6 +9,7 @@
 #include <jsoncons/json.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <map>
 #include <utility>
@@ -17,6 +18,8 @@ namespace noveltea::authoring {
 namespace {
 
 using Json = jsoncons::ojson;
+
+constexpr std::string_view stale_visemes = "The recording changed after these visemes were made.";
 
 const Json* member(const Json& value, std::string_view name)
 {
@@ -405,7 +408,7 @@ SpeechTrackStatus SpeechProject::inspect(const std::string& audio_asset,
     result.realization = realize(*result.cue, locale, error);
     if (!result.realization)
         return fail(SpeechTrackState::Unsupported, std::move(error));
-    if (!recording.empty() && recording != sidecar.recording_fingerprint)
+    if (track.recording || (!recording.empty() && recording != sidecar.recording.fingerprint))
         return fail(SpeechTrackState::RecordingChanged,
                     "The recording changed after this timing was made.");
     if (track.display_fingerprint != result.realization->display_fingerprint)
@@ -447,6 +450,85 @@ SpeechProject::required_pairs(const SpeechVoiceCue& cue) const
     return result;
 }
 
+namespace {
+
+std::optional<SpeechRecording> read_recording(const Json& owner)
+{
+    const auto* recording = member(owner, "recording");
+    if (!recording)
+        return std::nullopt;
+    return SpeechRecording{text_member(*recording, "fingerprint"),
+                           recording->at("durationMs").as<std::uint32_t>()};
+}
+
+Json write_recording(const SpeechRecording& recording)
+{
+    Json result = Json::object();
+    result["fingerprint"] = recording.fingerprint;
+    result["durationMs"] = recording.duration_ms;
+    return result;
+}
+
+// Spells a weight in (0, 1] the way JavaScript does.
+Json write_weight(double value)
+{
+    if (value >= 1)
+        return Json(1);
+    std::array<char, 400> buffer;
+    const auto format = value < 1e-6 ? std::chars_format::scientific : std::chars_format::fixed;
+    const auto end = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value, format).ptr;
+    std::string text(buffer.data(), end);
+    // JavaScript writes `1e-7` where C++ writes `1e-07`.
+    if (const auto exponent = text.find("e-0"); exponent != std::string::npos)
+        text.erase(exponent + 2, 1);
+    return Json(text, jsoncons::semantic_tag::bigdec);
+}
+
+} // namespace
+
+bool same_speech_duration(std::uint64_t left_ms, std::uint64_t right_ms)
+{
+    return (left_ms > right_ms ? left_ms - right_ms : right_ms - left_ms) <= 50;
+}
+
+bool rebase_speech_recording(SpeechSidecar& sidecar, SpeechRecording recording)
+{
+    const auto former = sidecar.recording;
+    std::vector<std::optional<SpeechRecording>*> owners;
+    for (auto& track : sidecar.tracks)
+        owners.push_back(&track.recording);
+    if (sidecar.visemes)
+        owners.push_back(&sidecar.visemes->recording);
+    // Another tool may have measured the same recording slightly longer and used all of it.
+    const auto fingerprint = recording.fingerprint;
+    const auto actual = recording.duration_ms;
+    const auto include = [&](const SpeechRecording& known) {
+        if (known.fingerprint != fingerprint)
+            return true;
+        recording.duration_ms = std::max(recording.duration_ms, known.duration_ms);
+        return same_speech_duration(known.duration_ms, actual);
+    };
+    if (!include(former))
+        return false;
+    for (const auto* owner : owners)
+        if (*owner && !include(**owner))
+            return false;
+    for (auto* owner : owners) {
+        if (!*owner)
+            *owner = former;
+        if ((*owner)->fingerprint == fingerprint)
+            owner->reset();
+    }
+    sidecar.recording = std::move(recording);
+    return true;
+}
+
+bool current_viseme_track(const SpeechSidecar& sidecar, std::string_view recording)
+{
+    return sidecar.visemes && !sidecar.visemes->recording &&
+           (recording.empty() || recording == sidecar.recording.fingerprint);
+}
+
 ParsedSpeechSidecar parse_speech_sidecar(std::string_view bytes)
 {
     const auto invalid = [](std::string message) {
@@ -470,8 +552,7 @@ ParsedSpeechSidecar parse_speech_sidecar(std::string_view bytes)
                    : ParsedSpeechSidecar{{}, std::move(validated.diagnostics)};
     const auto document = Json::parse(validated.effective_json);
     SpeechSidecar sidecar;
-    sidecar.recording_fingerprint = text_member(document.at("recording"), "fingerprint");
-    sidecar.duration_ms = document.at("recording").at("durationMs").as<std::uint32_t>();
+    sidecar.recording = *read_recording(document);
     for (const auto& source : document.at("revealTimingTracks").array_range()) {
         SpeechTrack track;
         track.key = {text_member(source, "dialogue"), text_member(source, "line"),
@@ -482,7 +563,21 @@ ParsedSpeechSidecar parse_speech_sidecar(std::string_view bytes)
             track.markers.push_back({marker.at("timeMs").as<std::uint32_t>(),
                                      marker.at("grapheme").as<std::uint32_t>(),
                                      marker.contains("locked")});
+        track.recording = read_recording(source);
         sidecar.tracks.push_back(std::move(track));
+    }
+    if (const auto* source = member(document, "visemeTrack")) {
+        auto& track = sidecar.visemes.emplace();
+        track.generator = text_member(*source, "generator");
+        track.recording = read_recording(*source);
+        for (const auto& entry : source->at("keyframes").array_range()) {
+            auto& keyframe = track.keyframes.emplace_back();
+            keyframe.time_ms = entry.at("timeMs").as<std::uint32_t>();
+            keyframe.locked = entry.contains("locked");
+            for (const auto& weight : entry.at("weights").object_range())
+                keyframe.weights[static_cast<std::size_t>(*core::viseme_from_name(weight.key()))] =
+                    weight.value().as<double>();
+        }
     }
     return {std::move(sidecar), {}};
 }
@@ -555,6 +650,10 @@ ValidationResult validate_project_speech(SpeechProject& project, const SpeechVal
                 code, status.message + (error ? "" : " The track is not used."), error,
                 speech_sidecar_path(asset));
         }
+        if (sidecar.visemes && !current_viseme_track(sidecar, recordings.at(asset)))
+            add("/speech/" + pointer_token(asset) + "/visemeTrack", "speech.visemes.stale",
+                std::string(stale_visemes) + " The track is not used.", false,
+                speech_sidecar_path(asset));
     }
 
     for (const auto& dialogue : input.dialogues)
@@ -652,10 +751,24 @@ SpeechPreparation prepare_speech(SpeechProject& project, const std::string& audi
                 tracks.push_back(prepared);
             }
     }
-    const auto digest = speech_digest(sidecar.recording_fingerprint);
-    if (tracks.empty() || !digest)
+    std::optional<core::VisemeTrack> visemes;
+    if (current_viseme_track(sidecar, recording)) {
+        visemes.emplace();
+        for (const auto& keyframe : sidecar.visemes->keyframes) {
+            std::vector<core::VisemeWeight> weights;
+            for (std::size_t index = 0; index < keyframe.weights.size(); ++index)
+                // A weight too small for the player is the same as an absent one.
+                if (const auto weight = core::quantize_viseme_weight(keyframe.weights[index]))
+                    weights.push_back({static_cast<core::Viseme>(index), weight});
+            visemes->append(keyframe.time_ms, weights);
+        }
+    } else if (sidecar.visemes)
+        fail("/visemeTrack", "speech.visemes.stale", std::string(stale_visemes), "warning");
+    const auto digest = speech_digest(sidecar.recording.fingerprint);
+    if ((tracks.empty() && !visemes) || !digest)
         return result;
-    auto speech = core::PreparedSpeech::create(*digest, sidecar.duration_ms, std::move(tracks));
+    auto speech = core::PreparedSpeech::create(*digest, sidecar.recording.duration_ms,
+                                               std::move(tracks), std::move(visemes));
     if (speech)
         result.speech = std::move(*speech.value_if());
     else
@@ -668,9 +781,7 @@ std::string canonical_speech_sidecar(const SpeechSidecar& sidecar)
     auto tracks = sidecar.tracks;
     std::ranges::sort(tracks, {}, &SpeechTrack::key);
     Json result = Json::object();
-    result["recording"] = Json::object();
-    result["recording"]["fingerprint"] = sidecar.recording_fingerprint;
-    result["recording"]["durationMs"] = sidecar.duration_ms;
+    result["recording"] = write_recording(sidecar.recording);
     auto authored = Json::array();
     for (const auto& track : tracks) {
         Json entry = Json::object();
@@ -680,6 +791,8 @@ std::string canonical_speech_sidecar(const SpeechSidecar& sidecar)
         entry["textLocale"] = track.key.text_locale;
         entry["displayFingerprint"] = track.display_fingerprint;
         entry["spokenFingerprint"] = track.spoken_fingerprint;
+        if (track.recording)
+            entry["recording"] = write_recording(*track.recording);
         Json markers = Json::array();
         for (const auto& marker : track.markers) {
             Json value = Json::object();
@@ -693,9 +806,31 @@ std::string canonical_speech_sidecar(const SpeechSidecar& sidecar)
         authored.push_back(std::move(entry));
     }
     result["revealTimingTracks"] = std::move(authored);
+    if (sidecar.visemes) {
+        Json track = Json::object();
+        track["generator"] = sidecar.visemes->generator;
+        if (sidecar.visemes->recording)
+            track["recording"] = write_recording(*sidecar.visemes->recording);
+        Json keyframes = Json::array();
+        for (const auto& keyframe : sidecar.visemes->keyframes) {
+            Json value = Json::object();
+            value["timeMs"] = keyframe.time_ms;
+            value["weights"] = Json::object();
+            for (std::size_t index = 0; index < keyframe.weights.size(); ++index)
+                if (keyframe.weights[index] > 0)
+                    value["weights"][std::string(core::viseme_names[index])] =
+                        write_weight(keyframe.weights[index]);
+            if (keyframe.locked)
+                value["locked"] = true;
+            keyframes.push_back(std::move(value));
+        }
+        track["keyframes"] = std::move(keyframes);
+        result["visemeTrack"] = std::move(track);
+    }
     // The bytes of `JSON.stringify(value, null, 2)`, so the Editor and the CLI write the same file.
     const auto options = jsoncons::json_options{}
                              .indent_size(2)
+                             .bignum_format(jsoncons::bignum_format_kind::raw)
                              .spaces_around_comma(jsoncons::spaces_option::no_spaces)
                              .spaces_around_colon(jsoncons::spaces_option::space_after);
     std::string output;

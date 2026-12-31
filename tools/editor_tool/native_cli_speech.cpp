@@ -5,6 +5,7 @@
 #include "room_session.hpp"
 #include "speech_semantics.hpp"
 #include "speech_timing_generator.hpp"
+#include "viseme_generator.hpp"
 #include "yaml_transaction.hpp"
 
 #include <noveltea/core/json_access.hpp>
@@ -33,8 +34,6 @@ using authoring::SpeechTrack;
 using authoring::SpeechTrackState;
 
 constexpr std::uint32_t analysis_sample_rate = 16'000;
-// Decoders disagree about the padding of compressed files by up to about one codec frame.
-constexpr std::uint32_t duration_tolerance_ms = 50;
 
 struct SpeechFailure : std::runtime_error {
     SpeechFailure(int exit_code, std::string code_value, const std::string& message,
@@ -61,6 +60,7 @@ struct Options {
     std::string line;
     std::string cue;
     std::vector<std::string> locales;
+    bool visemes = false;
     bool replace = false;
     bool dry_run = false;
 };
@@ -70,9 +70,11 @@ Options parse_options(const std::vector<std::string>& command)
     Options options;
     options.action = command.size() > 1 ? command[1] : "";
     const bool generate = options.action == "generate";
+    const bool visemes = options.action == "generate-visemes";
     const bool import = options.action == "import";
-    if (!generate && !import && options.action != "export" && options.action != "validate")
-        usage("Expected speech export, import, generate or validate.");
+    const bool writes = generate || visemes || import;
+    if (!writes && options.action != "export" && options.action != "validate")
+        usage("Expected speech export, import, generate, generate-visemes or validate.");
     std::vector<std::string> positional;
     for (std::size_t index = 2; index < command.size(); ++index) {
         const auto& word = command[index];
@@ -81,10 +83,12 @@ Options parse_options(const std::vector<std::string>& command)
                 usage(word + " requires a value.");
             return command[index];
         };
-        if ((generate || import) && word == "--replace")
+        if (writes && word == "--replace")
             options.replace = true;
-        else if ((generate || import) && word == "--dry-run")
+        else if (writes && word == "--dry-run")
             options.dry_run = true;
+        else if (import && word == "--visemes")
+            options.visemes = true;
         else if (generate && word == "--dialogue")
             options.dialogue = value();
         else if (generate && word == "--line")
@@ -322,6 +326,22 @@ std::vector<Target> targets(SpeechWorkspace& workspace, const std::string& asset
     return result;
 }
 
+// `current`, `recording-changed` or `missing`.
+Json viseme_json(const SpeechSidecar& sidecar, const std::string& fingerprint)
+{
+    Json result = Json::object();
+    if (!sidecar.visemes) {
+        result["status"] = "missing";
+        return result;
+    }
+    result["status"] = authoring::current_viseme_track(sidecar, fingerprint)
+                           ? state_name(SpeechTrackState::Current)
+                           : state_name(SpeechTrackState::RecordingChanged);
+    result["generator"] = sidecar.visemes->generator;
+    result["keyframes"] = sidecar.visemes->keyframes.size();
+    return result;
+}
+
 Json track_json(const TrackKey& key, const char* state, const authoring::SpeechRealization* text)
 {
     Json result = Json::object();
@@ -364,11 +384,6 @@ Json describe_tracks(SpeechWorkspace& workspace, const std::string& asset,
     return result;
 }
 
-bool same_duration(std::uint64_t left, std::uint64_t right)
-{
-    return (left > right ? left - right : right - left) <= duration_tolerance_ms;
-}
-
 void validate_sidecars(SpeechWorkspace& workspace,
                        std::vector<authoring::SpeechSidecarSource> files,
                        const std::set<std::string>& declared, Json& diagnostics)
@@ -383,13 +398,13 @@ void validate_sidecars(SpeechWorkspace& workspace,
         const auto parsed = authoring::parse_speech_sidecar(file.bytes);
         if (!parsed.sidecar || !declared.contains(file.asset))
             continue;
-        if (parsed.sidecar->recording_fingerprint != workspace.recording(file.asset).fingerprint)
+        if (parsed.sidecar->recording.fingerprint != workspace.recording(file.asset).fingerprint)
             continue; // Reported as stale below.
         const auto actual = workspace.decode(file.asset).duration_ms();
-        if (!same_duration(parsed.sidecar->duration_ms, actual))
+        if (!authoring::same_speech_duration(parsed.sidecar->recording.duration_ms, actual))
             add(file.asset, "The recording is " + std::to_string(actual) +
                                 " ms long, but the sidecar says " +
-                                std::to_string(parsed.sidecar->duration_ms) + " ms.");
+                                std::to_string(parsed.sidecar->recording.duration_ms) + " ms.");
     }
     authoring::SpeechValidationInput input;
     input.sidecars = std::move(files);
@@ -470,6 +485,55 @@ void refuse_loss(const SpeechSidecar& before, const SpeechSidecar& after)
                                     "The result would change a locked marker of " +
                                         describe(track.key) + ". Use --replace to allow this.");
     }
+    if (!before.visemes)
+        return;
+    if (!after.visemes)
+        throw SpeechFailure(5, "speech.loss",
+                            "The result would remove the Viseme Track. Use --replace to allow "
+                            "this.");
+    // Both lists are in time order.
+    auto found = after.visemes->keyframes.begin();
+    const auto end = after.visemes->keyframes.end();
+    for (const auto& keyframe : before.visemes->keyframes) {
+        if (!keyframe.locked)
+            continue;
+        while (found != end && found->time_ms < keyframe.time_ms)
+            ++found;
+        if (found == end || *found != keyframe)
+            throw SpeechFailure(5, "speech.loss",
+                                "The result would change the locked viseme keyframe at " +
+                                    std::to_string(keyframe.time_ms) +
+                                    " ms. Use --replace to allow this.");
+    }
+}
+
+[[noreturn]] void wrong_duration(std::uint32_t actual, std::uint32_t stated)
+{
+    throw SpeechFailure(4, "speech.recording.duration",
+                        "The recording is " + std::to_string(actual) + " ms long, not " +
+                            std::to_string(stated) + " ms.");
+}
+
+// The stored sidecar with all its tracks, pointed at the present recording.
+SpeechSidecar base_sidecar(const std::string& fingerprint, std::uint32_t actual,
+                           const std::optional<SpeechSidecar>& before)
+{
+    if (!before)
+        return {{fingerprint, actual}, {}};
+    auto result = *before;
+    if (!authoring::rebase_speech_recording(result, {fingerprint, actual}))
+        wrong_duration(actual, before->recording.duration_ms);
+    return result;
+}
+
+// With --replace, a damaged file is discarded.
+std::optional<SpeechSidecar> sidecar_to_change(const Options& options,
+                                               const std::optional<std::string>& baseline,
+                                               Json& diagnostics)
+{
+    if (baseline && options.replace)
+        return authoring::parse_speech_sidecar(*baseline).sidecar;
+    return current_sidecar(options.asset, baseline, diagnostics);
 }
 
 std::string changed_message(const std::string& asset, bool changed, bool dry_run)
@@ -485,11 +549,12 @@ std::string export_sidecar(SpeechWorkspace& workspace, const Options& options, J
     auto sidecar = current_sidecar(options.asset, workspace.sidecar_bytes(options.asset),
                                    envelope["diagnostics"]);
     if (!sidecar)
-        sidecar = SpeechSidecar{fingerprint, workspace.decode(options.asset).duration_ms(), {}};
+        sidecar = SpeechSidecar{{fingerprint, workspace.decode(options.asset).duration_ms()}, {}};
     auto text = authoring::canonical_speech_sidecar(*sidecar);
     envelope["recordingFingerprint"] = fingerprint;
     envelope["sidecar"] = Json::parse(text);
     envelope["tracks"] = describe_tracks(workspace, options.asset, *sidecar);
+    envelope["visemes"] = viseme_json(*sidecar, fingerprint);
     text.pop_back(); // The caller prints the final newline.
     return text;
 }
@@ -501,33 +566,54 @@ std::string import_sidecar(SpeechWorkspace& workspace, const Options& options, J
     const auto bytes = options.file == "-"
                            ? read_stream(std::cin, "standard input")
                            : read_file(native_path_from_utf8(options.file), options.file);
-    const auto sidecar =
+    auto sidecar =
         parse_sidecar(bytes, options.file == "-" ? "Standard input" : options.file, diagnostics);
-    if (sidecar.recording_fingerprint != fingerprint)
+    if (sidecar.recording.fingerprint != fingerprint)
         throw SpeechFailure(4, "speech.recording.changed",
-                            "The timing belongs to another recording. Asset '" + options.asset +
+                            "The file belongs to another recording. Asset '" + options.asset +
                                 "' has " + fingerprint + ".");
-    if (const auto actual = workspace.decode(options.asset).duration_ms();
-        !same_duration(sidecar.duration_ms, actual))
-        throw SpeechFailure(4, "speech.recording.duration",
-                            "The recording is " + std::to_string(actual) + " ms long, not " +
-                                std::to_string(sidecar.duration_ms) + " ms.");
+    const auto actual = workspace.decode(options.asset).duration_ms();
+    if (!authoring::same_speech_duration(sidecar.recording.duration_ms, actual))
+        wrong_duration(actual, sidecar.recording.duration_ms);
+    const auto baseline = workspace.sidecar_bytes(options.asset);
+    if (options.visemes) {
+        if (!sidecar.visemes)
+            throw SpeechFailure(4, "speech.visemes.missing", "The file has no visemeTrack.");
+        if (sidecar.visemes->recording)
+            throw SpeechFailure(4, "speech.recording.changed",
+                                "The Viseme Track belongs to another recording.");
+        // A damaged file may hold timing, so even --replace does not discard it here.
+        const auto before = current_sidecar(options.asset, baseline, diagnostics);
+        auto merged = base_sidecar(fingerprint, sidecar.recording.duration_ms, before);
+        merged.visemes = std::move(sidecar.visemes);
+        if (before && !options.replace)
+            refuse_loss(*before, merged);
+        const bool changed =
+            publish(workspace, options.asset, merged, baseline, options.dry_run, envelope);
+        envelope["changed"] = changed;
+        envelope["visemes"] = viseme_json(merged, fingerprint);
+        return changed_message(options.asset, changed, options.dry_run);
+    }
     bool usable = true;
     for (const auto& track : sidecar.tracks) {
         const auto status = workspace.speech().inspect(options.asset, sidecar, track, fingerprint);
         if (status.state == SpeechTrackState::Current)
             continue;
-        const bool stale = status.state == SpeechTrackState::TextChanged ||
+        const bool stale = status.state == SpeechTrackState::RecordingChanged ||
+                           status.state == SpeechTrackState::TextChanged ||
                            status.state == SpeechTrackState::PronunciationChanged;
         usable &= stale;
         diagnostics.push_back(diagnostic_json(
             {"/speech/" + options.asset, stale ? "speech.track.stale" : "speech.track.reference",
              describe(track.key) + ": " + status.message, stale ? "warning" : "error"}));
     }
+    if (sidecar.visemes && sidecar.visemes->recording)
+        diagnostics.push_back(diagnostic_json(
+            {"/speech/" + options.asset + "/visemeTrack", "speech.visemes.stale",
+             "The Viseme Track belongs to another recording and is not used.", "warning"}));
     if (!usable)
         throw SpeechFailure(4, "speech.track.invalid",
                             "Some tracks cannot be used with this Project. Nothing was written.");
-    const auto baseline = workspace.sidecar_bytes(options.asset);
     // A damaged file can only be replaced deliberately.
     if (!options.replace)
         if (const auto before = current_sidecar(options.asset, baseline, diagnostics))
@@ -536,6 +622,7 @@ std::string import_sidecar(SpeechWorkspace& workspace, const Options& options, J
         publish(workspace, options.asset, sidecar, baseline, options.dry_run, envelope);
     envelope["changed"] = changed;
     envelope["tracks"] = describe_tracks(workspace, options.asset, sidecar);
+    envelope["visemes"] = viseme_json(sidecar, fingerprint);
     return changed_message(options.asset, changed, options.dry_run);
 }
 
@@ -558,18 +645,12 @@ std::string generate_sidecar(SpeechWorkspace& workspace, const Options& options,
                             "language or in a declared language pair.");
 
     const auto audio = workspace.decode(options.asset);
-    SpeechSidecar sidecar{fingerprint, audio.duration_ms(), {}};
     const auto baseline = workspace.sidecar_bytes(options.asset);
-    std::optional<SpeechSidecar> before;
-    if (baseline && options.replace)
-        before = authoring::parse_speech_sidecar(*baseline).sidecar;
-    else
-        before = current_sidecar(options.asset, baseline, diagnostics);
-
+    const auto before = sidecar_to_change(options, baseline, diagnostics);
+    auto sidecar = base_sidecar(fingerprint, audio.duration_ms(), before);
     std::map<TrackKey, SpeechTrack> tracks;
-    if (before && before->recording_fingerprint == fingerprint)
-        for (const auto& track : before->tracks)
-            tracks.emplace(track.key, track);
+    for (const auto& track : sidecar.tracks)
+        tracks.emplace(track.key, track);
     const auto generator = authoring::make_energy_speech_timing_generator();
     Json generated = Json::array();
     for (const auto& target : selected) {
@@ -580,7 +661,7 @@ std::string generate_sidecar(SpeechWorkspace& workspace, const Options& options,
         // Locked positions only have a meaning in the text they were corrected for.
         if (const auto existing = tracks.find(key); text && existing != tracks.end()) {
             const auto status =
-                workspace.speech().inspect(options.asset, *before, existing->second, fingerprint);
+                workspace.speech().inspect(options.asset, sidecar, existing->second, fingerprint);
             if (status.state == SpeechTrackState::Current)
                 std::ranges::copy_if(existing->second.markers, std::back_inserter(locked),
                                      &authoring::SpeechTimingMarker::locked);
@@ -605,6 +686,7 @@ std::string generate_sidecar(SpeechWorkspace& workspace, const Options& options,
     if (generated.empty())
         throw SpeechFailure(4, "speech.generate.unsupported",
                             "No timing could be generated. Nothing was written.");
+    sidecar.tracks.clear();
     for (auto& [key, track] : tracks)
         sidecar.tracks.push_back(std::move(track));
     if (before && !options.replace)
@@ -613,6 +695,35 @@ std::string generate_sidecar(SpeechWorkspace& workspace, const Options& options,
         publish(workspace, options.asset, sidecar, baseline, options.dry_run, envelope);
     envelope["changed"] = changed;
     envelope["generated"] = std::move(generated);
+    envelope["sidecar"] = Json::parse(authoring::canonical_speech_sidecar(sidecar));
+    return changed_message(options.asset, changed, options.dry_run);
+}
+
+std::string generate_visemes(SpeechWorkspace& workspace, const Options& options, Json& envelope)
+{
+    const auto& fingerprint = workspace.recording(options.asset).fingerprint;
+    const auto audio = workspace.decode(options.asset);
+    const auto baseline = workspace.sidecar_bytes(options.asset);
+    // A damaged file may hold timing, so even --replace does not discard it here.
+    const auto before = current_sidecar(options.asset, baseline, envelope["diagnostics"]);
+    auto sidecar = base_sidecar(fingerprint, audio.duration_ms(), before);
+    const auto generator = authoring::make_acoustic_viseme_generator();
+    std::vector<authoring::SpeechVisemeKeyframe> existing;
+    // Locked times only have a meaning in the recording they were corrected for.
+    if (authoring::current_viseme_track(sidecar, fingerprint))
+        existing = sidecar.visemes->keyframes;
+    auto keyframes = generator->generate({audio, existing});
+    if (keyframes.empty())
+        throw SpeechFailure(4, "speech.generate.unsupported",
+                            "No visemes could be generated. Nothing was written.");
+    sidecar.visemes = authoring::SpeechVisemeTrack{std::string(generator->name()), std::nullopt,
+                                                   std::move(keyframes)};
+    if (before && !options.replace)
+        refuse_loss(*before, sidecar);
+    const bool changed =
+        publish(workspace, options.asset, sidecar, baseline, options.dry_run, envelope);
+    envelope["changed"] = changed;
+    envelope["visemes"] = viseme_json(sidecar, fingerprint);
     envelope["sidecar"] = Json::parse(authoring::canonical_speech_sidecar(sidecar));
     return changed_message(options.asset, changed, options.dry_run);
 }
@@ -660,7 +771,7 @@ std::string validate_speech(SpeechWorkspace& workspace, const Options& options, 
                             [](const Json& issue) { return issue.at("severity") == "error"; })) {
         envelope["success"] = false;
         envelope["exitCode"] = 4;
-        return "Speech timing is not valid.";
+        return "Speech data is not valid.";
     }
     return "Checked " + std::to_string(files.size()) +
            (files.size() == 1 ? " Speech Sidecar." : " Speech Sidecars.");
@@ -695,6 +806,8 @@ NativeRenderResult run_native_speech(const std::vector<std::string>& command,
             message = import_sidecar(workspace, options, envelope);
         else if (options.action == "generate")
             message = generate_sidecar(workspace, options, envelope);
+        else if (options.action == "generate-visemes")
+            message = generate_visemes(workspace, options, envelope);
         else
             message = validate_speech(workspace, options, envelope);
         if (options.dry_run)

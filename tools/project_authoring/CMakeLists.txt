@@ -129,6 +129,7 @@ else()
     add_library(noveltea_authoring_displayed_text STATIC
         "${CMAKE_CURRENT_SOURCE_DIR}/../../engine/src/core/displayed_text.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/../../engine/src/core/prepared_speech.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../engine/src/core/viseme_track.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/../../engine/src/core/rich_text.cpp")
     set_target_properties(noveltea_authoring_displayed_text PROPERTIES POSITION_INDEPENDENT_CODE ON)
     target_compile_features(noveltea_authoring_displayed_text PUBLIC cxx_std_20)
@@ -138,7 +139,7 @@ else()
     set(NOVELTEA_AUTHORING_DISPLAYED_TEXT noveltea_authoring_displayed_text)
 endif()
 # Native Room session remains independent of editor, CLI daemon, and runtime linkage.
-add_library(noveltea_project_authoring_session STATIC room_session.cpp clean_validation_cache.cpp preview_preparation.cpp semantic_graph.cpp property_semantics.cpp character_archetype_semantics.cpp interactable_inventory_semantics.cpp dialogue_scene_semantics.cpp verb_interaction_semantics.cpp test_semantics.cpp asset_animation_semantics.cpp material_semantics.cpp localization_semantics.cpp speech_semantics.cpp speech_timing_generator.cpp source_analysis.cpp source_authority.cpp yaml_transaction.cpp)
+add_library(noveltea_project_authoring_session STATIC room_session.cpp clean_validation_cache.cpp preview_preparation.cpp semantic_graph.cpp property_semantics.cpp character_archetype_semantics.cpp interactable_inventory_semantics.cpp dialogue_scene_semantics.cpp verb_interaction_semantics.cpp test_semantics.cpp asset_animation_semantics.cpp material_semantics.cpp localization_semantics.cpp speech_semantics.cpp speech_timing_generator.cpp viseme_generator.cpp source_analysis.cpp source_authority.cpp yaml_transaction.cpp)
 set_target_properties(noveltea_project_authoring_session PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_features(noveltea_project_authoring_session PUBLIC cxx_std_20)
 target_include_directories(noveltea_project_authoring_session PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")

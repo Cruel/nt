@@ -2,6 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <functional>
 #include <string>
 #include <vector>
@@ -105,6 +106,62 @@ TEST_CASE("prepared speech rejects damaged containers")
         }
     REQUIRE(changed == 1);
     CHECK_FALSE(decode_prepared_speech(duplicate));
+}
+
+TEST_CASE("prepared speech carries visemes with or without reveal timing")
+{
+    VisemeTrack visemes;
+    visemes.append(0, std::array{VisemeWeight{Viseme::sil, 255}});
+    visemes.append(300, std::array{VisemeWeight{Viseme::PP, 1}, VisemeWeight{Viseme::ou, 128}});
+    visemes.append(1000, {});
+    const auto encode = [&](std::vector<RevealTimingTrack> tracks) {
+        auto speech = PreparedSpeech::create({7}, 1000, std::move(tracks), visemes);
+        REQUIRE(speech);
+        auto bytes = encode_prepared_speech(*speech.value_if());
+        REQUIRE(bytes);
+        const auto decoded = decode_prepared_speech(*bytes.value_if());
+        REQUIRE(decoded);
+        CHECK(*decoded.value_if() == *speech.value_if());
+        return *bytes.value_if();
+    };
+    const auto both = encode({track("a", {{0, 0}, {1000, 10}})});
+    const auto alone = encode({});
+
+    // Times at 0, 10 and 22 bytes, each followed by a count and (viseme, weight) pairs.
+    using Bytes = std::vector<std::byte>;
+    const std::vector<std::pair<const char*, std::function<void(Bytes&)>>> cases{
+        {"section type", [](Bytes& b) { put(b, directory, 3); }},
+        {"wrong section type", [](Bytes& b) { put(b, directory, 1); }},
+        {"keyframe count too small", [](Bytes& b) { put(b, directory + 4, 2); }},
+        {"keyframe count too large", [](Bytes& b) { put(b, directory + 4, 0xffffffffU); }},
+        {"section length", [](Bytes& b) { put(b, directory + 12, 29); }},
+        {"weight count", [](Bytes& b) { put(b, payload + 4, 16); }},
+        {"viseme outside the vocabulary", [](Bytes& b) { b.at(payload + 8) = std::byte{15}; }},
+        {"zero weight", [](Bytes& b) { b.at(payload + 9) = std::byte{0}; }},
+        {"visemes out of order", [](Bytes& b) { b.at(payload + 18) = std::byte{14}; }},
+        {"repeated time", [](Bytes& b) { put(b, payload + 10, 0); }},
+        {"time goes back", [](Bytes& b) { put(b, payload + 22, 299); }},
+        {"past the recording", [](Bytes& b) { put(b, payload + 22, 1001); }},
+    };
+    for (const auto& [name, damage] : cases) {
+        CAPTURE(name);
+        auto bytes = alone;
+        damage(bytes);
+        CHECK_FALSE(decode_prepared_speech(bytes));
+    }
+    for (std::size_t size = 0; size < both.size(); ++size)
+        CHECK_FALSE(decode_prepared_speech(std::span(both).first(size)));
+    // Two sections of one type.
+    auto repeated = both;
+    put(repeated, directory + 16, 1);
+    CHECK_FALSE(decode_prepared_speech(repeated));
+
+    VisemeTrack full;
+    for (std::uint32_t time = 0; time < viseme_track_max_keyframes; ++time)
+        full.append(time, {});
+    CHECK(PreparedSpeech::create({7}, 40000, {}, full));
+    full.append(39000, {});
+    CHECK_FALSE(PreparedSpeech::create({7}, 40000, {}, full));
 }
 
 TEST_CASE("prepared speech is found beside a packaged recording only")

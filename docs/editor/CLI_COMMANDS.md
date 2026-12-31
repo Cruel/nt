@@ -122,14 +122,18 @@ the pinned FFmpeg to decode the recording. They exchange exactly the JSON that i
 
 - `speech export` prints the sidecar, or an empty one with the recording's fingerprint and length. With `--json`,
   `tracks` lists every matching Voice Cue text with its status, fingerprints and displayed units, which is what an
-  outside tool needs to write a track.
+  outside tool needs to write a track, and `visemes` gives the state of the Viseme Track.
 - `speech import` replaces the sidecar with a file, or with stdin for `-`. It refuses another recording, a wrong
   length and tracks that do not fit the Project. Stale tracks are accepted with a warning.
 - `speech generate` drafts timing for the Voice Cues whose text has the recording's language, and for declared
   language pairs. Locked markers of a current track stay exactly as they are. `--dialogue`, `--line`, `--cue` and
   `--locale` narrow the choice.
+- `speech generate-visemes` drafts the [Viseme Track](../engine/ASSET.md#visemes) from the sound and needs no
+  Voice Cue. It keeps locked keyframes and all timing tracks, including stale ones.
+- `speech import --visemes` takes only the `visemeTrack` of the file and keeps the stored timing. Use it for a
+  tool that knows nothing about text.
 - `speech validate` checks one sidecar or all of them, including the real length of each recording.
-- `import` and `generate` stop if they would remove a track or change a locked marker. `--replace` allows it. The
+- The writing commands stop if they would remove a track or change a locked marker or keyframe. `--replace` allows it. The
   first write also sets `speechSidecar` on the Asset, in the same transaction.
 
 ## Tests

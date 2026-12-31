@@ -3,6 +3,7 @@
 #define NOVELTEA_CORE_PREPARED_SPEECH_HPP
 
 #include "noveltea/core/result.hpp"
+#include "noveltea/core/viseme_track.hpp"
 
 #include <array>
 #include <cstddef>
@@ -60,10 +61,10 @@ struct RevealTimingTrack {
 // file, so it does not change with the delivery codec.
 class PreparedSpeech {
 public:
-    // Sorts the tracks. Fails when an identity repeats or any bound is exceeded.
+    // Sorts the reveal tracks. Fails when an identity repeats or any bound is exceeded.
     [[nodiscard]] static DiagnosticResult<PreparedSpeech>
-    create(SpeechDigest recording, std::uint32_t duration_ms,
-           std::vector<RevealTimingTrack> tracks);
+    create(SpeechDigest recording, std::uint32_t duration_ms, std::vector<RevealTimingTrack> tracks,
+           std::optional<VisemeTrack> visemes = std::nullopt);
 
     [[nodiscard]] const SpeechDigest& recording() const noexcept { return m_recording; }
     [[nodiscard]] std::uint32_t duration_ms() const noexcept { return m_duration_ms; }
@@ -73,20 +74,27 @@ public:
     }
     [[nodiscard]] const RevealTimingTrack*
     find_reveal_track(const RevealTimingKey& key) const noexcept;
+    // Null when the recording has none. It belongs to the recording, whatever the text says.
+    [[nodiscard]] const VisemeTrack* viseme_track() const noexcept
+    {
+        return m_visemes ? &*m_visemes : nullptr;
+    }
     [[nodiscard]] std::size_t retained_bytes() const noexcept;
 
     bool operator==(const PreparedSpeech&) const = default;
 
 private:
     PreparedSpeech(SpeechDigest recording, std::uint32_t duration_ms,
-                   std::vector<RevealTimingTrack> tracks)
-        : m_recording(recording), m_duration_ms(duration_ms), m_tracks(std::move(tracks))
+                   std::vector<RevealTimingTrack> tracks, std::optional<VisemeTrack> visemes)
+        : m_recording(recording), m_duration_ms(duration_ms), m_tracks(std::move(tracks)),
+          m_visemes(std::move(visemes))
     {
     }
 
     SpeechDigest m_recording{};
     std::uint32_t m_duration_ms = 0;
     std::vector<RevealTimingTrack> m_tracks;
+    std::optional<VisemeTrack> m_visemes;
 };
 
 [[nodiscard]] DiagnosticResult<std::vector<std::byte>>

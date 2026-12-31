@@ -5,6 +5,7 @@
 
 #include <jsoncons/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <numbers>
@@ -76,8 +77,7 @@ SpeechRealization realize(const Fixture& fixture, const std::string& locale = "e
 SpeechSidecar sidecar(const Fixture& fixture, const std::string& locale = "en")
 {
     const auto text = realize(fixture, locale);
-    return {recording,
-            1000,
+    return {{recording, 1000},
             {{{"talk", "line", "voice", locale},
               text.display_fingerprint,
               text.spoken_fingerprint,
@@ -259,6 +259,117 @@ TEST_CASE("Speech Sidecars are strict JSON")
     auto backwards = sidecar({});
     backwards.tracks[0].markers[0].time_ms = 950;
     CHECK_FALSE(parse_speech_sidecar(canonical_speech_sidecar(backwards)).sidecar);
+}
+
+namespace {
+
+SpeechVisemeKeyframe keyframe(std::uint32_t time_ms, noveltea::core::Viseme viseme, double weight,
+                              bool locked = false)
+{
+    SpeechVisemeKeyframe result{time_ms, {}, locked};
+    result.weights[static_cast<std::size_t>(viseme)] = weight;
+    return result;
+}
+
+} // namespace
+
+TEST_CASE("a Viseme Track depends on the recording and never on the text")
+{
+    using noveltea::core::Viseme;
+    Fixture fixture;
+    auto value = sidecar(fixture);
+    value.visemes =
+        SpeechVisemeTrack{"manual",
+                          std::nullopt,
+                          {keyframe(0, Viseme::sil, 1), keyframe(400, Viseme::aa, 0.5, true),
+                           keyframe(1000, Viseme::PP, 0.001)}};
+    const auto parsed = parse_speech_sidecar(canonical_speech_sidecar(value));
+    REQUIRE(parsed.sidecar);
+    CHECK(parsed.sidecar == value);
+
+    const auto prepare = [&](const SpeechSidecar& timing, const std::string& actual) {
+        auto project = fixture.project();
+        return prepare_speech(project, "hello", timing, actual, {"en"});
+    };
+    fixture.text = "Other words.";
+    CHECK(codes(fixture, {{"hello", value}}) == std::vector<std::string>{"speech.track.stale"});
+    const auto prepared = prepare(value, recording);
+    REQUIRE(prepared.speech);
+    CHECK(prepared.speech->reveal_tracks().empty());
+    REQUIRE(prepared.speech->viseme_track());
+    const auto& visemes = *prepared.speech->viseme_track();
+    CHECK(visemes.keyframes.size() == 3);
+    // 0.5 rounds to the nearest step, and a weight below half a step disappears.
+    CHECK(visemes.weights ==
+          std::vector<noveltea::core::VisemeWeight>{{Viseme::sil, 255}, {Viseme::aa, 128}});
+
+    const auto stale = prepare(value, other_recording);
+    CHECK_FALSE(stale.speech);
+    REQUIRE(stale.diagnostics.size() == 2);
+    CHECK(stale.diagnostics[1].code == "speech.visemes.stale");
+    CHECK(stale.diagnostics[1].severity == "warning");
+}
+
+TEST_CASE("a new recording keeps every track and marks the former ones stale")
+{
+    using noveltea::core::Viseme;
+    Fixture fixture;
+    const auto original = sidecar(fixture);
+    auto value = original;
+    REQUIRE(rebase_speech_recording(value, {other_recording, 500}));
+    REQUIRE(value.tracks.size() == 1);
+    CHECK(value.tracks[0].recording == SpeechRecording{recording, 1000});
+    CHECK(value.tracks[0].markers == original.tracks[0].markers);
+    value.visemes = SpeechVisemeTrack{"manual", std::nullopt, {keyframe(0, Viseme::sil, 1)}};
+    // The old markers lie past the end of the new recording, and the file is still valid.
+    CHECK(parse_speech_sidecar(canonical_speech_sidecar(value)).sidecar == value);
+    CHECK(state(fixture, value, other_recording) == SpeechTrackState::RecordingChanged);
+    CHECK(current_viseme_track(value, other_recording));
+
+    // The former recording comes back, measured slightly shorter.
+    REQUIRE(rebase_speech_recording(value, {recording, 990}));
+    CHECK(value.recording == SpeechRecording{recording, 1000});
+    CHECK(value.tracks == original.tracks);
+    CHECK(state(fixture, value) == SpeechTrackState::Current);
+    CHECK_FALSE(current_viseme_track(value, recording));
+    CHECK_FALSE(rebase_speech_recording(value, {recording, 800}));
+}
+
+TEST_CASE("a malformed Viseme Track is rejected")
+{
+    const auto parse = [](const std::string& keyframes, const std::string& extra = {}) {
+        return parse_speech_sidecar(
+                   R"({"recording":{"fingerprint":")" + recording +
+                   R"(","durationMs":1000},"revealTimingTracks":[],"visemeTrack":{)" + extra +
+                   R"("generator":"x","keyframes":[)" + keyframes + "]}}")
+            .sidecar.has_value();
+    };
+    CHECK(parse(R"({"timeMs":0,"weights":{}},{"timeMs":1000,"weights":{"aa":0.000001,"PP":1}})"));
+    for (const std::string bad : {
+             "",
+             R"({"timeMs":1001,"weights":{}})",
+             R"({"timeMs":-1,"weights":{}})",
+             R"({"timeMs":0.5,"weights":{}})",
+             R"({"timeMs":5,"weights":{}},{"timeMs":5,"weights":{}})",
+             R"({"timeMs":5,"weights":{}},{"timeMs":4,"weights":{}})",
+             R"({"timeMs":0,"weights":{"aa":0}})",
+             R"({"timeMs":0,"weights":{"aa":1.01}})",
+             R"({"timeMs":0,"weights":{"AA":1}})",
+             R"({"timeMs":0,"weights":{},"locked":false})",
+         }) {
+        CAPTURE(bad);
+        CHECK_FALSE(parse(bad));
+    }
+    const auto own = [](const std::string& fingerprint) {
+        return R"("recording":{"fingerprint":")" + fingerprint + R"(","durationMs":2000},)";
+    };
+    CHECK(parse(R"({"timeMs":1500,"weights":{}})", own(other_recording)));
+    CHECK_FALSE(parse(R"({"timeMs":500,"weights":{}})", own(recording)));
+
+    std::string many;
+    for (int time = 0; time <= 32768; ++time)
+        many += (time ? "," : "") + (R"({"timeMs":)" + std::to_string(time)) + R"(,"weights":{}})";
+    CHECK_FALSE(parse(many, own(other_recording)));
 }
 
 TEST_CASE("the draft generator follows speech, silence and every script without a model")
