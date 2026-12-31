@@ -108,8 +108,14 @@ built-in Layout is used. `debug-overlay` has none, so a Project that opens it mu
 - The role decides mounting, input and pause. Content comes from the
   [`noveltea` model](../ui/RMLUI_DATA_MODEL_CONTRACT.md), so a copied built-in Layout works while its
   bindings remain.
-- The `dialogue` role shows Dialogue text and choices. The Game HUD shows Room descriptions and exploration.
-  While a child Scene shows text, the Dialogue behind it cannot advance.
+- The `dialogue` role shows Dialogue text and choices, plus built-in touch-accessible buttons for
+  visible payload-free Line Interrupts and Statement Navigation through the engine-defined
+  `ui_dialogue_interrupt` and `ui_statement_navigate` callbacks. Its contract stays empty.
+  Coexisting mounted Gameplay or Inventory Layouts can submit declared, explicitly connected Layout
+  Signals into a matching Line Interrupt on the foreground waiting Line without broadcasting by
+  signal name; an accepted route with `dismissSource: true` dismisses only that exact originating
+  Mount occurrence. The Game HUD shows Room descriptions and exploration. While a child Scene shows
+  text, the Dialogue behind it cannot advance or be interrupted.
 - `command-builder` belongs to the gameplay session. See
   [Command Builder](../ui/RMLUI_RUNTIME_UI.md#command-builder).
 - The shell owns the menu stack, and clears it on return to title, Project reload and shutdown. Menus and

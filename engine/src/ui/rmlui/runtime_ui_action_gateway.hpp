@@ -61,6 +61,8 @@ public:
     [[nodiscard]] bool action_continue();
     [[nodiscard]] bool action_vn_control(std::string_view action);
     [[nodiscard]] bool action_choose(std::string kind, std::string id);
+    [[nodiscard]] bool action_dialogue_interrupt(std::string id);
+    [[nodiscard]] bool action_statement_navigate(std::string direction);
     [[nodiscard]] bool action_navigate_room(std::string id);
     [[nodiscard]] bool action_toggle_subject(std::string kind, std::string id);
     [[nodiscard]] bool action_primary_activate(

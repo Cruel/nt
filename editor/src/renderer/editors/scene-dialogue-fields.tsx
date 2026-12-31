@@ -424,7 +424,9 @@ function commitRecord<T extends RecordData>(options: {
       const latest = getJsonAtPointer(document, buildJsonPointer([collection, id, 'data'])) as T;
       const rebased = { ...latest };
       for (const key of keys) {
-        if (!jsonValuesEqual(json(before[key]), json(latest[key])))
+        const beforeValue = before[key] === undefined ? null : json(before[key]);
+        const latestValue = latest[key] === undefined ? null : json(latest[key]);
+        if (!jsonValuesEqual(beforeValue, latestValue))
           throw new Error(
             `${collection} '${id}' field '${String(key)}' changed before the transaction.`,
           );
@@ -543,6 +545,20 @@ export function useDialogueEditorFields(
   );
   const blocks = useRecordSlice('dialogues', id, tabId, 'blocks', acknowledged.blocks);
   const edges = useRecordSlice('dialogues', id, tabId, 'edges', acknowledged.edges);
+  const interrupts = useRecordSlice(
+    'dialogues',
+    id,
+    tabId,
+    'interrupts',
+    acknowledged.interrupts ?? [],
+  );
+  const manualAdvance = useRecordSlice(
+    'dialogues',
+    id,
+    tabId,
+    'manualAdvance',
+    acknowledged.manualAdvance ?? false,
+  );
   const completion = useRecordSlice('dialogues', id, tabId, 'completion', acknowledged.completion);
   const fields = {
     displayName,
@@ -553,6 +569,8 @@ export function useDialogueEditorFields(
     entryBlockId,
     blocks,
     edges,
+    interrupts,
+    manualAdvance,
     completion,
   };
   const data: DialogueData = {
@@ -565,6 +583,8 @@ export function useDialogueEditorFields(
     entryBlockId: entryBlockId.value,
     blocks: blocks.value,
     edges: edges.value,
+    interrupts: interrupts.value.length > 0 ? interrupts.value : undefined,
+    manualAdvance: manualAdvance.value,
     completion: completion.value,
   };
   const commitChecked = (

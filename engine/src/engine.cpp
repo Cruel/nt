@@ -3653,6 +3653,25 @@ void Engine::Impl::dispatch_input_actions(std::span<const host::HostInputActionE
             (void)m_game_host.system_layouts().handle_escape();
         } else if (event.pressed && event.action == "text_log" && event.mode == Mode::VN) {
             (void)m_game_host.submit_runtime_ui_shell_command(core::OpenTextLogShellCommand{});
+        } else if (event.pressed && event.mode == Mode::VN && !paused) {
+            const auto& publication = m_game_host.runtime_publication();
+            if (publication && publication->gameplay_ui.dialogue &&
+                !publication->gameplay_ui.scene && publication->gameplay_ui.dialogue->line_wait) {
+                const auto& dialogue = *publication->gameplay_ui.dialogue;
+                for (const auto& interrupt : dialogue.interrupts) {
+                    if (interrupt.enabled && !interrupt.payload_required &&
+                        std::ranges::find(interrupt.input_actions, event.action) !=
+                            interrupt.input_actions.end()) {
+                        (void)m_game_host.submit_runtime_input(
+                            core::RuntimeInputMessage{core::DialogueInterruptInput{
+                                interrupt.id,
+                                {},
+                                core::DialogueLineOccurrence{dialogue.frame,
+                                                             *dialogue.line_wait}}});
+                        break;
+                    }
+                }
+            }
         } else if (event.mode == Mode::Shell) {
             // Translate semantic navigation to the existing canonical RmlUi navigation path.
             // No physical key is re-dispatched through HostInputRouter.

@@ -203,9 +203,32 @@ bool decode_interrupt_definitions(Decoder& decoder, const jsoncons::json& value,
         decoder, value, pointer, "interrupts", result,
         [&](const jsoncons::json& item,
             const std::string& item_pointer) -> std::optional<DialogueInterruptDefinition> {
-            if (!decoder.object(item, item_pointer, {"id", "payload", "routes", "sources"}))
+            if (!decoder.object(
+                    item, item_pointer,
+                    {"hideFromBuiltIn", "icon", "id", "label", "payload", "routes", "sources"}))
                 return std::nullopt;
             auto id = decode_member_id<DialogueInterruptId>(decoder, item, item_pointer, "id");
+            std::optional<TextContent> label;
+            if (const auto* label_value = json_access::member(item, "label")) {
+                label = decode_text(decoder, *label_value, pointer_child(item_pointer, "label"));
+                if (!label)
+                    return std::nullopt;
+            }
+            std::optional<AssetId> icon;
+            if (const auto* icon_value = json_access::member(item, "icon")) {
+                icon = decode_reference<AssetId>(decoder, *icon_value,
+                                                 pointer_child(item_pointer, "icon"), "asset");
+                if (!icon)
+                    return std::nullopt;
+            }
+            bool hide_from_built_in = false;
+            if (const auto* hide_value = json_access::member(item, "hideFromBuiltIn")) {
+                auto parsed =
+                    decoder.boolean(*hide_value, pointer_child(item_pointer, "hideFromBuiltIn"));
+                if (!parsed)
+                    return std::nullopt;
+                hide_from_built_in = *parsed;
+            }
             std::vector<DialogueInterruptPayloadField> payload;
             std::vector<DialogueInterruptSource> sources;
             std::vector<DialogueInterruptRoute> routes;
@@ -240,8 +263,9 @@ bool decode_interrupt_definitions(Decoder& decoder, const jsoncons::json& value,
             if (!payload_ok || !sources_ok ||
                 !decode_interrupt_routes(decoder, item, item_pointer, routes) || !id)
                 return std::nullopt;
-            return DialogueInterruptDefinition{std::move(*id), std::move(payload),
-                                               std::move(sources), std::move(routes)};
+            return DialogueInterruptDefinition{
+                std::move(*id),   std::move(payload), std::move(sources), std::move(routes),
+                std::move(label), std::move(icon),    hide_from_built_in};
         });
 }
 

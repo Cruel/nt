@@ -190,6 +190,10 @@ constexpr std::array kSystemMessages{
                             "Fundo da legenda"},
     SystemMessageDefinition{kSystemMessageIdBase + 103, "noveltea.settings.subtitle_outline",
                             "Subtitle outline", "Contorno da legenda"},
+    SystemMessageDefinition{kSystemMessageIdBase + 104, "noveltea.vn.statement_previous",
+                            "Prev Statement", "Anterior"},
+    SystemMessageDefinition{kSystemMessageIdBase + 105, "noveltea.vn.statement_next",
+                            "Next Statement", "Próxima"},
 };
 
 const SystemMessageDefinition* find_system_message(MessageId id) noexcept

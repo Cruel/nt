@@ -323,6 +323,7 @@ public:
                               std::span<const core::InterruptPayloadInput> payload);
     [[nodiscard]] core::Result<std::optional<core::DialogueSegmentId>, core::Diagnostics>
     select_statement(core::StatementNavigationDirection direction);
+    void populate_dialogue_controls(core::DialogueView& view, std::string_view runtime_locale);
     [[nodiscard]] core::Result<void, core::Diagnostics> navigate(const core::RoomExitId& exit);
     [[nodiscard]] core::Result<void, RuntimeExecutionError>
     interact(core::VerbId verb, std::vector<core::InteractionSubjectBinding> bindings);

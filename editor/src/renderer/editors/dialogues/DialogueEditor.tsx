@@ -8,6 +8,11 @@ import { AudioFilterFields } from '../AudioFilterFields';
 import { AudioSpatialBindingFields } from '../AudioSpatialBindingFields';
 import { ModelPlaybackFields, replaceModelPlayback } from '../ModelPlaybackFields';
 import { DialogueSettingsFields, DialogueWindowFields } from './DialogueWindowFields';
+import {
+  DialogueInterruptDeclarationsSection,
+  DialogueInterruptOverridesSection,
+  InterruptContinuationsSelect,
+} from './DialogueInterruptsEditor';
 import { buildJsonPointer } from '@/project/json-pointer';
 import { recordSaveUnitId } from '@/project/save-unit-registry';
 import { RecursiveConditionEditor } from '@/components/conditions/ConditionEditor';
@@ -1136,6 +1141,12 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
             tabId={tab.id}
             data={data}
           />
+          <DialogueInterruptDeclarationsSection
+            data={data}
+            runtimeBlocks={runtimeBlocks}
+            project={project}
+            onChange={(next, description) => commit(next, description)}
+          />
           <section
             className="grid gap-3 rounded border p-3 @3xl:grid-cols-2 @7xl:grid-cols-3"
             data-workbench-anchor="dialogue.summary"
@@ -1868,6 +1879,66 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                       ))}
                     </Select>
                   </Label>
+                  <Label>
+                    {t('dialogueInterrupts.manualAdvanceOverride')}
+                    <Select
+                      value={
+                        activeBlock.manualAdvance === undefined
+                          ? 'inherit'
+                          : activeBlock.manualAdvance
+                            ? 'on'
+                            : 'off'
+                      }
+                      onValueChange={(value) => {
+                        const mode = String(value);
+                        replaceBlock({
+                          ...activeBlock,
+                          manualAdvance: mode === 'inherit' ? undefined : mode === 'on',
+                        });
+                      }}
+                    >
+                      <SelectItem value="inherit">{t('dialogueWindow.inherit')}</SelectItem>
+                      <SelectItem value="on">{t('dialogueInterrupts.manualAdvanceOn')}</SelectItem>
+                      <SelectItem value="off">
+                        {t('dialogueInterrupts.manualAdvanceOff')}
+                      </SelectItem>
+                    </Select>
+                  </Label>
+                  <div className="space-y-2 rounded border p-2">
+                    <label className="flex items-center gap-2 text-xs">
+                      <Switch
+                        checked={Boolean(activeBlock.statementNavigation)}
+                        onCheckedChange={(checked) =>
+                          replaceBlock({
+                            ...activeBlock,
+                            statementNavigation: checked ? { wrap: false } : undefined,
+                          })
+                        }
+                      />
+                      {t('dialogueInterrupts.statementNavigation')}
+                    </label>
+                    {activeBlock.statementNavigation ? (
+                      <label className="flex items-center gap-2 text-xs">
+                        <Switch
+                          checked={activeBlock.statementNavigation.wrap ?? false}
+                          onCheckedChange={(checked) =>
+                            replaceBlock({
+                              ...activeBlock,
+                              statementNavigation: { wrap: checked },
+                            })
+                          }
+                        />
+                        {t('dialogueInterrupts.statementNavigationWrap')}
+                      </label>
+                    ) : null}
+                  </div>
+                  <DialogueInterruptOverridesSection
+                    overrides={activeBlock.interrupts}
+                    data={data}
+                    runtimeBlocks={runtimeBlocks}
+                    project={project}
+                    onChange={(interrupts) => replaceBlock({ ...activeBlock, interrupts })}
+                  />
                   <Button
                     variant="outline"
                     onClick={() =>
@@ -1886,23 +1957,31 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                 </>
               ) : null}
               {activeBlock.type === 'redirect' ? (
-                <Label>
-                  Redirect target
-                  <Select
-                    value={activeBlock.targetBlockId}
-                    onValueChange={(value) =>
-                      replaceBlock({ ...activeBlock, targetBlockId: String(value) })
+                <>
+                  <Label>
+                    Redirect target
+                    <Select
+                      value={activeBlock.targetBlockId}
+                      onValueChange={(value) =>
+                        replaceBlock({ ...activeBlock, targetBlockId: String(value) })
+                      }
+                    >
+                      {runtimeBlocks
+                        .filter((block) => block.id !== activeBlock.id)
+                        .map((block) => (
+                          <SelectItem key={block.id} value={block.id}>
+                            {block.label}
+                          </SelectItem>
+                        ))}
+                    </Select>
+                  </Label>
+                  <InterruptContinuationsSelect
+                    value={activeBlock.interruptContinuations}
+                    onChange={(interruptContinuations) =>
+                      replaceBlock({ ...activeBlock, interruptContinuations })
                     }
-                  >
-                    {runtimeBlocks
-                      .filter((block) => block.id !== activeBlock.id)
-                      .map((block) => (
-                        <SelectItem key={block.id} value={block.id}>
-                          {block.label}
-                        </SelectItem>
-                      ))}
-                  </Select>
-                </Label>
+                  />
+                </>
               ) : null}
               {activeBlock.type === 'comment' ? (
                 <Label>
@@ -2033,6 +2112,15 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                     />
                     Clear Dialogue window before line
                   </label>
+                  <DialogueInterruptOverridesSection
+                    overrides={activeSegment.interrupts}
+                    data={data}
+                    runtimeBlocks={runtimeBlocks}
+                    project={project}
+                    onChange={(interrupts) =>
+                      replaceSegment(activeBlock, { ...activeSegment, interrupts })
+                    }
+                  />
                   <Label>
                     Speaker
                     <Select
@@ -4055,6 +4143,36 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                   />
                 </>
               ) : null}
+              {activeSegment.type === 'return-from-interrupt' ? (
+                <>
+                  <Label>
+                    {t('dialogueInterrupts.returnPosition')}
+                    <Select
+                      value={activeSegment.position}
+                      onValueChange={(value) =>
+                        replaceSegment(activeBlock, {
+                          ...activeSegment,
+                          position: String(value) as 'current-line' | 'next-line',
+                        })
+                      }
+                    >
+                      <SelectItem value="current-line">
+                        {t('dialogueInterrupts.returnCurrentLine')}
+                      </SelectItem>
+                      <SelectItem value="next-line">
+                        {t('dialogueInterrupts.returnNextLine')}
+                      </SelectItem>
+                    </Select>
+                  </Label>
+                  <ConditionEditor
+                    condition={activeSegment.condition}
+                    project={project}
+                    onChange={(condition) =>
+                      replaceSegment(activeBlock, { ...activeSegment, condition })
+                    }
+                  />
+                </>
+              ) : null}
               {activeSegment.type === 'comment' ? (
                 <textarea
                   className="min-h-24 w-full rounded border bg-background p-2 text-sm"
@@ -4119,6 +4237,12 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                       ))}
                     </Select>
                   </Label>
+                  <InterruptContinuationsSelect
+                    value={edge.interruptContinuations}
+                    onChange={(interruptContinuations) =>
+                      replaceEdge({ ...edge, interruptContinuations })
+                    }
+                  />
                   <Button
                     size="sm"
                     variant="outline"
@@ -4209,6 +4333,12 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                         ))}
                       </Select>
                     </Label>
+                    <InterruptContinuationsSelect
+                      value={edge.interruptContinuations}
+                      onChange={(interruptContinuations) =>
+                        replaceEdge({ ...edge, interruptContinuations })
+                      }
+                    />
                     <SeenTrackingFields
                       value={edge}
                       onChange={(patch) => replaceEdge({ ...edge, ...patch })}

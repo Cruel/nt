@@ -304,6 +304,15 @@ void RuntimeSession::Impl::project_publication(WorkResult& work,
              room_description_pending) &&
             !m_dialogue_audio_wait && !m_dialogue_presentation_wait &&
             !synchronized_dialogue_voice_requires_completion();
+        if (gameplay_ui.dialogue) {
+            m_kernel->populate_dialogue_controls(*gameplay_ui.dialogue, m_runtime_locale);
+            if (!dialogue_line_interruptible()) {
+                gameplay_ui.dialogue->can_navigate_previous = false;
+                gameplay_ui.dialogue->can_navigate_next = false;
+                for (auto& interrupt : gameplay_ui.dialogue->interrupts)
+                    interrupt.enabled = false;
+            }
+        }
     }
 
     if (m_command_builder) {

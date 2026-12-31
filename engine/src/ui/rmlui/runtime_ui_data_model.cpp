@@ -727,6 +727,25 @@ struct DialogueMediaSlotProjection {
     std::string get_appearance_id() { return appearance_id; }
 };
 
+struct DialogueInterruptProjection {
+    std::string id;
+    std::string label;
+    std::string icon_url;
+    bool has_icon = false;
+    bool enabled = false;
+    std::string binding_hint;
+    bool requires_payload = false;
+    bool hidden_from_built_in = false;
+    std::string get_id() { return id; }
+    std::string get_label() { return label; }
+    std::string get_icon_url() { return icon_url; }
+    bool get_has_icon() { return has_icon; }
+    bool get_enabled() { return enabled; }
+    std::string get_binding_hint() { return binding_hint; }
+    bool get_requires_payload() { return requires_payload; }
+    bool get_hidden_from_built_in() { return hidden_from_built_in; }
+};
+
 struct DialogueProjection {
     bool available = false;
     bool foreground = false;
@@ -738,6 +757,10 @@ struct DialogueProjection {
     std::vector<ChoiceProjection> choices;
     std::vector<DialogueStageSlotProjection> stage_slots;
     std::vector<DialogueMediaSlotProjection> media_slots;
+    bool manual_advance = false;
+    bool can_previous = false;
+    bool can_next = false;
+    std::vector<DialogueInterruptProjection> interrupts;
     bool get_available() { return available; }
     bool get_foreground() { return foreground; }
     bool get_line_available() { return line_available; }
@@ -748,6 +771,10 @@ struct DialogueProjection {
     std::vector<ChoiceProjection>& get_choices() { return choices; }
     std::vector<DialogueStageSlotProjection>& get_stage_slots() { return stage_slots; }
     std::vector<DialogueMediaSlotProjection>& get_media_slots() { return media_slots; }
+    bool get_manual_advance() { return manual_advance; }
+    bool get_can_previous() { return can_previous; }
+    bool get_can_next() { return can_next; }
+    std::vector<DialogueInterruptProjection>& get_interrupts() { return interrupts; }
 };
 
 struct SceneProjection {
@@ -1304,6 +1331,34 @@ struct RuntimeUiDataModel::Impl {
     };
     HistoryIcons dialogue_icons;
     HistoryIcons log_icons;
+    std::vector<std::vector<std::string>> dialogue_interrupt_actions;
+
+    [[nodiscard]] std::string resolve_binding_hint(const std::vector<std::string>& action_ids) const
+    {
+        for (const auto& action_id : action_ids) {
+            const auto found = std::find_if(
+                projection.shell.settings.input_actions.begin(),
+                projection.shell.settings.input_actions.end(),
+                [&](const InputActionProjection& entry) { return entry.id == action_id; });
+            if (found == projection.shell.settings.input_actions.end())
+                continue;
+            if (!found->keyboard_first.empty())
+                return found->keyboard_first;
+            if (!found->gamepad_first.empty())
+                return found->gamepad_first;
+        }
+        return {};
+    }
+
+    void refresh_dialogue_interrupt_binding_hints()
+    {
+        auto& interrupts = projection.gameplay.dialogue.interrupts;
+        for (std::size_t index = 0;
+             index < interrupts.size() && index < dialogue_interrupt_actions.size(); ++index) {
+            interrupts[index].binding_hint =
+                resolve_binding_hint(dialogue_interrupt_actions[index]);
+        }
+    }
     bool log_visible = false;
     std::set<std::string> visible_log_paths;
     std::set<std::string> history_rml_paths;
@@ -1541,6 +1596,16 @@ struct RuntimeUiDataModel::Impl {
                                                  NT_MEMBER(TextLogProjection, entries),
                                                  NT_MEMBER(TextLogProjection, can_rollback),
                                                  NT_MEMBER(TextLogProjection, can_rollforward));
+        ok &= register_struct<DialogueInterruptProjection>(
+            c, recorder, "DialogueInterruptProjection", NT_MEMBER(DialogueInterruptProjection, id),
+            NT_MEMBER(DialogueInterruptProjection, label),
+            NT_MEMBER(DialogueInterruptProjection, icon_url),
+            NT_MEMBER(DialogueInterruptProjection, has_icon),
+            NT_MEMBER(DialogueInterruptProjection, enabled),
+            NT_MEMBER(DialogueInterruptProjection, binding_hint),
+            NT_MEMBER(DialogueInterruptProjection, requires_payload),
+            NT_MEMBER(DialogueInterruptProjection, hidden_from_built_in));
+        ok &= c.RegisterArray<std::vector<DialogueInterruptProjection>>();
         ok &= register_struct<DialogueProjection>(
             c, recorder, "DialogueProjection", NT_MEMBER(DialogueProjection, available),
             NT_MEMBER(DialogueProjection, id), NT_MEMBER(DialogueProjection, foreground),
@@ -1548,7 +1613,10 @@ struct RuntimeUiDataModel::Impl {
             NT_MEMBER(DialogueProjection, presentation_mode),
             NT_MEMBER(DialogueProjection, window_entries),
             NT_MEMBER(DialogueProjection, previous_line), NT_MEMBER(DialogueProjection, choices),
-            NT_MEMBER(DialogueProjection, stage_slots), NT_MEMBER(DialogueProjection, media_slots));
+            NT_MEMBER(DialogueProjection, stage_slots), NT_MEMBER(DialogueProjection, media_slots),
+            NT_MEMBER(DialogueProjection, manual_advance),
+            NT_MEMBER(DialogueProjection, can_previous), NT_MEMBER(DialogueProjection, can_next),
+            NT_MEMBER(DialogueProjection, interrupts));
         ok &= register_struct<SceneProjection>(c, recorder, "SceneProjection",
                                                NT_MEMBER(SceneProjection, choices));
         ok &= register_struct<GameplayProjection>(
@@ -1695,6 +1763,18 @@ struct RuntimeUiDataModel::Impl {
                                 return gateway.action_choose(event_arg<std::string>(args, 0),
                                                              event_arg<std::string>(args, 1));
                             }));
+        ok &= bind_callback(
+            c, recorder, "ui_dialogue_interrupt", callback([this](const auto& args) {
+                if (projection.gameplay.ui_hidden)
+                    return false;
+                return gateway.action_dialogue_interrupt(event_arg<std::string>(args, 0));
+            }));
+        ok &= bind_callback(
+            c, recorder, "ui_statement_navigate", callback([this](const auto& args) {
+                if (projection.gameplay.ui_hidden)
+                    return false;
+                return gateway.action_statement_navigate(event_arg<std::string>(args, 0));
+            }));
         ok &=
             bind_callback(c, recorder, "ui_navigate_room", callback([this](const auto& args) {
                               return gateway.action_navigate_room(event_arg<std::string>(args, 0));
@@ -2197,6 +2277,7 @@ void RuntimeUiDataModel::refresh_gameplay(const std::string& typed_notification,
         return;
     }
     m_impl->dialogue_icons.clear();
+    m_impl->dialogue_interrupt_actions.clear();
     m_impl->log_icons.clear();
     auto& out = m_impl->projection.gameplay;
     const auto& view = *current;
@@ -2360,6 +2441,24 @@ void RuntimeUiDataModel::refresh_gameplay(const std::string& typed_notification,
             }
             out.dialogue.media_slots.push_back(std::move(projected));
         }
+        out.dialogue.manual_advance = view.dialogue->manual_advance;
+        out.dialogue.can_previous = out.dialogue.foreground && view.dialogue->can_navigate_previous;
+        out.dialogue.can_next = out.dialogue.foreground && view.dialogue->can_navigate_next;
+        for (const auto& interrupt : view.dialogue->interrupts) {
+            DialogueInterruptProjection projected;
+            projected.id = interrupt.id.text();
+            projected.label = interrupt.label;
+            if (interrupt.icon) {
+                projected.icon_url = "project|/" + interrupt.icon->text();
+                projected.has_icon = true;
+            }
+            projected.enabled = out.dialogue.foreground && interrupt.enabled;
+            projected.binding_hint = m_impl->resolve_binding_hint(interrupt.input_actions);
+            projected.requires_payload = interrupt.payload_required;
+            projected.hidden_from_built_in = interrupt.hide_from_built_in;
+            m_impl->dialogue_interrupt_actions.push_back(interrupt.input_actions);
+            out.dialogue.interrupts.push_back(std::move(projected));
+        }
     }
     if (view.scene) {
         for (const auto& actor : view.scene->actors) {
@@ -2507,6 +2606,7 @@ void RuntimeUiDataModel::refresh_gameplay(const std::string& typed_notification,
 void RuntimeUiDataModel::clear_gameplay()
 {
     m_impl->dialogue_icons.clear();
+    m_impl->dialogue_interrupt_actions.clear();
     m_impl->log_icons.clear();
     m_impl->visible_log_paths.clear();
     m_impl->history.clear();
@@ -2779,6 +2879,7 @@ void RuntimeUiDataModel::set_shell(const core::RuntimeShellViewState& view,
     out.confirmation.prompt = view.confirmation ? view.confirmation->prompt : std::string{};
     if (opening_licenses)
         m_impl->update_licenses();
+    m_impl->refresh_dialogue_interrupt_binding_hints();
     m_impl->dirty_all();
 }
 

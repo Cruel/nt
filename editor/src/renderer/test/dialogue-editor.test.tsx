@@ -660,4 +660,43 @@ describe('DialogueEditor', () => {
       restored.container.querySelector<HTMLElement>('[data-dialogue-editor-scroll]')?.scrollLeft,
     ).toBe(5);
   });
+
+  it('authors Line Interrupt declarations, manualAdvance, Statement Navigation, and return-from-interrupt', async () => {
+    loadDialogue();
+    render(<DialogueEditor tab={tab} />);
+    const interruptsSection = await screen.findByText('Line Interrupts');
+    const container = interruptsSection.closest('section')!;
+    fireEvent.click(within(container).getByRole('switch'));
+    await waitFor(() =>
+      expect(
+        (useProjectStore.getState().document as { dialogues: { intro: { data: { manualAdvance?: boolean } } } })
+          .dialogues.intro.data.manualAdvance,
+      ).toBe(true),
+    );
+    fireEvent.click(within(container).getByRole('button', { name: 'Add interrupt' }));
+    await waitFor(() =>
+      expect(
+        (useProjectStore.getState().document as { dialogues: { intro: { data: { interrupts?: unknown[] } } } })
+          .dialogues.intro.data.interrupts,
+      ).toHaveLength(1),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Add return-from-interrupt' }));
+    await waitFor(() =>
+      expect(
+        (
+          useProjectStore.getState().document as {
+            dialogues: {
+              intro: {
+                data: {
+                  blocks: Array<{ id: string; segments?: Array<{ type: string }> }>;
+                };
+              };
+            };
+          }
+        ).dialogues.intro.data.blocks
+          .find((block) => block.id === 'start')
+          ?.segments?.some((segment) => segment.type === 'return-from-interrupt'),
+      ).toBe(true),
+    );
+  });
 });

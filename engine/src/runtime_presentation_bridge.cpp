@@ -150,6 +150,13 @@ void RuntimePresentationBridge::detach_operation_completion(
     m_coordinator.detach_operation_completion(operation);
 }
 
+void RuntimePresentationBridge::skip_presentation_operation(
+    core::PresentationOperationId operation) noexcept
+{
+    m_coordinator.detach_operation_completion(operation);
+    (void)m_coordinator.skip(operation);
+}
+
 core::Result<runtime::PresentationAcceptance, core::Diagnostics>
 RuntimePresentationBridge::accept(const core::PresentationOperation& operation)
 {

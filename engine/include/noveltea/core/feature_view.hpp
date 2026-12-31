@@ -44,10 +44,21 @@ struct SceneView {
     std::vector<DesiredAudioInstance> desired_audio;
 };
 
+struct DialogueInterruptView {
+    DialogueInterruptId id;
+    std::string label;
+    std::optional<AssetId> icon;
+    bool enabled = false;
+    bool payload_required = false;
+    bool hide_from_built_in = false;
+    std::vector<std::string> input_actions = {};
+};
+
 struct DialogueView {
     FlowFrameId frame;
     DialogueId dialogue;
     std::optional<DialogueSegmentId> segment;
+    std::optional<InputFlowBlockerHandle> line_wait = std::nullopt;
     double reveal_progress = 0.0;
     std::optional<PresentedTextState> line;
     std::optional<DialogueChoiceState> choice;
@@ -75,6 +86,9 @@ struct DialogueView {
     std::optional<WindowEntry> previous_line = std::nullopt;
     std::string presentation_mode = "adv";
     bool manual_advance = false;
+    std::vector<DialogueInterruptView> interrupts = {};
+    bool can_navigate_previous = false;
+    bool can_navigate_next = false;
 };
 
 struct RoomPlacementView {

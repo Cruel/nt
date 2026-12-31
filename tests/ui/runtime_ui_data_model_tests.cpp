@@ -1017,6 +1017,151 @@ TEST_CASE("RmlUi callbacks validate argument domains and reject disallowed conte
     CHECK(sink.shell_commands[1].holds<core::SetRuntimePlayerPreferenceShellCommand>());
 }
 
+TEST_CASE("Dialogue interrupts and Statement Navigation publish model state and guard actions")
+{
+    using namespace noveltea;
+    struct RecordingSink final : RuntimeUiInputSink {
+        std::vector<core::RuntimeInputMessage> inputs;
+        bool submit_gameplay_input(core::RuntimeInputMessage input) override
+        {
+            inputs.push_back(std::move(input));
+            return true;
+        }
+        bool submit_shell_command(core::RuntimeShellCommand) override { return true; }
+        bool dispatch_layout_event(core::MountedLayoutOwner,
+                                   const std::function<bool()>& dispatch) override
+        {
+            return dispatch && dispatch();
+        }
+    } sink;
+
+    NullRenderInterface renderer;
+    test::RuntimeUiLifecycleFixture fixture;
+    REQUIRE(fixture.initialize());
+    auto* context = Rml::CreateContext("dialogue-interrupt-model", {640, 360}, &renderer);
+    REQUIRE(context);
+    struct ContextCleanup {
+        ~ContextCleanup() { Rml::RemoveContext("dialogue-interrupt-model"); }
+    } cleanup;
+
+    core::Diagnostics diagnostics;
+    ui::rmlui::RuntimeUiActionGateway gateway(diagnostics);
+    gateway.bind_input_sink(&sink);
+    ui::rmlui::RuntimeUiDataModel model(gateway);
+    REQUIRE(model.attach_context(*context));
+
+    core::InputActionDefinition press_action{
+        .id = "press_statement",
+        .contexts = core::InputActionContext::VN,
+        .defaults = {.keyboard =
+                         std::vector<core::DesktopInputBinding>{core::StageControllerKey::P}},
+    };
+    core::RuntimeShellViewState shell_view{};
+    const std::array<core::InputActionDefinition, 1> catalog{press_action};
+    auto rebound = core::rebind_input_action(
+        shell_view.settings, catalog, press_action.id,
+        {.keyboard = std::vector<core::DesktopInputBinding>{core::StageControllerKey::J}});
+    REQUIRE(rebound);
+    shell_view.settings = std::move(*rebound.value_if());
+    shell_view.input_actions = {press_action};
+    model.set_shell(shell_view, {});
+
+    const auto dialogue_id = core::DialogueId::create("intro").value();
+    const auto frame_id = std::bit_cast<core::FlowFrameId>(std::uint64_t{7});
+    const auto wait_handle = std::bit_cast<core::InputFlowBlockerHandle>(std::uint64_t{3});
+    RuntimeUiGameplayValues values{.revision = 1};
+    values.view.dialogue = core::DialogueView{
+        .frame = frame_id,
+        .dialogue = dialogue_id,
+        .segment = core::DialogueSegmentId::create("line-1").value(),
+        .line_wait = wait_handle,
+        .line = core::PresentedTextState{std::nullopt, "Testimony", core::TextMarkup::Plain,
+                                         std::nullopt},
+        .manual_advance = true,
+        .interrupts =
+            {core::DialogueInterruptView{.id = core::DialogueInterruptId::create("press").value(),
+                                         .label = "Press",
+                                         .icon = core::AssetId::create("press-icon").value(),
+                                         .enabled = true,
+                                         .payload_required = false,
+                                         .hide_from_built_in = false,
+                                         .input_actions = {"press_statement"}},
+             core::DialogueInterruptView{.id = core::DialogueInterruptId::create("hidden").value(),
+                                         .label = "Hidden",
+                                         .icon = std::nullopt,
+                                         .enabled = true,
+                                         .payload_required = false,
+                                         .hide_from_built_in = true,
+                                         .input_actions = {}},
+             core::DialogueInterruptView{.id = core::DialogueInterruptId::create("present").value(),
+                                         .label = "Present",
+                                         .icon = std::nullopt,
+                                         .enabled = true,
+                                         .payload_required = true,
+                                         .hide_from_built_in = false,
+                                         .input_actions = {}}},
+        .can_navigate_previous = true,
+        .can_navigate_next = false,
+    };
+    REQUIRE(gateway.apply(values));
+    model.refresh_gameplay({}, nullptr, {});
+
+    auto* doc = context->LoadDocumentFromMemory(R"RML(<rml><head></head><body data-model="noveltea">
+        <span id="manual">{{ gameplay.dialogue.manual_advance }}</span>
+        <span id="hint">{{ gameplay.dialogue.interrupts[0].binding_hint }}</span>
+        <span id="icon">{{ gameplay.dialogue.interrupts[0].icon_url }}</span>
+        <div id="btns">
+            <div data-for="interrupt : gameplay.dialogue.interrupts">
+                <button class="int-btn"
+                        data-if="!interrupt.hidden_from_built_in && !interrupt.requires_payload"
+                        data-attr-id="'btn-' + interrupt.id"
+                        data-event-click="ui_dialogue_interrupt(interrupt.id)">{{ interrupt.label }}</button>
+            </div>
+        </div>
+        <button id="prev" data-attrif-disabled="!gameplay.dialogue.can_previous"
+                data-event-click="ui_statement_navigate('previous')">Prev</button>
+        <button id="next" data-attrif-disabled="!gameplay.dialogue.can_next"
+                data-event-click="ui_statement_navigate('next')">Next</button>
+        <button id="bad-payload" data-event-click="ui_dialogue_interrupt('present')"></button>
+        <button id="hidden-shortcut" data-event-click="ui_dialogue_interrupt('hidden')"></button>
+    </body></rml>)RML",
+                                                "preview://dialogue-interrupt-model.rml");
+    REQUIRE(doc);
+    doc->Show();
+    context->Update();
+
+    CHECK(doc->GetElementById("manual")->GetInnerRML() == "1");
+    CHECK(doc->GetElementById("hint")->GetInnerRML() == "j");
+    CHECK(doc->GetElementById("icon")->GetInnerRML() == "project|/press-icon");
+    Rml::ElementList buttons;
+    doc->GetElementsByClassName(buttons, "int-btn");
+    REQUIRE(buttons.size() == 3);
+    CHECK(doc->GetElementById("btn-press")->IsVisible());
+    CHECK_FALSE(doc->GetElementById("btn-hidden")->IsVisible());
+    CHECK_FALSE(doc->GetElementById("btn-present")->IsVisible());
+
+    REQUIRE(doc->GetElementById("btn-press")->DispatchEvent("click", Rml::Dictionary{}));
+    REQUIRE(doc->GetElementById("prev")->DispatchEvent("click", Rml::Dictionary{}));
+    REQUIRE(doc->GetElementById("next")->DispatchEvent("click", Rml::Dictionary{}));
+    REQUIRE(doc->GetElementById("bad-payload")->DispatchEvent("click", Rml::Dictionary{}));
+    REQUIRE(sink.inputs.size() == 2);
+    const auto* interrupt_input = sink.inputs[0].get_if<core::DialogueInterruptInput>();
+    REQUIRE(interrupt_input);
+    CHECK(interrupt_input->interrupt.text() == "press");
+    REQUIRE(interrupt_input->occurrence);
+    CHECK(interrupt_input->occurrence->frame == frame_id);
+    CHECK(interrupt_input->occurrence->wait == wait_handle);
+    const auto* nav_input = sink.inputs[1].get_if<core::StatementNavigationInput>();
+    REQUIRE(nav_input);
+    CHECK(nav_input->direction == core::StatementNavigationDirection::Previous);
+
+    // Hide UI blocks interrupt and statement navigation callbacks cleanly.
+    model.set_gameplay_ui_hidden(true);
+    REQUIRE(doc->GetElementById("hidden-shortcut")->DispatchEvent("click", Rml::Dictionary{}));
+    REQUIRE(doc->GetElementById("prev")->DispatchEvent("click", Rml::Dictionary{}));
+    CHECK(sink.inputs.size() == 2);
+}
+
 TEST_CASE(
     "TextLog and Dialogue Window strip [say] pronunciation markup while keeping plain literal")
 {

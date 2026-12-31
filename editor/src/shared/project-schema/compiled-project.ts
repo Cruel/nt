@@ -2969,6 +2969,9 @@ export const dialogueProgramSchema = strict({
 });
 const dialogueInterruptSchema = strict({
   id,
+  label: compiledTextSchema.optional(),
+  icon: assetReferenceSchema.optional(),
+  hideFromBuiltIn: z.boolean().optional(),
   payload: z.array(
     strict({
       id: layoutContractIdSchema,

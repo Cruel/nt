@@ -742,6 +742,19 @@ ValidationResult validate_dialogue_scene_dependencies(
         if (family == "dialogues") {
             each(field(data, "interrupts"), "/data/interrupts",
                  [&](const Json& interrupt, const std::string& path) {
+                     if (const auto* icon = field(&interrupt, "icon")) {
+                         const auto icon_id = ref(icon);
+                         if (icon_id.empty() || !exists("assets", icon_id))
+                             issue(result, path + "/icon", "dialogue.interrupt.icon-missing",
+                                   "Missing assets record '" + icon_id + "'.");
+                         else if (const auto asset_source = resolve("assets", icon_id)) {
+                             const auto asset = Json::parse(*asset_source);
+                             const auto kind = str(field(&asset, "data"), "kind");
+                             if (!kind.empty() && kind != "image")
+                                 issue(result, path + "/icon", "dialogue.interrupt.icon-kind",
+                                       "Line Interrupt icon must reference an image asset.");
+                         }
+                     }
                      each(field(&interrupt, "sources"), path + "/sources",
                           [&](const Json& source, const std::string& source_path) {
                               interrupt_signal(result, interrupt, source, resolve, source_path);

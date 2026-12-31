@@ -112,6 +112,7 @@ public:
                             std::optional<bool> muted) override;
     [[nodiscard]] std::vector<core::CinematicPlaybackTerminal> take_cinematic_terminals() override;
     void detach_operation_completion(core::PresentationOperationId operation) noexcept override;
+    void skip_presentation_operation(core::PresentationOperationId operation) noexcept override;
     void bind_model_pose_source(
         std::function<core::ModelPoseInputMap(const core::StageSnapshot&)> source)
     {

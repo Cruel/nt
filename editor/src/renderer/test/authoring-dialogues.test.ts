@@ -36,6 +36,8 @@ const interruptDialogue = () =>
     interrupts: [
       {
         id: 'present',
+        label: inlineTextContent('Present Evidence'),
+        hideFromBuiltIn: true,
         payload: [{ id: 'item', type: 'interactable-instance' }],
         sources: [
           {

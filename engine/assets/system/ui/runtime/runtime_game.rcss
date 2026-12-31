@@ -183,6 +183,61 @@ nt-active-text .nt-active-text__prompt {
     margin-top: 10px;
 }
 
+.dialogue-interrupts,
+.dialogue-statement-nav {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-top: 10px;
+    pointer-events: auto;
+}
+
+.dialogue-interrupt-item {
+    display: inline-block;
+    margin-right: 6px;
+    margin-bottom: 6px;
+}
+
+button.dialogue-interrupt-button,
+button.dialogue-statement-button {
+    display: inline-flex;
+    align-items: center;
+    min-width: 44px;
+    min-height: 44px;
+    margin-right: 6px;
+    padding: 10px 14px;
+    color: #f7f4ed;
+    background-color: #213442f0;
+    border: 1px #8ea4b4cc;
+    font-size: 14px;
+    pointer-events: auto;
+}
+
+button.dialogue-interrupt-button:hover,
+button.dialogue-statement-button:hover {
+    background-color: #314d61f0;
+}
+
+button.dialogue-interrupt-button:disabled,
+button.dialogue-statement-button:disabled {
+    opacity: 0.45;
+}
+
+.dialogue-interrupt-icon {
+    width: 20px;
+    height: 20px;
+    margin-right: 6px;
+}
+
+.dialogue-interrupt-hint {
+    margin-left: 8px;
+    padding: 2px 5px;
+    font-size: 11px;
+    color: #d6e2eb;
+    background-color: #101920cc;
+    border: 1px #6a809099;
+}
+
 button.option,
 button.object,
 button.action,
