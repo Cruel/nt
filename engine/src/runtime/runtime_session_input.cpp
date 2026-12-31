@@ -180,11 +180,13 @@ RuntimeSession::Impl::apply_input(const core::RuntimeInputMessage& input, bool s
                     m_audio_replay_lineage.clear();
                     m_dialogue_presentation_wait.reset();
                     m_dialogue_audio_wait.reset();
+                    clear_dialogue_voice_state();
                     m_dialogue_filter_resume.reset();
                 } else if constexpr (std::is_same_v<T, core::ResetRuntimeInput>) {
                     m_command_builder.reset();
                     m_dialogue_presentation_wait.reset();
                     m_dialogue_audio_wait.reset();
+                    clear_dialogue_voice_state();
                     m_dialogue_filter_resume.reset();
                     m_session_replacement_request = core::RuntimeInputMessage{value};
                 } else if constexpr (std::is_same_v<T, core::AdvanceTimeInput>) {
@@ -276,6 +278,7 @@ RuntimeSession::Impl::apply_input(const core::RuntimeInputMessage& input, bool s
                     const bool semantic_scene_wait =
                         scene_completion != nullptr && scene_completion->semantic_wait.has_value();
                     if (blocker && (m_dialogue_audio_wait || m_dialogue_presentation_wait ||
+                                    synchronized_dialogue_voice_requires_completion() ||
                                     semantic_scene_wait)) {
                         result.disposition = runtime::RuntimeInputDisposition::Unhandled;
                     } else if (blocker) {
@@ -294,7 +297,8 @@ RuntimeSession::Impl::apply_input(const core::RuntimeInputMessage& input, bool s
                                     return;
                                 }
                                 if (!result.diagnostics.empty() || m_dialogue_audio_wait ||
-                                    m_dialogue_presentation_wait)
+                                    m_dialogue_presentation_wait ||
+                                    synchronized_dialogue_voice_requires_completion())
                                     return;
                                 blocker = active_blocker<core::InputFlowBlocker>(*m_kernel);
                             }
@@ -302,6 +306,13 @@ RuntimeSession::Impl::apply_input(const core::RuntimeInputMessage& input, bool s
                         if (!blocker) {
                             result.diagnostics = run_kernel(result.events, result.observations);
                             return;
+                        }
+                        if (dialogue_voice_state_matches_current_line()) {
+                            m_dialogue_voice_state->queued.clear();
+                            result.diagnostics = stop_active_synchronized_dialogue_voice();
+                            m_dialogue_voice_state.reset();
+                            if (!result.diagnostics.empty())
+                                return;
                         }
                         auto seen = advancing_text_identity(false);
                         auto completed = m_kernel->complete(
@@ -366,6 +377,24 @@ RuntimeSession::Impl::apply_input(const core::RuntimeInputMessage& input, bool s
                             dialogue->position.stage ==
                                 core::DialogueFramePosition::Stage::ApplySegmentEffects) {
                             const auto before = dialogue->position;
+                            if (dialogue_voice_state_matches_current_line()) {
+                                std::erase_if(m_dialogue_voice_state->queued,
+                                              [](const auto& entry) {
+                                                  return entry.operation.skip_behavior !=
+                                                         core::compiled::AudioSkipBehavior::Play;
+                                              });
+                                if (m_dialogue_voice_state->active &&
+                                    m_dialogue_voice_state->active->operation.skip_behavior ==
+                                        core::compiled::AudioSkipBehavior::Stop) {
+                                    result.diagnostics = stop_active_synchronized_dialogue_voice();
+                                    if (!result.diagnostics.empty())
+                                        return;
+                                    result.diagnostics =
+                                        advance_synchronized_dialogue_voice_queue();
+                                    if (!result.diagnostics.empty())
+                                        return;
+                                }
+                            }
                             result.diagnostics =
                                 advance_dialogue_reveal(core::AdvanceDialogueRevealInput{
                                     dialogue->frame_id, dialogue->dialogue,
@@ -377,7 +406,8 @@ RuntimeSession::Impl::apply_input(const core::RuntimeInputMessage& input, bool s
                                 return;
                             }
                             if (!result.diagnostics.empty() || m_dialogue_audio_wait ||
-                                m_dialogue_presentation_wait)
+                                m_dialogue_presentation_wait ||
+                                synchronized_dialogue_voice_requires_completion())
                                 return;
                             input = active_blocker<core::InputFlowBlocker>(*m_kernel);
                             if (!input) {
@@ -392,6 +422,10 @@ RuntimeSession::Impl::apply_input(const core::RuntimeInputMessage& input, bool s
                                     result.disposition =
                                         runtime::RuntimeInputDisposition::Unhandled;
                                 return;
+                            }
+                            if (dialogue_voice_state_matches_current_line()) {
+                                m_dialogue_voice_state->queued.clear();
+                                m_dialogue_voice_state.reset();
                             }
                         }
                         if (scene_frame && !active_scene_wait_skippable(m_project, *scene_frame)) {
@@ -1724,7 +1758,10 @@ RuntimeSession::Impl::apply_input(const core::RuntimeInputMessage& input, bool s
                                   [&](const SceneEventAudioOperation& candidate) {
                                       return candidate.operation == value.operation;
                                   });
-                    result.diagnostics = run_kernel(result.events, result.observations);
+                    result.diagnostics =
+                        handle_synchronized_dialogue_voice_termination(value.operation);
+                    if (result.diagnostics.empty())
+                        result.diagnostics = run_kernel(result.events, result.observations);
                 } else if constexpr (std::is_same_v<T, core::LayoutProfileEventInput>) {
                     apply_layout_profile_event(value, result);
                 } else

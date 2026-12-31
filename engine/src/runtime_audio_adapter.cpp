@@ -242,6 +242,61 @@ core::SpeechSignalFrame RuntimeAudioAdapter::take_speech_frame()
     return result;
 }
 
+core::VoicePlayheadSample
+RuntimeAudioAdapter::voice_playhead(core::AudioOperationId operation,
+                                    std::optional<std::uint64_t> expected_generation) const noexcept
+{
+    core::VoicePlayheadSample unavailable{.operation = operation};
+    if (m_retained_predecessor)
+        return unavailable;
+    const auto found = std::ranges::find_if(m_active, [&](const ActiveTrack& track) {
+        return track.operation == operation && track.purpose == core::compiled::AudioPurpose::Voice;
+    });
+    if (found == m_active.end())
+        return unavailable;
+    const auto& active = *found;
+    if (active.stopping || active.locale_suspended)
+        return unavailable;
+    if (expected_generation && active.playhead_generation != *expected_generation)
+        return unavailable;
+    if (!m_audio.track_active(active.track))
+        return unavailable;
+    const bool seek_pending = std::ranges::any_of(
+        m_live_seeks, [&](const LiveSeek& seek) { return seek.track == active.track; });
+    if (seek_pending)
+        return unavailable;
+    const auto position = m_audio.track_position_ms(active.track);
+    if (!position || !std::isfinite(*position) || *position < 0.0)
+        return unavailable;
+    const bool paused = should_pause(active.pause_policy, active.owner) || m_audio.paused() ||
+                        m_audio.audio_output_suspended();
+    return core::VoicePlayheadSample{
+        .operation = active.operation,
+        .playback_generation = active.playhead_generation,
+        .physical_asset = active.physical_asset,
+        .speaker = active.speaker,
+        .status = core::VoicePlayheadStatus::Active,
+        .active = true,
+        .playing = !paused,
+        .position_ms = *position,
+    };
+}
+
+std::vector<core::VoicePlayheadSample> RuntimeAudioAdapter::voice_playheads() const
+{
+    std::vector<core::VoicePlayheadSample> samples;
+    if (m_retained_predecessor)
+        return samples;
+    for (const auto& active : m_active) {
+        if (active.purpose != core::compiled::AudioPurpose::Voice)
+            continue;
+        auto sample = voice_playhead(active.operation);
+        if (sample.available())
+            samples.push_back(std::move(sample));
+    }
+    return samples;
+}
+
 void RuntimeAudioAdapter::set_gameplay_paused(bool paused) noexcept
 {
     if (m_gameplay_paused == paused)
@@ -1754,9 +1809,13 @@ RuntimeAudioAdapter::start_playback(const core::AudioOperation& operation,
     }
     const bool report_termination =
         operation.causality == core::compiled::AudioCausality::Causal && !operation.completion;
+    const auto resolved_physical_asset =
+        m_assets.physical_asset(*operation.asset, operation.purpose).value_or(*operation.asset);
+    const auto playhead_generation = m_next_playhead_generation++;
     m_active.push_back(ActiveTrack{
         operation.id, operation.purpose, operation.pause_policy, *operation.audio_owner,
-        operation.causality, *operation.asset, operation.gain, operation.pan, track, lease->path,
+        operation.causality, *operation.asset, operation.gain, operation.pan, track,
+        resolved_physical_asset, lease->path, playhead_generation,
         report_termination ? std::optional<core::AudioOperationId>{operation.id} : std::nullopt,
         false, false, operation.speaker, operation.speech_sync, operation.duck,
         std::move(spatial)});
@@ -1985,8 +2044,17 @@ RuntimeAudioAdapter::apply(const core::AudioOperation& operation)
                         return false;
                 },
                 operation.target);
-            if (matches && preparation.handle)
-                preparation.handle.cancel();
+            if (matches) {
+                if (preparation.handle)
+                    preparation.handle.cancel();
+                if (pending.completion_owner && pending.completion)
+                    m_pending.push_back(PendingCompletion{
+                        core::CompleteAudioInput{pending.id, *pending.completion_owner,
+                                                 *pending.completion},
+                        {}});
+                else if (pending.causality == core::compiled::AudioCausality::Causal)
+                    m_terminated.push_back(core::AcknowledgeAudioTerminationInput{pending.id});
+            }
             return matches;
         });
         std::vector<AudioTrackId> stopped_tracks;
@@ -2258,6 +2326,9 @@ void RuntimeAudioAdapter::poll_locale_replacements()
                 started = static_cast<bool>(m_audio.play_track(active->track, *lease, desc));
                 if (started) {
                     active->physical_path = current->request.path;
+                    if (current->physical_asset)
+                        active->physical_asset = *current->physical_asset;
+                    active->playhead_generation = m_next_playhead_generation++;
                     active->locale_suspended = false;
                 }
             }
@@ -2412,7 +2483,10 @@ void RuntimeAudioAdapter::begin_locale_audio_transition(std::uint64_t generation
                                     "Localized audio replacement Asset cannot be resolved"));
             continue;
         }
-        if (*target_path == active.physical_path) {
+        const auto target_physical_asset =
+            m_assets.physical_asset(active.asset, active.purpose).value_or(active.asset);
+        if (*target_path == active.physical_path &&
+            target_physical_asset == active.physical_asset) {
             active.locale_suspended = false;
             continue;
         }
@@ -2433,6 +2507,7 @@ void RuntimeAudioAdapter::begin_locale_audio_transition(std::uint64_t generation
         m_locale_replacements.push_back({.generation = generation,
                                          .track = active.track,
                                          .asset = active.asset,
+                                         .physical_asset = target_physical_asset,
                                          .operation = active.operation,
                                          .normalized_progress = progress,
                                          .request = request,

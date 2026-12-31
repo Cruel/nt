@@ -124,8 +124,20 @@ public:
     [[nodiscard]] core::PresentationOperationId allocate_presentation_operation_id() noexcept;
     [[nodiscard]] core::AudioOperationId allocate_audio_operation_id() noexcept;
     [[nodiscard]] const core::SessionState& presentation_state() const noexcept;
+    struct ActiveSynchronizedLineVoice {
+        core::DialogueCueId cue_id;
+        core::AudioOperationId operation;
+        bool covers_line = false;
+        bool wait_for_completion = false;
+        std::size_t queued_count = 0;
+
+        bool operator==(const ActiveSynchronizedLineVoice&) const = default;
+    };
+
     [[nodiscard]] std::optional<core::SeenContentId> current_text_identity() const;
     [[nodiscard]] std::span<const core::AudioOperationId> current_line_voice_operations() const;
+    [[nodiscard]] std::optional<ActiveSynchronizedLineVoice> active_synchronized_line_voice() const;
+    [[nodiscard]] bool has_queued_line_voice_operations() const noexcept;
     [[nodiscard]] const RuntimeCheckpointService& checkpoint_service() const noexcept;
     [[nodiscard]] std::vector<core::CheckpointSaveOutcome> take_checkpoint_save_outcomes();
     [[nodiscard]] std::optional<core::CheckpointThumbnailCaptureRequest>

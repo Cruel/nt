@@ -39,10 +39,9 @@ const core::compiled::DialogueLineSegment* find_dialogue_line(const core::Compil
     return nullptr;
 }
 
-double dialogue_cue_progress(const core::compiled::DialogueSemanticCue& cue,
-                             const core::CompiledProject& project, std::string_view locale,
-                             std::optional<core::MessageId> message_id,
-                             std::string_view realized_text)
+std::uint64_t dialogue_cue_offset(const core::compiled::DialogueSemanticCue& cue,
+                                  const core::CompiledProject& project, std::string_view locale,
+                                  std::optional<core::MessageId> message_id)
 {
     std::uint64_t offset = std::visit([](const auto& value) { return value.position.offset; }, cue);
     if (message_id) {
@@ -58,10 +57,36 @@ double dialogue_cue_progress(const core::compiled::DialogueSemanticCue& cue,
                 offset = placement->offset;
         }
     }
+    return offset;
+}
+
+double dialogue_cue_progress(const core::compiled::DialogueSemanticCue& cue,
+                             const core::CompiledProject& project, std::string_view locale,
+                             std::optional<core::MessageId> message_id,
+                             std::string_view realized_text)
+{
+    const auto offset = dialogue_cue_offset(cue, project, locale, message_id);
     const auto length = utf8_codepoint_count(realized_text);
     if (length == 0)
         return 0.0;
     return std::clamp(static_cast<double>(offset) / static_cast<double>(length), 0.0, 1.0);
+}
+
+bool is_single_line_start_sync_voice(const core::compiled::DialogueLineSegment& line,
+                                     const core::compiled::DialogueSemanticCue& cue,
+                                     const core::CompiledProject& project, std::string_view locale,
+                                     std::optional<core::MessageId> message_id)
+{
+    const auto* voice = std::get_if<core::compiled::DialogueVoiceCue>(&cue);
+    if (!voice || !voice->speech_sync)
+        return false;
+    std::size_t sync_voice_count = 0;
+    for (const auto& candidate : line.cues) {
+        if (const auto* other = std::get_if<core::compiled::DialogueVoiceCue>(&candidate);
+            other && other->speech_sync)
+            ++sync_voice_count;
+    }
+    return sync_voice_count == 1 && dialogue_cue_offset(cue, project, locale, message_id) == 0;
 }
 
 } // namespace
@@ -341,12 +366,25 @@ RuntimeSession::Impl::advance_dialogue_reveal(const core::AdvanceDialogueRevealI
                                          : std::nullopt,
                 .target = core::NewAudioPlaybackTarget{},
                 .causality = core::compiled::AudioCausality::Causal,
-                .synchronized = false,
+                .synchronized = voice->speech_sync,
                 .skip_behavior = voice->skip_behavior,
                 .start_ms = voice->start_ms,
                 .speaker = speaker,
                 .speech_sync = voice->speech_sync,
                 .duck = voice->duck};
+            if (voice->speech_sync) {
+                const bool covers_line = is_single_line_start_sync_voice(
+                    *line, cue, m_project, m_runtime_locale, message_id);
+                auto queued = enqueue_synchronized_dialogue_voice(
+                    *frame,
+                    SynchronizedDialogueVoiceEntry{voice->id, std::move(operation),
+                                                   voice->wait_for_completion, covers_line});
+                if (!queued.empty())
+                    return queued;
+                // Synchronized Voice cues serialize without blocking mid-line cues;
+                // waitForCompletion gates Line completion instead.
+                continue;
+            }
             auto accepted = accept_audio(operation);
             if (!accepted)
                 return std::move(accepted).error();

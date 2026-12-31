@@ -167,6 +167,8 @@ public:
         volumes[voice.id] = desc.volume;
         paused_voices[voice.id] = desc.start_paused;
         normalized_positions[voice.id] = desc.start_normalized_position.value_or(0.0);
+        if (desc.start_ms)
+            positions_ms[voice.id] = static_cast<double>(*desc.start_ms);
         if (desc.bus == AudioBus::Voice && desc.speech_sync)
             speech_levels[voice.id] = 0;
         pitches[voice.id] = desc.pitch;
@@ -268,7 +270,7 @@ public:
     }
     std::optional<double> voice_position_ms(AudioVoiceHandle voice) const override
     {
-        if (!voice_active(voice))
+        if (!voice_active(voice) || missing_position_voices.contains(voice.id))
             return std::nullopt;
         const auto found = positions_ms.find(voice.id);
         return found == positions_ms.end() ? std::optional<double>{0.0}
@@ -306,6 +308,7 @@ public:
     std::unordered_map<std::uint32_t, bool> active;
     std::unordered_map<std::uint32_t, double> normalized_positions;
     std::unordered_map<std::uint32_t, double> positions_ms;
+    std::set<std::uint32_t> missing_position_voices;
     std::unordered_map<std::uint32_t, float> speech_levels;
     bool output_suspended = false;
     std::unordered_map<std::uint32_t, float> volumes;
@@ -5731,4 +5734,237 @@ TEST_CASE("The presentation bridge publishes a Room transition and its Skip to S
           core::PresentationFastForwardDisposition::CompletedSkippableOperation);
     CHECK(host.adapter->overlapping_voice_count() == 1);
     CHECK(host.loudness(leaving) == 0);
+}
+
+TEST_CASE("Voice Playhead samples track exact occurrences across simultaneous voices, seeks, "
+          "locale replacement, pause, and candidate swap",
+          "[voice-playhead][speech-signal]")
+{
+    assets::AssetManager assets;
+    assets.mount("project", std::make_shared<assets::MemoryAssetSource>());
+    auto backend = std::make_unique<FakeAudioBackend>();
+    auto* fake = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(assets));
+    assets.bind_audio_loader(&audio);
+    PublishedAudioAssets published_audio(assets);
+
+    struct MappedVoiceResolver final : RuntimeAudioAssetResolver {
+        std::map<core::AssetId, std::pair<core::AssetId, std::string>> map;
+
+        [[nodiscard]] std::optional<std::string>
+        resolve(const core::AssetId& asset, core::compiled::AudioPurpose) const override
+        {
+            const auto found = map.find(asset);
+            return found == map.end() ? std::nullopt : std::optional{found->second.second};
+        }
+
+        [[nodiscard]] std::optional<core::AssetId>
+        physical_asset(const core::AssetId& asset, core::compiled::AudioPurpose) const override
+        {
+            const auto found = map.find(asset);
+            return found == map.end() ? std::nullopt : std::optional{found->second.first};
+        }
+    } resolver;
+
+    const auto logical_a = core::AssetId::create("voice-logical-a").value();
+    const auto physical_a_en = core::AssetId::create("voice-physical-a-en").value();
+    const auto physical_a_ja = core::AssetId::create("voice-physical-a-ja").value();
+    const auto logical_b = core::AssetId::create("voice-logical-b").value();
+    const auto physical_b_en = core::AssetId::create("voice-physical-b-en").value();
+    resolver.map.insert_or_assign(logical_a,
+                                  std::pair{physical_a_en, "project:/audio/voice-a-en.ogg"});
+    resolver.map.insert_or_assign(logical_b,
+                                  std::pair{physical_b_en, "project:/audio/voice-b-en.ogg"});
+    assets::MandatoryPublicationScope extra_leases(assets, assets::AssetLeaseLookupScope::Runtime);
+    {
+        std::vector<assets::StructuredAssetRequestDescriptor> requests;
+        for (const auto* path : {"project:/audio/voice-a-en.ogg", "project:/audio/voice-a-ja.ogg",
+                                 "project:/audio/voice-b-en.ogg"}) {
+            assets::AudioAssetRequest req{
+                .path = path, .mode = AudioLoadMode::Auto, .kind = AudioClipKind::Voice};
+            requests.push_back({.request = req,
+                                .cache_key = assets::make_audio_cache_key(
+                                    req, assets.source_generation_on_owner())});
+        }
+        assets::AudioAssetRequest sfx_req{.path = "project:/audio/voice-a-en.ogg",
+                                          .mode = AudioLoadMode::Auto,
+                                          .kind = AudioClipKind::Sfx};
+        requests.push_back({.request = sfx_req,
+                            .cache_key = assets::make_audio_cache_key(
+                                sfx_req, assets.source_generation_on_owner())});
+        assets::MandatoryAssetRequestGroup group(assets, std::move(requests));
+        published_audio.run_until_idle();
+        group.poll_on_owner();
+        auto ready = group.take_ready_leases_on_owner();
+        REQUIRE(ready);
+        auto tx = extra_leases.begin_transaction_on_owner(std::move(*ready),
+                                                          assets.source_generation_on_owner());
+        REQUIRE(tx.commit_on_owner(false));
+    }
+
+    RuntimeAudioAdapter adapter(audio, resolver, assets);
+    const auto alice = core::CharacterId::create("alice").value();
+    const auto op1 = core::AudioOperationId::from_number(10);
+    const auto op2 = core::AudioOperationId::from_number(11);
+    const auto sfx_op = core::AudioOperationId::from_number(12);
+
+    // Two simultaneous Voice occurrences by the same speaker keep independent playheads.
+    REQUIRE(adapter.apply(
+        core::AudioOperation{.id = op1,
+                             .action = core::compiled::AudioAction::Play,
+                             .purpose = core::compiled::AudioPurpose::Voice,
+                             .pause_policy = core::compiled::AudioPausePolicy::Gameplay,
+                             .audio_owner = session_audio_owner(),
+                             .asset = logical_a,
+                             .speaker = alice,
+                             .speech_sync = true}));
+    const auto v1 = fake->next_voice - 1;
+    fake->positions_ms[v1] = 120.0;
+    fake->speech_levels[v1] = 0.4F;
+
+    REQUIRE(adapter.apply(
+        core::AudioOperation{.id = op2,
+                             .action = core::compiled::AudioAction::Play,
+                             .purpose = core::compiled::AudioPurpose::Voice,
+                             .pause_policy = core::compiled::AudioPausePolicy::Unscaled,
+                             .audio_owner = session_audio_owner(),
+                             .asset = logical_b,
+                             .start_ms = 250,
+                             .speaker = alice,
+                             .speech_sync = true}));
+    const auto v2 = fake->next_voice - 1;
+    fake->speech_levels[v2] = 0.7F;
+
+    REQUIRE(adapter.apply(core::AudioOperation{.id = sfx_op,
+                                               .action = core::compiled::AudioAction::Play,
+                                               .purpose = core::compiled::AudioPurpose::SoundEffect,
+                                               .audio_owner = session_audio_owner(),
+                                               .asset = logical_a}));
+
+    const auto s1 = adapter.voice_playhead(op1);
+    const auto s2 = adapter.voice_playhead(op2);
+    REQUIRE(s1.available());
+    REQUIRE(s2.available());
+    CHECK(s1.operation == op1);
+    CHECK(s2.operation == op2);
+    CHECK(s1.playback_generation != s2.playback_generation);
+    CHECK(s1.physical_asset == physical_a_en);
+    CHECK(s2.physical_asset == physical_b_en);
+    CHECK(s1.speaker == alice);
+    CHECK(s2.speaker == alice);
+    CHECK(s1.active);
+    CHECK(s1.playing);
+    CHECK(s2.active);
+    CHECK(s2.playing);
+    CHECK(*s1.position_ms == Catch::Approx(120.0));
+    CHECK(*s2.position_ms == Catch::Approx(250.0));
+    CHECK(adapter.voice_playheads().size() == 2);
+    CHECK_FALSE(adapter.voice_playhead(sfx_op).available());
+    CHECK_FALSE(adapter.voice_playhead(op1, s1.playback_generation + 99).available());
+
+    // Speaker-level SpeechSignalFrame remains unchanged alongside playheads.
+    CHECK(adapter.take_speech_frame().sample(alice).voice_rms == Catch::Approx(0.7));
+
+    // Pause keeps active=true and position, while setting playing=false on affected clocks.
+    adapter.set_gameplay_paused(true);
+    const auto paused_s1 = adapter.voice_playhead(op1);
+    const auto unscaled_s2 = adapter.voice_playhead(op2);
+    REQUIRE(paused_s1.available());
+    CHECK(paused_s1.active);
+    CHECK_FALSE(paused_s1.playing);
+    CHECK(*paused_s1.position_ms == Catch::Approx(120.0));
+    REQUIRE(unscaled_s2.available());
+    CHECK(unscaled_s2.playing);
+    adapter.set_gameplay_paused(false);
+
+    fake->output_suspended = true;
+    CHECK_FALSE(adapter.voice_playhead(op1).playing);
+    CHECK(adapter.voice_playhead(op1).active);
+    fake->output_suspended = false;
+
+    // Missing or non-finite backend positions produce unavailable samples.
+    fake->missing_position_voices.insert(v1);
+    CHECK_FALSE(adapter.voice_playhead(op1).available());
+    fake->missing_position_voices.erase(v1);
+    fake->positions_ms[v1] = std::numeric_limits<double>::quiet_NaN();
+    CHECK_FALSE(adapter.voice_playhead(op1).available());
+    fake->positions_ms[v1] = -5.0;
+    CHECK_FALSE(adapter.voice_playhead(op1).available());
+    fake->positions_ms[v1] = 150.0;
+    CHECK(adapter.voice_playhead(op1).available());
+
+    // Pending seeks withhold pre-seek positions until the seek outcome settles.
+    REQUIRE(adapter.seek(core::AudioSeekOperation{
+        .generation = 1,
+        .target = core::AudioPurposeOperationTarget{core::compiled::AudioPurpose::Voice,
+                                                    session_audio_owner()},
+        .time_ms = 400}));
+    CHECK_FALSE(adapter.voice_playhead(op1).available());
+    CHECK_FALSE(adapter.voice_playhead(op2).available());
+    REQUIRE(fake->seek_requests.size() == 2);
+    fake->positions_ms[v1] = 400.0;
+    fake->positions_ms[v2] = 400.0;
+    for (const auto& request : fake->seek_requests)
+        fake->seek_outcomes.push_back(AudioSeekOutcome{.generation = request.generation,
+                                                       .voice = request.voice,
+                                                       .status = AudioSeekStatus::Applied});
+    fake->seek_requests.clear();
+    adapter.poll_preparations();
+    CHECK(*adapter.voice_playhead(op1).position_ms == Catch::Approx(400.0));
+    CHECK(*adapter.voice_playhead(op2).position_ms == Catch::Approx(400.0));
+
+    // Locale replacement suspends the old recording's playhead and advances generation on resume.
+    const auto pre_locale_gen = s1.playback_generation;
+    resolver.map.insert_or_assign(logical_a,
+                                  std::pair{physical_a_ja, "project:/audio/voice-a-ja.ogg"});
+    adapter.begin_locale_audio_transition(1);
+    CHECK_FALSE(adapter.voice_playhead(op1).available());
+    CHECK(adapter.voice_playhead(op2).available());
+    published_audio.run_until_idle();
+    adapter.poll_preparations();
+    const auto post_locale = adapter.voice_playhead(op1);
+    REQUIRE(post_locale.available());
+    CHECK(post_locale.physical_asset == physical_a_ja);
+    CHECK(post_locale.playback_generation != pre_locale_gen);
+    CHECK_FALSE(adapter.voice_playhead(op1, pre_locale_gen).available());
+
+    // Candidate replacement guards predecessor/candidate samples across reject and admit.
+    const auto pre_replace_gen = post_locale.playback_generation;
+    adapter.begin_replacement();
+    CHECK_FALSE(adapter.voice_playhead(op1).available());
+    REQUIRE(adapter.apply(core::AudioOperation{.id = op1,
+                                               .action = core::compiled::AudioAction::Play,
+                                               .purpose = core::compiled::AudioPurpose::Voice,
+                                               .audio_owner = session_audio_owner(),
+                                               .asset = logical_a,
+                                               .speaker = alice}));
+    CHECK_FALSE(adapter.voice_playhead(op1).available());
+    adapter.finish_replacement(false);
+    const auto restored = adapter.voice_playhead(op1, pre_replace_gen);
+    REQUIRE(restored.available());
+    CHECK(restored.physical_asset == physical_a_ja);
+
+    adapter.begin_replacement();
+    REQUIRE(adapter.apply(core::AudioOperation{.id = op1,
+                                               .action = core::compiled::AudioAction::Play,
+                                               .purpose = core::compiled::AudioPurpose::Voice,
+                                               .audio_owner = session_audio_owner(),
+                                               .asset = logical_b,
+                                               .start_ms = 75,
+                                               .speaker = alice}));
+    adapter.finish_replacement(true);
+    CHECK_FALSE(adapter.voice_playhead(op1, pre_replace_gen).available());
+    const auto admitted = adapter.voice_playhead(op1);
+    REQUIRE(admitted.available());
+    CHECK(admitted.physical_asset == physical_b_en);
+    CHECK(*admitted.position_ms == Catch::Approx(75.0));
+
+    // Stopped and naturally ended voices return unavailable immediately.
+    REQUIRE(adapter.apply(core::AudioOperation{.id = core::AudioOperationId::from_number(13),
+                                               .action = core::compiled::AudioAction::Stop,
+                                               .purpose = core::compiled::AudioPurpose::Voice,
+                                               .audio_owner = session_audio_owner(),
+                                               .target = core::AudioPlaybackOperationTarget{op1}}));
+    CHECK_FALSE(adapter.voice_playhead(op1).available());
 }

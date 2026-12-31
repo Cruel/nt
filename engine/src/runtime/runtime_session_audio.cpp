@@ -213,15 +213,23 @@ RuntimeSession::Impl::accept_audio(const core::AudioOperation& operation)
 void RuntimeSession::Impl::reset_audio_replay_lineage()
 {
     const auto& barriers = m_presentation.checkpoint_status().active_barriers;
-    std::erase_if(m_audio_replay_lineage, [&](const auto& entry) {
-        if (m_pending_audio && m_pending_audio->id == entry.operation)
-            return false;
-        return !std::ranges::any_of(barriers, [&](const auto& barrier) {
+    const auto is_tracked_live = [&](core::AudioOperationId id) {
+        if (m_pending_audio && m_pending_audio->id == id)
+            return true;
+        if (m_dialogue_voice_state && m_dialogue_voice_state->active &&
+            m_dialogue_voice_state->active->operation.id == id)
+            return true;
+        if (std::ranges::any_of(m_stopped_dialogue_voice_completions,
+                                [&](const auto& stopped) { return stopped.operation == id; }))
+            return true;
+        return std::ranges::any_of(barriers, [&](const auto& barrier) {
             const auto* source =
                 std::get_if<core::PresentationCheckpointBarrierSource>(&barrier.source);
-            return source && source->operation == core::PresentationOperationRef{entry.operation};
+            return source && source->operation == core::PresentationOperationRef{id};
         });
-    });
+    };
+    std::erase_if(m_audio_replay_lineage,
+                  [&](const auto& entry) { return !is_tracked_live(entry.operation); });
     m_next_audio_replay_ordinal = 0;
     m_audio_boundary_replay_position = 0;
     for (auto& entry : m_audio_replay_lineage)
@@ -230,6 +238,11 @@ void RuntimeSession::Impl::reset_audio_replay_lineage()
             return entry.operation == m_pending_audio->id;
         }))
         track_audio_replay_operation(*m_pending_audio);
+    if (m_dialogue_voice_state && m_dialogue_voice_state->active &&
+        !std::ranges::any_of(m_audio_replay_lineage, [&](const auto& entry) {
+            return entry.operation == m_dialogue_voice_state->active->operation.id;
+        }))
+        track_audio_replay_operation(m_dialogue_voice_state->active->operation);
 }
 
 void RuntimeSession::Impl::track_audio_replay_operation(const core::AudioOperation& operation)
@@ -240,6 +253,13 @@ void RuntimeSession::Impl::track_audio_replay_operation(const core::AudioOperati
         const auto& barriers = m_presentation.checkpoint_status().active_barriers;
         std::erase_if(m_audio_replay_lineage, [&](const auto& entry) {
             if (m_pending_audio && m_pending_audio->id == entry.operation)
+                return false;
+            if (m_dialogue_voice_state && m_dialogue_voice_state->active &&
+                m_dialogue_voice_state->active->operation.id == entry.operation)
+                return false;
+            if (std::ranges::any_of(m_stopped_dialogue_voice_completions, [&](const auto& stopped) {
+                    return stopped.operation == entry.operation;
+                }))
                 return false;
             return !std::ranges::any_of(barriers, [&](const auto& barrier) {
                 const auto* source =
@@ -305,9 +325,28 @@ RuntimeSession::Impl::replay_audio_boundary(const core::ReplayAudioBoundaryInput
     const bool terminated = input.outcome == core::AudioBoundaryOutcome::Terminated;
     if (terminated != !input.operation.completion_kind)
         return mismatch();
-    if (!terminated && (!m_pending_audio || m_pending_audio->id != id ||
-                        !m_pending_audio->completion_owner || !m_pending_audio->completion))
-        return mismatch();
+    std::optional<std::pair<core::FlowFrameId, core::AudioCompletionHandle>> awaited_target;
+    if (!terminated) {
+        if (m_pending_audio && m_pending_audio->id == id && m_pending_audio->completion_owner &&
+            m_pending_audio->completion) {
+            awaited_target.emplace(*m_pending_audio->completion_owner,
+                                   *m_pending_audio->completion);
+        } else if (m_dialogue_voice_state && m_dialogue_voice_state->active &&
+                   m_dialogue_voice_state->active->operation.id == id &&
+                   m_dialogue_voice_state->active->operation.completion_owner &&
+                   m_dialogue_voice_state->active->operation.completion) {
+            awaited_target.emplace(*m_dialogue_voice_state->active->operation.completion_owner,
+                                   *m_dialogue_voice_state->active->operation.completion);
+        } else {
+            const auto stopped =
+                std::ranges::find_if(m_stopped_dialogue_voice_completions,
+                                     [&](const auto& entry) { return entry.operation == id; });
+            if (stopped != m_stopped_dialogue_voice_completions.end())
+                awaited_target.emplace(stopped->owner, stopped->completion);
+        }
+        if (!awaited_target)
+            return mismatch();
+    }
     auto settled = m_presentation.settle_audio_replay(id, input.outcome);
     if (!settled)
         return std::move(settled).error();
@@ -316,12 +355,147 @@ RuntimeSession::Impl::replay_audio_boundary(const core::ReplayAudioBoundaryInput
     if (terminated) {
         std::erase_if(m_scene_event_audio_operations,
                       [&](const auto& operation) { return operation.operation == id; });
+        return handle_synchronized_dialogue_voice_termination(id);
+    }
+    return complete_audio(id, awaited_target->first, awaited_target->second,
+                          input.outcome == core::AudioBoundaryOutcome::Cancelled);
+}
+
+bool RuntimeSession::Impl::dialogue_voice_state_matches_current_line() const noexcept
+{
+    if (!m_dialogue_voice_state || m_kernel->state().flow_stack().empty())
+        return false;
+    const auto* frame = std::get_if<core::DialogueFrame>(&m_kernel->state().flow_stack().back());
+    if (!frame || frame->frame_id != m_dialogue_voice_state->frame ||
+        frame->dialogue != m_dialogue_voice_state->dialogue || !frame->position.segment ||
+        *frame->position.segment != m_dialogue_voice_state->segment ||
+        frame->position.stage != core::DialogueFramePosition::Stage::ApplySegmentEffects)
+        return false;
+    const auto* wait = active_blocker<core::InputFlowBlocker>(*m_kernel);
+    if (m_dialogue_voice_state->wait && (!wait || wait->handle != *m_dialogue_voice_state->wait))
+        return false;
+    return true;
+}
+
+bool RuntimeSession::Impl::synchronized_dialogue_voice_requires_completion() const noexcept
+{
+    if (!dialogue_voice_state_matches_current_line())
+        return false;
+    if (m_dialogue_voice_state->active && m_dialogue_voice_state->active->wait_for_completion)
+        return true;
+    return std::ranges::any_of(m_dialogue_voice_state->queued,
+                               [](const auto& entry) { return entry.wait_for_completion; });
+}
+
+core::Diagnostics
+RuntimeSession::Impl::enqueue_synchronized_dialogue_voice(const core::DialogueFrame& frame,
+                                                          SynchronizedDialogueVoiceEntry entry)
+{
+    const auto* wait = active_blocker<core::InputFlowBlocker>(*m_kernel);
+    const std::optional<core::InputFlowBlockerHandle> wait_handle =
+        wait ? std::optional{wait->handle} : std::nullopt;
+    if (!dialogue_voice_state_matches_current_line()) {
+        m_dialogue_voice_state = ActiveDialogueVoiceState{
+            frame.frame_id, frame.dialogue, *frame.position.segment, wait_handle, std::nullopt, {}};
+    }
+    if (!m_dialogue_voice_state->active) {
+        auto accepted = accept_audio(entry.operation);
+        if (!accepted)
+            return std::move(accepted).error();
+        m_dialogue_voice_state->active = std::move(entry);
         return {};
     }
-    const auto owner = *m_pending_audio->completion_owner;
-    const auto completion = *m_pending_audio->completion;
-    return complete_audio(id, owner, completion,
-                          input.outcome == core::AudioBoundaryOutcome::Cancelled);
+    m_dialogue_voice_state->queued.push_back(std::move(entry));
+    return {};
+}
+
+core::Diagnostics RuntimeSession::Impl::stop_active_synchronized_dialogue_voice()
+{
+    if (!m_dialogue_voice_state || !m_dialogue_voice_state->active)
+        return {};
+    const auto active = std::move(*m_dialogue_voice_state->active);
+    m_dialogue_voice_state->active.reset();
+    if (active.wait_for_completion && active.operation.completion_owner &&
+        active.operation.completion) {
+        m_stopped_dialogue_voice_completions.push_back({active.operation.id,
+                                                        *active.operation.completion_owner,
+                                                        *active.operation.completion});
+    }
+    core::AudioOperation stop_op{.id = core::AudioOperationId::from_number(m_next_audio_id++),
+                                 .action = core::compiled::AudioAction::Stop,
+                                 .purpose = core::compiled::AudioPurpose::Voice,
+                                 .pause_policy = active.operation.pause_policy,
+                                 .audio_owner = active.operation.audio_owner,
+                                 .asset = std::nullopt,
+                                 .fade = std::chrono::milliseconds{0},
+                                 .gain = 1.0,
+                                 .pan = 0.0,
+                                 .completion_owner = std::nullopt,
+                                 .completion = std::nullopt,
+                                 .target = core::AudioPlaybackOperationTarget{active.operation.id},
+                                 .causality = core::compiled::AudioCausality::Disposable,
+                                 .synchronized = false,
+                                 .skip_behavior = core::compiled::AudioSkipBehavior::Stop};
+    auto accepted = accept_audio(stop_op);
+    if (!accepted)
+        return std::move(accepted).error();
+    return {};
+}
+
+core::Diagnostics RuntimeSession::Impl::advance_synchronized_dialogue_voice_queue()
+{
+    if (!dialogue_voice_state_matches_current_line()) {
+        m_dialogue_voice_state.reset();
+        return {};
+    }
+    if (m_dialogue_voice_state->active)
+        return {};
+    if (m_dialogue_voice_state->queued.empty()) {
+        m_dialogue_voice_state.reset();
+        return {};
+    }
+    auto next = std::move(m_dialogue_voice_state->queued.front());
+    m_dialogue_voice_state->queued.pop_front();
+    auto accepted = accept_audio(next.operation);
+    if (!accepted)
+        return std::move(accepted).error();
+    m_dialogue_voice_state->active = std::move(next);
+    record_structural_mutation();
+    return {};
+}
+
+core::Diagnostics RuntimeSession::Impl::handle_synchronized_dialogue_voice_termination(
+    core::AudioOperationId operation)
+{
+    if (!m_dialogue_voice_state || !m_dialogue_voice_state->active ||
+        m_dialogue_voice_state->active->operation.id != operation ||
+        m_dialogue_voice_state->active->wait_for_completion)
+        return {};
+    m_dialogue_voice_state->active.reset();
+    return advance_synchronized_dialogue_voice_queue();
+}
+
+void RuntimeSession::Impl::sync_dialogue_voice_state(bool stop_active_if_departed)
+{
+    if (!m_dialogue_voice_state || dialogue_voice_state_matches_current_line())
+        return;
+    const auto departed_frame = m_dialogue_voice_state->frame;
+    const bool owner_still_alive =
+        std::ranges::any_of(m_kernel->state().flow_stack(), [&](const auto& flow) {
+            const auto* frame = std::get_if<core::DialogueFrame>(&flow);
+            return frame && frame->frame_id == departed_frame;
+        });
+    if (stop_active_if_departed && owner_still_alive && m_dialogue_voice_state->active)
+        (void)stop_active_synchronized_dialogue_voice();
+    m_dialogue_voice_state.reset();
+}
+
+void RuntimeSession::Impl::clear_dialogue_voice_state() noexcept
+{
+    m_dialogue_voice_state.reset();
+    m_stopped_dialogue_voice_completions.clear();
+    m_line_voice_wait.reset();
+    m_line_voice_operations.clear();
 }
 
 std::span<const core::AudioOperationId> RuntimeSession::Impl::current_line_voice_operations() const
@@ -332,11 +506,52 @@ std::span<const core::AudioOperationId> RuntimeSession::Impl::current_line_voice
         return {};
     return m_line_voice_operations;
 }
+
+std::optional<RuntimeSession::ActiveSynchronizedLineVoice>
+RuntimeSession::Impl::active_synchronized_line_voice() const
+{
+    if (!dialogue_voice_state_matches_current_line() || !m_dialogue_voice_state->active)
+        return std::nullopt;
+    const auto& active = *m_dialogue_voice_state->active;
+    return RuntimeSession::ActiveSynchronizedLineVoice{
+        .cue_id = active.cue_id,
+        .operation = active.operation.id,
+        .covers_line = active.covers_line,
+        .wait_for_completion = active.wait_for_completion,
+        .queued_count = m_dialogue_voice_state->queued.size(),
+    };
+}
+
+bool RuntimeSession::Impl::has_queued_line_voice_operations() const noexcept
+{
+    return dialogue_voice_state_matches_current_line() && !m_dialogue_voice_state->queued.empty();
+}
+
 core::Diagnostics
 RuntimeSession::Impl::complete_audio(core::AudioOperationId operation,
                                      const core::FlowFrameId& owner,
                                      const core::AudioCompletionHandle& completion, bool cancel)
 {
+    if (const auto stopped = std::ranges::find_if(m_stopped_dialogue_voice_completions,
+                                                  [&](const auto& entry) {
+                                                      return entry.operation == operation &&
+                                                             entry.owner == owner &&
+                                                             entry.completion == completion;
+                                                  });
+        stopped != m_stopped_dialogue_voice_completions.end()) {
+        m_stopped_dialogue_voice_completions.erase(stopped);
+        return {};
+    }
+    if (m_dialogue_voice_state && m_dialogue_voice_state->active &&
+        m_dialogue_voice_state->active->operation.id == operation &&
+        m_dialogue_voice_state->active->operation.completion_owner &&
+        m_dialogue_voice_state->active->operation.completion &&
+        *m_dialogue_voice_state->active->operation.completion_owner == owner &&
+        *m_dialogue_voice_state->active->operation.completion == completion) {
+        m_dialogue_voice_state->active.reset();
+        record_structural_mutation();
+        return advance_synchronized_dialogue_voice_queue();
+    }
     if (!m_pending_audio || m_pending_audio->id != operation || !m_pending_audio->completion ||
         !m_pending_audio->completion_owner || *m_pending_audio->completion_owner != owner ||
         *m_pending_audio->completion != completion)

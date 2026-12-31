@@ -579,6 +579,7 @@ RuntimeSession::Impl::run_kernel(std::vector<runtime::RuntimeEvent>& events,
         m_kernel->clear_trigger_context();
         m_kernel->clear_trigger_presentation_parent();
     }
+    sync_dialogue_voice_state(true);
     return diagnostics;
 }
 
@@ -1416,6 +1417,17 @@ std::optional<core::SeenContentId> RuntimeSession::current_text_identity() const
 std::span<const core::AudioOperationId> RuntimeSession::current_line_voice_operations() const
 {
     return m_impl->current_line_voice_operations();
+}
+
+std::optional<RuntimeSession::ActiveSynchronizedLineVoice>
+RuntimeSession::active_synchronized_line_voice() const
+{
+    return m_impl->active_synchronized_line_voice();
+}
+
+bool RuntimeSession::has_queued_line_voice_operations() const noexcept
+{
+    return m_impl->has_queued_line_voice_operations();
 }
 
 const RuntimeCheckpointService& RuntimeSession::checkpoint_service() const noexcept

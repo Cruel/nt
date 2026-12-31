@@ -21,7 +21,8 @@ void ProjectAudioAssetResolver::install(const core::CompiledProject& project,
             if (const auto* resolved =
                     project.resolve_audio_asset(resource.id, purpose, active_locale, voice_locale))
                 m_assets.emplace(std::pair{resource.id, purpose},
-                                 PhysicalAudio{"project:/" + resolved->path, resolved->audio_loop});
+                                 PhysicalAudio{resolved->id, "project:/" + resolved->path,
+                                               resolved->audio_loop});
         }
     }
 }
@@ -69,6 +70,15 @@ ProjectAudioAssetResolver::resolve(const core::AssetId& asset,
 {
     const auto found = m_assets.find({asset, purpose});
     return found == m_assets.end() ? std::nullopt : std::optional<std::string>{found->second.path};
+}
+
+std::optional<core::AssetId>
+ProjectAudioAssetResolver::physical_asset(const core::AssetId& asset,
+                                          core::compiled::AudioPurpose purpose) const
+{
+    const auto found = m_assets.find({asset, purpose});
+    return found == m_assets.end() ? std::nullopt
+                                   : std::optional<core::AssetId>{found->second.physical_id};
 }
 
 std::optional<core::compiled::AudioLoopRange>

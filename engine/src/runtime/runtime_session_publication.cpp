@@ -302,7 +302,8 @@ void RuntimeSession::Impl::project_publication(WorkResult& work,
         gameplay_ui.can_continue =
             ((active_blocker<core::InputFlowBlocker>(*m_kernel) != nullptr && !has_choice) ||
              room_description_pending) &&
-            !m_dialogue_audio_wait && !m_dialogue_presentation_wait;
+            !m_dialogue_audio_wait && !m_dialogue_presentation_wait &&
+            !synchronized_dialogue_voice_requires_completion();
     }
 
     if (m_command_builder) {
