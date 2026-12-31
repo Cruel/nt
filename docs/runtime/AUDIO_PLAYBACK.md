@@ -301,10 +301,29 @@ order under the Line's causal lifetime:
 - On a synchronized Voice cue, `waitForCompletion: true` gates Line completion (`can_continue` / `Continue`)
   without blocking subsequent mid-line cues during that Voice's span. Unsynchronized (`speechSync: false`)
   awaited Voice and SFX cues keep their blocking cue-traversal behavior.
+- Click-ahead and Voice catch-up (`keeps_voice` on `AdvanceDialogueRevealInput`) queue synchronized Voices like
+  ordinary reveal, although they drop disposable effects. Unsynchronized Voices keep their `skipBehavior`.
 - Manual `Continue` stops the active synchronized recording and discards remaining queued recordings when
   none requires completion. `autoWaitForVoice` waits across active and queued Line recordings; Skip honors
   each cue's `skipBehavior` (`stop`, `suppress`, `play`); Replay settles serialized Voice boundaries from
   recorded audio outcomes rather than live mixer timing.
+
+### Reveal and Expressions from the playhead
+
+`core::sample_line_voice()` turns a playhead into a `LineVoicePosition`: normalized reveal progress for the span
+of the active Voice. It needs a prepared track for the exact Dialogue, Line, Voice Cue and text language, whose
+length equals the span. The adapter keeps the timing of the physical recording it is playing, so a language
+switch changes both together. `GameHost` samples it for two readers:
+
+- ActiveText paces its reveal with it. See [Text driven by a Voice](../rendering/ACTIVE_TEXT.md#text-driven-by-a-voice).
+  Only accepted `AdvanceDialogueRevealInput` progress crosses cues.
+- `RuntimeSession::set_line_voice_position()` selects the temporary Expression span. A span that overlaps the
+  Voice's range follows the Voice, so the face keeps acting after a click-ahead, above the latest durable
+  Expression. Other spans, and all spans once the Voice ends or has no matching timing, follow the reveal
+  position. During a seek the last sample stays until the playhead returns.
+
+The position is disposable. It is not saved, does not exist after Load or Rollback, and is ignored while recorded
+audio is replayed.
 
 ## Filters
 
@@ -362,6 +381,8 @@ are not repeated on the backend.
   `tests/host/miniaudio_build_mode_tests.cpp`, cursors in `tests/render/world_transition_tests.cpp`
 - `noveltea_host_tests`: `tests/script/runtime_audio_adapter_tests.cpp`,
   `tests/host/miniaudio_build_mode_tests.cpp` (including `[voice-playhead]`)
+- Voice-driven reveal and Expressions: `[voice-reveal]` in `tests/ui/active_text_presenter_tests.cpp` and
+  `tests/script/typed_runtime_session_expression_span_tests.cpp`
 - Dialogue Voice serialization: `[voice-playhead]` in `tests/script/typed_runtime_session_audio_tests.cpp`
 - Preview audio and the backend: `tests/host/audio_preview_adapter_tests.cpp`,
   `apps/sandbox/tests/audio_dsp_smoke.cpp`

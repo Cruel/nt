@@ -67,7 +67,8 @@ Expression spans in one Line. Positions are shared by formatting, bidirectional 
 breaks: a multi-page Line keeps one continuous count.
 
 An Expression without `end` changes the durable Expression. An Expression with `end` shows only while the
-reveal is inside `[start, end)` and never changes the durable one:
+reveal is inside `[start, end)` and never changes the durable one. While a Voice with speech timing plays over
+that text, its [playhead](../runtime/AUDIO_PLAYBACK.md#reveal-and-expressions-from-the-playhead) decides instead:
 
 - It covers every visible `speakerSync` Stage Slot whose Character is the Line's speaker. Other slots and
   Media Slots ignore it.
@@ -137,7 +138,8 @@ A Voice cue's `revealSync` decides how its Line uses [speech timing](ASSET.md#sp
 the default, current timing is used when it exists. `off` never uses it. `required` makes missing or stale timing
 a validation error, for each language that has text and a recording in that language. `languagePairs` adds pairs
 that differ, such as `{voiceLocale: en, textLocale: fr}`; no other combination is required. Playback never waits
-for timing or stops because of it.
+for timing or stops because of it. A `[wait]`, `[pause lock]` or `[page]` inside timed text gives a warning, because
+the recording plays on; use one recording for each part.
 A Voice cue's `duck` flag (default true) decides whether it triggers the Project's voice ducking.
 The Voice cue inspector exposes the start offset as an undoable Playback start field.
 Sound Effect cues choose causal or disposable

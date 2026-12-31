@@ -303,6 +303,13 @@ RuntimeAudioAdapter::voice_playhead(core::AudioOperationId operation,
     return build_voice_playhead(active);
 }
 
+std::shared_ptr<const core::PreparedSpeech>
+RuntimeAudioAdapter::prepared_speech(core::AudioOperationId operation) const noexcept
+{
+    const auto found = std::ranges::find(m_active, operation, &ActiveTrack::operation);
+    return found == m_active.end() ? nullptr : found->speech;
+}
+
 std::vector<core::VoicePlayheadSample> RuntimeAudioAdapter::voice_playheads() const
 {
     std::vector<core::VoicePlayheadSample> samples;
@@ -1961,7 +1968,8 @@ RuntimeAudioAdapter::start_playback(const core::AudioOperation& operation,
         operation.speaker,
         operation.speech_sync,
         operation.duck,
-        std::move(spatial)});
+        std::move(spatial),
+        lease->speech});
     m_audio.set_track_paused(track, should_pause(operation.pause_policy, *operation.audio_owner));
     refresh_mix_and_pause();
 
@@ -2471,6 +2479,7 @@ void RuntimeAudioAdapter::poll_locale_replacements()
                     active->physical_path = current->request.path;
                     if (current->physical_asset)
                         active->physical_asset = *current->physical_asset;
+                    active->speech = (*lease)->speech;
                     active->playhead_generation = m_next_playhead_generation++;
                     active->locale_suspended = false;
                 }

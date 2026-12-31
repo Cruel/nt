@@ -4,12 +4,14 @@
 
 #include "noveltea/core/displayed_text.hpp"
 #include "noveltea/core/flow.hpp"
+#include "noveltea/core/line_voice_position.hpp"
 
 #include <optional>
 #include <string_view>
 
 namespace noveltea::core {
 
+class PreparedSpeech;
 class SessionState;
 struct PresentedTextState;
 
@@ -32,11 +34,19 @@ resolved_dialogue_cue_placement(const compiled::DialogueSemanticCue& cue,
                                                   std::string_view locale,
                                                   const std::optional<PresentedTextState>& text);
 
-// The Expression span under the logical reveal position of the foreground Line. It is derived on
-// every projection, so nothing about an active span is stored or restored.
+// Empty unless the foreground Line has `voice_cue` and `speech` has a track matching its text.
+[[nodiscard]] std::optional<LineVoicePosition>
+sample_line_voice(const CompiledProject& project, const SessionState& state,
+                  std::string_view locale, const DialogueCueId& voice_cue,
+                  const std::optional<DialogueCueId>& next_voice_cue, AudioOperationId operation,
+                  const PreparedSpeech& speech, double time_ms);
+
+// The Expression span to show on the foreground Line. Spans inside the range of a live matching
+// Voice follow its position, all others the logical reveal position. It is derived on every
+// projection, so nothing about an active span is stored or restored.
 [[nodiscard]] const compiled::DialogueSpeakerExpressionCue*
 active_expression_span(const CompiledProject& project, const SessionState& state,
-                       std::string_view locale);
+                       std::string_view locale, const LineVoicePosition* voice = nullptr);
 
 } // namespace noveltea::core
 

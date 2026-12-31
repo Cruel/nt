@@ -1,10 +1,15 @@
 #include "typed_runtime_session_fixture.hpp"
 
+#include "noveltea/core/dialogue_cues.hpp"
+#include "noveltea/core/prepared_speech.hpp"
 #include "noveltea/core/session_state.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
 
+#include <catch2/catch_approx.hpp>
+
 #include <algorithm>
+#include <chrono>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -282,5 +287,222 @@ TEST_CASE("Load derives the Expression span from the saved reveal position",
     CHECK(durable(*fixture.session) == "sad");
     reveal(*fixture.session, 0.7);
     CHECK(shown(fixture.presentation) == "sad");
+}
+
+namespace {
+// The Line with two recordings, [0, 6) and [6, 10), and a disposable sound under the first.
+void amend_voiced_document(Json& document)
+{
+    amend_document(document);
+    for (auto& dialogue : document["definitions"]["dialogues"].array_range()) {
+        if (dialogue["id"] != "intro")
+            continue;
+        auto& cues = dialogue["program"]["blocks"][0]["segments"][0]["cues"];
+        const auto voice = [](std::string_view id, int start, int end) {
+            auto cue = parse(R"({"kind":"voice","asset":{"kind":"asset","id":"audio-voice"},
+                "pausePolicy":"gameplay","gain":1.0,"pan":0.0,"waitForCompletion":false,
+                "speechSync":true,"skipBehavior":"stop"})");
+            cue["id"] = id;
+            cue["position"] = Json::object({{"start", start}, {"end", end}, {"order", 0}});
+            return cue;
+        };
+        auto sound = parse(R"({"id":"sound","kind":"sound-effect","position":{"start":3,"order":0},
+            "asset":{"kind":"asset","id":"audio-voice"},"pausePolicy":"gameplay","gain":0.5,
+            "pan":0.0,"waitForCompletion":false,"causality":"disposable","synchronized":false,
+            "skipBehavior":"suppress"})");
+        Json ordered = Json::array();
+        ordered.push_back(voice("voice-a", 0, 6));
+        cues[0]["position"]["order"] = 1;
+        ordered.push_back(cues[0]);
+        ordered.push_back(sound);
+        ordered.push_back(cues[1]);
+        ordered.push_back(cues[2]);
+        ordered.push_back(voice("voice-b", 6, 10));
+        cues = std::move(ordered);
+    }
+}
+
+core::PreparedSpeech prepared_timing()
+{
+    std::vector<core::RevealTimingTrack> tracks;
+    // Held at 2 from 200 to 400 ms, then a burst to 4 and a steady end.
+    tracks.push_back({{"intro", "first", "voice-a", "en"},
+                      {},
+                      {},
+                      6,
+                      {{0, 0}, {200, 2}, {400, 2}, {400, 4}, {600, 6}}});
+    tracks.push_back({{"intro", "first", "voice-b", "en"}, {}, {}, 3, {{0, 0}, {300, 3}}});
+    return core::PreparedSpeech::create({}, 1000, std::move(tracks)).value();
+}
+
+std::optional<core::LineVoicePosition> sample(const TypedRuntimeSession& session, double time_ms,
+                                              std::string_view locale = "en")
+{
+    const auto voice = session.active_synchronized_line_voice();
+    REQUIRE(voice);
+    return core::sample_line_voice(session.compiled_project(), session.presentation_state(), locale,
+                                   voice->cue_id, voice->next_cue_id, voice->operation,
+                                   prepared_timing(), time_ms);
+}
+
+std::size_t started(const FakePresentationRuntime& presentation,
+                    core::compiled::AudioPurpose purpose)
+{
+    return static_cast<std::size_t>(
+        std::ranges::count_if(presentation.audio_operations, [&](const auto& operation) {
+            return operation.purpose == purpose &&
+                   operation.action == core::compiled::AudioAction::Play;
+        }));
+}
+
+void perform(TypedRuntimeSession& session, std::optional<core::LineVoicePosition> position)
+{
+    session.set_line_voice_position(std::move(position));
+    REQUIRE(dispatch_settled(session, core::AdvanceTimeInput{}).diagnostics.empty());
+}
+} // namespace
+
+TEST_CASE("A live Voice maps to its Line through matching timing only", "[dialogue][voice-reveal]")
+{
+    Fixture fixture("dialogue-program.json", {}, amend_voiced_document);
+    auto& session = *fixture.session;
+    REQUIRE(dispatch_settled(session, core::StartRuntimeInput{}).diagnostics.empty());
+    reveal(session, 0.0);
+
+    for (const auto& [time_ms, progress] : std::vector<std::pair<double, double>>{{0, 0},
+                                                                                  {100, 0.1},
+                                                                                  {150, 0.15},
+                                                                                  {300, 0.2},
+                                                                                  {399, 0.2},
+                                                                                  {400, 0.4},
+                                                                                  {500, 0.5},
+                                                                                  {9000, 0.6}}) {
+        const auto position = sample(session, time_ms);
+        REQUIRE(position);
+        CHECK(position->position == Catch::Approx(progress));
+        CHECK(position->begin == 0.0);
+        CHECK(position->end == Catch::Approx(0.6));
+        CHECK(position->end_ms == 600);
+        CHECK_FALSE(position->next_begin);
+    }
+    CHECK_FALSE(sample(session, 100, "fr"));
+
+    // Click-ahead queues the second recording, although Skip would drop it.
+    const auto& current = frame(session);
+    REQUIRE(dispatch_settled(session,
+                             core::AdvanceDialogueRevealInput{current.frame_id, current.dialogue,
+                                                              *current.position.segment, 1.0, true,
+                                                              0, true})
+                .diagnostics.empty());
+    CHECK(started(fixture.presentation, core::compiled::AudioPurpose::Voice) == 1);
+    CHECK(started(fixture.presentation, core::compiled::AudioPurpose::SoundEffect) == 0);
+    CHECK(sample(session, 100)->next_begin == 0.6);
+    const auto first = session.active_synchronized_line_voice()->operation;
+    REQUIRE(session.dispatch(core::AcknowledgeAudioTerminationInput{first}).diagnostics.empty());
+    CHECK(started(fixture.presentation, core::compiled::AudioPurpose::Voice) == 2);
+    // Its track times three characters, but the span holds four.
+    CHECK_FALSE(sample(session, 100));
+}
+
+TEST_CASE("Expression spans follow the Voice after click-ahead above the latest baseline",
+          "[dialogue][expression-span][voice-reveal]")
+{
+    Fixture fixture("dialogue-program.json", {}, amend_voiced_document);
+    auto& session = *fixture.session;
+    REQUIRE(dispatch_settled(session, core::StartRuntimeInput{}).diagnostics.empty());
+    reveal(session, 0.0);
+    perform(session, sample(session, 100));
+    CHECK(shown(fixture.presentation) == "angry");
+
+    reveal(session, 1.0);
+    CHECK(durable(session) == "sad");
+    CHECK(shown(fixture.presentation) == "angry");
+    const auto published = fixture.presentation.reconciled_snapshots.size();
+    perform(session, sample(session, 200));
+    CHECK(fixture.presentation.reconciled_snapshots.size() == published); // same face
+    perform(session, sample(session, 500));
+    CHECK(shown(fixture.presentation) == "happy");
+    perform(session, sample(session, 100)); // backward seek
+    CHECK(shown(fixture.presentation) == "angry");
+    CHECK(frame(session).position.reveal_progress == 1.0);
+
+    SECTION("the playhead or timing is gone") { perform(session, std::nullopt); }
+    SECTION("the recording ended")
+    {
+        const auto voice = session.active_synchronized_line_voice()->operation;
+        REQUIRE(
+            session.dispatch(core::AcknowledgeAudioTerminationInput{voice}).diagnostics.empty());
+        REQUIRE(dispatch_settled(session, core::AdvanceTimeInput{}).diagnostics.empty());
+    }
+    SECTION("Replay starts")
+    {
+        const auto voice = sample(session, 100);
+        REQUIRE(
+            session
+                .dispatch(core::ReplayPlaybackInput{std::vector<core::RecordedAudioSeekReceipt>{}})
+                .diagnostics.empty());
+        perform(session, voice);
+    }
+    CHECK(shown(fixture.presentation) == "sad");
+}
+
+TEST_CASE("Replayed reveal progress reproduces a Voice-driven Line under other tick rates",
+          "[dialogue][voice-reveal][replay]")
+{
+    struct Outcome {
+        std::vector<core::compiled::AudioPurpose> audio;
+        std::string expression;
+        std::size_t next_cue = 0;
+        double progress = 0;
+        bool operator==(const Outcome&) const = default;
+    };
+    std::vector<core::RuntimeInputMessage> recorded;
+    const auto play = [&](bool replay, int ticks) {
+        Fixture fixture("dialogue-program.json", {}, amend_voiced_document);
+        auto& session = *fixture.session;
+        if (replay)
+            REQUIRE(session
+                        .dispatch(core::ReplayPlaybackInput{
+                            std::vector<core::RecordedAudioSeekReceipt>{}})
+                        .diagnostics.empty());
+        REQUIRE(dispatch_settled(session, core::StartRuntimeInput{}).diagnostics.empty());
+        const auto& current = frame(session);
+        if (!replay) {
+            const auto step = [&](double progress, bool catch_up) {
+                recorded.emplace_back(core::AdvanceDialogueRevealInput{
+                    current.frame_id, current.dialogue, *current.position.segment, progress,
+                    catch_up, 0, catch_up});
+            };
+            step(0.0, false);
+            step(0.2, false);
+            step(0.5, true); // a forward seek missed the sound at 0.3
+            step(0.6, false);
+        }
+        for (const auto& input : recorded) {
+            REQUIRE(dispatch_settled(session, input).diagnostics.empty());
+            for (int tick = 0; tick < ticks; ++tick) {
+                // The live device of a Replay runs elsewhere and must not matter.
+                if (session.active_synchronized_line_voice())
+                    session.set_line_voice_position(sample(session, 37.0 * tick));
+                REQUIRE(dispatch_settled(session, core::AdvanceTimeInput{std::chrono::microseconds{
+                                                      48000 / ticks}})
+                            .diagnostics.empty());
+            }
+        }
+        Outcome outcome;
+        for (const auto& operation : fixture.presentation.audio_operations)
+            outcome.audio.push_back(operation.purpose);
+        outcome.expression = durable(session);
+        outcome.next_cue = frame(session).position.next_cue;
+        outcome.progress = frame(session).position.reveal_progress;
+        if (replay)
+            CHECK(shown(fixture.presentation) == "happy");
+        return outcome;
+    };
+    const auto live = play(false, 3);
+    CHECK(live.audio == std::vector{core::compiled::AudioPurpose::Voice});
+    CHECK(live.expression == "sad");
+    CHECK(play(true, 1) == live);
+    CHECK(play(true, 16) == live);
 }
 } // namespace noveltea::script::test

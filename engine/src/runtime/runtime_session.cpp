@@ -1,5 +1,7 @@
 #include "runtime_session_internal.hpp"
 
+#include <noveltea/core/dialogue_cues.hpp>
+
 namespace noveltea::runtime {
 namespace {
 
@@ -1236,6 +1238,30 @@ void RuntimeSession::Impl::set_effective_gameplay_pause(core::EffectiveGameplayP
     m_force_publication = true;
 }
 
+const core::LineVoicePosition* RuntimeSession::Impl::live_line_voice_position() const
+{
+    if (!m_line_voice_position || m_audio_replay_active)
+        return nullptr;
+    const auto voice = active_synchronized_line_voice();
+    return voice && voice->operation == m_line_voice_position->operation ? &*m_line_voice_position
+                                                                         : nullptr;
+}
+
+void RuntimeSession::Impl::set_line_voice_position(std::optional<core::LineVoicePosition> position)
+{
+    assert_owner_thread();
+    if (m_line_voice_position == position)
+        return;
+    const auto span = [&] {
+        return core::active_expression_span(m_project, m_kernel->state(), m_runtime_locale,
+                                            live_line_voice_position());
+    };
+    const auto* before = span();
+    m_line_voice_position = std::move(position);
+    if (span() != before)
+        m_force_publication = true;
+}
+
 bool RuntimeSession::Impl::explicit_gameplay_paused() const noexcept
 {
     assert_owner_thread();
@@ -1528,6 +1554,11 @@ const std::vector<core::RecordedAudioBoundary>&
 RuntimeSession::recorded_audio_boundaries() const noexcept
 {
     return m_impl->m_recorded_audio_boundaries;
+}
+
+void RuntimeSession::set_line_voice_position(std::optional<core::LineVoicePosition> position)
+{
+    m_impl->set_line_voice_position(std::move(position));
 }
 
 void RuntimeSession::set_effective_gameplay_pause(core::EffectiveGameplayPause pause) noexcept

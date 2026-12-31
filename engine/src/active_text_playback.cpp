@@ -301,7 +301,13 @@ ActiveTextPlaybackState update_active_text_playback(const ActiveTextPlaybackStat
         next.locked = false;
     }
     const auto& beats = input.pacing.beats;
-    while (!next.inline_wait) {
+    // Both boundaries count as inside, so punctuation at the end does not delay the text after it.
+    const auto voiced = [&](float position) {
+        return input.voice && position >= input.voice->begin && position <= input.voice->end;
+    };
+    if (voiced(cursor) && !next.locked)
+        next.pause_remaining = 0.0f;
+    while (!next.inline_wait && !input.reveal_held) {
         if (next.pause_remaining > 0.0f) {
             const float used = std::min(remaining, next.pause_remaining);
             next.pause_remaining -= used;
@@ -328,7 +334,7 @@ ActiveTextPlaybackState update_active_text_playback(const ActiveTextPlaybackStat
             const auto beat = beats[next.next_beat++];
             switch (beat.kind) {
             case core::RichTextBeat::Pause:
-                if (!snap && !fast_prefix)
+                if (!snap && !fast_prefix && !voiced(static_cast<float>(beat.glyph_index)))
                     next.pause_remaining = beat.seconds;
                 break;
             case core::RichTextBeat::LockedPause:
@@ -356,6 +362,20 @@ ActiveTextPlaybackState update_active_text_playback(const ActiveTextPlaybackStat
             break;
         const auto index = static_cast<std::size_t>(cursor);
         const float boundary = std::min(count, static_cast<float>(index + 1));
+        if (!snap && !fast_prefix && input.voice) {
+            if (input.voice->hold_from && cursor >= *input.voice->hold_from)
+                break;
+            if (cursor >= input.voice->begin && cursor < input.voice->end) {
+                const float target = std::min(input.voice->target, input.voice->end);
+                if (target <= cursor)
+                    break;
+                remaining = 0.0f;
+                cursor = std::min(target, boundary);
+                if (cursor < boundary)
+                    break;
+                continue;
+            }
+        }
         const float rate = index < input.pacing.rates.size()
                                ? (input.pacing.absolute_rates[index]
                                       ? input.pacing.rates[index]

@@ -57,6 +57,11 @@ struct RevealTimingTrack {
                                                std::uint32_t duration_ms,
                                                std::uint32_t display_length) noexcept;
 
+// The displayed boundary at `time_ms`, linear between markers and clamped to them outside. Of
+// markers at one time the last one counts.
+[[nodiscard]] double reveal_timing_position(std::span<const RevealTimingMarker> markers,
+                                            double time_ms) noexcept;
+
 // All timed speech data of one physical recording. The recording digest covers the authored source
 // file, so it does not change with the delivery codec.
 class PreparedSpeech {

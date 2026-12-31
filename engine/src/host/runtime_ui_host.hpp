@@ -1,5 +1,6 @@
 #pragma once
 
+#include "noveltea/core/line_voice_position.hpp"
 #include "noveltea/core/presentation_keys.hpp"
 #include "noveltea/runtime_ui_contracts.hpp"
 
@@ -65,6 +66,7 @@ public:
     active_text_presentation_phase() const noexcept = 0;
     virtual void append_speech_signal(core::SpeechSignalFrame&, bool) {}
     virtual void bind_speech_blip_host(ActiveTextSpeechBlipHost) {}
+    virtual void bind_line_voice_source(std::function<core::LineVoiceFrame()>) {}
     virtual void bind_title_document(const std::string& project_title, const std::string& subtitle,
                                      const std::string& start_label) = 0;
 

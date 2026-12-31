@@ -1,7 +1,9 @@
 #include <noveltea/core/dialogue_cues.hpp>
+#include <noveltea/core/prepared_speech.hpp>
 #include <noveltea/core/session_state.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 #include <variant>
 
@@ -79,21 +81,100 @@ DisplayedTextMap displayed_text_map(const CompiledProject& project, std::string_
     return DisplayedTextMap::identity(text->text, text->markup);
 }
 
-const compiled::DialogueSpeakerExpressionCue* active_expression_span(const CompiledProject& project,
-                                                                     const SessionState& state,
-                                                                     std::string_view locale)
+namespace {
+
+const DialogueFrame* foreground_line_frame(const SessionState& state)
 {
     const auto* frame = state.flow_stack().empty()
                             ? nullptr
                             : std::get_if<DialogueFrame>(&state.flow_stack().back());
-    if (!frame || frame->position.stage != DialogueFramePosition::Stage::ApplySegmentEffects)
-        return nullptr;
-    const auto* line = find_dialogue_line(project, *frame);
-    if (!line)
-        return nullptr;
+    return frame && frame->position.stage == DialogueFramePosition::Stage::ApplySegmentEffects
+               ? frame
+               : nullptr;
+}
+
+} // namespace
+
+std::optional<LineVoicePosition>
+sample_line_voice(const CompiledProject& project, const SessionState& state,
+                  std::string_view locale, const DialogueCueId& voice_cue,
+                  const std::optional<DialogueCueId>& next_voice_cue, AudioOperationId operation,
+                  const PreparedSpeech& speech, double time_ms)
+{
+    const auto* frame = foreground_line_frame(state);
+    const auto* line = frame ? find_dialogue_line(project, *frame) : nullptr;
+    if (!line || !std::isfinite(time_ms))
+        return std::nullopt;
+    const auto* track =
+        speech.find_reveal_track({std::string(frame->dialogue.text()), std::string(line->id.text()),
+                                  std::string(voice_cue.text()), std::string(locale)});
+    if (!track)
+        return std::nullopt;
+
     const auto text = state.presented_text();
     const auto message = dialogue_cue_message(*line, text);
+    const compiled::DialogueSemanticCue* cue = nullptr;
+    const compiled::DialogueSemanticCue* next = nullptr;
+    std::size_t synchronized_voices = 0;
+    for (const auto& candidate : line->cues) {
+        const auto* voice = std::get_if<compiled::DialogueVoiceCue>(&candidate);
+        if (!voice || !voice->speech_sync)
+            continue;
+        ++synchronized_voices;
+        if (voice->id == voice_cue)
+            cue = &candidate;
+        else if (next_voice_cue && voice->id == *next_voice_cue)
+            next = &candidate;
+    }
+    if (!cue)
+        return std::nullopt;
+    const auto placement = resolved_dialogue_cue_placement(*cue, project, locale, message);
+    // Only a lone Voice covers its Line without an explicit span.
+    if (!placement.end && synchronized_voices != 1)
+        return std::nullopt;
+    const auto map = displayed_text_map(project, locale, text);
+    const auto end = placement.end.value_or(map.authored_length());
+    if (end <= placement.start || end > map.authored_length() ||
+        end - placement.start != track->display_length)
+        return std::nullopt;
+
+    const double grapheme = reveal_timing_position(track->markers, time_ms);
+    const auto whole = static_cast<std::uint64_t>(grapheme);
+    const double low = map.progress(placement.start + whole);
+    const double high = map.progress(std::min(placement.start + whole + 1, end));
+    LineVoicePosition result{.frame = frame->frame_id,
+                             .dialogue = frame->dialogue,
+                             .segment = line->id,
+                             .text_locale = std::string(locale),
+                             .operation = operation,
+                             .begin = map.progress(placement.start),
+                             .end = map.progress(end),
+                             .position = low + (high - low) * (grapheme - std::floor(grapheme)),
+                             .time_ms = time_ms,
+                             .end_ms = static_cast<double>(track->markers.back().time_ms)};
+    if (next)
+        result.next_begin =
+            map.progress(resolved_dialogue_cue_placement(*next, project, locale, message).start);
+    return result;
+}
+
+const compiled::DialogueSpeakerExpressionCue* active_expression_span(const CompiledProject& project,
+                                                                     const SessionState& state,
+                                                                     std::string_view locale,
+                                                                     const LineVoicePosition* voice)
+{
+    const auto* frame = foreground_line_frame(state);
+    const auto* line = frame ? find_dialogue_line(project, *frame) : nullptr;
+    if (!line)
+        return nullptr;
+    if (voice && (voice->frame != frame->frame_id || voice->dialogue != frame->dialogue ||
+                  voice->segment != line->id || voice->text_locale != locale))
+        voice = nullptr;
+    const auto text = state.presented_text();
+    const auto message = dialogue_cue_message(*line, text);
+    const auto reveal = frame->position.reveal_progress;
     std::optional<DisplayedTextMap> map;
+    const compiled::DialogueSpeakerExpressionCue* revealed = nullptr;
     for (const auto& cue : line->cues) {
         const auto* expression = std::get_if<compiled::DialogueSpeakerExpressionCue>(&cue);
         if (!expression || !expression->position.end)
@@ -103,11 +184,17 @@ const compiled::DialogueSpeakerExpressionCue* active_expression_span(const Compi
             continue;
         if (!map)
             map = displayed_text_map(project, locale, text);
-        const auto progress = frame->position.reveal_progress;
-        if (map->progress(placement.start) <= progress && progress < map->progress(*placement.end))
-            return expression;
+        const double begin = map->progress(placement.start);
+        const double end = map->progress(*placement.end);
+        const auto contains = [&](double progress) { return begin <= progress && progress < end; };
+        if (voice && begin < voice->end && voice->begin < end) {
+            if (contains(voice->position))
+                return expression;
+        } else if (!revealed && contains(reveal)) {
+            revealed = expression;
+        }
     }
-    return nullptr;
+    return revealed;
 }
 
 } // namespace noveltea::core

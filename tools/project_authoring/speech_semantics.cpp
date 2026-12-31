@@ -93,6 +93,23 @@ std::vector<std::string> graphemes(std::string_view text)
     return result;
 }
 
+bool has_hard_stop(const core::RichTextDocument& document, std::size_t begin, std::size_t end)
+{
+    std::size_t position = 0;
+    const auto inside = [&] { return begin < position && position < end; };
+    for (std::size_t index = 0; index < document.runs.size(); ++index) {
+        const auto& run = document.runs[index];
+        if (inside() &&
+            (run.beat == core::RichTextBeat::Wait || run.beat == core::RichTextBeat::LockedPause ||
+             std::ranges::find(document.page_breaks, index, &core::RichTextPageBreak::run_index) !=
+                 document.page_breaks.end()))
+            return true;
+        if (run.beat == core::RichTextBeat::None)
+            position += core::rich_text_grapheme_starts(run.text).size();
+    }
+    return false;
+}
+
 SpeechRealization realize_span(const core::RichTextDocument& document,
                                std::vector<std::string> units, std::size_t begin, std::size_t end)
 {
@@ -124,6 +141,7 @@ SpeechRealization realize_span(const core::RichTextDocument& document,
     }
     result.units.assign(std::make_move_iterator(units.begin() + static_cast<std::ptrdiff_t>(begin)),
                         std::make_move_iterator(units.begin() + static_cast<std::ptrdiff_t>(end)));
+    result.hard_stop = has_hard_stop(document, begin, end);
     result.display_fingerprint = fingerprint("noveltea.speech.display", result.units);
     result.spoken_fingerprint = fingerprint("noveltea.speech.spoken", {std::move(spoken)});
     return result;
@@ -635,6 +653,13 @@ ValidationResult validate_project_speech(SpeechProject& project, const SpeechVal
                               track.key.text_locale};
             if (status.state == SpeechTrackState::Current) {
                 current.insert(std::move(identity));
+                if (status.cue->policy != "off" && status.realization->hard_stop)
+                    add(status.cue->path + "/position", "speech.voice.hard_stop",
+                        "The text for '" + track.key.text_locale +
+                            "' has a [wait], [pause lock] or [page] inside this Voice. The text "
+                            "stops there while the recording plays on. Use a separate recording "
+                            "for each part.",
+                        false, "records/dialogues/" + track.key.dialogue + ".yaml");
                 continue;
             }
             stale.emplace(std::move(identity), status.message);

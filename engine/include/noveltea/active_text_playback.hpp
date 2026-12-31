@@ -46,6 +46,16 @@ struct ActiveTextPacingPlan {
 make_active_text_pacing_plan(const core::RichTextDocument& page,
                              const ActiveTextPlaybackConfig& config = {});
 
+// Reveal target of a live Voice, in graphemes of the current page. Values may lie outside the page.
+// Between `begin` and `end` the text follows `target` and ignores rates and soft pauses.
+struct ActiveTextVoicePacing {
+    float begin = 0.0f;
+    float end = 0.0f;
+    float target = 0.0f;
+    // Text waits here for the recording that starts after this one.
+    std::optional<float> hold_from = std::nullopt;
+};
+
 struct ActiveTextPlaybackInput {
     std::string body_key;
     std::size_t glyph_count = 0;
@@ -58,6 +68,9 @@ struct ActiveTextPlaybackInput {
     bool semantic_skip = false;
     bool line_seen = false;
     float initial_progress = 0.0f;
+    std::optional<ActiveTextVoicePacing> voice = std::nullopt;
+    // Replay owns reveal progress. Only the fade advances.
+    bool reveal_held = false;
 };
 
 struct ActiveTextPlaybackState {

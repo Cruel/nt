@@ -16,6 +16,9 @@
 namespace noveltea::ui::rmlui {
 namespace {
 
+// Longer playhead jumps than this come from a seek or a held text, not from audio buffering.
+constexpr double voice_time_tolerance_ms = 250.0;
+
 constexpr float kActiveTextBaseSize = 17.0f;
 
 core::RichTextDocument active_text_document(const core::TypedRuntimeUIViewState& state,
@@ -136,6 +139,24 @@ double active_text_overall_progress(const core::RichTextDocument& document, std:
                : std::clamp(static_cast<double>(revealed) / static_cast<double>(total), 0.0, 1.0);
 }
 
+struct PageExtent {
+    std::uint64_t first = 0;
+    std::uint64_t total = 0;
+};
+
+PageExtent active_text_page_extent(const core::RichTextDocument& document, std::size_t page_index)
+{
+    PageExtent result;
+    for (std::size_t page = 0; page < active_text_page_count(document); ++page) {
+        const auto length =
+            core::displayed_grapheme_count(active_text_document_page(document, page));
+        if (page < page_index)
+            result.first += length;
+        result.total += length;
+    }
+    return result;
+}
+
 void remap_active_text_progress(const core::RichTextDocument& document, double overall_progress,
                                 std::size_t& page_index, float& page_progress,
                                 std::size_t preferred_page = 0)
@@ -168,7 +189,7 @@ void remap_active_text_progress(const core::RichTextDocument& document, double o
 
 std::optional<core::RuntimeInputMessage>
 dialogue_reveal_input(const core::TypedRuntimeUIViewState* view, std::size_t page_index,
-                      float reveal_progress, bool skipping,
+                      float reveal_progress, bool skipping, bool keeps_voice,
                       const ShaderMaterialProject* shader_materials)
 {
     if (view == nullptr || view->scene || !view->dialogue || !view->dialogue->line ||
@@ -179,9 +200,9 @@ dialogue_reveal_input(const core::TypedRuntimeUIViewState* view, std::size_t pag
     if (progress < view->dialogue->reveal_progress ||
         (progress == view->dialogue->reveal_progress && page_index == view->dialogue->reveal_page))
         return std::nullopt;
-    return core::RuntimeInputMessage{
-        core::AdvanceDialogueRevealInput{view->dialogue->frame, view->dialogue->dialogue,
-                                         *view->dialogue->segment, progress, skipping, page_index}};
+    return core::RuntimeInputMessage{core::AdvanceDialogueRevealInput{
+        view->dialogue->frame, view->dialogue->dialogue, *view->dialogue->segment, progress,
+        skipping, page_index, keeps_voice}};
 }
 
 bool interactable_available(const core::TypedRuntimeUIViewState& view,
@@ -228,6 +249,9 @@ void ActiveTextPresenter::set_reveal_speed(const core::TextRevealSpeed& speed) n
 
 void ActiveTextPresenter::reset_playback() noexcept
 {
+    m_voice_follow.reset();
+    m_voice_catch_up_progress = 0.0;
+    m_line_start_sent = false;
     if (m_speech_has_line)
         m_speech_resets.reset_speaker(m_speech_speaker);
     m_speech_has_line = false;
@@ -337,6 +361,48 @@ bool ActiveTextPresenter::poll_font_requests()
     return !pending;
 }
 
+std::optional<ActiveTextVoicePacing>
+ActiveTextPresenter::follow_voice(const core::TypedRuntimeUIViewState& view,
+                                  const core::RichTextDocument& document,
+                                  std::optional<core::LineVoicePosition> sample)
+{
+    const auto* dialogue = !view.scene && view.dialogue ? &*view.dialogue : nullptr;
+    // A retained view can be older than the session the sample came from.
+    if (sample &&
+        (!dialogue || sample->frame != dialogue->frame || sample->dialogue != dialogue->dialogue ||
+         dialogue->segment != sample->segment || sample->text_locale != view.locale.active_locale))
+        sample.reset();
+    if (sample) {
+        if (!m_voice_follow || m_voice_follow->position.operation != sample->operation)
+            m_voice_follow = VoiceFollow{*sample, sample->time_ms};
+        else
+            m_voice_follow->position = std::move(*sample);
+    } else {
+        if (!m_voice_follow || m_voice_follow->position.text_locale != view.locale.active_locale ||
+            m_voice_follow->position.end_ms - m_voice_follow->position.time_ms >
+                voice_time_tolerance_ms)
+            return std::nullopt;
+        // The recording ran out, so all of its text is due once no hard stop holds it.
+        m_voice_follow->position.position = m_voice_follow->position.end;
+        m_voice_follow->position.next_begin.reset();
+    }
+
+    const auto extent = active_text_page_extent(document, m_page_index);
+    const auto to_page = [&](double progress) {
+        const double grapheme = progress * static_cast<double>(extent.total);
+        const double whole = std::round(grapheme);
+        return static_cast<float>((std::abs(grapheme - whole) < 1e-6 ? whole : grapheme) -
+                                  static_cast<double>(extent.first));
+    };
+    const auto& position = m_voice_follow->position;
+    return ActiveTextVoicePacing{.begin = to_page(position.begin),
+                                 .end = to_page(position.end),
+                                 .target = to_page(position.position),
+                                 .hold_from = position.next_begin
+                                                  ? std::optional{to_page(*position.next_begin)}
+                                                  : std::nullopt};
+}
+
 std::optional<core::RuntimeInputMessage>
 ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float delta_seconds,
                              bool semantic_skip, bool line_seen,
@@ -380,6 +446,11 @@ ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float de
                         : m_overall_reveal_progress)
             : 0.0;
     float initial_progress = 0.0f;
+    if (!same_occurrence || cursor_rolled_back) {
+        m_voice_follow.reset();
+        m_voice_catch_up_progress = 0.0;
+        m_line_start_sent = false;
+    }
     if (!content_key.empty() && content_key != m_content_key) {
         m_page_index = 0;
         m_overall_reveal_progress = 0.0;
@@ -416,7 +487,27 @@ ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float de
     input.initial_progress = initial_progress;
     input.semantic_skip = semantic_skip;
     input.line_seen = line_seen;
+    auto voice_frame = m_voice_source ? m_voice_source() : core::LineVoiceFrame{};
+    input.reveal_held = voice_frame.replay;
+    bool catching_up = false;
+    // A paused frame has no time to spend. Voice can run on and the text catches up later.
+    if (view && !voice_frame.replay && input.delta_seconds > 0.0f &&
+        !view->effective_gameplay_pause.paused)
+        input.voice = follow_voice(*view, document, std::move(voice_frame.position));
+    if (input.voice) {
+        const double elapsed_ms = m_voice_follow->position.time_ms - m_voice_follow->followed_ms;
+        catching_up = !m_playback_config.instant_reveal &&
+                      (m_voice_follow->behind_stop ||
+                       elapsed_ms > static_cast<double>(input.delta_seconds) * 1000.0 +
+                                        voice_time_tolerance_ms);
+    }
     m_playback = update_active_text_playback(m_playback, input, m_playback_config);
+    if (input.voice) {
+        m_voice_follow->behind_stop = m_playback.locked || m_playback.inline_wait ||
+                                      (m_playback.pacing_complete && input.page_break);
+        if (!m_voice_follow->behind_stop)
+            m_voice_follow->followed_ms = m_voice_follow->position.time_ms;
+    }
     if (m_playback.page_timer_expired && m_page_index + 1u < m_page_count) {
         ++m_page_index;
         m_playback = update_active_text_playback(
@@ -466,12 +557,29 @@ ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float de
             }
         }
     }
-    if (view)
+    if (view) {
+        const double previous_progress = m_overall_reveal_progress;
         m_overall_reveal_progress =
             active_text_overall_progress(document, m_page_index, m_playback.reveal_progress);
+        if (catching_up && m_overall_reveal_progress > previous_progress)
+            m_voice_catch_up_progress = m_overall_reveal_progress;
+    }
+    if (input.reveal_held)
+        return std::nullopt;
+    // The mark stays until the session accepts it, because a waiting cue drops proposals.
+    const bool missed_cues = dialogue && dialogue->reveal_progress < m_voice_catch_up_progress;
     if (auto reveal = dialogue_reveal_input(view, m_page_index, m_playback.reveal_progress,
-                                            semantic_skip, m_shader_materials))
+                                            semantic_skip || missed_cues,
+                                            missed_cues && !semantic_skip, m_shader_materials))
         return reveal;
+    // Cues at the very start run before the first grapheme shows, so a Voice there can pace it.
+    if (dialogue && dialogue->segment && dialogue->line && !m_line_start_sent &&
+        dialogue->reveal_progress == 0.0 && dialogue->reveal_page == 0 &&
+        input.delta_seconds > 0.0f && !view->effective_gameplay_pause.paused) {
+        m_line_start_sent = true;
+        return core::RuntimeInputMessage{core::AdvanceDialogueRevealInput{
+            dialogue->frame, dialogue->dialogue, *dialogue->segment, 0.0, false, m_page_index}};
+    }
     if (view && view->can_continue && !view->effective_gameplay_pause.paused &&
         m_playback.pacing_complete && m_playback.no_wait && !m_no_wait_emitted &&
         m_page_index + 1u == m_page_count) {
@@ -707,7 +815,7 @@ ActiveTextPresenter::activate_continue(const core::TypedRuntimeUIViewState* view
                                              m_page_index, m_playback.reveal_progress);
         activation.local_state_changed = true;
         activation.input = dialogue_reveal_input(view, m_page_index, m_playback.reveal_progress,
-                                                 true, m_shader_materials);
+                                                 true, true, m_shader_materials);
         return activation;
     }
     if (m_playback.can_continue) {
@@ -727,7 +835,7 @@ ActiveTextPresenter::activate_continue(const core::TypedRuntimeUIViewState* view
             m_time_seconds = 0.0;
             activation.local_state_changed = true;
             activation.input =
-                dialogue_reveal_input(view, m_page_index, 0.0f, false, m_shader_materials);
+                dialogue_reveal_input(view, m_page_index, 0.0f, false, false, m_shader_materials);
         } else if (!m_no_wait_emitted) {
             activation.input = core::RuntimeInputMessage{core::ContinueInput{}};
             if (m_playback.no_wait)

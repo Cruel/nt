@@ -15,6 +15,7 @@
 #include "noveltea/boundary/running_game_loader.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/package_export.hpp"
+#include "noveltea/core/prepared_speech.hpp"
 #include "noveltea/jobs/inline_job_executor.hpp"
 #include "noveltea/script/script_runtime.hpp"
 #include "noveltea/text/text_asset_loader.hpp"
@@ -26,6 +27,7 @@
 #include "support/phase5a_rollback_fixture.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <cmath>
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
@@ -135,6 +137,12 @@ public:
     AudioBackendStats stats() const override { return {}; }
     void collect_finished_voices() override {}
 
+    std::optional<double> voice_position_ms(AudioVoiceHandle voice) const override
+    {
+        return voice_active(voice) ? position_ms : std::nullopt;
+    }
+
+    std::optional<double> position_ms;
     std::map<AudioBus, float> volumes;
     unsigned ducking_resets = 0;
     std::vector<std::pair<AudioBus, AudioFilterUpdate>> filters;
@@ -1650,6 +1658,147 @@ TEST_CASE("GameHost Audio Filter ramps snap through semantic and VN Skip inputs"
     }
     CHECK(has_update(AudioFilterTransition::Snap, false));
     CHECK_FALSE(has_update(AudioFilterTransition::Ramp, false));
+    host.shutdown();
+}
+
+TEST_CASE("GameHost paces ActiveText from the Voice Playhead of the current recording",
+          "[voice-reveal]")
+{
+    using namespace std::chrono_literals;
+    using Json = jsoncons::json;
+    test::RuntimeUiLifecycleFixture fixture;
+    auto project =
+        noveltea::core::json_access::parse(localized_dialogue_cue_compiled_project_fixture())
+            .value();
+    const std::string english = "assets/.prepared-audio/voice.ogg";
+    const std::string spanish = "assets/.prepared-audio/voice-es.ogg";
+    project["resources"]["assets"] =
+        Json::parse(R"([{"id":"voice","kind":"audio","aliases":[],"localized":[
+            {"locale":"es","state":"variant","asset":{"kind":"asset","id":"voice-es"}}]},
+            {"id":"voice-es","kind":"audio","aliases":[]}])");
+    project["resources"]["assets"][0]["path"] = english;
+    project["resources"]["assets"][1]["path"] = spanish;
+    const auto position = Json::parse(R"({"start":0,"order":0})");
+    auto cue = Json::parse(R"({"id":"voice","kind":"voice","asset":{"kind":"asset","id":"voice"},
+        "pausePolicy":"gameplay","gain":1.0,"pan":0.0,"waitForCompletion":false,
+        "skipBehavior":"stop"})");
+    cue["position"] = position;
+    project["definitions"]["dialogues"][0]["program"]["blocks"][0]["segments"][0]["cues"] =
+        Json::array({cue});
+    for (auto& catalog : project["localization"]["catalogs"].array_range())
+        for (auto& entry : catalog["entries"].array_range())
+            if (entry.contains("dialogueCues"))
+                entry["dialogueCues"] =
+                    Json::array({Json::object({{"id", "voice"}, {"position", position}})});
+    const auto encoded = noveltea::core::json_access::dump(project);
+    fixture.project_assets().add("voice.json", assets::AssetBytes(encoded.begin(), encoded.end()),
+                                 "voice-reveal");
+    const auto add_timing = [&](const char* asset, const char* locale,
+                                std::vector<core::RevealTimingMarker> markers) {
+        const auto speech =
+            core::PreparedSpeech::create(
+                {}, 2000,
+                {{{"localized", "line", "voice", locale}, {}, {}, 10, std::move(markers)}})
+                .value();
+        const auto container = core::encode_prepared_speech(speech).value();
+        assets::AssetBytes bytes;
+        for (const auto byte : container)
+            bytes.push_back(std::to_integer<std::uint8_t>(byte));
+        fixture.project_assets().add(core::prepared_speech_path(asset), std::move(bytes),
+                                     "voice-reveal");
+    };
+    add_timing("voice", "en", {{0, 0}, {1000, 10}});
+    add_timing("voice-es", "es", {{0, 0}, {400, 0}, {1000, 6}, {2000, 10}});
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    auto& scripts = fixture.scripts();
+    auto backend = std::make_unique<RecordingBusAudioBackend>();
+    auto* recorded = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(fixture.assets()));
+    fixture.assets().bind_audio_loader(&audio);
+    assets::MandatoryPublicationScope leases(fixture.assets(),
+                                             assets::AssetLeaseLookupScope::Runtime);
+    std::vector<assets::StructuredAssetRequestDescriptor> requests;
+    for (const auto& path : {english, spanish}) {
+        assets::AudioAssetRequest request{
+            .path = "project:/" + path, .mode = AudioLoadMode::Auto, .kind = AudioClipKind::Voice};
+        requests.push_back({.request = request,
+                            .cache_key = assets::make_audio_cache_key(
+                                request, fixture.assets().source_generation_on_owner())});
+    }
+    assets::MandatoryAssetRequestGroup group(fixture.assets(), std::move(requests));
+    REQUIRE(fixture.run_asset_jobs_until_idle());
+    group.poll_on_owner();
+    auto ready = group.take_ready_leases_on_owner();
+    REQUIRE(ready);
+    auto transaction = leases.begin_transaction_on_owner(
+        std::move(*ready), fixture.assets().source_generation_on_owner());
+    REQUIRE(transaction.commit_on_owner(false));
+    core::TypedMemorySaveSlotStore saves;
+    core::MemoryPlayerProfileStorage storage;
+    FakeLayoutRealizer layout_realizer;
+    FakeSystemLayoutHost system_layout_host;
+    core::RuntimeClock clock;
+    GameHostHostValues values;
+    GameHost host({.content_assets = fixture.assets(),
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = clock,
+                   .host_values = values,
+                   .system_layout_host = system_layout_host,
+                   .script_certifier = scripts});
+    host.bind_profile_storage(&storage);
+    REQUIRE(host.load_compiled_project({.logical_path = "project:/voice.json",
+                                        .runtime_locale = "en",
+                                        .load_title_screen = false,
+                                        .stop_runtime_after_load = false},
+                                       {}));
+    // Runs one host frame at a playhead position and returns the revealed characters.
+    const auto play = [&](std::optional<double> position_ms,
+                          std::chrono::microseconds delta = 10ms) {
+        recorded->position_ms = position_ms;
+        REQUIRE(host.dispatch_pending_runtime_inputs());
+        REQUIRE(host.submit_runtime_input(core::AdvanceTimeInput{delta, delta}).accepted());
+        host.poll_runtime_presentation();
+        ui.begin_frame({.gameplay_delta = delta}, false, host.runtime_user_settings().preferences(),
+                       host.vn_playback_frame());
+        REQUIRE(fixture.run_asset_jobs_until_idle());
+        REQUIRE(host.flush_runtime_presentation());
+        REQUIRE(host.dispatch_pending_runtime_inputs());
+        REQUIRE(host.submit_runtime_input(core::AdvanceTimeInput{}).accepted());
+        return std::lround(host.runtime_publication()->gameplay_ui.dialogue->reveal_progress * 10);
+    };
+    CHECK(play(std::nullopt, 1ms) == 0); // starts the Voice before any text shows
+    CHECK(play(0) == 0);
+    REQUIRE(recorded->played.size() == 1);
+    REQUIRE(host.line_voice_position());
+    CHECK(play(200) == 2);
+    CHECK(play(200, 300ms) == 2);
+
+    SECTION("a text language switch follows the new recording without rewinding")
+    {
+        REQUIRE(host.commit_runtime_locale("es").accepted());
+        host.runtime_presentation().begin_locale_media_transition();
+        (void)play(std::nullopt, 0ms);
+        (void)play(300, 0ms);
+        REQUIRE(recorded->played.back().second.path == "project:/" + spanish);
+        CHECK(play(300) == 2);
+        CHECK(play(500) == 2);
+        CHECK(play(900) == 5);
+    }
+    SECTION("the player can turn synchronization off")
+    {
+        auto preferences = host.runtime_user_settings().preferences();
+        preferences.sync_text_to_voice = false;
+        REQUIRE(host.persist_runtime_user_settings(
+            host.runtime_user_settings().with_preferences(preferences).value()));
+        CHECK_FALSE(host.line_voice_position());
+        CHECK(play(210, 100ms) == 5);
+    }
     host.shutdown();
 }
 

@@ -41,6 +41,30 @@ focused typography preview uses the same function, so preview and game agree. De
 - New text fades in, and old text fades out before the box is empty. The continue marker appears only
   when a click would do something.
 
+### Text driven by a Voice
+
+A Voice with matching [speech timing](../engine/ASSET.md#speech-timing) paces the text it covers. Each frame
+`GameHost::line_voice_position()` maps the
+[Voice Playhead](../runtime/AUDIO_PLAYBACK.md#voice-playhead-and-dialogue-voice-serialization) to a displayed
+position, and the presenter follows it. Between two markers the text moves evenly. Markers at one position hold
+it, and markers at one time reveal a burst.
+
+- Inside the span, rates, soft pauses and punctuation pauses do nothing. Text outside it has ordinary pacing.
+- The first frame of a Line reports progress 0, so a Voice at the start begins before the first letter shows.
+- Without matching timing, without a playhead, or with the player's **Synchronize text to voice** off, the text
+  uses ordinary pacing from where it is. It never waits for a Voice that cannot report a position.
+- Clicks, instant reveal, `[fast]` and Skip still reveal ahead. Text never moves back: after a backward seek or
+  a late start it waits until the Voice passes it.
+- `[wait]`, locked pauses and pages hold the text while the Voice plays on. On release the text catches up to
+  the Voice, or to the end of the span if the recording is over, but not past the next stop. Validation warns
+  about such stops with `speech.voice.hard_stop`.
+- Gameplay pause freezes the text even if the recording keeps playing.
+- If the next recording is queued, the text waits at its start until the current one ends.
+- After a stop, a pause or a jump of more than 250 ms, the text has missed cues. The presenter sends them with
+  `skipping`, which drops disposable effects, and with `keeps_voice`, which still queues synchronized Voices.
+  Clicks send both too. Semantic Skip sends only `skipping`.
+- While recorded audio is replayed the presenter sends no progress and shows what the session has accepted.
+
 ### Speech blips
 
 Text Styles (`typography.yaml`) may configure an optional `speechBlip` default (audio Asset, gain,

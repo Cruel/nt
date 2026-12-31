@@ -875,6 +875,7 @@ struct RuntimeUI::State {
     std::unique_ptr<ui::rmlui::RuntimeUiDataModel> data_model;
     std::unique_ptr<ui::rmlui::ActiveTextPresenter> active_text_presenter;
     host::ActiveTextSpeechBlipHost speech_blip_host;
+    std::function<core::LineVoiceFrame()> line_voice_source;
     std::unique_ptr<ui::rmlui::RuntimeUiPlaybackDriver> playback_driver;
     ui::rmlui::RuntimeUiTemplateResolver* template_resolver = nullptr;
     ui::rmlui::RuntimeUiComponentRegistry* component_registry = nullptr;
@@ -1905,6 +1906,7 @@ bool RuntimeUI::initialize(assets::AssetManager* assets, SDL_Window* window,
                                                    shader_materials);
         m_state->active_text_presenter->set_speech_blip_host(
             {m_state->speech_blip_host.line_voice_active, m_state->speech_blip_host.play_blip});
+        m_state->active_text_presenter->set_voice_source(m_state->line_voice_source);
     }
     m_state->template_resolver = new ui::rmlui::RuntimeUiTemplateResolver(*assets);
 
@@ -3192,9 +3194,10 @@ void RuntimeUI::begin_frame(const core::RuntimeClockUpdate& clocks, bool refresh
                 if (activation.input) {
                     if (controller.skip_active()) {
                         if (auto* reveal =
-                                activation.input->get_if<core::AdvanceDialogueRevealInput>())
+                                activation.input->get_if<core::AdvanceDialogueRevealInput>()) {
                             reveal->skipping = true;
-                        else if (activation.input->holds<core::ContinueInput>())
+                            reveal->keeps_voice = false;
+                        } else if (activation.input->holds<core::ContinueInput>())
                             activation.input = core::RuntimeInputMessage{core::FastForwardInput{}};
                     }
                     (void)m_state->action_gateway->dispatch_input(*activation.input);
@@ -4161,6 +4164,15 @@ void RuntimeUI::bind_speech_blip_host(host::ActiveTextSpeechBlipHost blip_host)
         m_state->active_text_presenter->set_speech_blip_host(
             {m_state->speech_blip_host.line_voice_active, m_state->speech_blip_host.play_blip});
     }
+}
+
+void RuntimeUI::bind_line_voice_source(std::function<core::LineVoiceFrame()> source)
+{
+    if (!m_state)
+        return;
+    m_state->line_voice_source = std::move(source);
+    if (m_state->active_text_presenter)
+        m_state->active_text_presenter->set_voice_source(m_state->line_voice_source);
 }
 
 void RuntimeUI::bind_message_localization(const core::compiled::Localization& localization,

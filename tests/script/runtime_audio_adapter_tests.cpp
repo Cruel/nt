@@ -15,6 +15,7 @@
 #include "noveltea/core/compiled_package_codec.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/player_bootstrap.hpp"
+#include "noveltea/core/prepared_speech.hpp"
 #include "noveltea/core/session_state.hpp"
 #include "noveltea/runtime_audio_adapter.hpp"
 #include "noveltea/runtime_presentation_bridge.hpp"
@@ -5741,7 +5742,18 @@ TEST_CASE("Voice Playhead samples track exact occurrences across simultaneous vo
           "[voice-playhead][speech-signal]")
 {
     assets::AssetManager assets;
-    assets.mount("project", std::make_shared<assets::MemoryAssetSource>());
+    auto files = std::make_shared<assets::MemoryAssetSource>();
+    const auto timing =
+        core::PreparedSpeech::create(
+            {}, 1000, {{{"talk", "line", "voice", "en"}, {}, {}, 1, {{0, 0}, {9, 1}}}})
+            .value();
+    const auto encoded = core::encode_prepared_speech(timing).value();
+    const auto bytes = std::as_bytes(std::span(encoded));
+    files->add(
+        "assets/.prepared-audio/voice-a-ja/speech.ntsp",
+        assets::AssetBytes(reinterpret_cast<const std::uint8_t*>(bytes.data()),
+                           reinterpret_cast<const std::uint8_t*>(bytes.data()) + bytes.size()));
+    assets.mount("project", files);
     auto backend = std::make_unique<FakeAudioBackend>();
     auto* fake = backend.get();
     AudioSystem audio(std::move(backend));
@@ -5779,8 +5791,9 @@ TEST_CASE("Voice Playhead samples track exact occurrences across simultaneous vo
     assets::MandatoryPublicationScope extra_leases(assets, assets::AssetLeaseLookupScope::Runtime);
     {
         std::vector<assets::StructuredAssetRequestDescriptor> requests;
-        for (const auto* path : {"project:/audio/voice-a-en.ogg", "project:/audio/voice-a-ja.ogg",
-                                 "project:/audio/voice-b-en.ogg"}) {
+        for (const auto* path :
+             {"project:/audio/voice-a-en.ogg", "project:/assets/.prepared-audio/voice-a-ja.ogg",
+              "project:/audio/voice-b-en.ogg"}) {
             assets::AudioAssetRequest req{
                 .path = path, .mode = AudioLoadMode::Auto, .kind = AudioClipKind::Voice};
             requests.push_back({.request = req,
@@ -5981,8 +5994,9 @@ TEST_CASE("Voice Playhead samples track exact occurrences across simultaneous vo
     // Locale replacement suspends the old recording's playhead, advances generation on resume,
     // and preserves start_sequence.
     const auto pre_locale_gen = s1.playback_generation;
-    resolver.map.insert_or_assign(logical_a,
-                                  std::pair{physical_a_ja, "project:/audio/voice-a-ja.ogg"});
+    CHECK_FALSE(adapter.prepared_speech(op1));
+    resolver.map.insert_or_assign(
+        logical_a, std::pair{physical_a_ja, "project:/assets/.prepared-audio/voice-a-ja.ogg"});
     adapter.begin_locale_audio_transition(1);
     CHECK_FALSE(adapter.voice_playhead(op1).available());
     CHECK_FALSE(adapter.voice_playhead(op1).eligible());
@@ -5992,6 +6006,10 @@ TEST_CASE("Voice Playhead samples track exact occurrences across simultaneous vo
     const auto post_locale = adapter.voice_playhead(op1);
     REQUIRE(post_locale.available());
     CHECK(post_locale.physical_asset == physical_a_ja);
+    // Timing belongs to the physical recording, so it changes with it.
+    CHECK_FALSE(adapter.prepared_speech(op2));
+    REQUIRE(adapter.prepared_speech(op1));
+    CHECK(*adapter.prepared_speech(op1) == timing);
     CHECK(post_locale.playback_generation != pre_locale_gen);
     CHECK(post_locale.start_sequence == seq1);
     CHECK_FALSE(adapter.voice_playhead(op1, pre_locale_gen).available());

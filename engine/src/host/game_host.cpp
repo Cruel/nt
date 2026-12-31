@@ -3,7 +3,9 @@
 
 #include "noveltea/boundary/running_game_loader.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
+#include "noveltea/core/dialogue_cues.hpp"
 #include "noveltea/core/player_bootstrap.hpp"
+#include "noveltea/core/prepared_speech.hpp"
 #include "noveltea/runtime/runtime_command_gateway.hpp"
 #include "noveltea/script/script_runtime.hpp"
 #include "noveltea/world_transition.hpp"
@@ -605,6 +607,11 @@ GameHost::GameHost(Dependencies dependencies) noexcept
             [this](const core::AssetId& asset, float gain, float pitch) {
                 return m_runtime_audio_adapter.play_speech_blip(asset, gain, pitch);
             }});
+    m_dependencies.runtime_ui.bind_line_voice_source([this] {
+        return core::LineVoiceFrame{.replay = m_running_game &&
+                                              m_running_game->session().audio_replay_active(),
+                                    .position = line_voice_position()};
+    });
 }
 
 GameHost::~GameHost() { shutdown(); }
@@ -2129,6 +2136,36 @@ void GameHost::finalize_runtime_dispatch(
     }
 }
 
+std::optional<core::LineVoicePosition> GameHost::line_voice_position() const
+{
+    if (!m_running_game || !m_runtime_user_settings.preferences().sync_text_to_voice)
+        return std::nullopt;
+    const auto& session = m_running_game->session();
+    const auto voice = session.active_synchronized_line_voice();
+    if (session.audio_replay_active() || !voice)
+        return std::nullopt;
+    const auto playhead = m_runtime_audio_adapter.voice_playhead(voice->operation);
+    const auto speech = m_runtime_audio_adapter.prepared_speech(voice->operation);
+    if (!playhead.available() || !speech)
+        return std::nullopt;
+    return core::sample_line_voice(
+        m_running_game->package().project(), session.presentation_state(), session.runtime_locale(),
+        voice->cue_id, voice->next_cue_id, voice->operation, *speech, *playhead.position_ms);
+}
+
+void GameHost::update_expression_voice()
+{
+    auto& session = m_running_game->session();
+    auto position = line_voice_position();
+    // A seek hides the playhead for a few frames. Keep the face until the same Voice reports again.
+    if (!position && m_expression_voice && !session.audio_replay_active() &&
+        m_runtime_user_settings.preferences().sync_text_to_voice &&
+        m_runtime_audio_adapter.voice_operation_pending(m_expression_voice->operation))
+        return;
+    m_expression_voice = position;
+    session.set_line_voice_position(std::move(position));
+}
+
 bool GameHost::advance(GameHostAdvanceInput input)
 {
     if (!m_running_game)
@@ -2185,6 +2222,7 @@ bool GameHost::advance(GameHostAdvanceInput input)
         m_defer_presentation_flush = previous_defer_presentation_flush;
         return pending_accepted;
     }
+    update_expression_voice();
     auto clock_advance = submit_runtime_input(core::RuntimeInputMessage{core::AdvanceTimeInput{
         input.frame_clock.gameplay_delta, input.frame_clock.unscaled_presentation_delta}});
     if (m_lifecycle_state == LoadedGameLifecycleState::Running && m_runtime_publication &&

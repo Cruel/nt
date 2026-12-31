@@ -71,6 +71,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/dialogue_cues.hpp
     engine/include/noveltea/core/displayed_text.hpp
     engine/include/noveltea/core/transition_easing.hpp
+    engine/include/noveltea/core/line_voice_position.hpp
     engine/include/noveltea/core/prepared_speech.hpp
     engine/include/noveltea/core/viseme_track.hpp
     engine/include/noveltea/core/rich_text.hpp

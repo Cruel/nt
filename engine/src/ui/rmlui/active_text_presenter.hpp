@@ -5,12 +5,14 @@
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/feature_view.hpp"
+#include "noveltea/core/line_voice_position.hpp"
 #include "noveltea/presentation/presentation_coordinator.hpp"
 #include "noveltea/core/presentation_keys.hpp"
 #include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/core/reactive_driver.hpp"
 #include "noveltea/core/runtime_user_settings.hpp"
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
@@ -56,6 +58,10 @@ public:
     {
         m_speech_blip_host = std::move(host);
     }
+    void set_voice_source(std::function<core::LineVoiceFrame()> source) noexcept
+    {
+        m_voice_source = std::move(source);
+    }
     void set_speech_blip_preferences(double blip_volume, double sfx_volume) noexcept
     {
         m_speech_blip_volume = blip_volume;
@@ -97,6 +103,16 @@ private:
         bool failed = false;
     };
 
+    // What the text last did with one Voice occurrence.
+    struct VoiceFollow {
+        core::LineVoicePosition position;
+        double followed_ms = 0.0; // playhead when the text last kept up with it
+        bool behind_stop = false; // a hard stop held the text since then
+    };
+
+    [[nodiscard]] std::optional<ActiveTextVoicePacing>
+    follow_voice(const core::TypedRuntimeUIViewState& view, const core::RichTextDocument& document,
+                 std::optional<core::LineVoicePosition> sample);
     void ensure_font_requests_current(const core::RichTextDocument& document);
     [[nodiscard]] bool poll_font_requests();
 
@@ -128,6 +144,11 @@ private:
     bool m_speech_has_line = false;
     core::SpeechSignalFrame m_speech_resets;
     ActiveTextSpeechBlipHost m_speech_blip_host;
+    std::function<core::LineVoiceFrame()> m_voice_source;
+    std::optional<VoiceFollow> m_voice_follow;
+    // Cues up to here were missed while the text was behind. They are crossed as if skipped.
+    double m_voice_catch_up_progress = 0.0;
+    bool m_line_start_sent = false;
     ActiveTextBlipState m_blip_state;
     double m_speech_blip_volume = 1.0;
     double m_sfx_volume = 1.0;

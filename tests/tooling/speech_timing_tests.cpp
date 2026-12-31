@@ -216,6 +216,25 @@ TEST_CASE("Voice sync policy requires timing for intended language pairs only")
     CHECK(codes(required, {}) == Codes{"speech.required.locale"});
 }
 
+TEST_CASE("a hard stop inside a timed Voice is a warning")
+{
+    using Codes = std::vector<std::string>;
+    Fixture fixture;
+    const auto check = [&](std::string text) {
+        fixture.text = std::move(text);
+        bool accepted = false;
+        const auto found = codes(fixture, {{"hello", sidecar(fixture)}}, &accepted);
+        CHECK(accepted);
+        return found;
+    };
+    for (const auto* text : {"Hello [wait]there, friend.", "Hello [pause 1s lock]there, friend.",
+                             "Hello [page]there, friend.", "Hello [page 2s]there, friend."})
+        CHECK(check(text) == Codes{"speech.voice.hard_stop"});
+    CHECK(check("Hello [pause 1s]there, friend.[wait]") == Codes{});
+    fixture.sync = R"(,"revealSync":{"policy":"off"})";
+    CHECK(check("Hello [wait]there, friend.") == Codes{});
+}
+
 TEST_CASE("prepared speech holds current tracks for the packaged locales")
 {
     Fixture fixture;

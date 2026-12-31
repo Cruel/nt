@@ -1545,12 +1545,11 @@ RoomLoweringDraftBuilder::prepare(const CompiledProject& project,
     return Result<PresentationLoweringDraft, Diagnostics>::success(std::move(result));
 }
 
-Result<PresentationLoweringDraft, Diagnostics>
-PresentationProjector::prepare(const CompiledProject& project, const runtime::RuntimeWorld& world,
-                               const SessionState& state,
-                               const ResolvedRoomPresentation* room_presentation,
-                               const std::vector<SceneStageRoomPresentation>* scene_stages,
-                               StageProjectionTransaction* stages, std::string_view locale)
+Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
+    const CompiledProject& project, const runtime::RuntimeWorld& world, const SessionState& state,
+    const ResolvedRoomPresentation* room_presentation,
+    const std::vector<SceneStageRoomPresentation>* scene_stages, StageProjectionTransaction* stages,
+    std::string_view locale, const LineVoicePosition* line_voice)
 {
     PresentationLoweringDraft result;
     Diagnostics diagnostics;
@@ -1915,7 +1914,7 @@ PresentationProjector::prepare(const CompiledProject& project, const runtime::Ru
     const auto* dialogue =
         dialogue_frame == nullptr ? nullptr : project.find_dialogue(dialogue_frame->dialogue);
     if (dialogue_frame != nullptr && dialogue != nullptr) {
-        const auto* span = active_expression_span(project, state, locale);
+        const auto* span = active_expression_span(project, state, locale, line_voice);
         for (std::size_t index = 0; index < dialogue_frame->stage_slots.size(); ++index) {
             const auto& slot_state = dialogue_frame->stage_slots[index];
             if (!slot_state.value)

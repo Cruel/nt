@@ -36,6 +36,8 @@ struct SpeechRealization {
     std::vector<Phrase> phrases;
     std::string display_fingerprint;
     std::string spoken_fingerprint;
+    // A wait, locked pause or page inside the span holds the text while the recording plays on.
+    bool hard_stop = false;
 };
 
 struct SpeechVoiceCue {

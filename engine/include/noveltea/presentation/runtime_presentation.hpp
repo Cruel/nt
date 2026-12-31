@@ -2,6 +2,7 @@
 #ifndef NOVELTEA_PRESENTATION_RUNTIME_PRESENTATION_HPP
 #define NOVELTEA_PRESENTATION_RUNTIME_PRESENTATION_HPP
 
+#include "noveltea/core/line_voice_position.hpp"
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/room_presentation_contracts.hpp"
 #include "noveltea/core/runtime_presentation_contracts.hpp"
@@ -267,7 +268,8 @@ public:
     prepare(const CompiledProject& project, const runtime::RuntimeWorld& world,
             const SessionState& state, const ResolvedRoomPresentation* room_presentation = nullptr,
             const std::vector<SceneStageRoomPresentation>* scene_stages = nullptr,
-            StageProjectionTransaction* stages = nullptr, std::string_view locale = {});
+            StageProjectionTransaction* stages = nullptr, std::string_view locale = {},
+            const LineVoicePosition* line_voice = nullptr);
 };
 
 } // namespace noveltea::core

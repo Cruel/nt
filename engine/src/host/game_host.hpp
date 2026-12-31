@@ -235,6 +235,9 @@ public:
         m_dependencies.runtime_ui.append_speech_signal(frame, gameplay_paused);
         return frame;
     }
+    // Where the live Voice of the foreground Line stands in its text. Empty without matching
+    // timing, without a usable playhead or when the player turned synchronization off.
+    [[nodiscard]] std::optional<core::LineVoicePosition> line_voice_position() const;
     [[nodiscard]] core::VoicePlayheadSample
     voice_playhead(core::AudioOperationId operation,
                    std::optional<std::uint64_t> expected_generation = std::nullopt) const noexcept
@@ -423,6 +426,7 @@ private:
 
     void advance_session_generation() noexcept;
     void advance_backend_generation() noexcept;
+    void update_expression_voice();
     void detach_runtime_bindings() noexcept;
     void clear_loaded_game_state() noexcept;
     void bind_runtime_ui_input_sink();
@@ -483,6 +487,7 @@ private:
 
     std::optional<runtime::RuntimePublication> m_runtime_publication;
     std::uint64_t m_accepted_vn_choices = 0;
+    std::optional<core::LineVoicePosition> m_expression_voice;
 #if !defined(NDEBUG)
     struct SmokeDialogueAdvance {
         core::AdvanceDialogueRevealInput input;

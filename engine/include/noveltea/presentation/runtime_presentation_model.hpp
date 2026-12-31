@@ -37,8 +37,8 @@ public:
             const core::SessionState& state,
             const core::ResolvedRoomPresentation* room_presentation = nullptr,
             const std::vector<core::SceneStageRoomPresentation>* scene_stages = nullptr,
-            core::StageProjectionTransaction* stages = nullptr,
-            std::string_view locale = {}) const override;
+            core::StageProjectionTransaction* stages = nullptr, std::string_view locale = {},
+            const core::LineVoicePosition* line_voice = nullptr) const override;
 };
 
 } // namespace noveltea::presentation

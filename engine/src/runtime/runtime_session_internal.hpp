@@ -262,6 +262,7 @@ struct RuntimeSession::Impl final : RuntimeCommandGatewayServices {
         double target_progress = 0.0;
         bool skipping = false;
         std::optional<std::size_t> page = std::nullopt;
+        bool keeps_voice = false;
     };
     struct DialogueAudioWait : DialogueCueWait {
         core::AudioFlowBlockerHandle completion;
@@ -387,6 +388,8 @@ struct RuntimeSession::Impl final : RuntimeCommandGatewayServices {
     [[nodiscard]] bool controller_snapshot_settled() const noexcept;
     [[nodiscard]] std::uint64_t presentation_rollback_serial() const noexcept;
     void set_effective_gameplay_pause(core::EffectiveGameplayPause pause) noexcept;
+    void set_line_voice_position(std::optional<core::LineVoicePosition> position);
+    [[nodiscard]] const core::LineVoicePosition* live_line_voice_position() const;
     [[nodiscard]] std::vector<CinematicControlCommand> take_cinematic_controls();
 
     [[nodiscard]] bool logical_stage_sample_settled() const;
@@ -695,6 +698,7 @@ struct RuntimeSession::Impl final : RuntimeCommandGatewayServices {
     std::vector<core::AudioOperationId> m_abandoned_audio;
     std::optional<DialogueAudioWait> m_dialogue_audio_wait;
     std::optional<ActiveDialogueVoiceState> m_dialogue_voice_state;
+    std::optional<core::LineVoicePosition> m_line_voice_position;
     std::vector<StoppedSynchronizedVoiceCompletion> m_stopped_dialogue_voice_completions;
     std::optional<core::InputFlowBlockerHandle> m_line_voice_wait;
     std::vector<core::AudioOperationId> m_line_voice_operations;

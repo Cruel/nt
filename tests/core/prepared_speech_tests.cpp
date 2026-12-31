@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <cmath>
 #include <functional>
 #include <string>
 #include <vector>
@@ -162,6 +163,18 @@ TEST_CASE("prepared speech carries visemes with or without reveal timing")
     CHECK(PreparedSpeech::create({7}, 40000, {}, full));
     full.append(39000, {});
     CHECK_FALSE(PreparedSpeech::create({7}, 40000, {}, full));
+}
+
+TEST_CASE("reveal timing interpolates, holds and bursts between sparse markers")
+{
+    const std::vector<RevealTimingMarker> markers{{100, 1}, {200, 3}, {400, 3}, {400, 6}, {500, 7}};
+    const std::vector<std::pair<double, double>> expected{
+        {0, 1},     {100, 1}, {150, 2},   {175, 2.5}, {200, 3},
+        {399.9, 3}, {400, 6}, {450, 6.5}, {500, 7},   {9000, 7}};
+    for (const auto& [time_ms, grapheme] : expected) {
+        CAPTURE(time_ms);
+        CHECK(std::abs(reveal_timing_position(markers, time_ms) - grapheme) < 1e-9);
+    }
 }
 
 TEST_CASE("prepared speech is found beside a packaged recording only")

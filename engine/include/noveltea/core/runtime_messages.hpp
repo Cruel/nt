@@ -49,6 +49,8 @@ struct AdvanceDialogueRevealInput {
     double progress = 0.0;
     bool skipping = false;
     std::optional<std::size_t> page = std::nullopt;
+    // Click-ahead and text returning to its Voice skip disposable cues but still queue Voices.
+    bool keeps_voice = false;
     auto operator<=>(const AdvanceDialogueRevealInput&) const = default;
 };
 struct SelectSceneChoiceInput {

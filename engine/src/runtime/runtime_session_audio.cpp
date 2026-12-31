@@ -519,6 +519,9 @@ RuntimeSession::Impl::active_synchronized_line_voice() const
         .covers_line = active.covers_line,
         .wait_for_completion = active.wait_for_completion,
         .queued_count = m_dialogue_voice_state->queued.size(),
+        .next_cue_id = m_dialogue_voice_state->queued.empty()
+                           ? std::nullopt
+                           : std::optional{m_dialogue_voice_state->queued.front().cue_id},
     };
 }
 
@@ -570,9 +573,9 @@ RuntimeSession::Impl::complete_audio(core::AudioOperationId operation,
             record_structural_mutation();
             if (cancel)
                 return {};
-            return advance_dialogue_reveal(
-                core::AdvanceDialogueRevealInput{wait.frame, wait.dialogue, wait.segment,
-                                                 wait.target_progress, wait.skipping, wait.page});
+            return advance_dialogue_reveal(core::AdvanceDialogueRevealInput{
+                wait.frame, wait.dialogue, wait.segment, wait.target_progress, wait.skipping,
+                wait.page, wait.keeps_voice});
         }
     }
     m_pending_audio.reset();

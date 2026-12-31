@@ -369,7 +369,8 @@ void RuntimeSession::Impl::project_publication(WorkResult& work,
             : m_presentation_model.project(
                   m_project, m_kernel->world(), m_kernel->state(),
                   room_resolution == nullptr ? nullptr : &room_resolution->presentation,
-                  &m_kernel->scene_stage_presentations(), &stages, m_runtime_locale);
+                  &m_kernel->scene_stage_presentations(), &stages, m_runtime_locale,
+                  live_line_voice_position());
     if (!presentation) {
         core::append_diagnostics(result.diagnostics, std::move(presentation).error());
         result.disposition = runtime::RuntimeInputDisposition::Failed;
@@ -409,7 +410,7 @@ void RuntimeSession::Impl::project_publication(WorkResult& work,
                         std::holds_alternative<PendingCompositionInputOperation>(*pending)
                     ? &m_kernel->scene_stage_presentations()
                     : nullptr,
-                &source_stages, m_runtime_locale);
+                &source_stages, m_runtime_locale, live_line_voice_position());
             if (!projected_source) {
                 core::append_diagnostics(result.diagnostics, std::move(projected_source).error());
                 result.disposition = runtime::RuntimeInputDisposition::Failed;
@@ -438,7 +439,8 @@ void RuntimeSession::Impl::project_publication(WorkResult& work,
                 auto projected_destination = m_presentation_model.project(
                     m_project, m_kernel->world(), m_kernel->state(),
                     room_resolution == nullptr ? nullptr : &room_resolution->presentation,
-                    &m_kernel->scene_stage_presentations(), &destination_stages, m_runtime_locale);
+                    &m_kernel->scene_stage_presentations(), &destination_stages, m_runtime_locale,
+                    live_line_voice_position());
                 if (!projected_destination) {
                     core::append_diagnostics(result.diagnostics,
                                              std::move(projected_destination).error());

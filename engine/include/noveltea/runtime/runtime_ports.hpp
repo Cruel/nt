@@ -28,6 +28,7 @@
 
 namespace noveltea::core {
 class CompiledProject;
+struct LineVoicePosition;
 struct CompositionSignalInput;
 struct StageProjectionTransaction;
 } // namespace noveltea::core
@@ -263,8 +264,8 @@ public:
             const core::SessionState& state,
             const core::ResolvedRoomPresentation* room_presentation = nullptr,
             const std::vector<core::SceneStageRoomPresentation>* scene_stages = nullptr,
-            core::StageProjectionTransaction* stages = nullptr,
-            std::string_view locale = {}) const = 0;
+            core::StageProjectionTransaction* stages = nullptr, std::string_view locale = {},
+            const core::LineVoicePosition* line_voice = nullptr) const = 0;
 };
 
 struct PresentationAcceptance {

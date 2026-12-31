@@ -68,8 +68,8 @@ RuntimePresentationModel::project(const core::CompiledProject& project,
                                   const core::SessionState& state,
                                   const core::ResolvedRoomPresentation* room_presentation,
                                   const std::vector<core::SceneStageRoomPresentation>* scene_stages,
-                                  core::StageProjectionTransaction* stages,
-                                  std::string_view locale) const
+                                  core::StageProjectionTransaction* stages, std::string_view locale,
+                                  const core::LineVoicePosition* line_voice) const
 {
     using Result = core::Result<core::RuntimePresentationSnapshot, core::Diagnostics>;
     // RuntimeSession supplies the transactional occurrence owner. Independent
@@ -78,7 +78,7 @@ RuntimePresentationModel::project(const core::CompiledProject& project,
     core::StageProjectionTransaction standalone{empty};
     auto prepared =
         core::PresentationProjector::prepare(project, world, state, room_presentation, scene_stages,
-                                             stages ? stages : &standalone, locale);
+                                             stages ? stages : &standalone, locale, line_voice);
     if (!prepared)
         return Result::failure(std::move(prepared).error());
     auto publication = std::move(prepared).value().publication;

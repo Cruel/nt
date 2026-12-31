@@ -178,6 +178,24 @@ bool valid_reveal_timing_markers(std::span<const RevealTimingMarker> markers,
     return true;
 }
 
+double reveal_timing_position(std::span<const RevealTimingMarker> markers, double time_ms) noexcept
+{
+    if (markers.empty())
+        return 0.0;
+    const auto after =
+        std::ranges::upper_bound(markers, time_ms, {}, [](const RevealTimingMarker& marker) {
+            return static_cast<double>(marker.time_ms);
+        });
+    if (after == markers.begin())
+        return markers.front().grapheme;
+    const auto& from = *std::prev(after);
+    if (after == markers.end())
+        return from.grapheme;
+    const double span = static_cast<double>(after->time_ms) - from.time_ms;
+    return from.grapheme +
+           (static_cast<double>(after->grapheme) - from.grapheme) * (time_ms - from.time_ms) / span;
+}
+
 DiagnosticResult<PreparedSpeech> PreparedSpeech::create(SpeechDigest recording,
                                                         std::uint32_t duration_ms,
                                                         std::vector<RevealTimingTrack> tracks,

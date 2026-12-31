@@ -466,6 +466,233 @@ TEST_CASE(
     CHECK(presenter.render_snapshot().visible_text == "AA");
 }
 
+namespace {
+
+using namespace noveltea;
+
+// One Dialogue Line whose Voice covers the displayed graphemes [begin, end).
+struct VoicedLine {
+    core::Diagnostics diagnostics;
+    core::TypedRuntimeUIViewState view;
+    ui::rmlui::ActiveTextPresenter presenter{diagnostics};
+    core::LineVoiceFrame voice;
+    double length;
+    std::optional<core::AdvanceDialogueRevealInput> last;
+
+    VoicedLine(std::string text, double graphemes, double begin, double end) : length(graphemes)
+    {
+        const auto frame = std::bit_cast<core::FlowFrameId>(std::uint64_t{1});
+        const auto dialogue = core::DialogueId::create("dialogue").value();
+        const auto line = core::DialogueSegmentId::create("line").value();
+        view.mode = "dialogue";
+        view.locale.active_locale = "en";
+        view.dialogue = core::DialogueView{
+            .frame = frame,
+            .dialogue = dialogue,
+            .segment = line,
+            .line = core::PresentedTextState{.text = std::move(text),
+                                             .markup = core::TextMarkup::ActiveText}};
+        voice.position =
+            core::LineVoicePosition{.frame = frame,
+                                    .dialogue = dialogue,
+                                    .segment = line,
+                                    .text_locale = "en",
+                                    .operation = core::AudioOperationId::from_number(1),
+                                    .begin = begin / length,
+                                    .end = end / length,
+                                    .end_ms = 10000};
+        presenter.set_voice_source([this] { return voice; });
+    }
+
+    void at(double time_ms, double grapheme)
+    {
+        voice.position->time_ms = time_ms;
+        voice.position->position = grapheme / length;
+    }
+    // Runs one frame and accepts its proposal like the session. Returns the revealed graphemes.
+    double frame(float seconds = 0.016f, bool skip = false)
+    {
+        last.reset();
+        accept(presenter.advance(&view, seconds, skip));
+        return view.dialogue->reveal_progress * length;
+    }
+    double click()
+    {
+        last.reset();
+        accept(presenter.activate_continue(&view).input);
+        return view.dialogue->reveal_progress * length;
+    }
+
+private:
+    void accept(const std::optional<core::RuntimeInputMessage>& input)
+    {
+        const auto* reveal = input ? input->get_if<core::AdvanceDialogueRevealInput>() : nullptr;
+        if (!reveal)
+            return;
+        last = *reveal;
+        view.dialogue->reveal_progress = reveal->progress;
+        view.dialogue->reveal_page = reveal->page.value_or(0);
+    }
+};
+
+} // namespace
+
+TEST_CASE("ActiveText inside a synchronized span follows the Voice, not its markup pacing",
+          "[voice-reveal]")
+{
+    VoicedLine line("[speed 9]AB. [pause 5s]EF[/speed]GHIJ", 10, 0, 6);
+    line.at(0, 0);
+    CHECK(line.frame() == 0);
+    CHECK(line.frame(0.2f) == 0); // a held marker holds the text
+    line.at(250, 2.5);
+    CHECK(line.frame() == Catch::Approx(2));
+    line.at(270, 5); // a burst crosses the full stop and the soft pause
+    CHECK(line.frame() == Catch::Approx(5));
+    REQUIRE(line.last);
+    CHECK_FALSE(line.last->skipping);
+    line.at(260, 1); // a backward seek never hides text
+    CHECK(line.frame() == Catch::Approx(5));
+
+    // The rest of the Line has ordinary pacing while the recording plays its trailing silence.
+    line.at(280, 6);
+    CHECK(line.frame() == Catch::Approx(6));
+    CHECK(line.frame(2.1f / 32) == Catch::Approx(8));
+}
+
+TEST_CASE("Voiced ActiveText falls back to markup pacing without a usable playhead",
+          "[voice-reveal]")
+{
+    VoicedLine line("ABCDEFGHIJ", 10, 0, 10);
+    line.at(100, 1);
+    CHECK(line.frame() == Catch::Approx(1));
+    const auto live = line.voice.position;
+    SECTION("the recording stopped") { line.voice.position.reset(); }
+    SECTION("the sample is for another language") { line.voice.position->text_locale = "fr"; }
+    SECTION("the sample is for another Line")
+    {
+        line.voice.position->segment = core::DialogueSegmentId::create("other").value();
+    }
+    CHECK(line.frame(2.1f / 32) == Catch::Approx(3));
+    // Reattachment waits for the Voice instead of rewinding.
+    line.voice.position = live;
+    line.at(150, 2);
+    CHECK(line.frame(1.0f) == Catch::Approx(3));
+    line.at(200, 4);
+    CHECK(line.frame() == Catch::Approx(4));
+}
+
+TEST_CASE("Hard stops hold voiced ActiveText and release it up to the next stop", "[voice-reveal]")
+{
+    SECTION("wait and page")
+    {
+        VoicedLine line("AB[wait]CD[page]EFGHIJ", 10, 0, 10);
+        line.at(100, 1);
+        (void)line.frame();
+        line.at(120, 5);
+        CHECK(line.frame() == Catch::Approx(2));
+        line.at(200, 6);
+        CHECK(line.frame() == Catch::Approx(2));
+        CHECK(line.click() == Catch::Approx(2)); // releases the wait only
+        CHECK(line.frame() == Catch::Approx(4));
+        REQUIRE(line.last);
+        CHECK(line.last->skipping);
+        CHECK(line.last->keeps_voice);
+        CHECK(line.last->page == 0);
+        CHECK(line.click() == Catch::Approx(4));
+        CHECK(line.frame() == Catch::Approx(6));
+        CHECK(line.last->page == 1);
+        CHECK(line.last->skipping);
+        // Once level with the Voice, later cues play normally.
+        line.at(216, 7);
+        CHECK(line.frame() == Catch::Approx(7));
+        CHECK_FALSE(line.last->skipping);
+    }
+    SECTION("locked pause and a recording that ends meanwhile")
+    {
+        VoicedLine line("AB[pause 1s lock]CDEFGHIJ", 10, 0, 8);
+        line.voice.position->end_ms = 200;
+        line.at(100, 1);
+        (void)line.frame();
+        line.at(190, 7);
+        CHECK(line.frame() == Catch::Approx(2));
+        CHECK(line.click() == Catch::Approx(2));
+        line.voice.position.reset();
+        CHECK(line.frame(0.5f) == Catch::Approx(2));
+        CHECK(line.frame(0.6f) == Catch::Approx(8));
+        CHECK(line.last->skipping);
+    }
+}
+
+TEST_CASE("Clicks, instant text and Skip reveal voiced ActiveText ahead of the Voice",
+          "[voice-reveal]")
+{
+    VoicedLine line("ABCDEFGH[wait]IJ", 10, 0, 10);
+    line.at(10, 1);
+    SECTION("a click keeps the performance")
+    {
+        (void)line.frame();
+        CHECK(line.click() == Catch::Approx(8));
+        CHECK(line.last->skipping);
+        CHECK(line.last->keeps_voice);
+    }
+    SECTION("instant text is not a Skip")
+    {
+        line.presenter.set_reveal_speed(core::InstantTextReveal{});
+        CHECK(line.frame() == Catch::Approx(8));
+        CHECK_FALSE(line.last->skipping);
+    }
+    SECTION("Skip gives up the Voice")
+    {
+        CHECK(line.frame(0.016f, true) == Catch::Approx(10));
+        CHECK(line.last->skipping);
+        CHECK_FALSE(line.last->keeps_voice);
+    }
+}
+
+TEST_CASE("Forward seeks and gameplay pause catch up as if skipped", "[voice-reveal]")
+{
+    VoicedLine line("ABCDEFGHIJ", 10, 0, 10);
+    line.at(100, 1);
+    (void)line.frame();
+    SECTION("seek") { line.at(5000, 6); }
+    SECTION("a pause that did not stop the Voice")
+    {
+        line.view.effective_gameplay_pause.paused = true;
+        line.at(5000, 6);
+        CHECK(line.frame(0.0f) == Catch::Approx(1));
+        line.view.effective_gameplay_pause.paused = false;
+    }
+    // A waiting cue drops the first proposal, so the next one still counts as skipped.
+    const auto dropped = line.presenter.advance(&line.view, 0.016f);
+    REQUIRE(dropped);
+    CHECK(dropped->get_if<core::AdvanceDialogueRevealInput>()->skipping);
+    line.at(5016, 6.5);
+    CHECK(line.frame() == Catch::Approx(6));
+    CHECK(line.last->skipping);
+    line.at(5032, 7);
+    CHECK(line.frame() == Catch::Approx(7));
+    CHECK_FALSE(line.last->skipping);
+}
+
+TEST_CASE("Voiced ActiveText waits at a queued recording and leaves Replay in charge",
+          "[voice-reveal]")
+{
+    VoicedLine line("ABCDEFGHIJ", 10, 0, 4);
+    line.at(100, 4);
+    line.voice.position->next_begin = 0.4;
+    CHECK(line.frame() == Catch::Approx(4));
+    CHECK(line.frame(1.0f) == Catch::Approx(4));
+
+    line.voice.replay = true;
+    line.at(200, 4);
+    line.voice.position->next_begin.reset();
+    CHECK(line.frame(1.0f) == Catch::Approx(4));
+    CHECK_FALSE(line.last);
+    line.view.dialogue->reveal_progress = 0.7;
+    CHECK(line.frame(1.0f) == Catch::Approx(7));
+    CHECK_FALSE(line.last);
+}
+
 TEST_CASE("ActiveTextPresenter scales its fixed base size inside the supplied logical box")
 {
     noveltea::core::Diagnostics diagnostics;

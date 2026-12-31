@@ -232,7 +232,7 @@ RuntimeSession::Impl::advance_dialogue_reveal(const core::AdvanceDialogueRevealI
                            (value.causality == core::compiled::AudioCausality::Disposable ||
                             value.skip_behavior != core::compiled::AudioSkipBehavior::Play);
                 else if constexpr (std::is_same_v<C, core::compiled::DialogueVoiceCue>)
-                    return input.skipping &&
+                    return input.skipping && !(input.keeps_voice && value.speech_sync) &&
                            value.skip_behavior != core::compiled::AudioSkipBehavior::Play;
                 else if constexpr (std::is_same_v<C, core::compiled::DialogueGestureCue>)
                     return input.skipping && value.skippable;
@@ -332,10 +332,10 @@ RuntimeSession::Impl::advance_dialogue_reveal(const core::AdvanceDialogueRevealI
                 return std::move(accepted).error();
             if (completion) {
                 m_pending_audio = operation;
-                m_dialogue_audio_wait =
-                    DialogueAudioWait{{frame->frame_id, frame->dialogue, input.segment,
-                                       input.progress, input.skipping, input.page},
-                                      *completion};
+                m_dialogue_audio_wait = DialogueAudioWait{
+                    {frame->frame_id, frame->dialogue, input.segment, input.progress,
+                     input.skipping, input.page, input.keeps_voice},
+                    *completion};
                 return {};
             }
             continue;
@@ -388,10 +388,10 @@ RuntimeSession::Impl::advance_dialogue_reveal(const core::AdvanceDialogueRevealI
                 return std::move(accepted).error();
             if (completion) {
                 m_pending_audio = operation;
-                m_dialogue_audio_wait =
-                    DialogueAudioWait{{frame->frame_id, frame->dialogue, input.segment,
-                                       input.progress, input.skipping, input.page},
-                                      *completion};
+                m_dialogue_audio_wait = DialogueAudioWait{
+                    {frame->frame_id, frame->dialogue, input.segment, input.progress,
+                     input.skipping, input.page, input.keeps_voice},
+                    *completion};
                 return {};
             }
             continue;
@@ -498,12 +498,12 @@ RuntimeSession::Impl::advance_dialogue_reveal(const core::AdvanceDialogueRevealI
                 operation->visit([](const auto& value) { return value.common.id; });
             m_pending_presentation =
                 PendingPresentationCompletion{operation_id, frame->frame_id, *completion, false};
-            m_dialogue_presentation_wait =
-                DialoguePresentationWait{{frame->frame_id, frame->dialogue, input.segment,
-                                          input.progress, input.skipping, input.page},
-                                         *completion,
-                                         operation_id,
-                                         cue_skippable};
+            m_dialogue_presentation_wait = DialoguePresentationWait{
+                {frame->frame_id, frame->dialogue, input.segment, input.progress, input.skipping,
+                 input.page, input.keeps_voice},
+                *completion,
+                operation_id,
+                cue_skippable};
             return {};
         }
     }

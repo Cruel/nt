@@ -137,6 +137,9 @@ public:
     // RMS when position_ms is temporarily unavailable.
     [[nodiscard]] std::optional<core::VoicePlayheadSample>
     select_voice_playhead(const core::CharacterId& speaker) const noexcept;
+    // Prepared timing of the physical recording that `operation` currently plays, if it has any.
+    [[nodiscard]] std::shared_ptr<const core::PreparedSpeech>
+    prepared_speech(core::AudioOperationId operation) const noexcept;
     // True when any non-stopping, non-suspended Voice track associated with the given speaker
     // (or matching owner when speaker is unset) is actively playing—including silent gaps and
     // speechSync: false barks. Ignores unrelated speakers' Voice tracks.
@@ -295,6 +298,7 @@ private:
         bool speech_sync = true;
         bool duck = true;
         std::optional<SpatialVoice> spatial = std::nullopt;
+        std::shared_ptr<const core::PreparedSpeech> speech = nullptr;
     };
 
     // A desired loop, or the loop of one mounted Audio Source. The latter belongs to its

@@ -2055,9 +2055,9 @@ core::Diagnostics RuntimeSession::Impl::complete_presentation(
         record_structural_mutation();
         if (cancel)
             return {};
-        return advance_dialogue_reveal(
-            core::AdvanceDialogueRevealInput{wait.frame, wait.dialogue, wait.segment,
-                                             wait.target_progress, wait.skipping, wait.page});
+        return advance_dialogue_reveal(core::AdvanceDialogueRevealInput{
+            wait.frame, wait.dialogue, wait.segment, wait.target_progress, wait.skipping, wait.page,
+            wait.keeps_voice});
     }
     const bool room_navigation = m_pending_presentation->room_navigation;
     m_pending_presentation.reset();

@@ -3,6 +3,7 @@
 #define NOVELTEA_RUNTIME_RUNTIME_SESSION_HPP
 
 #include "noveltea/core/gameplay_pause.hpp"
+#include "noveltea/core/line_voice_position.hpp"
 #include "noveltea/core/stage_playback.hpp"
 #include "noveltea/core/typed_save_slot_id.hpp"
 #include "noveltea/runtime/runtime_checkpoint_service.hpp"
@@ -130,6 +131,7 @@ public:
         bool covers_line = false;
         bool wait_for_completion = false;
         std::size_t queued_count = 0;
+        std::optional<core::DialogueCueId> next_cue_id = std::nullopt;
 
         bool operator==(const ActiveSynchronizedLineVoice&) const = default;
     };
@@ -169,6 +171,9 @@ public:
     [[nodiscard]] const std::vector<core::RecordedAudioBoundary>&
     recorded_audio_boundaries() const noexcept;
     void set_effective_gameplay_pause(core::EffectiveGameplayPause pause) noexcept;
+    // The host's live sample for temporary Expression spans. It never advances reveal, reaches
+    // saved state or applies during audio Replay. An empty value returns to the reveal position.
+    void set_line_voice_position(std::optional<core::LineVoicePosition> position);
     [[nodiscard]] std::vector<CinematicControlCommand> take_cinematic_controls();
 
 private:
