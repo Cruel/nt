@@ -2,6 +2,7 @@
 #ifndef NOVELTEA_VRM_HUMANOID_HPP
 #define NOVELTEA_VRM_HUMANOID_HPP
 
+#include "noveltea/core/model_humanoid_intent.hpp"
 #include "noveltea/core/prepared_model.hpp"
 
 namespace noveltea::vrm {
@@ -49,10 +50,10 @@ struct LookAtResult {
 };
 // Head transform and target are in model space, not camera space. Supply the
 // composed head rotation independently of scale/shear in its model matrix.
-[[nodiscard]] std::optional<LookAtResult> evaluate_look_at(const core::PreparedVrm& vrm,
-                                                           const core::Mat4& head,
-                                                           core::Quaternion head_orientation,
-                                                           Vec3 target);
+[[nodiscard]] std::optional<LookAtResult>
+evaluate_look_at(const core::PreparedVrm& vrm, const core::Mat4& head,
+                 core::Quaternion head_orientation, Vec3 target,
+                 core::ModelGazeEyeOffset eye_offset_deg = {});
 
 } // namespace noveltea::vrm
 

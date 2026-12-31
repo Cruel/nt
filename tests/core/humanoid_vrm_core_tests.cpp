@@ -247,6 +247,35 @@ TEST_CASE("VRM lookAt uses normalized head axes and asymmetric ranges", "[vrm-co
     CHECK(result->yaw_degrees == Approx(45).margin(1e-4));
     CHECK(result->pitch_degrees == Approx(0).margin(1e-4));
     CHECK(result->expressions.at("lookLeft") == Approx(0.8f));
+
+    // Additive eyeOffsetDeg applies before asymmetric RangeMap limits and clamps to [-60, 60].
+    vrm.humanoid.bones["head"].rest_world_orientation = {};
+    look.offset_from_head = {0, 0, 0};
+    look.type = ModelLookAtType::Expression;
+    look.horizontal_outer = {30, 1.0f};
+    look.vertical_up = {20, 0.5f};
+    look.vertical_down = {40, 0.8f};
+    result = evaluate_look_at(vrm, identity_matrix, {}, {0, 0, 1}, {15, 20});
+    REQUIRE(result);
+    CHECK(result->yaw_degrees == Approx(15).margin(1e-4));
+    CHECK(result->pitch_degrees == Approx(20).margin(1e-4));
+    CHECK(result->expressions.at("lookLeft") == Approx(0.5f));
+    CHECK(result->expressions.at("lookDown") == Approx(0.4f));
+    result = evaluate_look_at(vrm, identity_matrix, {}, {0, 0, 1}, {120, -90});
+    REQUIRE(result);
+    CHECK(result->yaw_degrees == Approx(60).margin(1e-4));
+    CHECK(result->pitch_degrees == Approx(-60).margin(1e-4));
+    CHECK(result->expressions.at("lookLeft") == Approx(1.0f));
+    CHECK(result->expressions.at("lookUp") == Approx(0.5f));
+    CHECK_FALSE(evaluate_look_at(vrm, identity_matrix, {}, {0, 0, 1},
+                                 {std::numeric_limits<float>::quiet_NaN(), 0}));
+    look.type = ModelLookAtType::Bone;
+    look.horizontal_outer = {45, 30};
+    look.horizontal_inner = {90, 10};
+    result = evaluate_look_at(vrm, identity_matrix, {}, {0, 0, 1}, {45, 0});
+    REQUIRE(result);
+    CHECK(result->eye_rotations.at(1).y == Approx(euler_yxz_degrees({0, 30, 0}).y));
+    CHECK(result->eye_rotations.at(2).y == Approx(euler_yxz_degrees({0, 5, 0}).y));
 }
 
 TEST_CASE("VRM expression groups and all preset and material bind types are independent",

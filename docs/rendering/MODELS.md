@@ -89,6 +89,11 @@ source, the affected constraints are recomputed for drawing only.
   Interrupting one captures the blended pose as the new starting point. Never chain old fades.
 - IK and gaze targets are read before any model is solved, so two models can look at each other in any
   order.
+- Gaze intents support optional sparse `headWeight` (`1.0`), `neckWeight` (`0.35`), and
+  `chestWeight` (`0.35`) in `[0, 1]` (zero weights yield eye-only tracking) plus additive
+  `eyeOffsetDeg` (`{ yaw, pitch }` clamped to `[-60, 60]` degrees inside `vrm::evaluate_look_at()`
+  before VRM `RangeMap` limits). With `target: none`, `eyeOffsetDeg` composes additively over
+  active VRMA `lookAt` or neutral.
 - Keep separate writable surfaces per transition revision, so both ends of a transition can hold
   different poses.
 

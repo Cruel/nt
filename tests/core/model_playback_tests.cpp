@@ -83,6 +83,30 @@ TEST_CASE("Humanoid intents preserve only authoritative state across reconstruct
     CHECK_FALSE(pointer_only.gaze());
     CHECK(pointer_only.pointer_gaze());
     CHECK(pointer_only.save_snapshot().empty());
+
+    // Sparse gaze bone weights and eyeOffsetDeg validate, normalize defaults, and round-trip.
+    ModelPlayback weighted;
+    CHECK_FALSE(weighted.set_gaze(ModelGazeIntent{ModelGazeActiveCamera{}, std::nullopt, 1.1f}));
+    CHECK_FALSE(weighted.set_gaze(ModelGazeIntent{ModelGazeActiveCamera{}, std::nullopt, -0.1f}));
+    CHECK_FALSE(weighted.set_gaze(ModelGazeIntent{ModelGazeActiveCamera{}, std::nullopt,
+                                                  std::nullopt, std::nullopt, std::nullopt,
+                                                  ModelGazeEyeOffset{61.f, 0.f}}));
+    REQUIRE(weighted.set_gaze(ModelGazeIntent{ModelGazeActiveCamera{}, std::nullopt, 1.0f, 0.35f,
+                                              0.35f, ModelGazeEyeOffset{0.f, 0.f}}));
+    CHECK_FALSE(weighted.gaze_settings().has_value());
+    CHECK_FALSE(weighted.save_snapshot().gaze_settings.has_value());
+    const ModelGazeIntent eye_only{ModelGazeActiveCamera{},       50, 0.0f, 0.0f, 0.0f,
+                                   ModelGazeEyeOffset{12.f, -8.f}};
+    REQUIRE(weighted.set_gaze(eye_only));
+    REQUIRE(weighted.gaze_settings());
+    CHECK(weighted.gaze_settings()->head_weight == 0.0f);
+    CHECK(weighted.gaze_settings()->neck_weight == 0.0f);
+    CHECK(weighted.gaze_settings()->chest_weight == 0.0f);
+    CHECK(weighted.gaze_settings()->eye_offset_deg == ModelGazeEyeOffset{12.f, -8.f});
+    const auto weighted_saved = weighted.save_snapshot();
+    auto weighted_restored = ModelPlayback::restore(weighted_saved);
+    REQUIRE(weighted_restored);
+    CHECK(weighted_restored.value().gaze_settings() == weighted.gaze_settings());
 }
 
 TEST_CASE("External Model commands use a separate asset and clip identity on all layers",

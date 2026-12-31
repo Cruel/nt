@@ -831,6 +831,9 @@ struct CharacterModelBlink {
         Blink
     };
     std::variant<CharacterModelMorphWeights, std::string, VrmDefault> target;
+    bool blink_on_gaze_shift = false;
+    double gaze_shift_threshold_deg = 20.0;
+    std::uint64_t gaze_shift_cooldown_ms = 400;
     bool operator==(const CharacterModelBlink&) const = default;
 };
 struct CharacterModelSpeechMorphs {

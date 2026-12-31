@@ -1810,12 +1810,24 @@ const modelIkTargetSchema = z.discriminatedUnion('kind', [
   modelStageNodeTargetSchema,
   modelAnchorTargetSchema,
 ]);
+const modelGazeWeightSchema = finiteNumber.min(0).max(1).optional();
+const modelGazeEyeOffsetSchema = strict({
+  yaw: finiteNumber.min(-60).max(60),
+  pitch: finiteNumber.min(-60).max(60),
+});
+const modelGazeIntentFields = {
+  smoothMs: modelSmoothMsSchema,
+  headWeight: modelGazeWeightSchema,
+  neckWeight: modelGazeWeightSchema,
+  chestWeight: modelGazeWeightSchema,
+  eyeOffsetDeg: modelGazeEyeOffsetSchema.optional(),
+};
 const modelGazeSchema = z.discriminatedUnion('kind', [
-  strict({ kind: z.literal('none'), smoothMs: modelSmoothMsSchema }),
-  strict({ kind: z.literal('activeCamera'), smoothMs: modelSmoothMsSchema }),
-  modelWorldPointSchema.extend({ smoothMs: modelSmoothMsSchema }),
-  modelStageNodeTargetSchema.extend({ smoothMs: modelSmoothMsSchema }),
-  modelAnchorTargetSchema.extend({ smoothMs: modelSmoothMsSchema }),
+  strict({ kind: z.literal('none'), ...modelGazeIntentFields }),
+  strict({ kind: z.literal('activeCamera'), ...modelGazeIntentFields }),
+  modelWorldPointSchema.extend(modelGazeIntentFields),
+  modelStageNodeTargetSchema.extend(modelGazeIntentFields),
+  modelAnchorTargetSchema.extend(modelGazeIntentFields),
 ]);
 const modelIkSchema = strict({
   binding: z.union([

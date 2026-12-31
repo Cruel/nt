@@ -1802,6 +1802,7 @@ struct ModelPoseInputs {
     std::map<std::string, double> expression_weights = {};
     ModelIkEvaluator ik_evaluator = {};
     std::optional<ModelAuthoritativeGaze> gaze = std::nullopt;
+    std::optional<ModelGazeSettings> gaze_settings = std::nullopt;
     std::vector<ModelIkIntent> ik = {};
     std::optional<ModelGazeIntent> pointer_gaze = std::nullopt;
     std::optional<std::uint32_t> gaze_smooth_ms = std::nullopt;
@@ -1967,7 +1968,8 @@ evaluate_sampled_model_pose(const Model& model, StageOccurrenceId occurrence,
                             const StageEvaluationSamples& samples, const Mat4& world,
                             const std::map<std::uint32_t, TransformOverride>& disposable = {},
                             bool visual = false, const ModelPoseTargetContext* targets = nullptr,
-                            ModelHumanoidChannels* humanoid = nullptr);
+                            ModelHumanoidChannels* humanoid = nullptr,
+                            std::optional<Vec3>* authoritative_gaze_dir = nullptr);
 [[nodiscard]] DiagnosticResult<ModelMorphPose> evaluate_sampled_model_morphs(
     const Model& model, StageOccurrenceId occurrence, const StageEvaluationSamples& samples,
     bool visual = false, const ModelHumanoidChannels* humanoid = nullptr,
@@ -2056,6 +2058,7 @@ struct WorldStageOutputFrame {
     std::vector<EvaluatedStageNode> evaluated_nodes = {};
     std::map<StageOccurrenceId, PreparedModelStaticPose> model_poses = {};
     std::map<StageOccurrenceId, PreparedModelStaticPose> visual_model_poses = {};
+    std::map<StageOccurrenceId, Vec3> authoritative_gaze_directions = {};
     StageLighting lighting = {};
     ToneMapping tone_mapping = ToneMapping::Aces;
     ColorPipeline color_pipeline = ColorPipeline::Sdr;

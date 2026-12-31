@@ -256,11 +256,13 @@ sample_expression_materials(const PreparedModel& model, const ExpressionResult& 
 }
 
 std::optional<LookAtResult> evaluate_look_at(const PreparedVrm& vrm, const Mat4& head,
-                                             Quaternion head_orientation, Vec3 target)
+                                             Quaternion head_orientation, Vec3 target,
+                                             ModelGazeEyeOffset eye_offset_deg)
 {
     const auto* head_bone = find_bone(vrm.humanoid, "head");
     if (!vrm.look_at || !head_bone || !valid_rotation(head_orientation) ||
-        !valid_rotation(head_bone->rest_world_orientation))
+        !valid_rotation(head_bone->rest_world_orientation) ||
+        !std::isfinite(eye_offset_deg.yaw_deg) || !std::isfinite(eye_offset_deg.pitch_deg))
         return std::nullopt;
     const auto& look = *vrm.look_at;
     const auto origin = transform_point(head, look.offset_from_head);
@@ -276,6 +278,11 @@ std::optional<LookAtResult> evaluate_look_at(const PreparedVrm& vrm, const Mat4&
         result.yaw_degrees = std::atan2(v.x, v.z) * degrees;
         result.pitch_degrees = std::atan2(-v.y, std::hypot(v.x, v.z)) * degrees;
     }
+    // Apply additive eye offset before VRM RangeMap clamping.
+    result.yaw_degrees += std::clamp(eye_offset_deg.yaw_deg, -model_gaze_eye_offset_limit_deg,
+                                     model_gaze_eye_offset_limit_deg);
+    result.pitch_degrees += std::clamp(eye_offset_deg.pitch_deg, -model_gaze_eye_offset_limit_deg,
+                                       model_gaze_eye_offset_limit_deg);
     const float yaw = result.yaw_degrees, pitch = result.pitch_degrees;
     const float mapped_pitch = range_map(pitch, pitch > 0 ? look.vertical_down : look.vertical_up);
     if (look.type == ModelLookAtType::Expression) {

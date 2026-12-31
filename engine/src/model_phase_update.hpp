@@ -15,8 +15,9 @@ inline bool same_model_clip_intents(const core::ModelPlayback& a, const core::Mo
         a.overrides() != b.overrides() || a.layers() != b.layers() ||
         a.morph_weights() != b.morph_weights() || a.node_visibility() != b.node_visibility() ||
         a.expression_weights() != b.expression_weights() || a.gaze() != b.gaze() ||
-        a.pointer_gaze() != b.pointer_gaze() || a.gaze_smooth_ms() != b.gaze_smooth_ms() ||
-        a.ik() != b.ik() || a.crossfades() != b.crossfades())
+        a.gaze_settings() != b.gaze_settings() || a.pointer_gaze() != b.pointer_gaze() ||
+        a.gaze_smooth_ms() != b.gaze_smooth_ms() || a.ik() != b.ik() ||
+        a.crossfades() != b.crossfades())
         return false;
     for (const auto& [id, entry] : a.entries()) {
         const auto found = b.entries().find(id);

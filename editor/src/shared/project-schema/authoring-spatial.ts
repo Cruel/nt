@@ -848,12 +848,26 @@ const modelAnchorTargetSchema = z
   .object({ kind: z.literal('anchor'), anchor: entityIdSchema, offset: vec3.optional() })
   .strict();
 const modelSmoothMs = z.number().int().min(0).max(4294967295).optional();
+const modelGazeWeight = z.number().finite().min(0).max(1).optional();
+export const modelGazeEyeOffsetSchema = z
+  .object({
+    yaw: z.number().finite().min(-60).max(60),
+    pitch: z.number().finite().min(-60).max(60),
+  })
+  .strict();
+const modelGazeIntentFields = {
+  smoothMs: modelSmoothMs,
+  headWeight: modelGazeWeight,
+  neckWeight: modelGazeWeight,
+  chestWeight: modelGazeWeight,
+  eyeOffsetDeg: modelGazeEyeOffsetSchema.optional(),
+};
 export const modelAuthoritativeGazeSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('none'), smoothMs: modelSmoothMs }).strict(),
-  z.object({ kind: z.literal('activeCamera'), smoothMs: modelSmoothMs }).strict(),
-  modelWorldPointTargetSchema.extend({ smoothMs: modelSmoothMs }),
-  modelStageNodeTargetSchema.extend({ smoothMs: modelSmoothMs }),
-  modelAnchorTargetSchema.extend({ smoothMs: modelSmoothMs }),
+  z.object({ kind: z.literal('none'), ...modelGazeIntentFields }).strict(),
+  z.object({ kind: z.literal('activeCamera'), ...modelGazeIntentFields }).strict(),
+  modelWorldPointTargetSchema.extend(modelGazeIntentFields),
+  modelStageNodeTargetSchema.extend(modelGazeIntentFields),
+  modelAnchorTargetSchema.extend(modelGazeIntentFields),
 ]);
 export const modelIkIntentSchema = z
   .object({

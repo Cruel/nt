@@ -2,9 +2,30 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace noveltea::core {
 namespace {
+std::optional<Vec3> normalize_gaze_dir(const std::optional<Vec3>& value)
+{
+    if (!value || !std::isfinite(value->x) || !std::isfinite(value->y) || !std::isfinite(value->z))
+        return std::nullopt;
+    const double len = std::hypot(static_cast<double>(value->x), static_cast<double>(value->y),
+                                  static_cast<double>(value->z));
+    if (!std::isfinite(len) || len < 1e-6)
+        return std::nullopt;
+    return Vec3{static_cast<float>(value->x / len), static_cast<float>(value->y / len),
+                static_cast<float>(value->z / len)};
+}
+
+double gaze_angle_deg(Vec3 a, Vec3 b)
+{
+    const double dot = std::clamp(static_cast<double>(a.x) * b.x + static_cast<double>(a.y) * b.y +
+                                      static_cast<double>(a.z) * b.z,
+                                  -1.0, 1.0);
+    return std::acos(dot) * (180.0 / std::numbers::pi);
+}
+
 double random_unit(CharacterBlinkSchedule& state)
 {
     // SplitMix64: an occurrence-local stream, including when the seed is zero.
@@ -39,26 +60,40 @@ bool valid_character_blink_timing(const CharacterBlinkTiming& timing)
            timing.double_blink_chance >= 0 && timing.double_blink_chance <= 1;
 }
 
+bool valid_gaze_shift_blink_config(const GazeShiftBlinkConfig& config)
+{
+    return std::isfinite(config.threshold_deg) && config.threshold_deg > 0.0 &&
+           config.threshold_deg <= 180.0;
+}
+
 CharacterBlinkSample step_character_blink(CharacterBlinkSchedule& state,
                                           const CharacterBlinkTiming& timing, double duration_ms,
-                                          std::uint64_t seed, double dt, bool reset)
+                                          std::uint64_t seed, double dt, bool reset,
+                                          const GazeShiftBlinkConfig& gaze_config,
+                                          const std::optional<Vec3>& authoritative_gaze_dir)
 {
-    if (reset || !valid_character_blink_timing(timing) || !std::isfinite(duration_ms) ||
+    if (reset || !valid_character_blink_timing(timing) ||
+        !valid_gaze_shift_blink_config(gaze_config) || !std::isfinite(duration_ms) ||
         duration_ms <= 0) {
         state = {};
         return {};
     }
+    const auto dir =
+        gaze_config.enabled ? normalize_gaze_dir(authoritative_gaze_dir) : std::nullopt;
     if (!state.initialized || state.seed != seed || state.timing != timing ||
-        state.duration_ms != duration_ms) {
+        state.duration_ms != duration_ms || state.gaze_config != gaze_config) {
         state = {};
         state.initialized = true;
         state.seed = state.random_state = seed;
         state.timing = timing;
         state.duration_ms = duration_ms;
+        state.gaze_config = gaze_config;
+        state.gaze_reference_dir = dir;
         wait_for_primary(state);
     }
     // Automatic motion is disposable: bound elapsed time after an extreme host hitch.
-    auto remaining = std::min(nonnegative_delta(dt), 60.0) * 1000;
+    const auto step_ms = std::min(nonnegative_delta(dt), 60.0) * 1000;
+    auto remaining = step_ms;
     using Phase = CharacterBlinkSchedule::Phase;
     while (remaining >= state.remaining_ms) {
         remaining -= state.remaining_ms;
@@ -87,6 +122,25 @@ CharacterBlinkSample step_character_blink(CharacterBlinkSchedule& state,
         }
     }
     state.remaining_ms -= remaining;
+    if (gaze_config.enabled) {
+        state.gaze_cooldown_remaining_ms =
+            std::max(0.0, state.gaze_cooldown_remaining_ms - step_ms);
+        if (dir) {
+            if (!state.gaze_reference_dir) {
+                state.gaze_reference_dir = dir;
+            } else if (state.gaze_cooldown_remaining_ms <= 0.0 &&
+                       gaze_angle_deg(*dir, *state.gaze_reference_dir) >=
+                           gaze_config.threshold_deg) {
+                state.gaze_reference_dir = dir;
+                state.gaze_cooldown_remaining_ms = static_cast<double>(gaze_config.cooldown_ms);
+                if (state.phase == Phase::Waiting || state.phase == Phase::SecondaryGap) {
+                    state.phase = Phase::Primary;
+                    state.remaining_ms = duration_ms;
+                    state.double_blink = false;
+                }
+            }
+        }
+    }
     if (state.phase == Phase::Primary || state.phase == Phase::Secondary)
         return {true, duration_ms - state.remaining_ms};
     return {};

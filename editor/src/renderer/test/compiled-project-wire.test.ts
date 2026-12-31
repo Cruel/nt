@@ -1274,8 +1274,24 @@ nativeIt('retains model Character profile targets and normalizes sparse automati
       wire({ ...blink, mode: 'interval' }, { ...speaking, syncMode: 'auto', voiceThreshold: 0.04 }),
     ),
   ).toBe(hash);
+  expect(
+    nativeSaveContract(
+      wire(
+        {
+          ...blink,
+          blinkOnGazeShift: false,
+          gazeShiftThresholdDeg: 20,
+          gazeShiftCooldownMs: 400,
+        },
+        speaking,
+      ),
+    ),
+  ).toBe(hash);
+  expect(nativeSaveContract(wire({ ...blink, blinkOnGazeShift: true }, speaking))).not.toBe(hash);
   expect(nativeSaveContract(wire(blink, { ...speaking, syncMode: 'voice' }))).not.toBe(hash);
   expect(() => wire({ ...blink, clip: 'Blink' }, speaking)).toThrow();
+  expect(() => wire({ ...blink, gazeShiftThresholdDeg: 0 }, speaking)).toThrow();
+  expect(() => wire({ ...blink, gazeShiftThresholdDeg: 181 }, speaking)).toThrow();
 });
 
 nativeIt('normalizes default Model Character semantic-axis policies in sc2', () => {

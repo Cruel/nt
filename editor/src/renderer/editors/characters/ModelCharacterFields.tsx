@@ -174,6 +174,12 @@ function NumberField({
     </label>
   );
 }
+export const BLINK_CADENCE_PRESETS = {
+  natural: { minIntervalMs: 2500, maxIntervalMs: 5500, doubleBlinkChance: 0.2 },
+  alert: { minIntervalMs: 1800, maxIntervalMs: 3600, doubleBlinkChance: 0.12 },
+  nervous: { minIntervalMs: 700, maxIntervalMs: 1800, doubleBlinkChance: 0.35 },
+} as const;
+
 export function BlinkTimingFields<T extends Timing>({
   blink,
   onChange,
@@ -181,6 +187,31 @@ export function BlinkTimingFields<T extends Timing>({
   blink: T;
   onChange: (value: T) => void;
 }) {
+  const { t } = useTranslation('workspace');
+  function applyPreset(presetKey: keyof typeof BLINK_CADENCE_PRESETS) {
+    const preset = BLINK_CADENCE_PRESETS[presetKey];
+    const {
+      mode: _mode,
+      intervalMs: _interval,
+      minIntervalMs: _min,
+      maxIntervalMs: _max,
+      doubleBlinkChance: _chance,
+      ...rest
+    } = blink as Omit<T, 'mode'> & {
+      mode?: 'interval' | 'random-range';
+      intervalMs?: number;
+      minIntervalMs?: number;
+      maxIntervalMs?: number;
+      doubleBlinkChance?: number;
+    };
+    onChange({
+      ...rest,
+      mode: 'random-range',
+      minIntervalMs: preset.minIntervalMs,
+      maxIntervalMs: preset.maxIntervalMs,
+      doubleBlinkChance: preset.doubleBlinkChance,
+    } as unknown as T);
+  }
   function setMode(mode: string) {
     const { mode: _mode, ...rest } = blink;
     if (mode === 'random-range' && blink.mode !== 'random-range') {
@@ -208,6 +239,19 @@ export function BlinkTimingFields<T extends Timing>({
   }
   return (
     <div className="space-y-1">
+      <div className="flex flex-wrap items-center gap-1">
+        <span className="text-[11px] text-muted-foreground">{t('humanoidModel.blinkPresets')}</span>
+        {(['natural', 'alert', 'nervous'] as const).map((presetKey) => (
+          <button
+            key={presetKey}
+            type="button"
+            className={button}
+            onClick={() => applyPreset(presetKey)}
+          >
+            {t(`humanoidModel.blinkPreset_${presetKey}`)}
+          </button>
+        ))}
+      </div>
       <Choice
         label="Blink mode"
         value={blink.mode ?? 'interval'}
@@ -484,6 +528,7 @@ function Automatic({
   expressionNames: string[];
   onChange: (v: Profile['automaticAnimations']) => void;
 }) {
+  const { t } = useTranslation('workspace');
   const { blink, speaking } = profile.automaticAnimations;
   const clips = opts?.clips ?? [];
   const morphs = opts?.morphs ?? [];
@@ -555,6 +600,52 @@ function Automatic({
               onChange={(value) => setBlink({ ...blink, [key]: value })}
             />
           ))}
+          <label className="flex items-center gap-1.5 text-xs">
+            <input
+              type="checkbox"
+              checked={blink.blinkOnGazeShift ?? false}
+              onChange={(e) => {
+                const enabled = e.currentTarget.checked;
+                setBlink({
+                  ...blink,
+                  blinkOnGazeShift: enabled ? true : undefined,
+                  gazeShiftThresholdDeg: enabled ? blink.gazeShiftThresholdDeg : undefined,
+                  gazeShiftCooldownMs: enabled ? blink.gazeShiftCooldownMs : undefined,
+                });
+              }}
+            />
+            {t('humanoidModel.blinkOnGazeShift')}
+          </label>
+          {blink.blinkOnGazeShift && (
+            <div className="grid grid-cols-2 gap-1">
+              <NumberField
+                label={t('humanoidModel.gazeShiftThresholdDeg')}
+                value={blink.gazeShiftThresholdDeg ?? 20}
+                min={1}
+                max={180}
+                step={1}
+                onChange={(value) =>
+                  setBlink({
+                    ...blink,
+                    gazeShiftThresholdDeg: value === 20 ? undefined : value,
+                  })
+                }
+              />
+              <NumberField
+                label={t('humanoidModel.gazeShiftCooldownMs')}
+                value={blink.gazeShiftCooldownMs ?? 400}
+                min={0}
+                max={60000}
+                step={10}
+                onChange={(value) =>
+                  setBlink({
+                    ...blink,
+                    gazeShiftCooldownMs: value === 400 ? undefined : value,
+                  })
+                }
+              />
+            </div>
+          )}
         </>
       )}
       <Choice
