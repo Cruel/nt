@@ -33,8 +33,8 @@ inline constexpr std::uint32_t channel_keys = 16384;
 inline constexpr std::uint32_t texture_slots = 64;
 inline constexpr std::uint32_t skins = 64;
 inline constexpr std::uint32_t skin_joints = 256;
-inline constexpr std::uint32_t morph_targets = 64;
-inline constexpr std::uint32_t sparse_morph_deltas = 1048576;
+inline constexpr std::uint32_t morph_targets = 256;
+inline constexpr std::uint32_t sparse_morph_deltas = 4194304;
 inline constexpr std::uint32_t humanoid_bones = 55;
 inline constexpr std::uint32_t springs = 64;
 inline constexpr std::uint32_t spring_joints = 256;
@@ -130,6 +130,9 @@ struct PreparedModelPrimitive {
     bool has_skin_weights = false;
     // Indexed by the owning mesh's target ordinal. Entries are vertex-sorted.
     std::vector<std::vector<PreparedModelMorphDelta>> morph_deltas = {};
+    // Per-vertex coverage by mouth morphs, with blink-influenced vertices excluded.
+    // Empty means the primitive has no coverage.
+    std::vector<std::uint8_t> mouth_mask = {};
     bool operator==(const PreparedModelPrimitive&) const = default;
 };
 

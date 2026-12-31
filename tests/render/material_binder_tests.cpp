@@ -41,6 +41,15 @@ TEST_CASE("Sparse morphs preserve immutable geometry and skin influences", "[mod
     CHECK((*result)[1] == vertex);
     CHECK(primitive.vertices[0] == vertex);
     CHECK_FALSE(morph_model_vertices(primitive, {{2, 1}}));
+
+    // Only masked weights are attenuated, and only where the mask covers a vertex.
+    primitive.morph_deltas = {{{0, {2, 0, 0}}, {1, {2, 0, 0}}}, {{0, {0, 4, 0}}, {1, {0, 4, 0}}}};
+    primitive.mouth_mask = {255, 0};
+    const auto masked = morph_model_vertices(primitive, {{0, 1}}, {{0, 1}, {1, 1}}, 0.5f);
+    REQUIRE(masked);
+    CHECK((*masked)[0].position == std::array<float, 3>{3, 2, 0});
+    CHECK((*masked)[1].position == std::array<float, 3>{4, 4, 0});
+    CHECK_FALSE(morph_model_vertices(primitive, {}, {{0, 1}}, 1.5f));
 }
 
 TEST_CASE("MToon pipeline classifies four alpha tiers and opt-in outlines", "[model][mtoon]")

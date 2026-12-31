@@ -33,6 +33,18 @@
       "license": "VRM 1.0 embedded avatar permissions (redistribution and modification allowed)",
       "licenseUrl": "https://vrm.dev/licenses/1.0/"
     },
+    "pink-claw-clip-girl": {
+      "filename": "pink_vtuber.vrm",
+      "url": "https://raw.githubusercontent.com/H0541yomi/pink-vtuber/18bc284b372d298a44ca6080710a71d107b9d0e7/out/pink_vtuber.vrm",
+      "sha256": "77bcdfd86594d1d73d125a2a8d8a662110523bdcc3ecdb752401551277da67a5",
+      "derivation": {
+        "kind": "fit-vrm-model-budgets",
+        "sourceSha256": "17c89778982fde4e779df69aceed73522a66538f22414402f19a6204f2fa01ce"
+      },
+      "attribution": "Pink Claw-Clip Girl by H0541yomi; made with VRoid Studio (pixiv Inc.) and Blender; hair rig reduced by NovelTea",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://github.com/H0541yomi/pink-vtuber/blob/18bc284b372d298a44ca6080710a71d107b9d0e7/LICENSE"
+    },
     "idle-talking": {
       "filename": "Idle_Talking_Loop.vrma",
       "url": "https://huggingface.co/datasets/Sanami/open-vrma/resolve/9c72828e908cc314200a9abff7e2dffcc7a47208/quaternius/ual1/Idle_Talking_Loop.vrma",

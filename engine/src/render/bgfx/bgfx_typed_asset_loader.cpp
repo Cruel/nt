@@ -1352,7 +1352,8 @@ std::uint64_t model_cpu_bytes(const assets::ModelAsset& asset)
         for (const auto& primitive : mesh.primitives) {
             bytes += allocated_vector_bytes(primitive.vertices) +
                      allocated_vector_bytes(primitive.indices) +
-                     allocated_vector_bytes(primitive.morph_deltas);
+                     allocated_vector_bytes(primitive.morph_deltas) +
+                     allocated_vector_bytes(primitive.mouth_mask);
             for (const auto& deltas : primitive.morph_deltas)
                 bytes += allocated_vector_bytes(deltas);
         }

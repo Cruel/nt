@@ -1300,11 +1300,19 @@ RenderHost::prepare_model_deformation(std::span<StageSurfacePass> passes)
     }
     for (auto* model : models) {
         auto weights = model->morph_weights;
-        std::erase_if(weights, [](const auto& entry) { return entry.second == 0; });
-        if (weights.empty())
+        auto masked_weights = model->masked_morph_weights;
+        for (auto* channel : {&weights, &masked_weights})
+            std::erase_if(*channel, [](const auto& entry) { return entry.second == 0; });
+        if (weights.empty() && masked_weights.empty())
             continue;
         if (!model->morph_source)
             return fail("stage.morph_source", "Missing immutable Model morph geometry.");
+        // The override only affects masked weights on covered geometry. Elsewhere it
+        // must not split otherwise identical buffers.
+        const auto mouth_override =
+            masked_weights.empty() || model->morph_source->mouth_mask.empty()
+                ? 0.0f
+                : model->mouth_override;
         // Snapshot revisions change during animation. Geometry and occurrence
         // identity are stable, and a buffer already used this frame cannot be
         // overwritten for a different transition surface or camera sample.
@@ -1314,10 +1322,12 @@ RenderHost::prepare_model_deformation(std::span<StageSurfacePass> passes)
             return entry.key == key && entry.source == model->morph_source;
         };
         auto found = std::ranges::find_if(m_morph_buffers, [&](const auto& entry) {
-            return same_geometry(entry) && entry.weights == weights;
+            return same_geometry(entry) && entry.weights == weights &&
+                   entry.masked_weights == masked_weights && entry.mouth_override == mouth_override;
         });
         if (found == m_morph_buffers.end()) {
-            const auto deformed = morph_model_vertices(*model->morph_source, weights);
+            const auto deformed =
+                morph_model_vertices(*model->morph_source, weights, masked_weights, mouth_override);
             if (!deformed)
                 return fail("stage.morph_invalid", "Invalid sparse Model morph deformation.");
             const auto bytes = bgfx::copy(
@@ -1332,12 +1342,15 @@ RenderHost::prepare_model_deformation(std::span<StageSurfacePass> passes)
                 if (!bgfx::isValid(handle))
                     return fail("stage.morph_buffer", "Could not allocate dynamic morph geometry.");
                 ++m_spatial_counters.dynamic_morph_vertex_buffer_allocations;
-                m_morph_buffers.push_back(
-                    {key, model->morph_source, handle, std::move(weights), m_bgfx_frame});
+                m_morph_buffers.push_back({key, model->morph_source, handle, std::move(weights),
+                                           std::move(masked_weights), mouth_override,
+                                           m_bgfx_frame});
                 found = std::prev(m_morph_buffers.end());
             } else {
                 bgfx::update(found->handle, 0, bytes);
                 found->weights = std::move(weights);
+                found->masked_weights = std::move(masked_weights);
+                found->mouth_override = mouth_override;
             }
         }
         found->last_frame = m_bgfx_frame;

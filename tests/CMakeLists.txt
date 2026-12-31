@@ -301,6 +301,21 @@ if(TARGET noveltea_model_preparation)
     add_dependencies(noveltea_content_tests noveltea_vrm_fixtures)
 endif()
 catch_discover_tests(noveltea_content_tests)
+if(NOVELTEA_ENABLE_EXTERNAL_MODEL_TESTS AND NOVELTEA_ENABLE_MODEL_VRM
+   AND TARGET noveltea_model_preparation)
+    set(corpus_avatar_dir "${CMAKE_CURRENT_BINARY_DIR}/corpus-avatars")
+    add_test(NAME noveltea_corpus_avatars_materialize
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/fetch-test-models.py"
+            constraint-twist seed-san pink-claw-clip-girl
+            --offline --materialize "${corpus_avatar_dir}")
+    set_tests_properties(noveltea_corpus_avatars_materialize PROPERTIES
+        LABELS "model;vrm;external-model" FIXTURES_SETUP corpus_avatars TIMEOUT 60)
+    add_test(NAME noveltea_corpus_avatar_mouth_masks
+        COMMAND noveltea_content_tests "[.external-model]")
+    set_tests_properties(noveltea_corpus_avatar_mouth_masks PROPERTIES
+        LABELS "model;vrm;external-model" FIXTURES_REQUIRED corpus_avatars TIMEOUT 300
+        ENVIRONMENT "NOVELTEA_TEST_MODEL_DIR=${corpus_avatar_dir}")
+endif()
 
 add_executable(noveltea_runtime_tests
     core/model_playback_tests.cpp

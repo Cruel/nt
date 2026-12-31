@@ -393,6 +393,8 @@ private:
         std::shared_ptr<const core::PreparedModelPrimitive> source;
         bgfx::DynamicVertexBufferHandle handle;
         std::map<std::uint32_t, float> weights;
+        std::map<std::uint32_t, float> masked_weights;
+        float mouth_override;
         std::uint32_t last_frame;
     };
     std::vector<MorphBuffer> m_morph_buffers;

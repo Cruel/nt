@@ -273,7 +273,7 @@ directional first, authored tree order)` and demotes excess casters rather than 
   with verified Ozz clip fidelity and unified 7-attribute geometry (`Model Asset` under `assets`).
 - GPU skinning supports up to **256 joints/skin**, **64 skins/asset**, and **4 influences/vertex**
   via vertex texture `s_skinMatrices` (sampler stage `15`, mutually exclusive with `s_deformWeights`
-  on deformed World planes). Sparse CPU morphing supports up to **64
+  on deformed World planes). Sparse CPU morphing supports up to **256
   morph targets/mesh** (`morph` bindings fan out across matching mesh nodes by target name or
   revision-pinned `(mesh/node, ordinal)`).
 - `nodeVisibility` hides meshes on a node subtree while preserving joint matrix evaluation.

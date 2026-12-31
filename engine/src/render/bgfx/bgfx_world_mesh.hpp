@@ -10,9 +10,10 @@ class RenderHost;
 
 // Shared by immutable Models, dynamic morphs and transient primitive Meshes.
 [[nodiscard]] bgfx::VertexLayout engine_3d_vertex_layout();
-[[nodiscard]] std::optional<std::vector<core::PreparedModelVertex>>
-morph_model_vertices(const core::PreparedModelPrimitive&,
-                     const std::map<std::uint32_t, float>& weights);
+// masked_weights are scaled by 1 - mouth_override * mouth_mask / 255 at each vertex.
+[[nodiscard]] std::optional<std::vector<core::PreparedModelVertex>> morph_model_vertices(
+    const core::PreparedModelPrimitive&, const std::map<std::uint32_t, float>& weights,
+    const std::map<std::uint32_t, float>& masked_weights = {}, float mouth_override = 0);
 
 // Shared by admission and submission. Invalid grids have no demand.
 [[nodiscard]] std::optional<GeometryDemand> world_mesh_demand(const WorldMeshCommand&);

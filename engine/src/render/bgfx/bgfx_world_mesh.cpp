@@ -37,18 +37,28 @@ bgfx::VertexLayout engine_3d_vertex_layout()
 
 std::optional<std::vector<core::PreparedModelVertex>>
 morph_model_vertices(const core::PreparedModelPrimitive& primitive,
-                     const std::map<std::uint32_t, float>& weights)
+                     const std::map<std::uint32_t, float>& weights,
+                     const std::map<std::uint32_t, float>& masked_weights, float mouth_override)
 {
+    if (!(mouth_override >= 0 && mouth_override <= 1) ||
+        (!primitive.mouth_mask.empty() && primitive.mouth_mask.size() != primitive.vertices.size()))
+        return std::nullopt;
     auto vertices = primitive.vertices;
     std::vector<bool> changed_frame(vertices.size());
-    for (const auto& [target, weight] : weights) {
-        if (!std::isfinite(weight) || target >= primitive.morph_deltas.size())
-            return std::nullopt;
-        if (weight == 0)
-            continue;
+    const auto apply = [&](std::uint32_t target, float target_weight, bool masked) {
+        if (!std::isfinite(target_weight) || target >= primitive.morph_deltas.size())
+            return false;
+        if (target_weight == 0)
+            return true;
         for (const auto& delta : primitive.morph_deltas[target]) {
             if (delta.vertex >= vertices.size())
-                return std::nullopt;
+                return false;
+            const auto weight =
+                masked ? target_weight *
+                             (1 - mouth_override * primitive.mouth_mask[delta.vertex] / 255.0f)
+                       : target_weight;
+            if (weight == 0)
+                continue;
             auto& vertex = vertices[delta.vertex];
             for (std::size_t axis = 0; axis < 3; ++axis) {
                 vertex.position[axis] += weight * delta.position[axis];
@@ -60,7 +70,15 @@ morph_model_vertices(const core::PreparedModelPrimitive& primitive,
             if (delta.normal || delta.tangent)
                 changed_frame[delta.vertex] = true;
         }
-    }
+        return true;
+    };
+    const bool attenuate = mouth_override > 0 && !primitive.mouth_mask.empty();
+    for (const auto& [target, weight] : masked_weights)
+        if (!apply(target, weight, attenuate))
+            return std::nullopt;
+    for (const auto& [target, weight] : weights)
+        if (!apply(target, weight, false))
+            return std::nullopt;
     using Direction = std::array<float, 3>;
     const auto dot = [](const Direction& a, const Direction& b) {
         return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];

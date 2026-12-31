@@ -225,6 +225,36 @@ TEST_CASE("Model morph buffers reuse publications and isolate simultaneous sampl
     auto after_idle = make_pass(1, .5f, source);
     prepare(after_idle);
     CHECK(count() == 4);
+
+    auto masked_source = std::make_shared<PreparedModelPrimitive>(*source);
+    masked_source->mouth_mask = {255, 0, 0};
+    const auto make_masked = [&](float mouth_override,
+                                 std::shared_ptr<const PreparedModelPrimitive> primitive) {
+        auto pass = make_pass(1, 0, std::move(primitive));
+        auto& draw = *std::get<WorldMeshBatch>(pass.content).commands.front().model;
+        draw.masked_morph_weights = {{0, 1}};
+        draw.mouth_override = mouth_override;
+        return pass;
+    };
+    auto expression = make_masked(0, masked_source);
+    auto overridden = make_masked(1, masked_source);
+    auto repeated = overridden;
+    auto unmasked = make_pass(1, 1, masked_source);
+    for (auto* pass : {&expression, &overridden, &repeated, &unmasked})
+        prepare(*pass);
+    CHECK(model(overridden).vertices != model(expression).vertices);
+    CHECK(model(repeated).vertices == model(overridden).vertices);
+    CHECK(model(unmasked).vertices != model(expression).vertices);
+    CHECK(model(unmasked).vertices != model(overridden).vertices);
+    CHECK(count() == 7);
+
+    // Without coverage the override cannot change the result, so the buffer is shared.
+    auto uncovered = make_masked(0, replacement);
+    auto uncovered_overridden = make_masked(1, replacement);
+    prepare(uncovered);
+    prepare(uncovered_overridden);
+    CHECK(model(uncovered).vertices == model(uncovered_overridden).vertices);
+    CHECK(count() == 8);
 }
 
 TEST_CASE("Render surface leases expire and bounded allocation fails without recycling live slots",

@@ -5,6 +5,7 @@ import argparse
 import contextlib
 import hashlib
 import http.client
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -51,6 +52,10 @@ def read_manifest(path=MANIFEST):
             raise ValueError(f"Invalid model filename: {name}")
         if not model["url"].startswith("https://") or not all(model[k] for k in ("license", "licenseUrl", "attribution")):
             raise ValueError(f"Missing HTTPS URL or licensing metadata: {name}")
+        derivation = model.get("derivation")
+        if derivation is not None and (derivation["kind"] != "fit-vrm-model-budgets" or
+                                       not re.fullmatch(r"[0-9a-f]{64}", derivation["sourceSha256"])):
+            raise ValueError(f"Invalid model derivation: {name}")
     return models
 
 
@@ -139,6 +144,13 @@ def download_to_path(url, destination, filename):
             time.sleep(delay)
 
 
+def derive_model(source):
+    spec = importlib.util.spec_from_file_location("fit_vrm_model_budgets", ROOT / "scripts/fit_vrm_model_budgets.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.fit_model_budgets(source.read_bytes())
+
+
 def ensure_model(model, root, offline=False, import_dir=None):
     sha = model["sha256"]
     destination = root / "blobs" / sha
@@ -146,14 +158,22 @@ def ensure_model(model, root, offline=False, import_dir=None):
         if destination.is_file() and digest(destination) == sha:
             return destination
         local = import_dir / model["filename"] if import_dir else None
-        if offline and not (local and local.is_file()):
+        # `sha256` pins the derived result; the untouched original is cached under its own hash.
+        original = None
+        if "derivation" in model:
+            original = ensure_model({"filename": model["filename"], "url": model["url"],
+                                     "sha256": model["derivation"]["sourceSha256"]},
+                                    root, offline, import_dir)
+        if not original and offline and not (local and local.is_file()):
             raise RuntimeError(f"Offline cache miss or corrupt blob: {model['filename']} ({sha})")
         destination.parent.mkdir(parents=True, exist_ok=True)
         fd, temporary = tempfile.mkstemp(prefix=f".{sha}.", dir=destination.parent)
         os.close(fd)
         temp_path = Path(temporary)
         try:
-            if local and local.is_file():
+            if original:
+                temp_path.write_bytes(derive_model(original))
+            elif local and local.is_file():
                 with local.open("rb") as source, temp_path.open("wb") as output:
                     total = 0
                     while block := source.read(1024 * 1024):

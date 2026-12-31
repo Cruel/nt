@@ -44,6 +44,10 @@ struct ModelDrawBuffers {
     VertexKind vertex_kind = VertexKind::Static;
     // Candidate-local source and identity, retained through all camera/shadow passes.
     std::shared_ptr<const core::PreparedModelPrimitive> morph_source = {};
+    // Expression weights attenuated per vertex by mouth_override * mouth_mask;
+    // morph_weights are never attenuated. The same target may appear in both.
+    std::map<std::uint32_t, float> masked_morph_weights = {};
+    float mouth_override = 0;
     std::uint64_t revision = 0;
     std::uint64_t occurrence = 0;
     std::uint32_t node = 0;
