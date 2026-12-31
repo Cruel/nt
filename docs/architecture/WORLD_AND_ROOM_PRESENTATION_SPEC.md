@@ -77,7 +77,7 @@ binding profile, not only by convention:
 
 - It may read variables, Properties, Character and Interactable state and the visit.
 - It changes only the draft, through `noveltea.room_presentation` or `noveltea.stage_presentation`:
-  visibility, Node position, lights, Composition Inputs and Model commands.
+  visibility, Node position, lights, Camera Selection, Composition Inputs and Model commands.
 - It may not yield, change game state, navigate, start Scenes or Dialogue, play audio, save, or use
   time, randomness or files.
 - It cannot create an Interactable. Move one through world state first.

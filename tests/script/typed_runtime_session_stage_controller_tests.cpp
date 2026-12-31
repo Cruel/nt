@@ -506,6 +506,103 @@ TEST_CASE("Stage Controller callback property and transform batches commit atomi
     CHECK_FALSE(invoke("return", batch()));
 }
 
+TEST_CASE("Resolve hooks select a Camera per output, and the Room choice wins",
+          "[spatial][camera][lua]")
+{
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
+        const auto parse = [](const char* text) {
+            return noveltea::core::json_access::parse(text).value();
+        };
+        // `view` is the primary viewport although it is hidden and is not the first output.
+        document["stages"].push_back(parse(R"json({
+          "id":"shared","space":"world-3d","continuity":"continuous","nodes":[
+            {"id":"wide","camera":{"projection":"perspective-3d","fovDeg":60,"near":1,"far":20}},
+            {"id":"rig","children":[
+              {"id":"close","camera":{"projection":"perspective-3d","fovDeg":30,"near":1,"far":20}},
+              {"id":"prop"}]}],
+          "outputs":[
+            {"camera":{"compositionInstances":[],"terminal":["wide"]},
+             "target":{"kind":"surface","surface":"feed"}},
+            {"id":"view","camera":{"compositionInstances":[],"terminal":["wide"]},
+             "target":{"kind":"viewport","visible":false}},
+            {"id":"inset","camera":{"compositionInstances":[],"terminal":["wide"]},
+             "target":{"kind":"viewport"}}]})json"));
+        document["stages"].push_back(parse(R"json({
+          "id":"monitor","space":"world-3d","nodes":[
+            {"id":"wide","camera":{"projection":"perspective-3d","fovDeg":60,"near":1,"far":20}},
+            {"id":"solo","camera":{"projection":"perspective-3d","fovDeg":30,"near":1,"far":20}}],
+          "outputs":[{"camera":{"compositionInstances":[],"terminal":["wide"]},
+            "target":{"kind":"surface","surface":"feed"}}]})json"));
+        for (auto& mounts : document["roomStageMounts"].object_range())
+            for (const char* id : {"shared", "monitor"}) {
+                auto mount = parse(R"json({"stage":{"kind":"stage"}})json");
+                mount["slotId"] = id;
+                mount["stage"]["id"] = id;
+                mounts.value().push_back(std::move(mount));
+            }
+        document["flowPrediction"] = nullptr;
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
+            {{"id", "view-hooks"},
+             {"source", jsoncons::json::object({{"kind", "inline-lua"}, {"source", R"lua(
+                hooks.register('stage', 'resolve', 'shared', 'view-hooks', 'stage')
+                hooks.register('room', 'resolve', 'start', 'view-hooks', 'room')
+                local select = noveltea.stage_presentation.set_camera
+                local function rejects(message, ...)
+                    local ok, err = select(...)
+                    assert(not ok and err:find(message, 1, true), tostring(err))
+                end
+                return {
+                    stage = function(ctx, draft)
+                        assert(draft:set_camera('rig/close'))
+                        assert(select('rig/close', {output='inset'}))
+                        assert(select('rig/close', {output='feed'}))
+                        rejects('public Camera Node', 'monitor', 'solo', {output='feed'})
+                    end,
+                    room = function()
+                        -- The ID of the primary viewport replaces the unnamed Stage choice.
+                        assert(select('shared', 'wide', {output='view'}))
+                        assert(select('shared', 'wide', {output='feed'}))
+                        assert(select('solo', {output='feed'}))
+                        rejects('more than one Stage', 'wide')
+                        rejects('no viewport output', 'monitor', 'solo')
+                        rejects('no output named missing', 'shared', 'wide', {output='missing'})
+                        rejects('public Camera Node', 'shared', 'rig/prop')
+                        rejects('public Camera Node', 'shared', 'rig/missing')
+                        rejects('public Camera Node', 'shared', nil)
+                        for key, value in pairs({duration_ms=100, easing='linear', wait=true,
+                                await=true, clear=true, owner='room', selection_owner='active-room'}) do
+                            rejects('only the output option', 'shared', 'rig/close', {[key]=value})
+                        end
+                        rejects('must be an output name', 'shared', 'rig/close', {output=2})
+                    end,
+                }
+             )lua"}})}}));
+        document["bootstrapModule"] = parse(R"json({"kind":"script","id":"view-hooks"})json");
+    });
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    for (const auto& diagnostic : started.diagnostics)
+        UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    const auto& stages = started.publication->stages->stages;
+    const auto cameras = [&](const char* id) {
+        const auto stage =
+            std::ranges::find(stages, make_id<core::StageIdTag>(id), &core::MountedStage::stage);
+        REQUIRE(stage != stages.end());
+        std::vector<std::string> result;
+        for (const auto& output : stage->outputs)
+            result.push_back(output.camera.terminal.back().text());
+        return result;
+    };
+    CHECK(cameras("shared") == std::vector<std::string>{"wide", "wide", "close"});
+    CHECK(cameras("monitor") == std::vector<std::string>{"solo"});
+    // The drafted view is not the baseline that the next Room inherits.
+    const auto shared =
+        std::ranges::find(stages, make_id<core::StageIdTag>("shared"), &core::MountedStage::stage);
+    REQUIRE(shared->inherited_camera);
+    CHECK(shared->inherited_camera->camera.terminal.back().text() == "wide");
+}
+
 TEST_CASE("Inherited Camera offset survives Load and Rollback and one position write consumes it",
           "[spatial][camera][rollback]")
 {

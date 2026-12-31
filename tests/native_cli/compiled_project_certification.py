@@ -304,7 +304,32 @@ data:
     print("model-structure: PASS real glTF re-export invalidates rest/clip Save Contract")
 
 
+def verify_stage_output_save_contract():
+    golden = source / "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"
+    wire = json.loads(golden.read_text(encoding="utf-8"))
+    camera = {"compositionInstances": [], "terminal": ["cam"]}
+    wire["stages"] = [{"id": "world", "space": "world-3d", "nodes": [
+        {"id": "cam", "camera": {"projection": "perspective-3d"}},
+    ], "outputs": [
+        {"camera": camera, "target": {"kind": "viewport"}},
+        {"camera": camera, "target": {"kind": "surface", "surface": "feed"}},
+    ]}]
+    wire["roomStageMounts"] = {"start": []}
+    # Pinned before viewport IDs existed. Leaving the ID out must never change it.
+    verified = invoke(binary, "--verify-compiled-stdin", stdin=json.dumps(wire))
+    assert verified["verified"], verified.get("diagnostics")
+    compare("unnamed-stage-output", "saveContract", "sc2:f5f6b37de54d4e9f26c77cedbf9e08fb",
+            verified["saveContract"])
+    wire["stages"][0]["outputs"][0]["id"] = "feed"
+    assert not invoke(binary, "--verify-compiled-stdin", stdin=json.dumps(wire))["verified"]
+    wire["stages"][0]["outputs"][0]["id"] = "view"
+    verified = invoke(binary, "--verify-compiled-stdin", stdin=json.dumps(wire))
+    assert verified["verified"], verified.get("diagnostics")
+    print("stage-outputs: PASS unnamed outputs keep their Save Contract")
+
+
 def main():
+    verify_stage_output_save_contract()
     verify_speaking_save_contract()
     verify_model_save_contract()
     with tempfile.TemporaryDirectory(prefix="noveltea-compiled-parity-") as temporary:

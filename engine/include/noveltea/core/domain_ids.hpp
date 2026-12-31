@@ -5,6 +5,7 @@
 #include "noveltea/core/strong_id.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <variant>
 #include <vector>
 
@@ -92,6 +93,7 @@ NOVELTEA_DOMAIN_ID(StageId);
 NOVELTEA_DOMAIN_ID(StageMountSlotId);
 NOVELTEA_DOMAIN_ID(StageNodeId);
 NOVELTEA_DOMAIN_ID(StageCastEntryId);
+NOVELTEA_DOMAIN_ID(StageOutputId);
 NOVELTEA_DOMAIN_ID(CompositionId);
 NOVELTEA_DOMAIN_ID(PlayerProfileId);
 NOVELTEA_DOMAIN_ID(UnlockId);
@@ -105,6 +107,13 @@ struct StageNodeAddress {
     std::vector<StageNodePath> composition_instances;
     StageNodePath terminal;
     auto operator<=>(const StageNodeAddress&) const = default;
+};
+
+// Durable identity of one Stage output. No ID means the first authored viewport, including when it
+// was selected by its own ID.
+struct StageOutputKey {
+    std::optional<StageOutputId> id = std::nullopt;
+    auto operator<=>(const StageOutputKey&) const = default;
 };
 
 enum class MotionTrackRefKind : std::uint8_t {

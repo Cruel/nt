@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowDown, ArrowUp, MonitorPlay, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -15,6 +15,7 @@ import {
   MAX_STAGE_OUTPUT_POSTPROCESS_PASSES,
   MAX_STAGE_SURFACE_AXIS,
   MAX_STAGE_SURFACE_SCALE,
+  stageOutputName,
   stageOutputPassSchema,
   stageSurfaceSizeError,
 } from '../../../../shared/project-schema/authoring-spatial';
@@ -46,6 +47,68 @@ function collectNodePaths(nodes: readonly StageNodeData[], prefix: string[] = []
     const path = [...prefix, node.id];
     return [path, ...collectNodePaths(node.children ?? [], path)];
   });
+}
+
+function OutputNameField({
+  label,
+  ariaLabel,
+  name,
+  optional = false,
+  placeholder,
+  taken,
+  disabled,
+  onCommit,
+}: {
+  label: string;
+  ariaLabel: string;
+  name: string | undefined;
+  optional?: boolean;
+  placeholder?: string;
+  taken: readonly string[];
+  disabled: boolean;
+  onCommit: (next: string | undefined) => void;
+}) {
+  const { t } = useTranslation('workspace');
+  const errorId = useId();
+  const [draft, setDraft] = useState<string | null>(null);
+  const value = (draft ?? name ?? '').trim();
+  const error = taken.includes(value)
+    ? t('stageInspector.outputs.nameDuplicate', { name: value })
+    : (value === '' ? optional : ENTITY_ID_PATTERN.test(value))
+      ? null
+      : t('stageInspector.outputs.nameInvalid');
+  return (
+    <div className="space-y-0.5">
+      <label className="block space-y-0.5">
+        <span className="text-[11px] text-muted-foreground">{label}</span>
+        <input
+          type="text"
+          aria-label={ariaLabel}
+          aria-invalid={error !== null}
+          aria-describedby={error ? errorId : undefined}
+          value={draft ?? name ?? ''}
+          placeholder={placeholder}
+          disabled={disabled}
+          onChange={(event) => setDraft(event.currentTarget.value)}
+          onBlur={() => {
+            // A rejected name stays visible with its error until it is corrected.
+            if (draft === null || error) return;
+            setDraft(null);
+            if (value !== (name ?? '')) onCommit(value || undefined);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') setDraft(null);
+          }}
+          className="block h-6 w-full rounded border border-input bg-background px-1.5 font-mono text-[11px] aria-invalid:border-destructive disabled:opacity-50"
+        />
+      </label>
+      {error && (
+        <p id={errorId} role="alert" className="text-[11px] text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  );
 }
 
 interface SurfaceOutputFieldsProps {
@@ -407,6 +470,9 @@ export function StageOutputsPanel({
   const cameraPaths = useMemo(() => collectCameraPaths(data.nodes), [data.nodes]);
   const nodePaths = useMemo(() => collectNodePaths(data.nodes), [data.nodes]);
   const outputs = data.outputs ?? [];
+  const primaryViewport = outputs.findIndex((output) => output.target.kind === 'viewport');
+  const otherNames = (index: number) =>
+    outputs.flatMap((output, i) => (i === index ? [] : (stageOutputName(output) ?? [])));
 
   const commit = (next: StageData['outputs'], label: string) => {
     void commitStageOutputs(stageId, data.outputs, next, label)
@@ -429,15 +495,12 @@ export function StageOutputsPanel({
     const firstCamera = cameraPaths[0];
     if (!firstCamera) return;
     const hasViewport = outputs.some((item) => item.target.kind === 'viewport');
-    const existingSurfaces = outputs
-      .filter((item) => item.target.kind === 'surface')
-      .map((item) => (item.target.kind === 'surface' ? item.target.surface : ''));
     const newOutput: StageOutput = hasViewport
       ? {
           camera: { compositionInstances: [], terminal: firstCamera },
           target: {
             kind: 'surface',
-            surface: uniqueSpatialId('surface', existingSurfaces),
+            surface: uniqueSpatialId('surface', otherNames(-1)),
           },
         }
       : {
@@ -489,6 +552,11 @@ export function StageOutputsPanel({
                 <div className="flex items-center justify-between gap-1">
                   <span className="text-[11px] font-medium text-foreground">
                     {t('stageInspector.outputs.itemTitle', { index: index + 1 })}
+                    {stageOutputName(output) && (
+                      <code className="ml-1 font-normal text-muted-foreground">
+                        {stageOutputName(output)}
+                      </code>
+                    )}
                   </span>
                   <button
                     type="button"
@@ -545,16 +613,13 @@ export function StageOutputsPanel({
                       if (kind === 'viewport') {
                         updateOutput(index, { ...output, target: { kind: 'viewport' } });
                       } else {
-                        const existingSurfaces = outputs
-                          .filter((item) => item.target.kind === 'surface')
-                          .map((item) =>
-                            item.target.kind === 'surface' ? item.target.surface : '',
-                          );
+                        // A surface has no ID, so its name keeps the selector that scripts use.
+                        const { id, ...rest } = output;
                         updateOutput(index, {
-                          ...output,
+                          ...rest,
                           target: {
                             kind: 'surface',
-                            surface: uniqueSpatialId('surface', existingSurfaces),
+                            surface: id ?? uniqueSpatialId('surface', otherNames(index)),
                           },
                         });
                       }
@@ -621,34 +686,18 @@ export function StageOutputsPanel({
 
                 {output.target.kind === 'surface' ? (
                   <>
-                    <label className="block space-y-0.5">
-                      <span className="text-[11px] text-muted-foreground">
-                        {t('stageInspector.outputs.surfaceId')}
-                      </span>
-                      <input
-                        key={output.target.surface}
-                        type="text"
-                        aria-label={t('stageInspector.outputs.surfaceIdAria', { index: index + 1 })}
-                        defaultValue={output.target.surface}
-                        disabled={disabled}
-                        onBlur={(event) => {
-                          const nextId = event.currentTarget.value.trim();
-                          if (
-                            ENTITY_ID_PATTERN.test(nextId) &&
-                            output.target.kind === 'surface' &&
-                            nextId !== output.target.surface
-                          ) {
-                            updateOutput(index, {
-                              ...output,
-                              target: { ...output.target, surface: nextId },
-                            });
-                          } else if (output.target.kind === 'surface') {
-                            event.currentTarget.value = output.target.surface;
-                          }
-                        }}
-                        className="block h-6 w-full rounded border border-input bg-background px-1.5 font-mono text-[11px] disabled:opacity-50"
-                      />
-                    </label>
+                    <OutputNameField
+                      key={output.target.surface}
+                      label={t('stageInspector.outputs.surfaceId')}
+                      ariaLabel={t('stageInspector.outputs.surfaceIdAria', { index: index + 1 })}
+                      name={output.target.surface}
+                      taken={otherNames(index)}
+                      disabled={disabled}
+                      onCommit={(surface) => {
+                        if (output.target.kind === 'surface' && surface)
+                          updateOutput(index, { ...output, target: { ...output.target, surface } });
+                      }}
+                    />
                     <SurfaceOutputFields
                       index={index}
                       target={output.target}
@@ -660,6 +709,22 @@ export function StageOutputsPanel({
                   </>
                 ) : (
                   <div className="space-y-1.5">
+                    <OutputNameField
+                      key={output.id}
+                      label={t('stageInspector.outputs.viewportId')}
+                      ariaLabel={t('stageInspector.outputs.viewportIdAria', { index: index + 1 })}
+                      name={output.id}
+                      optional
+                      placeholder={
+                        index === primaryViewport ? t('stageInspector.outputs.primary') : ''
+                      }
+                      taken={otherNames(index)}
+                      disabled={disabled}
+                      onCommit={(id) => {
+                        const { id: _old, ...rest } = output;
+                        updateOutput(index, id ? { id, ...rest } : rest);
+                      }}
+                    />
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] text-muted-foreground">
                         {t('stageInspector.outputs.visible')}

@@ -2560,6 +2560,55 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                 }));
         });
     stage_presentation.set_function(
+        "set_camera", [binding](sol::this_state state, sol::variadic_args args) -> MutationResult {
+            sol::state_view view(state);
+            using Result = core::Result<void, core::Diagnostics>;
+            const auto reject = [&](std::string message) {
+                return mutation(view, Result::failure(invalid("stage_resolve.invalid_camera",
+                                                              std::move(message))));
+            };
+            // Draft methods pass the draft itself first.
+            const int first = args.size() > 0 && args.get_type(0) == sol::type::table ? 1 : 0;
+            const int count = static_cast<int>(args.size()) - first;
+            const auto is_string = [&](int index) {
+                return index < count && args.get_type(first + index) == sol::type::string;
+            };
+            const int names = is_string(1) ? 2 : 1;
+            if (!is_string(0) || count > names + 1)
+                return reject("Expected ([slot,] camera_path, options)");
+            std::optional<core::StageMountSlotId> slot;
+            if (names == 2) {
+                auto id = parse_id<core::StageMountSlotId>(args[first].as<std::string>());
+                if (!id)
+                    return mutation(view, Result::failure(id.error()));
+                slot = *id.value_if();
+            }
+            const auto path = args[first + names - 1].as<std::string>();
+            std::optional<core::StageOutputId> output;
+            if (count == names + 1 && args.get_type(first + names) != sol::type::lua_nil) {
+                if (args.get_type(first + names) != sol::type::table)
+                    return reject("Camera options must be a table");
+                for (const auto& [key, value] : args[first + names].as<sol::table>()) {
+                    if (key.get_type() != sol::type::string || key.as<std::string>() != "output")
+                        return reject("A resolve hook accepts only the output option");
+                    if (value.get_type() != sol::type::string)
+                        return reject("Camera output must be an output name");
+                    auto id = parse_id<core::StageOutputId>(value.as<std::string>());
+                    if (!id)
+                        return mutation(view, Result::failure(id.error()));
+                    output = *id.value_if();
+                }
+            }
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    auto* draft = caps.room_composition_draft();
+                    if (!draft)
+                        return Result::failure(
+                            invalid("stage_resolve.draft_closed", "Stage draft is unavailable"));
+                    return draft->set_stage_camera(slot, path, output);
+                }));
+        });
+    stage_presentation.set_function(
         "set_inputs", [binding](sol::this_state state, sol::variadic_args args) -> MutationResult {
             sol::state_view view(state);
             using Result = core::Result<void, core::Diagnostics>;

@@ -29,7 +29,8 @@
 
 namespace noveltea::core {
 struct RoomPresentationDraft;
-}
+struct SpatialDefinitions;
+} // namespace noveltea::core
 
 namespace noveltea::runtime {
 
@@ -60,7 +61,7 @@ public:
 class RoomCompositionDraftAccess {
 public:
     RoomCompositionDraftAccess() = default;
-    // `project` must outlive the access.
+    // `project` and `spatial` must outlive the access.
     RoomCompositionDraftAccess(const core::CompiledProject& project,
                                core::RoomPresentationDraft& draft) noexcept
         : m_project(&project), m_draft(&draft)
@@ -74,8 +75,9 @@ public:
     }
     RoomCompositionDraftAccess(core::RoomPresentationDraft& draft,
                                std::unordered_set<std::string> character_ids,
-                               std::unordered_set<std::string> interactable_ids) noexcept
-        : m_draft(&draft), m_character_ids(std::move(character_ids)),
+                               std::unordered_set<std::string> interactable_ids,
+                               const core::SpatialDefinitions* spatial = nullptr) noexcept
+        : m_spatial(spatial), m_draft(&draft), m_character_ids(std::move(character_ids)),
           m_interactable_ids(std::move(interactable_ids)), m_restricted(true)
     {
     }
@@ -108,6 +110,11 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_stage_node_particle_emitting(const std::optional<core::StageMountSlotId>& slot,
                                      std::string_view path, std::optional<bool> emitting);
+    // Selects a public Camera for one output. Without a slot, the path must match one Camera of the
+    // draft. Without an output, selects for the first authored viewport.
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_stage_camera(const std::optional<core::StageMountSlotId>& slot, std::string_view path,
+                     const std::optional<core::StageOutputId>& output);
     // Without a slot, the path must match one Composition mount of the draft.
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_stage_node_inputs(const std::optional<core::StageMountSlotId>& slot, std::string_view path,
@@ -120,6 +127,7 @@ public:
 
 private:
     const core::CompiledProject* m_project = nullptr;
+    const core::SpatialDefinitions* m_spatial = nullptr; // For drafts without a project.
     core::RoomPresentationDraft* m_draft = nullptr;
     std::unordered_set<std::string> m_character_ids;
     std::unordered_set<std::string> m_interactable_ids;

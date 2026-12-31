@@ -1250,6 +1250,7 @@ public:
                             [](const auto& a) { return std::holds_alternative<Camera>(a); }))
                 cameras.insert(node.address);
         std::vector<SurfaceProducer> surfaces;
+        std::set<std::string_view> output_names;
         m_output_order.clear();
         m_preview_host = stage.preview_host;
         std::vector<std::size_t> viewports;
@@ -1260,12 +1261,20 @@ public:
                     "spatial.missing_camera",
                     "Stage output does not reference a Camera: " + address_text(output.camera));
             if (const auto* viewport = std::get_if<ViewportOutput>(&output.target)) {
+                if (output.id && !output_names.insert(output.id->text()).second)
+                    return fail<std::vector<ExpandedNode>>(
+                        "spatial.duplicate_output_id",
+                        "Stage output name is used more than once: " + output.id->text());
                 if (!valid_output(*viewport))
                     return fail<std::vector<ExpandedNode>>("spatial.invalid_viewport",
                                                            "Invalid normalized Stage viewport");
                 viewports.push_back(index);
             } else {
                 const auto& target = std::get<SurfaceOutput>(output.target);
+                if (output.id)
+                    return fail<std::vector<ExpandedNode>>(
+                        "spatial.surface_output_id",
+                        "A surface output is named by its surface: " + target.surface.text());
                 if (std::ranges::any_of(surfaces, [&](const auto& producer) {
                         return producer.target->surface == target.surface;
                     }))
@@ -1273,6 +1282,10 @@ public:
                         "spatial.duplicate_surface_producer",
                         "Multiple Camera outputs produce one Render Surface: " +
                             target.surface.text());
+                if (!output_names.insert(target.surface.text()).second)
+                    return fail<std::vector<ExpandedNode>>(
+                        "spatial.duplicate_output_id",
+                        "Stage output name is used more than once: " + target.surface.text());
                 if (!valid_stage_surface_size(target.size))
                     return fail<std::vector<ExpandedNode>>(
                         "spatial.invalid_surface_size",
@@ -4778,6 +4791,30 @@ bool StageOccurrences::bind_region_target(const StageNodeKey& key, const InputRe
     return false;
 }
 
+std::string_view stage_output_name(const StageOutput& output) noexcept
+{
+    if (const auto* surface = std::get_if<SurfaceOutput>(&output.target))
+        return surface->surface.text();
+    return output.id ? std::string_view(output.id->text()) : std::string_view{};
+}
+
+std::optional<ResolvedStageOutput>
+resolve_stage_output(std::span<const StageOutput> outputs,
+                     const std::optional<StageOutputId>& selector)
+{
+    bool primary = true;
+    for (std::size_t index = 0; index < outputs.size(); ++index) {
+        const auto& output = outputs[index];
+        const bool primary_viewport =
+            primary && std::holds_alternative<ViewportOutput>(output.target);
+        if (primary_viewport)
+            primary = false;
+        if (selector ? stage_output_name(output) == selector->text() : primary_viewport)
+            return ResolvedStageOutput{{primary_viewport ? std::nullopt : selector}, index};
+    }
+    return std::nullopt;
+}
+
 const StageNodeAddress* primary_stage_camera(const SpatialDefinitions& spatial,
                                              const StageId& stage)
 {
@@ -4785,10 +4822,8 @@ const StageNodeAddress* primary_stage_camera(const SpatialDefinitions& spatial,
     if (definition == spatial.stages.end())
         return nullptr;
     const auto& outputs = definition->second.outputs;
-    const auto output = std::ranges::find_if(outputs, [](const auto& value) {
-        return std::holds_alternative<ViewportOutput>(value.target);
-    });
-    return output == outputs.end() ? nullptr : &output->camera;
+    const auto output = resolve_stage_output(outputs, std::nullopt);
+    return output ? &outputs[output->index].camera : nullptr;
 }
 
 bool valid_inherited_stage_camera(const SpatialDefinitions& spatial, const StageId& stage,

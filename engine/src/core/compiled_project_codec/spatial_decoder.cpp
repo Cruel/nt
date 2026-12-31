@@ -9,6 +9,8 @@
 #include <charconv>
 #include <cmath>
 #include <memory>
+#include <set>
+#include <string_view>
 
 namespace noveltea::core::compiled::wire::detail {
 namespace {
@@ -3687,8 +3689,15 @@ std::optional<StageNodeAddress> node_address(Decoder& decoder, const Json& value
 
 std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std::string& path)
 {
-    if (!decoder.object(value, path, {"camera", "target", "colorPipeline", "bloom", "postprocess"}))
+    if (!decoder.object(value, path,
+                        {"id", "camera", "target", "colorPipeline", "bloom", "postprocess"}))
         return std::nullopt;
+    std::optional<StageOutputId> id;
+    if (const auto* id_value = field(value, "id")) {
+        id = decoder.id<StageOutputId>(*id_value, pointer_child(path, "id"));
+        if (!id)
+            return std::nullopt;
+    }
     const auto* camera_value = decoder.member(value, "camera", path);
     const auto* target_value = decoder.member(value, "target", path);
     if (!camera_value || !target_value)
@@ -3767,9 +3776,15 @@ std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std
             viewport.bounds = rectangle(decoder, *bounds, pointer_child(tp, "bounds"));
         viewport.admits_input = boolean_field(decoder, *target_value, tp, "admitsInput", true);
         viewport.visible = boolean_field(decoder, *target_value, tp, "visible", true);
-        return StageOutput{std::move(*address), viewport, std::move(postprocess), pipeline, bloom};
+        return StageOutput{std::move(*address), viewport, std::move(postprocess), pipeline, bloom,
+                           std::move(id)};
     }
     if (kind == "surface") {
+        if (id) {
+            decoder.error(k_code_variant, "A surface output is named by its surface.",
+                          pointer_child(path, "id"));
+            return std::nullopt;
+        }
         if (!decoder.object(*target_value, tp,
                             {"kind", "surface", "scale", "width", "height", "exclude"}))
             return std::nullopt;
@@ -4218,6 +4233,14 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                                                    });
                     if (decoded)
                         stage.outputs = std::move(*decoded);
+                    std::set<std::string_view> names;
+                    for (std::size_t i = 0; i < stage.outputs.size(); ++i) {
+                        const auto name = stage_output_name(stage.outputs[i]);
+                        if (!name.empty() && !names.insert(name).second)
+                            decoder.error(k_code_duplicate, "Duplicate Stage output name.",
+                                          pointer_child(path, "outputs") + "/" + std::to_string(i) +
+                                              (stage.outputs[i].id ? "/id" : "/target/surface"));
+                    }
                 } else {
                     // The compact authoring form defaults a single direct Camera
                     // to a full viewport. Multiple Cameras require explicit outputs.

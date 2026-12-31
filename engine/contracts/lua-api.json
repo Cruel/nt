@@ -1240,6 +1240,17 @@
       },
       "methods": []
     },
+    "StageCameraDraftOptions": {
+      "description": "Options for a Camera selected in a resolve hook. Example: {output=\"monitor\"}.",
+      "fields": {
+        "output": {
+          "type": "string",
+          "description": "Viewport ID or surface name of an output of the Stage.",
+          "optional": true
+        }
+      },
+      "methods": []
+    },
     "CompositionInputOptions": {
       "description": "Options for saved input changes. Example: {duration_ms=3000, easing=\"ease-out\", clear={\"wind\"}}.",
       "fields": {
@@ -4374,6 +4385,45 @@
             "RoomComposition"
           ],
           "description": "Sets a derived Light override on the admitted Stage draft."
+        },
+        {
+          "name": "noveltea.stage_presentation.set_camera",
+          "kind": "function",
+          "vm": "runtime",
+          "binding": "live",
+          "access": "draft",
+          "yields": false,
+          "returnConvention": "mutation",
+          "params": [
+            {
+              "name": "slot_or_path",
+              "type": "string"
+            },
+            {
+              "name": "path_or_options",
+              "type": "string|StageCameraDraftOptions|nil",
+              "optional": true
+            },
+            {
+              "name": "options",
+              "type": "StageCameraDraftOptions",
+              "optional": true
+            }
+          ],
+          "returns": [
+            {
+              "name": "ok",
+              "type": "boolean"
+            },
+            {
+              "name": "err",
+              "type": "string|nil"
+            }
+          ],
+          "profiles": [
+            "RoomComposition"
+          ],
+          "description": "Selects the Camera that one output of the admitted Room/Stage draft shows: ([slot,] camera_path, options). The path names a public Camera Node of that Stage, such as rig/close. Without an output, the first viewport of the Stage changes, even when it is hidden. A Room hook overrides a Stage hook. The choice applies at once and is not saved."
         },
         {
           "name": "noveltea.stage_presentation.set_audio_playing",

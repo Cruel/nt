@@ -1742,6 +1742,45 @@ TEST_CASE("World HDR outputs reject reachable SDR-only Materials", "[spatial][li
     CHECK(decode_compiled_project(document));
 }
 
+TEST_CASE("Compiled Stage outputs share one namespace of viewport IDs and surface names",
+          "[spatial][camera]")
+{
+    auto document = fixture("minimal");
+    document["stages"] = noveltea::core::json_access::parse(R"([
+      {"id":"world","space":"world-3d","nodes":[
+        {"id":"cam","camera":{"projection":"perspective-3d"}}
+      ],"outputs":[
+        {"id":"view","camera":{"compositionInstances":[],"terminal":["cam"]},"target":{"kind":"viewport"}},
+        {"camera":{"compositionInstances":[],"terminal":["cam"]},"target":{"kind":"surface","surface":"feed"}}
+      ]}
+    ])")
+                             .value();
+    document["roomStageMounts"] = noveltea::core::json_access::parse(R"({
+      "start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]
+    })")
+                                      .value();
+    REQUIRE(decode_compiled_project(document));
+    const auto rejects = [&](auto edit, std::string_view pointer) {
+        auto changed = document;
+        edit(changed["stages"][0]["outputs"]);
+        const auto refused = decode_compiled_project(changed);
+        REQUIRE_FALSE(refused);
+        CHECK(std::ranges::any_of(refused.error(), [&](const auto& diagnostic) {
+            return diagnostic.json_pointer == pointer;
+        }));
+    };
+    rejects([](auto& outputs) { outputs[1]["target"]["surface"] = "view"; },
+            "/stages/0/outputs/1/target/surface");
+    rejects(
+        [](auto& outputs) {
+            auto duplicate = outputs[0];
+            outputs.push_back(std::move(duplicate));
+        },
+        "/stages/0/outputs/2/id");
+    rejects([](auto& outputs) { outputs[1]["id"] = "other"; }, "/stages/0/outputs/1/id");
+    rejects([](auto& outputs) { outputs[0]["id"] = "Not An Id"; }, "/stages/0/outputs/0/id");
+}
+
 TEST_CASE("Compiled World3D lighting validates kind bounds and expanded space",
           "[spatial][lighting]")
 {

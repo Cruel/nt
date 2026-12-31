@@ -1155,8 +1155,23 @@ struct StageOutput {
     std::vector<StageOutputPass> postprocess = {};
     ColorPipeline color_pipeline = ColorPipeline::Sdr;
     std::optional<StageBloom> bloom = std::nullopt;
+    // Viewports only. A surface output is selected by its surface name.
+    std::optional<StageOutputId> id = std::nullopt;
     bool operator==(const StageOutput&) const = default;
 };
+
+// Viewport IDs and surface names share one namespace per Stage. Empty when unnamed.
+[[nodiscard]] std::string_view stage_output_name(const StageOutput& output) noexcept;
+
+struct ResolvedStageOutput {
+    StageOutputKey key;
+    std::size_t index = 0; // Valid for these outputs only. Never save it.
+};
+// An absent selector means the first authored viewport, even when hidden. Empty when no output
+// matches. Resolving a canonical key returns the same key.
+[[nodiscard]] std::optional<ResolvedStageOutput>
+resolve_stage_output(std::span<const StageOutput> outputs,
+                     const std::optional<StageOutputId>& selector);
 
 [[nodiscard]] inline bool stage_has_hdr_output(std::span<const StageOutput> outputs) noexcept
 {

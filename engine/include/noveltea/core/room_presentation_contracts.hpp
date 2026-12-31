@@ -60,6 +60,8 @@ struct RoomStageResolveDraft {
     StageMountSlotId slot;
     std::map<StageNodePath, StageNodeResolveFields> nodes;
     std::vector<StageCastEntryId> visible_cast = {};
+    // Draft Camera Selection. A Room hook runs after the Stage hook and replaces its choice.
+    std::map<StageOutputKey, StageNodePath> cameras = {};
 };
 
 struct RoomPresentationDefinitionView {

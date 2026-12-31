@@ -124,6 +124,22 @@ Models add their own [pose layers](../rendering/MODELS.md#pose-layers).
 
 Stage Controllers follow [ADR 0010](../adr/0010-stage-controllers-and-activities.md).
 
+### Output names and Camera Selection
+
+A viewport output may have an `id`. A surface output is named by its `surface` and cannot have an `id`.
+Both kinds of name share one namespace per Stage, and a duplicate is an error in the Editor schema,
+native authoring, the compiled decoder and Stage validation.
+
+- An omitted selector means the first authored viewport, even when it is hidden. A Stage without a
+  viewport rejects it.
+- `resolve_stage_output()` turns a selector into a `StageOutputKey`. The key of the first viewport is
+  empty, with or without its `id`, so both forms reach the same entry. Never store an output index,
+  an occurrence or a Camera as the identity.
+- A `resolve` hook selects a Camera with `noveltea.stage_presentation.set_camera`. It takes a public
+  Camera Node of that Stage and changes only the draft. A Room hook overrides a Stage hook, and both
+  override the authored output, the Room mount `camera` and the inherited baseline.
+- A drafted Camera never becomes the inherited baseline.
+
 ### Inherited Camera
 
 Each continuous mount stores its baseline primary Camera (`InheritedStageCamera`), apart from desired

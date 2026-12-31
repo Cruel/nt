@@ -1383,8 +1383,21 @@ export const spatialBloomSchema = z
   })
   .strict();
 
+/** Viewport IDs and surface names share one namespace per Stage. Undefined when unnamed. */
+export function stageOutputName(output: {
+  id?: string;
+  target: { kind: string; surface?: string };
+}): string | undefined {
+  return output.target.kind === 'surface' ? output.target.surface : output.id;
+}
+
 export const spatialOutputSchema = z
   .object({
+    id: entityIdSchema
+      .optional()
+      .describe(
+        'Name of a viewport output, unique among the viewport IDs and surface names of this Stage. A surface output is named by its surface.',
+      ),
     camera: nodeAddress,
     colorPipeline: spatialColorPipelineSchema
       .optional()
@@ -1466,14 +1479,37 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
         toneMapping?: unknown;
         springWind?: unknown;
         audioListener?: { compositionInstances: string[][]; terminal: string[] };
-        outputs?: readonly { colorPipeline?: unknown; bloom?: unknown }[];
+        outputs?: readonly {
+          id?: string;
+          target?: { kind: string; surface?: string };
+          colorPipeline?: unknown;
+          bloom?: unknown;
+        }[];
         nodes: Node[];
       };
       const hasHdrOutput =
         Array.isArray(value.outputs) &&
         value.outputs.some((output) => output?.colorPipeline === 'hdr');
+      const outputNames = new Set<string>();
       if (Array.isArray(value.outputs))
         value.outputs.forEach((output, index) => {
+          if (output?.target) {
+            const surface = output.target.kind === 'surface';
+            if (surface && output.id !== undefined)
+              ctx.addIssue({
+                code: 'custom',
+                path: ['outputs', index, 'id'],
+                message: 'A surface output is named by its surface.',
+              });
+            const name = stageOutputName({ id: output.id, target: output.target });
+            if (name !== undefined && outputNames.has(name))
+              ctx.addIssue({
+                code: 'custom',
+                path: ['outputs', index, ...(surface ? ['target', 'surface'] : ['id'])],
+                message: 'Viewport IDs and surface names must be unique within a Stage.',
+              });
+            if (name !== undefined) outputNames.add(name);
+          }
           if (output?.bloom !== undefined && output.colorPipeline !== 'hdr')
             ctx.addIssue({
               code: 'custom',

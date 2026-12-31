@@ -124,3 +124,13 @@ player builds the functions exist and do nothing. New VMs inherit the same Conso
   over the Stage layer, both over the mount value and under the saved override.
 - **Ranges:** a value outside the range of a parameter that it reaches is rejected. `min` and `max` of an
   input are Editor hints and are not checked.
+
+## Camera Selection in resolve hooks
+
+`noveltea.stage_presentation.set_camera([slot,] camera_path, options)` chooses the Camera of one
+[Stage output](../architecture/SPATIAL_STAGE_CONTRACTS.md#output-names-and-camera-selection).
+
+- A Stage hook leaves out `slot`. A Room hook names it. Without it, the path must match one Camera in the
+  draft.
+- `options.output` is a viewport ID or a surface name. Without it, the first authored viewport changes.
+- Any other option is rejected, including timing, waiting and ownership. A rejected call changes nothing.

@@ -1584,9 +1584,26 @@ class Validator {
                     if (item.is_object() && item.contains("colorPipeline") &&
                         item.at("colorPipeline") == "hdr")
                         has_hdr_output = true;
+            std::set<std::string> output_names;
             if (value->contains("outputs") && value->at("outputs").is_array())
                 for (std::size_t i = 0; i < value->at("outputs").size(); ++i) {
                     const auto& item = value->at("outputs").at(i);
+                    if (item.is_object() && item.contains("target") &&
+                        item.at("target").is_object() && item.at("target").contains("kind")) {
+                        const auto& target = item.at("target");
+                        const auto output_path = path + "/outputs/" + std::to_string(i);
+                        const bool surface = target.at("kind") == "surface";
+                        if (surface && item.contains("id"))
+                            issue(errors, output_path + "/id", "semantic." + id,
+                                  "A surface output is named by its surface.");
+                        const auto& owner = surface ? target : item;
+                        const auto* key = surface ? "surface" : "id";
+                        if (owner.contains(key) && owner.at(key).is_string() &&
+                            !output_names.insert(owner.at(key).as<std::string>()).second)
+                            issue(errors, output_path + (surface ? "/target/surface" : "/id"),
+                                  "semantic." + id,
+                                  "Viewport IDs and surface names must be unique within a Stage.");
+                    }
                     if (item.is_object() && item.contains("bloom") &&
                         (!item.contains("colorPipeline") || item.at("colorPipeline") != "hdr"))
                         issue(errors, path + "/outputs/" + std::to_string(i) + "/bloom",

@@ -1474,8 +1474,20 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                         std::holds_alternative<ContinuousStagePresentationOwner>(key.owner);
                     const bool retained = continuous && prior != previous.snapshot().stages.end() &&
                                           prior->stage == stage.id && prior->reset == reset;
+                    const auto select_drafted_camera = [&](StageOutput& output,
+                                                           const StageOutputKey& output_key) {
+                        if (draft == room.stage_drafts.end() || draft->stage != stage.id)
+                            return;
+                        if (const auto selected = draft->cameras.find(output_key);
+                            selected != draft->cameras.end())
+                            output.camera = {{}, selected->second};
+                    };
                     bool primary_viewport = true;
                     for (auto& output : stage.outputs) {
+                        // The primary viewport is handled below, after its inherited baseline.
+                        if (const auto name = stage_output_name(output); !name.empty())
+                            if (const auto id = StageOutputId::create(std::string(name)))
+                                select_drafted_camera(output, {*id.value_if()});
                         if (auto* viewport = std::get_if<ViewportOutput>(&output.target)) {
                             if (primary_viewport) {
                                 if (camera)
@@ -1508,6 +1520,9 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                                     }
                                     inherited_cameras.emplace(key, std::move(inherited));
                                 }
+                                // Resolution never changes the baseline that the next Room
+                                // inherits.
+                                select_drafted_camera(output, {});
                                 primary_viewport = false;
                                 if (primary_mount && room.camera_override &&
                                     room.presentation.camera &&

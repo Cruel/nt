@@ -228,6 +228,33 @@ int main(int argc, char** argv)
                       << noveltea::authoring::validation_result_json(layout_panel_ok) << '\n';
             return 1;
         }
+        const auto stage_outputs = [](std::string_view first, std::string_view second) {
+            std::string source =
+                R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"cam","camera":{"projection":"perspective-3d"}}],"outputs":[)";
+            const std::string camera = R"("camera":{"compositionInstances":[],"terminal":["cam"]})";
+            source += "{" + camera + "," + std::string(first) + "},{" + camera + "," +
+                      std::string(second) + "}]}}";
+            return noveltea::authoring::validate_spatial_source("stages", source);
+        };
+        const std::string viewport = R"("target":{"kind":"viewport"})";
+        const std::string feed = R"("target":{"kind":"surface","surface":"feed"})";
+        const auto named_outputs = stage_outputs(R"("id":"view",)" + viewport, feed);
+        const auto duplicate_surface = stage_outputs(R"("id":"feed",)" + viewport, feed);
+        const auto duplicate_viewport = stage_outputs(feed, R"("id":"feed",)" + viewport);
+        const auto named_surface = stage_outputs(viewport, R"("id":"other",)" + feed);
+        const auto rejected_at = [](const auto& result, std::string_view path) {
+            return !result.accepted && !result.diagnostics.empty() &&
+                   result.diagnostics.front().path == path;
+        };
+        if (!named_outputs.accepted ||
+            !rejected_at(duplicate_surface, "/data/outputs/1/target/surface") ||
+            !rejected_at(duplicate_viewport, "/data/outputs/1/id") ||
+            !rejected_at(named_surface, "/data/outputs/1/id")) {
+            for (const auto* result :
+                 {&named_outputs, &duplicate_surface, &duplicate_viewport, &named_surface})
+                std::cerr << noveltea::authoring::validation_result_json(*result) << '\n';
+            return 1;
+        }
         const auto invalid_stage = noveltea::authoring::validate_spatial_source(
             "stages",
             R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"bad","mesh":{"primitive":"sphere"}}]}})");

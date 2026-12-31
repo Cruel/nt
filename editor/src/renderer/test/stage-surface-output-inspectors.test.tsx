@@ -452,3 +452,68 @@ it('inspects one output, explains blocked modes and never edits the Stage', () =
   fireEvent.click(screen.getByLabelText('Remove output 1'));
   expect(onChange).toHaveBeenLastCalledWith(null);
 });
+
+it('shares one namespace between viewport IDs and surface names', () => {
+  const viewport: Target = { kind: 'viewport' };
+  type Output = NonNullable<StageData['outputs']>[number];
+  const data = (...outputs: Omit<Output, 'camera'>[]): StageData => ({
+    ...stage(viewport),
+    outputs: outputs.map((output) => ({ camera, ...output })),
+  });
+  const paths = (value: StageData) =>
+    stageDataSchema.safeParse(value).error?.issues.map((issue) => issue.path.join('.'));
+  const feed = { target: { kind: 'surface', surface: 'feed' } as const };
+  expect(accepts(data({ id: 'main', target: viewport }, { target: viewport }, feed))).toBe(true);
+  expect(paths(data({ id: 'feed', target: viewport }, feed))).toEqual(['outputs.1.target.surface']);
+  expect(paths(data(feed, { id: 'feed', target: viewport }))).toEqual(['outputs.1.id']);
+  expect(paths(data({ id: 'other', ...feed }))).toEqual(['outputs.0.id']);
+});
+
+it('edits viewport IDs, reports duplicate names at the field and lists nested Cameras', () => {
+  const nested = { id: 'rig', children: [{ id: 'close', camera: { projection: 'canvas-2d' } }] };
+  const show = (id?: string) => {
+    cleanup();
+    render(
+      <StageOutputsPanel
+        stageId="room"
+        data={{
+          ...stage({ kind: 'viewport' }, [nested as StageNodeData]),
+          outputs: [
+            { ...(id && { id }), camera, target: { kind: 'viewport' } },
+            { camera, target: { kind: 'surface', surface: 'feed' } },
+          ],
+        }}
+        disabled={false}
+        onError={vi.fn()}
+      />,
+    );
+  };
+  const committed = () => vi.mocked(commitStageOutputs).mock.lastCall?.[2]?.[0];
+  const type = (label: string, value: string) => {
+    const field = screen.getByLabelText(label);
+    fireEvent.change(field, { target: { value } });
+    fireEvent.blur(field);
+    return field;
+  };
+
+  show();
+  const field = type('Output 1 viewport ID', 'feed');
+  expect(field.getAttribute('aria-invalid')).toBe('true');
+  expect(screen.getByRole('alert').textContent).toContain('feed');
+  type('Output 1 viewport ID', 'Not an ID');
+  expect(screen.getByRole('alert')).toBeTruthy();
+  expect(commitStageOutputs).not.toHaveBeenCalled();
+  type('Output 1 viewport ID', 'main');
+  expect(committed()).toEqual({ id: 'main', camera, target: { kind: 'viewport' } });
+
+  show('main');
+  type('Output 2 surface ID', 'main');
+  expect(screen.getByRole('alert').textContent).toContain('main');
+  type('Output 1 viewport ID', '');
+  expect(committed()).toEqual({ camera, target: { kind: 'viewport' } });
+  fireEvent.change(screen.getByLabelText('Output 1 camera'), { target: { value: 'rig/close' } });
+  expect(committed()?.camera.terminal).toEqual(['rig', 'close']);
+  // The selector survives a change of target kind.
+  fireEvent.change(screen.getByLabelText('Output 1 target'), { target: { value: 'surface' } });
+  expect(committed()).toEqual({ camera, target: { kind: 'surface', surface: 'main' } });
+});

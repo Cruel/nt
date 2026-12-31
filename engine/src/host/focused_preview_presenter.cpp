@@ -946,9 +946,11 @@ public:
                            script::ScriptRuntime& scripts,
                            script::ScriptEnvironmentHandle environment,
                            runtime::RuntimeQueryProvider& provider,
-                           runtime::CapabilityGeneration generation) noexcept
+                           runtime::CapabilityGeneration generation,
+                           const core::SpatialDefinitions* spatial) noexcept
         : m_definition(definition), m_admission(admission), m_scripts(scripts),
-          m_environment(environment), m_provider(provider), m_generation(generation)
+          m_environment(environment), m_provider(provider), m_generation(generation),
+          m_spatial(spatial)
     {
     }
 
@@ -962,7 +964,7 @@ public:
             m_admission.composition_draft_interactable_ids.begin(),
             m_admission.composition_draft_interactable_ids.end());
         runtime::RoomCompositionDraftAccess access(draft, std::move(characters),
-                                                   std::move(interactables));
+                                                   std::move(interactables), m_spatial);
         runtime::RuntimeCapabilityIssuer issuer(m_provider, m_generation);
         const auto capabilities = issuer.issue_room_composition(access);
         struct Close final {
@@ -1027,6 +1029,7 @@ private:
     script::ScriptEnvironmentHandle m_environment;
     runtime::RuntimeQueryProvider& m_provider;
     runtime::CapabilityGeneration m_generation;
+    const core::SpatialDefinitions* m_spatial;
 };
 
 core::Result<std::pair<core::RoomPresentationResolution,
@@ -1251,7 +1254,8 @@ resolve_focused_room(const core::editor::TypedEditorRoomPreviewDocument& documen
     std::optional<FocusedRoomComposition> composition;
     if (document.composition)
         composition.emplace(*document.composition, document.lua_admission, scripts, environment,
-                            provider, generation);
+                            provider, generation,
+                            document.spatial ? document.spatial->definitions.get() : nullptr);
     core::RoomPresentationResolverCore resolver;
     auto resolved = resolver.resolve(
         definition, state,

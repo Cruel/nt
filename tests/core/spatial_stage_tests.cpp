@@ -2536,6 +2536,47 @@ TEST_CASE("Stage output surfaces form an ordered graph after per-output exclusio
         stage.outputs.push_back(stage.outputs.back());
         CHECK(rejected(stage) == "spatial.duplicate_surface_producer");
     }
+    SECTION("viewport IDs and surface names share one namespace")
+    {
+        const auto output_id = [](const char* name) { return id<StageOutputId>(name); };
+        const auto key = [&](const std::optional<StageOutputId>& selector) {
+            const auto resolved = resolve_stage_output(stage.outputs, selector);
+            REQUIRE(resolved);
+            return resolved->key;
+        };
+        stage.outputs[0].id = output_id("view");
+        std::get<ViewportOutput>(stage.outputs[0].target).visible = false;
+        stage.outputs.push_back({address({"camera"}), ViewportOutput{}});
+        stage.outputs.back().id = output_id("inset");
+        REQUIRE(rejected(stage).empty());
+        // The hidden first viewport has one identity, with or without its ID.
+        CHECK(key(std::nullopt) == StageOutputKey{});
+        CHECK(key(output_id("view")) == StageOutputKey{});
+        CHECK(key(output_id("inset")) == StageOutputKey{output_id("inset")});
+        CHECK(key(output_id("a")) == StageOutputKey{output_id("a")});
+        CHECK_FALSE(resolve_stage_output(stage.outputs, output_id("missing")));
+
+        auto invalid = stage;
+        for (auto& value : invalid.outputs)
+            if (value.id)
+                value.id = output_id("same");
+        CHECK(rejected(invalid) == "spatial.duplicate_output_id");
+        invalid = stage;
+        for (auto& value : invalid.outputs)
+            if (value.id == output_id("inset"))
+                value.id = output_id("a");
+        CHECK(rejected(invalid) == "spatial.duplicate_output_id");
+        invalid = stage;
+        for (auto& value : invalid.outputs)
+            if (std::holds_alternative<SurfaceOutput>(value.target))
+                value.id = output_id("other");
+        CHECK(rejected(invalid) == "spatial.surface_output_id");
+
+        std::erase_if(stage.outputs, [](const auto& value) {
+            return std::holds_alternative<ViewportOutput>(value.target);
+        });
+        CHECK_FALSE(resolve_stage_output(stage.outputs, std::nullopt));
+    }
     SECTION("a camera that sees its own monitor is rejected, even while the monitor is hidden")
     {
         stage.nodes[1].visible = false;

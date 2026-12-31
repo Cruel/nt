@@ -4668,14 +4668,12 @@ private:
                             else {
                                 const auto* stage = retained.front();
                                 const auto primary =
-                                    std::ranges::find_if(stage->outputs, [](const auto& o) {
-                                        return std::holds_alternative<ViewportOutput>(o.target);
-                                    });
+                                    resolve_stage_output(stage->outputs, std::nullopt);
                                 const auto projection =
                                     [&](const RoomId& room) -> std::optional<std::size_t> {
                                     const auto* mount =
                                         find_continuous_room_mount(*spatial, room, stage->id);
-                                    if (primary == stage->outputs.end())
+                                    if (!primary)
                                         return std::nullopt;
                                     // An inherited Camera can depend on an earlier visit. Its
                                     // compatibility is resolved at runtime.

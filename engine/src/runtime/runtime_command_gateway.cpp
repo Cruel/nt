@@ -287,6 +287,54 @@ core::Result<void, core::Diagnostics> RoomCompositionDraftAccess::set_stage_node
 }
 
 core::Result<void, core::Diagnostics>
+RoomCompositionDraftAccess::set_stage_camera(const std::optional<core::StageMountSlotId>& slot,
+                                             std::string_view path,
+                                             const std::optional<core::StageOutputId>& output)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto* spatial = m_project ? m_project->spatial() : m_spatial;
+    if (!m_active || !m_draft || !spatial)
+        return Result::failure(
+            gateway_error("stage_resolve.draft_closed", "Stage draft is unavailable in this hook"));
+    const auto parsed = parse_draft_node_path(path);
+    const auto is_camera = [&](const core::RoomStageResolveDraft& stage) {
+        const auto* node =
+            parsed && stage.nodes.contains(*parsed)
+                ? core::find_mounted_stage_node(*spatial, {stage.slot, stage.stage}, {{}, *parsed})
+                : nullptr;
+        return node && std::ranges::any_of(node->attachments, [](const auto& attachment) {
+                   return std::holds_alternative<core::Camera>(attachment);
+               });
+    };
+    const auto& selected = slot ? slot : m_stage_slot;
+    core::RoomStageResolveDraft* target = nullptr;
+    for (auto& stage : m_draft->stage_drafts) {
+        if ((selected && stage.slot != *selected) ||
+            (m_stage_slot && stage.slot != *m_stage_slot) || !is_camera(stage))
+            continue;
+        if (target)
+            return Result::failure(gateway_error("stage_resolve.ambiguous_camera",
+                                                 "Camera path matches more than one Stage"));
+        target = &stage;
+    }
+    if (!target)
+        return Result::failure(
+            gateway_error("stage_resolve.invalid_camera",
+                          "Camera Selection requires a public Camera Node of this draft"));
+    const auto stage = spatial->stages.find(target->stage);
+    const auto resolved = stage == spatial->stages.end()
+                              ? std::nullopt
+                              : core::resolve_stage_output(stage->second.outputs, output);
+    if (!resolved)
+        return Result::failure(
+            gateway_error("stage_resolve.invalid_output",
+                          output ? "Stage has no output named " + output->text()
+                                 : "Stage has no viewport output. Name a surface output"));
+    target->cameras.insert_or_assign(resolved->key, *parsed);
+    return Result::success();
+}
+
+core::Result<void, core::Diagnostics>
 RoomCompositionDraftAccess::set_stage_node_inputs(const std::optional<core::StageMountSlotId>& slot,
                                                   std::string_view path,
                                                   const CompositionInputArguments& arguments)
