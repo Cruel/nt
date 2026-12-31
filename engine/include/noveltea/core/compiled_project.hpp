@@ -163,11 +163,17 @@ struct MessagePattern {
     std::vector<MessagePatternNode> nodes;
     bool operator==(const MessagePattern&) const = default;
 };
+// Zero-based boundaries between authored displayed units. Without `end`, the cue is a point.
+struct DialogueCuePosition {
+    std::uint64_t start = 0;
+    std::uint64_t order = 0;
+    std::optional<std::uint64_t> end = std::nullopt;
+    bool operator==(const DialogueCuePosition&) const = default;
+};
 struct LocalizedDialogueCuePlacement {
     DialogueCueId id;
-    std::uint64_t offset = 0;
-    std::uint64_t order = 0;
-    auto operator<=>(const LocalizedDialogueCuePlacement&) const = default;
+    DialogueCuePosition position;
+    bool operator==(const LocalizedDialogueCuePlacement&) const = default;
 };
 struct LocalizationEntry {
     MessageId message_id = 0;
@@ -2474,11 +2480,6 @@ struct DialogueMediaMutation {
     DialogueMediaSlotId slot_id;
     DialogueSlotMutationAction action = DialogueSlotMutationAction::Update;
     std::optional<DialogueMediaContent> content;
-};
-struct DialogueCuePosition {
-    std::uint64_t offset = 0;
-    std::uint64_t order = 0;
-    auto operator<=>(const DialogueCuePosition&) const = default;
 };
 struct DialogueSpeakerExpressionCue {
     DialogueCueId id;

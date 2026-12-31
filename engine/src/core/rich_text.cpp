@@ -25,25 +25,7 @@ struct Span {
 
 std::size_t grapheme_count(std::string_view value, std::string_view language)
 {
-    if (value.empty())
-        return 0;
-    static const bool initialized = [] {
-        init_graphemebreak();
-        return true;
-    }();
-    (void)initialized;
-    std::vector<char> breaks(value.size(), GRAPHEMEBREAK_NOBREAK);
-    const std::string lang = language.empty() ? std::string("und") : std::string(language);
-    set_graphemebreaks_utf8(reinterpret_cast<const utf8_t*>(value.data()), value.size(),
-                            lang.c_str(), breaks.data());
-    std::size_t count = 1;
-    for (std::size_t offset = 1; offset < value.size(); ++offset) {
-        if ((static_cast<unsigned char>(value[offset]) & 0xc0u) == 0x80u)
-            continue;
-        if (breaks[offset - 1] == GRAPHEMEBREAK_BREAK)
-            ++count;
-    }
-    return count;
+    return rich_text_grapheme_starts(value, language).size();
 }
 
 bool parse_say_operand(std::string_view input, std::size_t open_bracket, std::size_t& close_bracket,
@@ -557,6 +539,30 @@ RichTextDocument parse_rich_text(std::string_view input, const RichTextParseOpti
 }
 
 std::string strip_rich_text_tags(std::string_view text) { return parse_rich_text(text).plain_text; }
+
+std::vector<std::size_t> rich_text_grapheme_starts(std::string_view value,
+                                                   std::string_view language)
+{
+    if (value.empty())
+        return {};
+    static const bool initialized = [] {
+        init_graphemebreak();
+        return true;
+    }();
+    (void)initialized;
+    std::vector<char> breaks(value.size(), GRAPHEMEBREAK_NOBREAK);
+    const std::string lang = language.empty() ? std::string("und") : std::string(language);
+    set_graphemebreaks_utf8(reinterpret_cast<const utf8_t*>(value.data()), value.size(),
+                            lang.c_str(), breaks.data());
+    std::vector<std::size_t> starts{0};
+    for (std::size_t offset = 1; offset < value.size(); ++offset) {
+        if ((static_cast<unsigned char>(value[offset]) & 0xc0u) == 0x80u)
+            continue;
+        if (breaks[offset - 1] == GRAPHEMEBREAK_BREAK)
+            starts.push_back(offset);
+    }
+    return starts;
+}
 
 SpokenTextProjection extract_spoken_text(const RichTextDocument& document,
                                          std::string_view language)

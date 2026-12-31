@@ -143,7 +143,8 @@ The native Project authoring addon is a **production editor host-only** Node-API
 staging, build it with `node editor/scripts/build-native-authoring-addon.mjs --addon-only`, then set
 `NOVELTEA_AUTHORING_NODE_ADDON` to `build/native-authoring-host/noveltea-authoring-node.node`.
 The builder obtains checksum-checked headers and (on Windows) the import library matching the exact
-lockfile Electron version through pinned node-gyp, and compiles pinned host-only libfyaml/jsoncons.
+lockfile Electron version through pinned node-gyp, and compiles pinned host-only libfyaml/jsoncons
+plus the libunibreak and fast_float used by the engine text sources it shares.
 Staging requires the addon, copies its exact bytes into the separate `resources/authoring` closure,
 and verifies its contents and resource hash on relocation. electron-builder includes that closure
 outside ASAR so the production editor worker can load it by absolute resource path. Without the addon,

@@ -1329,6 +1329,29 @@ std::optional<Vector2> decode_vector2(Decoder& decoder, const jsoncons::json& va
     return x && y ? std::optional<Vector2>(Vector2{*x, *y}) : std::nullopt;
 }
 
+std::optional<DialogueCuePosition> decode_dialogue_cue_position(Decoder& decoder,
+                                                                const jsoncons::json& value,
+                                                                std::string_view pointer)
+{
+    if (!decoder.object(value, pointer, {"end", "order", "start"}))
+        return std::nullopt;
+    const auto number = [&](std::string_view name) {
+        const auto* member = decoder.member(value, name, pointer);
+        return member
+                   ? decoder.unsigned_integer<std::uint64_t>(*member, pointer_child(pointer, name))
+                   : std::nullopt;
+    };
+    const auto start = number("start");
+    const auto order = number("order");
+    std::optional<std::uint64_t> end;
+    if (json_access::member(value, "end")) {
+        end = number("end");
+        if (!end)
+            return std::nullopt;
+    }
+    return start && order ? std::optional(DialogueCuePosition{*start, *order, end}) : std::nullopt;
+}
+
 bool decode_expression_weight(Decoder& decoder, const jsoncons::json& owner,
                               std::string_view pointer, std::optional<double>& weight)
 {

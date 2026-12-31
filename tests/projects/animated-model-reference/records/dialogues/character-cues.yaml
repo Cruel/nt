@@ -31,7 +31,7 @@ data:
               mutation: {slotId: hero, action: update, appearanceId: hide-right}
             - id: move
               kind: gesture
-              position: {offset: 0, order: 1}
+              position: {start: 0, order: 1}
               slotId: hero
               gestureId: slide
               waitForCompletion: true

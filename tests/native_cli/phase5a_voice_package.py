@@ -70,12 +70,12 @@ audioLocales: [ko]
         common = {"pausePolicy": "owner", "gain": 1, "pan": 0, "skipBehavior": "play"}
         cues = [
             {**common, "id": "voice", "kind": "voice", "asset": "shared",
-             "position": {"offset": 0, "order": 0}, "skipBehavior": "stop"},
+             "position": {"start":0,"order": 0}, "skipBehavior": "stop"},
             {**common, "id": "sfx", "kind": "sound-effect", "asset": "shared",
-             "position": {"offset": 1, "order": 0}, "causality": "causal",
+             "position": {"start":1,"order": 0}, "causality": "causal",
              "synchronized": False},
             {**common, "id": "other-voice", "kind": "voice", "asset": "other",
-             "position": {"offset": 2, "order": 0}, "skipBehavior": "stop"},
+             "position": {"start":2,"order": 0}, "skipBehavior": "stop"},
         ]
         write("dialogues", "voice-witness", {
             "displayName": "Voice witness", "entryBlockId": "start",

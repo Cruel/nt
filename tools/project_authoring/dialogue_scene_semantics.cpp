@@ -1,10 +1,13 @@
 #include "dialogue_scene_semantics.hpp"
 
+#include "dialogue_cue_placement.hpp"
+
 #include <jsoncons/json.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -299,40 +302,38 @@ void dialogue_local(ValidationResult& result, const Json& data)
                               "Dialogue segment IDs must be unique across blocks.");
                     if (str(&segment, "type") != "line")
                         continue;
+                    const auto* text = field(&segment, "text");
+                    const auto* source = field(text, "source");
+                    if (str(source, "kind") == "inline" && str(text, "markup") == "active-text") {
+                        // The player shows malformed tags as literal text.
+                        const auto parsed = core::parse_rich_text(str(source, "text"));
+                        if (!parsed.diagnostics.empty())
+                            issue(result, path + "/text", "dialogue.line.markup-invalid",
+                                  "Malformed ActiveText: " + parsed.diagnostics.front().message);
+                    }
                     const auto* cues = field(&segment, "cues");
-                    std::set<std::string> positions;
                     if (!cues || !cues->is_array())
                         continue;
-                    const auto* source = field(field(&segment, "text"), "source");
-                    const bool inline_text = str(source, "kind") == "inline";
-                    // Dialogue cue offsets count Unicode code points, not UTF-8 bytes.
-                    std::size_t length = 0;
-                    for (const unsigned char ch : str(source, "text"))
-                        if ((ch & 0xc0) != 0x80)
-                            ++length;
-                    for (std::size_t k = 0; k < cues->size(); ++k) {
-                        const auto& cue = cues->at(k);
-                        const auto cue_path = path + "/cues/" + std::to_string(k);
-                        if (!cue_ids.insert(str(&cue, "id")).second)
-                            issue(result, cue_path + "/id", "dialogue.cue.duplicate",
+                    for (std::size_t k = 0; k < cues->size(); ++k)
+                        if (!cue_ids.insert(str(&cues->at(k), "id")).second)
+                            issue(result, path + "/cues/" + std::to_string(k) + "/id",
+                                  "dialogue.cue.duplicate",
                                   "Dialogue cue ID must be unique across the graph.");
-                        if (!inline_text)
-                            issue(result, cue_path, "dialogue.cue.inline-required",
-                                  "Positioned cues require an inline text source.");
-                        const auto* position = field(&cue, "position");
-                        if (!position)
-                            continue;
-                        const auto offset = position->at("offset").as<std::uint64_t>();
-                        const auto order = position->at("order").as<std::uint64_t>();
-                        if (inline_text && offset > length)
-                            issue(result, cue_path + "/position/offset",
-                                  "dialogue.cue.out-of-range", "Cue offset exceeds line length.");
-                        if (!positions.insert(std::to_string(offset) + ":" + std::to_string(order))
-                                 .second)
-                            issue(result, cue_path + "/position/order",
-                                  "dialogue.cue.position-duplicate",
-                                  "Two cues occupy the same offset and order.");
-                    }
+                    // Localization validation owns the range of a named Message. Generated text
+                    // has no authored coordinates beyond the line start.
+                    std::optional<std::size_t> length;
+                    if (str(source, "kind") == "inline")
+                        length = dialogue_text_length(str(source, "text"), str(text, "markup"));
+                    else if (str(source, "kind") == "lua-expression")
+                        length = 0;
+                    std::vector<core::DialogueCuePlacementInput> placements;
+                    for (const auto& cue : cues->array_range())
+                        placements.push_back(dialogue_cue_placement(cue));
+                    for (const auto& found :
+                         core::validate_dialogue_cue_placements(placements, length, false))
+                        issue(result, path + "/cues/" + std::to_string(found.index) + "/position",
+                              dialogue_cue_placement_code(found.error),
+                              std::string(core::dialogue_cue_placement_message(found.error)));
                 }
         } else if (kind == "choice" && from.empty()) {
             issue(result, base, "dialogue.choice.no-edges", "Choice blocks require Choice edges.");

@@ -463,8 +463,7 @@ std::string localized_dialogue_cue_compiled_project_fixture()
                             jsoncons::json::array({jsoncons::json::object(
                                 {{"id", "localized-camera"},
                                  {"kind", "camera"},
-                                 {"position",
-                                  jsoncons::json::object({{"offset", 8}, {"order", 0}})},
+                                 {"position", jsoncons::json::object({{"start", 8}, {"order", 0}})},
                                  {"emphasis", jsoncons::json::object({{"kind", "flash"},
                                                                       {"color", "#ffffff"},
                                                                       {"opacity", 0.75},
@@ -494,7 +493,7 @@ std::string localized_dialogue_cue_compiled_project_fixture()
          {"dialogueCues",
           jsoncons::json::array({jsoncons::json::object(
               {{"id", "localized-camera"},
-               {"position", jsoncons::json::object({{"offset", 8}, {"order", 0}})}})})}}));
+               {"position", jsoncons::json::object({{"start", 8}, {"order", 0}})}})})}}));
 
     auto spanish_locale = jsoncons::json(project["localization"]["locales"][0]);
     spanish_locale["locale"] = "es";
@@ -505,7 +504,7 @@ std::string localized_dialogue_cue_compiled_project_fixture()
         jsoncons::json::object({{"messageId", message_id}, {"value", "abcdefghij"}});
     spanish_entry["dialogueCues"] = jsoncons::json::array({jsoncons::json::object(
         {{"id", "localized-camera"},
-         {"position", jsoncons::json::object({{"offset", 2}, {"order", 0}})}})});
+         {"position", jsoncons::json::object({{"start", 2}, {"order", 0}})}})});
     project["localization"]["catalogs"].push_back(jsoncons::json::object(
         {{"locale", "es"}, {"entries", jsoncons::json::array({std::move(spanish_entry)})}}));
 
@@ -1558,7 +1557,7 @@ TEST_CASE("GameHost Audio Filter ramps snap through semantic and VN Skip inputs"
     segments[0]["cues"] = Json::array({jsoncons::json::object(
         {{"id", "muffle"},
          {"kind", "audio-filter"},
-         {"position", jsoncons::json::object({{"offset", 1}, {"order", 0}})},
+         {"position", jsoncons::json::object({{"start", 1}, {"order", 0}})},
          {"action", "upsert"},
          {"target", jsoncons::json::object({{"kind", "bus"}, {"purpose", "music"}})},
          {"filterKind", "low-pass"},
@@ -1702,7 +1701,7 @@ TEST_CASE("GameHost active Voice remains occurrence-bound across player replacem
     const Json cue = jsoncons::json::object(
         {{"id", "voice"},
          {"kind", "voice"},
-         {"position", jsoncons::json::object({{"offset", 0}, {"order", 0}})},
+         {"position", jsoncons::json::object({{"start", 0}, {"order", 0}})},
          {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "voice"}})},
          {"pausePolicy", "gameplay"},
          {"gain", 1.0},
@@ -1715,7 +1714,7 @@ TEST_CASE("GameHost active Voice remains occurrence-bound across player replacem
             if (entry.contains("dialogueCues"))
                 entry["dialogueCues"] = Json::array({jsoncons::json::object(
                     {{"id", "voice"},
-                     {"position", jsoncons::json::object({{"offset", 0}, {"order", 0}})}})});
+                     {"position", jsoncons::json::object({{"start", 0}, {"order", 0}})}})});
     auto next = jsoncons::json(segments[0]);
     next["id"] = "second";
     next["text"] = jsoncons::json::object(

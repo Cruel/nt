@@ -326,7 +326,7 @@ TEST_CASE("ActiveTextPresenter restores a locked cursor after combining marks")
         .frame = std::bit_cast<core::FlowFrameId>(std::uint64_t{1}),
         .dialogue = core::DialogueId::create("dialogue").value(),
         .segment = core::DialogueSegmentId::create("line").value(),
-        .reveal_progress = 0.8,
+        .reveal_progress = 0.75,
         .line = core::PresentedTextState{.text = "A é[pause 1s lock]B",
                                          .markup = core::TextMarkup::ActiveText}};
     view.can_continue = true;

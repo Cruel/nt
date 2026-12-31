@@ -2835,9 +2835,15 @@ int main(int argc, char** argv)
             const auto witness = noveltea::core::json_access::parse(input).value();
             jsoncons::json results = jsoncons::json::array();
             for (const auto& source : (witness.at("texts")).array_range()) {
-                const auto result = authoring::pseudo_localize_text(source.as<std::string>());
+                const auto text = source.as<std::string>();
+                const auto boundaries = [&](core::TextMarkup markup) {
+                    return authoring::pseudo_localized_boundaries(
+                        text, core::message_has_arguments(text), markup);
+                };
                 results.push_back(jsoncons::json::object(
-                    {{"text", result.text}, {"boundaryOffsets", result.boundary_offsets}}));
+                    {{"text", authoring::pseudo_localize_text(text).text},
+                     {"plain", boundaries(core::TextMarkup::Plain)},
+                     {"activeText", boundaries(core::TextMarkup::ActiveText)}}));
             }
             std::cout << noveltea::core::json_access::dump(jsoncons::json(jsoncons::json::object(
                 {{"texts", results},

@@ -1,4 +1,5 @@
 #include "native_authoring_messages.hpp"
+#include "dialogue_cue_placement.hpp"
 #include <noveltea/core/json_access.hpp>
 #include <jsoncons_ext/jsonpointer/jsonpointer.hpp>
 #include "tooling_native_project_localization.hpp"
@@ -631,6 +632,18 @@ Json rewrite_rml_sources(Json& project, const std::vector<RmlSource>& sources, c
     return rewrites;
 }
 
+// Translations may list placements in any order; the runtime contract compares IDs by index.
+Json source_ordered_cues(const Json& source, const Json& localized)
+{
+    Json result = Json::array();
+    if (source.is_array())
+        for (const auto& cue : source.array_range())
+            for (const auto& placement : localized.array_range())
+                if (placement.at("id") == cue.at("id"))
+                    result.push_back(placement);
+    return result.size() == localized.size() ? result : localized;
+}
+
 void collect_dialogue_cues(const Json& project, const Json& localization,
                            std::map<std::string, Message>& messages)
 {
@@ -666,23 +679,13 @@ void collect_dialogue_cues(const Json& project, const Json& localization,
                 }
                 Json placements = Json::array();
                 for (const auto& cue : array(segment, "cues").array_range()) {
-                    if (!cue.is_object() ||
-                        json_access::value_or(cue, "kind", std::string("")) == "active-text" ||
-                        json_access::value_or(cue, "kind", std::string("")) == "invalid-markup")
+                    if (!cue.is_object())
                         continue;
                     placements.push_back(
                         Json::object({{"id", cue.at("id")}, {"position", cue.at("position")}}));
                 }
-                std::sort(
-                    placements.array_range().begin(), placements.array_range().end(),
-                    [](const Json& a, const Json& b) {
-                        const auto& lhs = a.at("position");
-                        const auto& rhs = b.at("position");
-                        return std::tuple(lhs.at("offset").as<int>(), lhs.at("order").as<int>(),
-                                          a.at("id").as<std::string>()) <
-                               std::tuple(rhs.at("offset").as<int>(), rhs.at("order").as<int>(),
-                                          b.at("id").as<std::string>());
-                    });
+                std::sort(placements.array_range().begin(), placements.array_range().end(),
+                          authoring::dialogue_cue_source_order<Json>);
                 if (!placements.empty())
                     by_path[path] =
                         Json::object({{"stableId", stable_id}, {"cues", std::move(placements)}});
@@ -883,7 +886,8 @@ NativeMessageProjection lower_authoring_messages(const Json& project, bool focus
                 if (translation->contains("pattern"))
                     entry["pattern"] = lower_pattern(translation->at("pattern"));
                 if (translation->contains("dialogueCues"))
-                    entry["dialogueCues"] = translation->at("dialogueCues");
+                    entry["dialogueCues"] =
+                        source_ordered_cues(messages.at(id).cues, translation->at("dialogueCues"));
                 entries.push_back(std::move(entry));
             }
         }

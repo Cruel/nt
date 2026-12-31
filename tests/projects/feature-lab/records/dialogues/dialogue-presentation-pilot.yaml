@@ -43,12 +43,12 @@ data:
             - id: smile-expression
               kind: speaker-expression
               position:
-                offset: 38
+                start: 38
               expressionId: smile
             - id: attention-sfx
               kind: sound-effect
               position:
-                offset: 92
+                start: 92
               asset: pilot-cue-audio
               pausePolicy: owner
               gain: 0.7
@@ -57,7 +57,7 @@ data:
             - id: attention-flash
               kind: camera
               position:
-                offset: 92
+                start: 92
                 order: 1
               emphasis:
                 kind: flash

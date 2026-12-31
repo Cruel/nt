@@ -75,8 +75,7 @@ describe('Preview Locale', () => {
   });
 
   it('pseudo-localizes visible text while preserving placeholders and markup structure', () => {
-    const semanticToken = '[nt-cue id=voice kind=voice data=%7B%7D]';
-    const source = `Hello {name}, <em>open</em> &amp; [shake]now[/shake]! ${semanticToken}`;
+    const source = 'Hello {name}, <em>open</em> &amp; [shake]now[/shake]!';
     const pseudo = pseudoLocalizeText(source).text;
 
     expect(pseudo.startsWith('⟦')).toBe(true);
@@ -87,11 +86,10 @@ describe('Preview Locale', () => {
     expect(pseudo).toContain('&amp;');
     expect(pseudo).toContain('[shake]');
     expect(pseudo).toContain('[/shake]');
-    expect(pseudo).toContain(semanticToken);
     expect(Array.from(pseudo).length).toBeGreaterThan(Array.from(source).length);
   });
 
-  it('preserves plural/select structure and remaps semantic Cue offsets through expansion', () => {
+  it('preserves plural/select structure and remaps Cue placements through expansion', () => {
     const pattern = {
       kind: 'plural' as const,
       argument: 'count',
@@ -116,13 +114,20 @@ describe('Preview Locale', () => {
     expect((pseudo.cases.one as { kind: 'text'; text: string }).text).toContain('{count}');
     expect(pseudo.cases.other).toMatchObject({ kind: 'select' });
 
-    const cues = pseudoLocalizeDialogueCues('Open door', [
-      { id: 'before-door', position: { offset: 5, order: 0 } },
-      { id: 'after-line', position: { offset: 9, order: 0 } },
+    // Displayed as "⟦ÖÖþëëñ {name}⟧", where the argument stays one unit.
+    expect(
+      pseudoLocalizeDialogueCues(
+        '[b]Open[/b] {name}',
+        [
+          { id: 'phrase', position: { start: 1, end: 4, order: 0 } },
+          { id: 'after-line', position: { start: 6, order: 1 } },
+        ],
+        'active-text',
+      ),
+    ).toEqual([
+      { id: 'phrase', position: { start: 3, end: 7, order: 0 } },
+      { id: 'after-line', position: { start: 9, order: 1 } },
     ]);
-    expect(cues.map((cue) => cue.id)).toEqual(['before-door', 'after-line']);
-    expect(cues[0]!.position.offset).toBeGreaterThan(5);
-    expect(cues[1]!.position.offset).toBeGreaterThan(cues[0]!.position.offset);
   });
 
   it.skipIf(!nativeFocusedWitness)(

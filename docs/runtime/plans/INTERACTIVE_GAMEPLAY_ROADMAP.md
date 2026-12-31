@@ -181,7 +181,7 @@ flowchart LR
 
 **Existing Code Seams to Read Before Grilling:**
 - `docs/engine/DIALOGUE.md`, `docs/rendering/ACTIVE_TEXT.md`, `docs/runtime/AUDIO_PLAYBACK.md`, `docs/editor/LOCALIZATION.md`
-- `editor/src/shared/project-schema/authoring-dialogues.ts`, `editor/src/shared/project-schema/dialogue-cue-markup.ts`
+- `editor/src/shared/project-schema/authoring-dialogues.ts`, `editor/src/shared/project-schema/displayed-text.ts`
 - `engine/src/runtime/runtime_executor_dialogue.cpp`, `engine/src/runtime/flow_executor_dialogue.cpp`
 - `engine/include/noveltea/active_text_playback.hpp`, `engine/src/active_text_playback.cpp`, `engine/src/core/rich_text.cpp`, `engine/src/ui/rmlui/active_text_presenter.cpp`
 - `engine/src/runtime_audio_adapter.cpp`

@@ -2,10 +2,12 @@
 
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/assets/asset_cache_keys.hpp"
-#include "text/text_breaks.hpp"
+#include "noveltea/active_text.hpp"
+#include "noveltea/core/displayed_text.hpp"
 #include "ui/rmlui/rmlui_custom_components.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -71,15 +73,6 @@ ActiveTextPlaybackInput playback_input(const core::TypedRuntimeUIViewState& stat
         .pacing = std::move(pacing)};
 }
 
-std::uint64_t utf8_codepoint_count(std::string_view value) noexcept
-{
-    std::uint64_t count = 0;
-    for (const unsigned char byte : value)
-        if ((byte & 0xc0u) != 0x80u)
-            ++count;
-    return count;
-}
-
 double active_text_overall_progress(const core::RichTextDocument& document, std::size_t page_index,
                                     float page_progress)
 {
@@ -88,16 +81,15 @@ double active_text_overall_progress(const core::RichTextDocument& document, std:
     std::uint64_t revealed = 0;
     std::uint64_t total = 0;
     for (std::size_t page = 0; page < page_count; ++page) {
-        const auto page_text = active_text_document_page(document, page).plain_text;
-        const auto page_length = utf8_codepoint_count(page_text);
+        const auto page_length =
+            core::displayed_grapheme_count(active_text_document_page(document, page));
         total += page_length;
         if (page < page_index)
             revealed += page_length;
     }
-    ActiveTextLayoutOptions options;
-    options.page_index = page_index;
-    options.reveal_progress = page_progress;
-    revealed += utf8_codepoint_count(active_text_visible_text(document, options));
+    revealed += build_active_text_frame(active_text_document_page(document, page_index),
+                                        ActiveTextOptions{.reveal_progress = page_progress})
+                    .visible_glyphs;
     return total == 0
                ? 1.0
                : std::clamp(static_cast<double>(revealed) / static_cast<double>(total), 0.0, 1.0);
@@ -110,34 +102,23 @@ void remap_active_text_progress(const core::RichTextDocument& document, double o
     const auto page_count = active_text_page_count(document);
     std::uint64_t total = 0;
     for (std::size_t page = 0; page < page_count; ++page)
-        total += utf8_codepoint_count(active_text_document_page(document, page).plain_text);
+        total += core::displayed_grapheme_count(active_text_document_page(document, page));
     const double target = std::clamp(overall_progress, 0.0, 1.0) * static_cast<double>(total);
     std::uint64_t prefix = 0;
     page_index = 0;
     for (std::size_t page = 0; page < page_count; ++page) {
         const auto length =
-            utf8_codepoint_count(active_text_document_page(document, page).plain_text);
+            core::displayed_grapheme_count(active_text_document_page(document, page));
         const double end = static_cast<double>(prefix + length);
         if (page + 1u == page_count || target < end - 1e-8 ||
             (std::abs(target - end) <= 1e-8 && page >= preferred_page)) {
             page_index = page;
-            // The saved semantic cursor counts codepoints (also used by
-            // Dialogue cues), but the playback evaluator counts graphemes.
-            // Invert the actual revealed prefix, not the ratio of lengths:
-            // otherwise a combining mark before a lock can skip that lock
-            // when the line is reconstructed.
-            const auto body = active_text_document_page(document, page);
-            const double remaining = target - static_cast<double>(prefix);
-            std::uint64_t codepoints = 0;
-            std::size_t clusters = 0, revealed = 0;
-            for (const auto& run : body.runs)
-                for (const auto& cluster : text::split_utf8_graphemes(run.text)) {
-                    ++clusters;
-                    codepoints += utf8_codepoint_count(cluster);
-                    if (static_cast<double>(codepoints) <= remaining + 1e-8)
-                        ++revealed;
-                }
-            page_progress = clusters == 0 ? 1.0f : static_cast<float>(revealed) / clusters;
+            // Count whole revealed graphemes, so a saved cursor never lands past a lock.
+            const auto revealed =
+                std::clamp(std::floor(target - static_cast<double>(prefix) + 1e-8), 0.0,
+                           static_cast<double>(length));
+            page_progress =
+                length == 0 ? 1.0f : static_cast<float>(revealed / static_cast<double>(length));
             return;
         }
         prefix += length;

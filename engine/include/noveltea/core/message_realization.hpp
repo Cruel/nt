@@ -50,6 +50,9 @@ struct RealizedMessage {
     std::string_view locale;
 };
 
+// Stands in for one realized argument. A noncharacter never joins the grapheme before it.
+inline constexpr std::string_view kMessageArgumentAtom = "\xef\xb7\x90";
+
 class MessageRealizer {
 public:
     explicit MessageRealizer(const compiled::Localization& localization) noexcept
@@ -66,7 +69,15 @@ public:
     [[nodiscard]] std::optional<RealizedMessage>
     realize(const MessageRealizationRequest& request) const;
 
+    // Selects the same text as `realize`, but emits one atom per placeholder and returns the
+    // unescaped argument values in placeholder order.
+    [[nodiscard]] std::optional<RealizedMessage>
+    realize_with_argument_atoms(const MessageRealizationRequest& request,
+                                std::vector<std::string>& atoms) const;
+
 private:
+    [[nodiscard]] std::optional<RealizedMessage> realize(const MessageRealizationRequest& request,
+                                                         std::vector<std::string>* atoms) const;
     const compiled::Localization& m_localization;
 };
 

@@ -2034,7 +2034,7 @@ TEST_CASE("Phase 5B checkpoint reconstruction restores real mixer output and loc
         segments[0]["cues"] = Json::array({jsoncons::json::object(
             {{"id", "dialogue-muffle"},
              {"kind", "audio-filter"},
-             {"position", jsoncons::json::object({{"offset", 1}, {"order", 0}})},
+             {"position", jsoncons::json::object({{"start", 1}, {"order", 0}})},
              {"action", "upsert"},
              {"filterKind", "low-pass"},
              {"target", jsoncons::json::object({{"kind", "bus"}, {"purpose", "ambience"}})},

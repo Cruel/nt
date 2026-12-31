@@ -68,11 +68,11 @@ UI without violating `docs/architecture/MODULE_BOUNDARY_POLICY.md`,
        normalized Zod schemas requiring `label: z.string().min(1)`), partial-object omission
        (Scene `timeline` omitting `{ trackId: "main", startMs: 0, durationMs: 0 }` and zero
        `startMs`/`durationMs` or default `trackId: "main"` individually; Dialogue cue `position`
-       omitting `{ offset: 0, order: 0 }` and `order: 0`), union-variant-scoped defaults across
+       omitting `{ start: 0, order: 0 }` and `order: 0`), union-variant-scoped defaults across
        Dialogue cues and Scene Event variants, and parameterized `i18n/assets/<locale>.yaml` paths.
-     - Keep structured `cues:` as the sole physical Dialogue YAML representation (`[nt-cue ...]`
-       remains strictly an in-editor markup view and never serializes into YAML or
-       `i18n/messages.yaml`).
+     - Keep structured `cues:` as the sole physical Dialogue YAML representation (the
+       `[nt-cue ...]` in-editor markup view was later retired; see
+       [ADR 0028](0028-voice-playback-prepared-speech-tracks-and-dialogue-reveal-authority.md)).
      - Audit and preserve remaining workspace YAML owners (`traits.yaml`, `editor.yaml`,
        `i18n/project.yaml`, `i18n/messages.yaml`, `i18n/locales/*.yaml`, `i18n/usage-notes.yaml`,
        `i18n/tracking.yaml`, `i18n/orphans.yaml`) under `noveltea fmt`.

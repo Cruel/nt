@@ -155,25 +155,25 @@ data:
             - id: skip-smile
               kind: speaker-expression
               position:
-                offset: 20
+                start: 20
               expressionId: smile
             - id: skip-neutral
               kind: speaker-expression
               position:
-                offset: 20
+                start: 20
                 order: 1
               expressionId: neutral
             - id: skip-disposable
               kind: sound-effect
               position:
-                offset: 40
+                start: 40
               asset: pilot-cue-audio
               pausePolicy: owner
               gain: 0.4
             - id: skip-barrier
               kind: gesture
               position:
-                offset: 75
+                start: 75
               slotId: left
               gestureId: wave
               waitForCompletion: true

@@ -61,9 +61,9 @@ int main(int argc, char** argv)
             return 1;
         }
         const auto sparse_dialogue = noveltea::authoring::validate_dialogue_source(
-            R"({"id":"dialogue","label":"Dialogue","data":{"entryBlockId":"start","blocks":[{"id":"start","type":"sequence","segments":[{"id":"line","type":"line","text":"Hello","cues":[{"id":"voice","kind":"voice","asset":"voice"},{"id":"sound","kind":"sound-effect","asset":"sound","position":{"offset":2},"skipBehavior":"stop"}]}]}],"completion":{"kind":"end"}}})");
+            R"({"id":"dialogue","label":"Dialogue","data":{"entryBlockId":"start","blocks":[{"id":"start","type":"sequence","segments":[{"id":"line","type":"line","text":"Hello","cues":[{"id":"voice","kind":"voice","asset":"voice"},{"id":"sound","kind":"sound-effect","asset":"sound","position":{"start":2},"skipBehavior":"stop"}]}]}],"completion":{"kind":"end"}}})");
         const auto explicit_dialogue = noveltea::authoring::validate_dialogue_source(
-            R"({"id":"dialogue","label":"Dialogue","data":{"entryBlockId":"start","blocks":[{"id":"start","label":"start","type":"sequence","segments":[{"id":"line","type":"line","text":"Hello","cues":[{"id":"voice","kind":"voice","asset":"voice","position":{"offset":0,"order":0},"skipBehavior":"stop"},{"id":"sound","kind":"sound-effect","asset":"sound","position":{"offset":2,"order":0},"skipBehavior":"stop"}]}]}],"completion":{"kind":"end"}}})");
+            R"({"id":"dialogue","label":"Dialogue","data":{"entryBlockId":"start","blocks":[{"id":"start","label":"start","type":"sequence","segments":[{"id":"line","type":"line","text":"Hello","cues":[{"id":"voice","kind":"voice","asset":"voice","position":{"start":0,"order":0},"skipBehavior":"stop"},{"id":"sound","kind":"sound-effect","asset":"sound","position":{"start":2,"order":0},"skipBehavior":"stop"}]}]}],"completion":{"kind":"end"}}})");
         if (!sparse_dialogue.accepted || !explicit_dialogue.accepted ||
             jsoncons::json::parse(sparse_dialogue.effective_json) !=
                 jsoncons::json::parse(explicit_dialogue.effective_json)) {

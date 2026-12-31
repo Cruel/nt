@@ -1,5 +1,7 @@
 #pragma once
 
+#include <noveltea/core/displayed_text.hpp>
+
 #include <cstddef>
 #include <map>
 #include <string>
@@ -13,12 +15,12 @@ inline constexpr std::string_view pseudo_preview_locale = "__noveltea_pseudo__";
 
 struct PseudoLocalizedText {
     std::string text;
-    // Source code-point boundary -> transformed code-point boundary,
-    // including the opening delimiter but not the final delimiter.
-    std::vector<std::size_t> boundary_offsets;
 };
 
 [[nodiscard]] PseudoLocalizedText pseudo_localize_text(std::string_view source);
+// Maps each authored displayed boundary to its transformed boundary, after the opening delimiter.
+[[nodiscard]] std::vector<std::size_t>
+pseudo_localized_boundaries(std::string_view source, bool has_arguments, core::TextMarkup markup);
 [[nodiscard]] std::string
 pseudo_localize_rml_messages(std::string_view source,
                              const std::map<std::string, std::string>& named_sources);

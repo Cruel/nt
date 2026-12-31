@@ -205,7 +205,7 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
     valueDependent('localization-catalog-entry'),
   ],
   // #214 stores target-locale Dialogue Cue placements alongside translated Message text. Cue IDs
-  // preserve semantic identity/order while offsets and tie-break order affect locale realization.
+  // preserve semantic identity/order while positions and tie-break order affect locale realization.
   [
     /^\/localization\/translations\/\*\/\*\/dialogueCues(?:\/|$)/,
     valueDependent('localization-catalog-entry'),
@@ -1978,7 +1978,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     bootstrapModule: 'd01eb484',
     characters: 'cb6c4bd2',
     compositions: '10994de0',
-    dialogues: '24cb1365',
+    dialogues: '8da978e2',
     entrypoint: 'a61673d4',
     export: 'a3c1d6b3',
     inputActions: '3b0ea2c1',

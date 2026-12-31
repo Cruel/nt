@@ -626,26 +626,6 @@ decode_dialogue_line_presentation(Decoder& decoder, const jsoncons::json& value,
                : std::nullopt;
 }
 
-std::optional<DialogueCuePosition> decode_dialogue_cue_position(Decoder& decoder,
-                                                                const jsoncons::json& value,
-                                                                std::string_view pointer)
-{
-    if (!decoder.object(value, pointer, {"offset", "order"}))
-        return std::nullopt;
-    const auto* offset_value = decoder.member(value, "offset", pointer);
-    const auto* order_value = decoder.member(value, "order", pointer);
-    auto offset = offset_value ? decoder.unsigned_integer<std::uint64_t>(
-                                     *offset_value, pointer_child(pointer, "offset"))
-                               : std::nullopt;
-    auto order =
-        order_value
-            ? decoder.unsigned_integer<std::uint64_t>(*order_value, pointer_child(pointer, "order"))
-            : std::nullopt;
-    return offset && order
-               ? std::optional<DialogueCuePosition>(DialogueCuePosition{*offset, *order})
-               : std::nullopt;
-}
-
 std::optional<DialogueSemanticCue> decode_dialogue_semantic_cue(Decoder& decoder,
                                                                 const jsoncons::json& value,
                                                                 std::string_view pointer)

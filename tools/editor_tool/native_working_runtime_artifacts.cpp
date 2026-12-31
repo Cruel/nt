@@ -16,7 +16,9 @@
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <limits>
 #include <random>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -39,6 +41,54 @@ std::string digest(std::string_view bytes)
     RuntimePreparationTimer timer(RuntimePreparationMetric::runtimeArtifactShaMicros);
     runtime_preparation_count(RuntimePreparationMetric::runtimeArtifactShaBytes, bytes.size());
     return "sha256:" + core::sha256_hex(std::as_bytes(std::span(bytes.data(), bytes.size())));
+}
+
+std::set<std::uint32_t> active_text_line_messages(const Json& compiled)
+{
+    std::set<std::uint32_t> result;
+    for (const auto& dialogue : compiled.at("definitions").at("dialogues").array_range())
+        for (const auto& block : dialogue.at("program").at("blocks").array_range()) {
+            const auto* segments = json_access::member(block, "segments");
+            if (!segments)
+                continue;
+            for (const auto& segment : segments->array_range()) {
+                const auto* text = json_access::member(segment, "text");
+                if (text && text->at("markup") == "active-text" &&
+                    text->at("source").at("kind") == "message")
+                    result.insert(text->at("source").at("id").as<std::uint32_t>());
+            }
+        }
+    return result;
+}
+
+// Moves cue placements into the pseudo-localized text of `entry`, which still holds its source.
+void pseudo_localize_cues(Json& entry, core::TextMarkup markup)
+{
+    const auto* arguments = json_access::member(entry, "arguments");
+    const bool has_arguments = arguments && !arguments->empty();
+    std::vector<std::vector<std::size_t>> leaves;
+    if (entry.contains("pattern")) {
+        for (const auto& node : entry.at("pattern").at("nodes").array_range())
+            if (node.at("kind") == "text")
+                leaves.push_back(authoring::pseudo_localized_boundaries(
+                    node.at("text").as<std::string>(), has_arguments, markup));
+    } else {
+        leaves.push_back(authoring::pseudo_localized_boundaries(entry.at("value").as<std::string>(),
+                                                                has_arguments, markup));
+    }
+    // Every leaf shares one coordinate, so use the smallest transformed boundary.
+    const auto moved = [&](std::size_t boundary) {
+        auto result = std::numeric_limits<std::size_t>::max();
+        for (const auto& leaf : leaves)
+            result = std::min(result, leaf.at(std::min(boundary, leaf.size() - 1)));
+        return result;
+    };
+    for (auto& cue : entry.at("dialogueCues").array_range()) {
+        auto& position = cue.at("position");
+        for (const auto* field : {"start", "end"})
+            if (position.contains(field))
+                position[field] = moved(position.at(field).as<std::size_t>());
+    }
 }
 
 bool safe_runtime_path(const std::string& relative)
@@ -398,7 +448,13 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
                 throw std::runtime_error("Pseudo preview source catalog was not compiled.");
             auto translated = *catalog;
             translated["locale"] = locale;
+            const auto active_text = active_text_line_messages(compiled);
             for (auto& entry : translated.at("entries").array_range()) {
+                if (entry.contains("dialogueCues"))
+                    pseudo_localize_cues(
+                        entry, active_text.contains(entry.at("messageId").as<std::uint32_t>())
+                                   ? core::TextMarkup::ActiveText
+                                   : core::TextMarkup::Plain);
                 const auto transformed =
                     authoring::pseudo_localize_text(entry.at("value").as_string_view());
                 entry["value"] = transformed.text;
@@ -408,12 +464,6 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
                             node["text"] =
                                 authoring::pseudo_localize_text(node.at("text").as_string_view())
                                     .text;
-                if (entry.contains("dialogueCues"))
-                    for (auto& cue : entry.at("dialogueCues").array_range()) {
-                        auto& offset = cue.at("position").at("offset");
-                        offset = transformed.boundary_offsets.at(std::min(
-                            offset.as<std::size_t>(), transformed.boundary_offsets.size() - 1));
-                    }
             }
             catalogs.erase(
                 std::remove_if(catalogs.array_range().begin(), catalogs.array_range().end(),

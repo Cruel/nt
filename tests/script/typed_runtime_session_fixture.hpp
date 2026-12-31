@@ -73,7 +73,7 @@ core::CompiledProject make_localized_lua_scene_choice_project();
 core::CompiledProject
 make_localized_lua_dialogue_choice_project(std::optional<bool> retained_window = std::nullopt);
 
-core::CompiledProject make_localized_lua_dialogue_cue_project();
+core::CompiledProject make_repositioned_expression_span_project();
 
 core::CompiledProject make_localized_dialogue_cue_project();
 

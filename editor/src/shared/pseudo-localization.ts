@@ -5,6 +5,7 @@ import type {
   LocalizationTranslation,
   MessagePattern,
 } from './project-schema/authoring-localization';
+import { displayedTextUnits, type DisplayedTextMarkup } from './project-schema/displayed-text';
 
 /** Editor-local selector value. It is deliberately not a BCP 47 Project locale. */
 export const PSEUDO_PREVIEW_LOCALE = '__noveltea_pseudo__';
@@ -66,8 +67,6 @@ const accented: Readonly<Record<string, string>> = Object.freeze({
 
 export interface PseudoLocalizedText {
   readonly text: string;
-  /** Target code-point boundary for each source code-point boundary. */
-  readonly boundaryOffsets: readonly number[];
 }
 
 function matchingSpanEnd(
@@ -124,43 +123,41 @@ function protectedSpanEnd(codePoints: readonly string[], start: number): number 
     .slice(start + 1, end - 1)
     .join('')
     .trim();
-  return /^(?:\/?[A-Za-z][A-Za-z0-9_-]*(?:[ =].*)?|nt-cue\s)/u.test(body) ? end : null;
+  return /^\/?[A-Za-z][A-Za-z0-9_-]*(?:[ =].*)?/u.test(body) ? end : null;
 }
 
-/**
- * Expands visible Latin text while preserving Message placeholders and authored RML/rich-text tokens.
- * The boundary map lets semantic Dialogue Cue offsets follow the transformed visible text.
- */
+/** Expands visible Latin text while preserving Message placeholders and authored RML/rich-text tokens. */
 export function pseudoLocalizeText(source: string): PseudoLocalizedText {
   const codePoints = Array.from(source);
-  const boundaryOffsets = Array.from({ length: codePoints.length + 1 }, () => 0);
   const output: string[] = ['⟦'];
-  let outputLength = 1;
-  boundaryOffsets[0] = outputLength;
-
   for (let index = 0; index < codePoints.length;) {
     const protectedEnd = protectedSpanEnd(codePoints, index);
     if (protectedEnd !== null) {
-      for (; index < protectedEnd; index += 1) {
-        output.push(codePoints[index]!);
-        outputLength += 1;
-        boundaryOffsets[index + 1] = outputLength;
-      }
+      output.push(...codePoints.slice(index, protectedEnd));
+      index = protectedEnd;
       continue;
     }
-
-    const transformed = accented[codePoints[index]!] ?? codePoints[index]!;
-    output.push(transformed);
-    outputLength += Array.from(transformed).length;
-    boundaryOffsets[index + 1] = outputLength;
+    output.push(accented[codePoints[index]!] ?? codePoints[index]!);
     index += 1;
   }
-
   output.push('⟧');
-  return Object.freeze({
-    text: output.join(''),
-    boundaryOffsets: Object.freeze(boundaryOffsets),
-  });
+  return Object.freeze({ text: output.join('') });
+}
+
+/** Maps each displayed source boundary to its transformed boundary, after the opening delimiter. */
+export function pseudoLocalizedBoundaries(
+  source: string,
+  markup: DisplayedTextMarkup,
+): readonly number[] {
+  const after = displayedTextUnits(pseudoLocalizeText(source).text, markup);
+  const boundaries = [1];
+  for (const unit of displayedTextUnits(source, markup)) {
+    const cursor = boundaries.at(-1)!;
+    // Protected text is copied unchanged; otherwise only ASCII vowels become two units.
+    const doubled = after[cursor] !== unit && /^[AEIOUYaeiouy]/u.test(unit);
+    boundaries.push(cursor + (doubled ? 2 : 1));
+  }
+  return Object.freeze(boundaries);
 }
 
 function rmlKey(openTag: string): string | null {
@@ -267,15 +264,17 @@ export function pseudoLocalizePattern(pattern: MessagePattern): MessagePattern {
 export function pseudoLocalizeDialogueCues(
   source: string,
   cues: readonly DialogueCuePlacement[],
+  markup: DisplayedTextMarkup,
 ): readonly DialogueCuePlacement[] {
-  const transformed = pseudoLocalizeText(source);
-  const sourceLength = transformed.boundaryOffsets.length - 1;
+  const boundaries = pseudoLocalizedBoundaries(source, markup);
+  const moved = (boundary: number) => boundaries[Math.min(boundary, boundaries.length - 1)]!;
   return Object.freeze(
-    cues.map((cue) => ({
-      id: cue.id,
+    cues.map(({ id, position }) => ({
+      id,
       position: {
-        offset: transformed.boundaryOffsets[Math.min(cue.position.offset, sourceLength)]!,
-        order: cue.position.order,
+        start: moved(position.start),
+        order: position.order,
+        ...(position.end === undefined ? {} : { end: moved(position.end) }),
       },
     })),
   );
@@ -290,7 +289,15 @@ export function pseudoLocalizationTranslation(
     ...(message.pattern === undefined ? {} : { pattern: pseudoLocalizePattern(message.pattern) }),
     ...(message.dialogueCues === undefined
       ? {}
-      : { dialogueCues: [...pseudoLocalizeDialogueCues(message.source, message.dialogueCues)] }),
+      : {
+          dialogueCues: [
+            ...pseudoLocalizeDialogueCues(
+              message.source,
+              message.dialogueCues,
+              message.dialogueMarkup ?? 'plain',
+            ),
+          ],
+        }),
     sourceFingerprint: message.sourceFingerprint,
     origin: 'unknown',
     review: 'reviewed',

@@ -249,7 +249,7 @@ const defaults: Record<ConversionFamily, Readonly<Record<string, unknown>>> = {
     'data.blocks.*.label': { $sibling: 'id' },
     'data.stageSlots.*.label': { $sibling: 'id' },
     'data.mediaSlots.*.label': { $sibling: 'id' },
-    'data.blocks.*.segments.*.cues.*.position': { offset: 0, order: 0 },
+    'data.blocks.*.segments.*.cues.*.position': { start: 0, order: 0 },
     [`${cueDefaults}.pausePolicy`]: 'gameplay',
     [`${cueDefaults}.gain`]: 1,
     [`${cueDefaults}.pan`]: 0,

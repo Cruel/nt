@@ -612,7 +612,7 @@ TEST_CASE("typed Dialogue Stage and Media Slots are self-contained retained pres
         jsoncons::json::object(
             {{"id", "stage-update"},
              {"kind", "stage"},
-             {"position", jsoncons::json::object({{"offset", 0}, {"order", 0}})},
+             {"position", jsoncons::json::object({{"start", 0}, {"order", 0}})},
              {"mutation",
               jsoncons::json::object({{"slotId", "speaker-left"},
                                       {"action", "update"},
@@ -621,13 +621,13 @@ TEST_CASE("typed Dialogue Stage and Media Slots are self-contained retained pres
                                       {"scale", 1.2}})}}),
         jsoncons::json::object({{"id", "speaker-expression"},
                                 {"kind", "speaker-expression"},
-                                {"position", jsoncons::json::object({{"offset", 0}, {"order", 1}})},
+                                {"position", jsoncons::json::object({{"start", 0}, {"order", 1}})},
                                 {"expressionId", "angry"},
                                 {"weight", 0.4}}),
         jsoncons::json::object(
             {{"id", "media-hide"},
              {"kind", "media"},
-             {"position", jsoncons::json::object({{"offset", 0}, {"order", 2}})},
+             {"position", jsoncons::json::object({{"start", 0}, {"order", 2}})},
              {"mutation", jsoncons::json::object({{"slotId", "portrait"}, {"action", "hide"}})}}),
     });
     auto& second_line = intro["program"]["blocks"][0]["segments"][1];
@@ -635,7 +635,7 @@ TEST_CASE("typed Dialogue Stage and Media Slots are self-contained retained pres
         jsoncons::json::object(
             {{"id", "stage-rival"},
              {"kind", "stage"},
-             {"position", jsoncons::json::object({{"offset", 0}, {"order", 0}})},
+             {"position", jsoncons::json::object({{"start", 0}, {"order", 0}})},
              {"mutation",
               jsoncons::json::object(
                   {{"slotId", "speaker-left"},

@@ -354,10 +354,10 @@ TEST_CASE("Leaving a Line drops its pending work and Rollback restores its entry
         first["effects"] = parse(R"([{"id":"finish","kind":"set-global-property",
             "property":{"kind":"property","id":"flag"},"value":true}])");
         first["cues"] = parse(R"([
-          {"id":"voice","kind":"voice","position":{"offset":1,"order":0},
+          {"id":"voice","kind":"voice","position":{"start":1,"order":0},
            "asset":{"kind":"asset","id":"audio-voice"},"pausePolicy":"gameplay","gain":1.0,
            "pan":0.0,"waitForCompletion":false,"skipBehavior":"stop"},
-          {"id":"late","kind":"sound-effect","position":{"offset":4,"order":0},
+          {"id":"late","kind":"sound-effect","position":{"start":4,"order":0},
            "asset":{"kind":"asset","id":"audio-voice"},"pausePolicy":"gameplay","gain":1.0,
            "pan":0.0,"waitForCompletion":false,"causality":"disposable","synchronized":false,
            "skipBehavior":"suppress"}])");

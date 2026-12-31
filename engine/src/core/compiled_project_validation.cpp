@@ -4,6 +4,7 @@
 #include "noveltea/core/audio_spatial_source.hpp"
 #include "noveltea/core/character_automatic_motion.hpp"
 #include "noveltea/core/data_asset.hpp"
+#include "noveltea/core/displayed_text.hpp"
 #include "noveltea/core/flow.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
 #include "noveltea/core/rich_text.hpp"
@@ -3104,11 +3105,6 @@ private:
 
         const auto validate_dialogue_cues = [&](const LocalizationEntry& entry,
                                                 const std::string& entry_path) {
-            std::uint64_t text_length = 0;
-            for (const unsigned char byte : entry.value)
-                if ((byte & 0xc0u) != 0x80u)
-                    ++text_length;
-            std::optional<std::pair<std::uint64_t, std::uint64_t>> previous;
             std::unordered_set<DialogueCueId> ids;
             for (std::size_t cue_index = 0; cue_index < entry.dialogue_cues.size(); ++cue_index) {
                 const auto& cue = entry.dialogue_cues[cue_index];
@@ -3116,16 +3112,6 @@ private:
                 if (!ids.insert(cue.id).second)
                     error("compiled_project.duplicate_dialogue_cue_placement",
                           "Localized Dialogue Cue placement IDs must be unique.", cue_path + "/id");
-                if (cue.offset > text_length)
-                    error("compiled_project.invalid_dialogue_cue_placement",
-                          "Localized Dialogue Cue offset exceeds Message text length.",
-                          cue_path + "/position/offset");
-                const auto current = std::pair{cue.offset, cue.order};
-                if (previous && current <= *previous)
-                    error("compiled_project.invalid_dialogue_cue_placement",
-                          "Localized Dialogue Cue placements must be strictly ordered.",
-                          cue_path + "/position");
-                previous = current;
             }
         };
 
@@ -7087,6 +7073,80 @@ private:
                               "Dialogue presentation Appearance is absent from its Character.",
                               presentation_path + "/appearanceId");
                 };
+            const auto validate_line_cue_placements = [&](const DialogueLineSegment& line,
+                                                          const std::string& segment_path) {
+                if (line.cues.empty())
+                    return;
+                const auto report = [&](const std::vector<DialogueCuePlacementInput>& placements,
+                                        std::optional<std::size_t> length,
+                                        const std::vector<std::string>& paths) {
+                    for (const auto& issue :
+                         validate_dialogue_cue_placements(placements, length, true)) {
+                        const auto code =
+                            issue.error == DialogueCuePlacementError::DuplicatePosition
+                                ? "compiled_project.duplicate_dialogue_cue_position"
+                            : issue.error == DialogueCuePlacementError::OutOfOrder
+                                ? "compiled_project.invalid_dialogue_cue_order"
+                                : "compiled_project.invalid_dialogue_cue_placement";
+                        error(code, std::string(dialogue_cue_placement_message(issue.error)),
+                              paths[issue.index] + "/position");
+                    }
+                };
+                std::vector<DialogueCuePlacementInput> source;
+                std::vector<std::string> paths;
+                for (std::size_t index = 0; index < line.cues.size(); ++index) {
+                    source.push_back(dialogue_cue_placement(line.cues[index]));
+                    paths.push_back(segment_path + "/cues/" + std::to_string(index));
+                }
+                const auto* message = std::get_if<MessageRef>(&line.text.source);
+                std::optional<std::size_t> source_length;
+                // Generated text has no authored coordinates beyond the line start.
+                if (std::holds_alternative<LuaTextExpression>(line.text.source))
+                    source_length = 0;
+                else if (const auto* literal = std::get_if<InlineText>(&line.text.source))
+                    source_length = displayed_grapheme_count(literal->value, line.text.markup);
+                for (std::size_t catalog_index = 0;
+                     message && catalog_index < m_input.localization.catalogs.size();
+                     ++catalog_index) {
+                    const auto& catalog = m_input.localization.catalogs[catalog_index];
+                    const auto entry = std::ranges::find(catalog.entries, message->id,
+                                                         &LocalizationEntry::message_id);
+                    if (entry == catalog.entries.end())
+                        continue;
+                    const auto length = authored_message_length(*entry, line.text.markup);
+                    if (catalog.locale == m_input.localization.source_locale) {
+                        source_length = length;
+                        continue;
+                    }
+                    const auto entry_path =
+                        "/localization/catalogs/" + std::to_string(catalog_index) + "/entries/" +
+                        std::to_string(entry - catalog.entries.begin()) + "/dialogueCues/";
+                    std::vector<DialogueCuePlacementInput> localized;
+                    std::vector<std::string> localized_paths;
+                    for (const auto& cue : line.cues) {
+                        auto placement = dialogue_cue_placement(cue);
+                        const auto id = std::visit([](const auto& value) { return value.id; }, cue);
+                        const auto found = std::ranges::find(entry->dialogue_cues, id,
+                                                             &LocalizedDialogueCuePlacement::id);
+                        // Another Line may own this Message's cue contract.
+                        if (found == entry->dialogue_cues.end())
+                            continue;
+                        const auto path =
+                            entry_path + std::to_string(found - entry->dialogue_cues.begin());
+                        if (placement.end.has_value() != found->position.end.has_value())
+                            error("compiled_project.invalid_dialogue_cue_placement",
+                                  "Localized cue must keep its source point or span form.",
+                                  path + "/position");
+                        placement.start = found->position.start;
+                        placement.end = found->position.end;
+                        placement.order = found->position.order;
+                        localized.push_back(placement);
+                        localized_paths.push_back(path);
+                    }
+                    report(localized, length, localized_paths);
+                }
+                report(source, source_length, paths);
+            };
             const auto validate_media = [&](const compiled::DialogueMediaContent& media,
                                             const std::string& media_path) {
                 std::visit(
@@ -7221,7 +7281,7 @@ private:
                                                 require(m_characters, *typed.speaker, "character",
                                                         segment_path + "/speaker");
                                             validate_text(typed.text, segment_path + "/text");
-                                            std::optional<DialogueCuePosition> previous_position;
+                                            validate_line_cue_placements(typed, segment_path);
                                             for (std::size_t cue_index = 0;
                                                  cue_index < typed.cues.size(); ++cue_index) {
                                                 const auto cue_path = segment_path + "/cues/" +
@@ -7233,21 +7293,6 @@ private:
                                                                   "nested_id",
                                                                   "Duplicate Dialogue cue ID.",
                                                                   cue_path + "/id");
-                                                        if (previous_position &&
-                                                            cue.position == *previous_position)
-                                                            error("compiled_project.duplicate_"
-                                                                  "dialogue_cue_position",
-                                                                  "Dialogue cue offset/order must "
-                                                                  "be unique within a line.",
-                                                                  cue_path + "/position");
-                                                        else if (previous_position &&
-                                                                 cue.position < *previous_position)
-                                                            error("compiled_project.invalid_"
-                                                                  "dialogue_cue_order",
-                                                                  "Dialogue cues must be ordered "
-                                                                  "by offset and order.",
-                                                                  cue_path + "/position");
-                                                        previous_position = cue.position;
                                                         using C = std::decay_t<decltype(cue)>;
                                                         if constexpr (std::is_same_v<
                                                                           C, DialogueStageCue>) {

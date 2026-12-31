@@ -956,12 +956,12 @@ TEST_CASE("Dialogue cue cursor round-trips independently of locale-specific cue 
                 {jsoncons::json::object(
                      {{"id", "expression-1"},
                       {"kind", "speaker-expression"},
-                      {"position", jsoncons::json::object({{"offset", 2}, {"order", 0}})},
+                      {"position", jsoncons::json::object({{"start", 2}, {"order", 0}})},
                       {"expressionId", "neutral"}}),
                  jsoncons::json::object(
                      {{"id", "expression-2"},
                       {"kind", "speaker-expression"},
-                      {"position", jsoncons::json::object({{"offset", 5}, {"order", 0}})},
+                      {"position", jsoncons::json::object({{"start", 5}, {"order", 0}})},
                       {"expressionId", "neutral"}})});
         }
     });

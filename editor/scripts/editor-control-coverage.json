@@ -363,7 +363,7 @@
       "onValueChange": 10
     },
     "localization/LocalizationEditor.tsx": {
-      "onBlur": 11,
+      "onBlur": 10,
       "onChange": 10,
       "onCheckedChange": 2,
       "onClick": 37,

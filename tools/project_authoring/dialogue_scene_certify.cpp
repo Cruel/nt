@@ -95,9 +95,85 @@ void certify_interrupts()
             [](Json& data) { data["blocks"][0]["segments"][0]["showOnce"] = true; });
 }
 
+void certify_cue_placements()
+{
+    // Records arrive here normalized, so positions carry their defaults.
+    struct Case {
+        std::string_view text;
+        std::string_view cues;
+        std::string_view path; // Relative to the Line; empty means the Line admits.
+        std::string_view code;
+    };
+    const auto camera = R"("kind":"camera","emphasis":{"kind":"flash"})";
+    const auto cue = [&](std::string_view id, std::string_view position, std::string_view body) {
+        return R"({"id":")" + std::string(id) + R"(",)" + std::string(body) + R"(,"position":)" +
+               std::string(position) + "}";
+    };
+    const auto list = [](std::initializer_list<std::string> cues) {
+        std::string result = "[";
+        for (const auto& value : cues)
+            result += (result.size() > 1 ? "," : "") + value;
+        return result + "]";
+    };
+    const std::string_view voice = R"("kind":"voice")";
+    const std::string_view expression = R"("kind":"speaker-expression","expressionId":"smile")";
+    const auto first = "/cues/0/position";
+    const auto second = "/cues/1/position";
+    const auto two_points = list({cue("a", R"({"start":0,"order":0})", camera),
+                                  cue("b", R"({"start":0,"order":0})", camera)});
+    const auto voices = list({cue("a", R"({"start":0,"order":0,"end":2})", voice),
+                              cue("b", R"({"start":1,"order":0,"end":3})", voice)});
+    const auto faces = list({cue("a", R"({"start":0,"order":0,"end":2})", expression),
+                             cue("b", R"({"start":1,"order":0,"end":3})", expression)});
+    const auto adjacent = list({cue("a", R"({"start":0,"order":0,"end":2})", voice),
+                                cue("b", R"({"start":2,"order":0,"end":4})", voice)});
+    const auto at_end = list({cue("a", R"({"start":4,"order":0})", camera)});
+    const auto past_end = list({cue("a", R"({"start":5,"order":0})", camera)});
+    const auto reversed = list({cue("a", R"({"start":2,"order":0,"end":2})", voice)});
+    const auto camera_span = list({cue("a", R"({"start":0,"order":0,"end":2})", camera)});
+    for (const auto& item : std::vector<Case>{
+             {"Text", at_end, "", ""},
+             {"Text", past_end, first, "dialogue.cue.out-of-range"},
+             {"[b]e\u0301[/b][icon=key]xy", at_end, "", ""},
+             {"[b]e\u0301[/b][icon=key]xy", past_end, first, "dialogue.cue.out-of-range"},
+             {"Hi [nt-cue id=pose]", "[]", "/text", "dialogue.line.markup-invalid"},
+             {"Text", adjacent, "", ""},
+             {"Text", two_points, second, "dialogue.cue.position-duplicate"},
+             {"Text", voices, second, "dialogue.cue.span-overlap"},
+             {"Text", faces, second, "dialogue.cue.span-overlap"},
+             {"Text", reversed, first, "dialogue.cue.span-invalid"},
+             {"Text", camera_span, first, "dialogue.cue.span-unsupported"}}) {
+        const auto record = R"({"id":"cues","data":{"entryBlockId":"start","edges":[],"blocks":[
+          {"id":"start","type":"sequence","segments":[{"id":"line","type":"line",
+           "text":{"source":{"kind":"inline","text":")" +
+                            std::string(item.text) + R"("},"markup":"active-text"},"cues":)" +
+                            std::string(item.cues) + "}]}]}}";
+        const auto result = validate_dialogue_scene_local("dialogues", record);
+        if (item.code.empty())
+            require(result.accepted && result.diagnostics.empty(),
+                    "Valid Dialogue Cue placement must admit: " + std::string(item.text) +
+                        (result.diagnostics.empty() ? "" : " " + result.diagnostics.front().code));
+        else
+            require(has(result.diagnostics, "/data/blocks/0/segments/0" + std::string(item.path),
+                        item.code),
+                    "Dialogue Cue diagnostic is missing: " + std::string(item.code));
+    }
+    for (const std::string_view position :
+         {R"({"offset":0,"order":0})", R"({"start":0,"offset":0})"}) {
+        const auto record =
+            R"({"id":"cues","label":"Cues","data":{"entryBlockId":"start","blocks":[
+          {"id":"start","type":"sequence","segments":[{"id":"line","type":"line","text":"Text",
+           "cues":[)" +
+            cue("a", position, camera) + R"(]}]}],"completion":{"kind":"end"}}})";
+        require(!validate_record("DialoguesRecord", record).accepted,
+                "Retired and mixed Dialogue Cue positions must be rejected");
+    }
+}
+
 void certify(const std::filesystem::path& original)
 {
     certify_interrupts();
+    certify_cue_placements();
     Fixture fixture(original);
     std::string error;
     const auto witness_path = fixture.path / "records/scenes/sparse-default-witness.yaml";
