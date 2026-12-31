@@ -1754,6 +1754,9 @@ RuntimeCommandGateway::background_override(const core::PresentationOwner& owner)
 core::Result<void, core::Diagnostics>
 RuntimeCommandGateway::upsert_actor_presentation(core::DesiredActorPresentation value)
 {
+    if (!core::compiled::valid_expression_weight(value.expression_weight))
+        return core::Result<void, core::Diagnostics>::failure(gateway_error(
+            "runtime.invalid_actor_state", "Actor expression weight must be between 0 and 1"));
     auto owner = require_gameplay_owner(m_project, m_state, value.owner);
     return owner ? enqueue(UpsertActorPresentationCommand{std::move(value)}) : owner;
 }

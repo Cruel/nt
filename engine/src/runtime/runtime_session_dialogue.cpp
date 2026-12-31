@@ -623,7 +623,7 @@ void RuntimeSession::Impl::leave_dialogue_line(const Input& input, WorkResult& r
     };
     const auto blocker = *active;
     const auto voices = current_line_voice_operations();
-    const std::vector<core::AudioOperationId> operations{voices.begin(), voices.end()};
+    std::vector<core::AudioOperationId> operations{voices.begin(), voices.end()};
     auto left = core::Result<void, core::Diagnostics>::success();
     if constexpr (std::is_same_v<Input, core::DialogueInterruptInput>) {
         auto selected = m_kernel->select_dialogue_interrupt(input.interrupt, input.payload);
@@ -652,6 +652,20 @@ void RuntimeSession::Impl::leave_dialogue_line(const Input& input, WorkResult& r
     }
     m_dialogue_audio_wait.reset();
     m_pending_locale_cue_reconciliation.reset();
+    if (m_dialogue_voice_state && m_dialogue_voice_state->frame == blocker.owner) {
+        if (m_dialogue_voice_state->active) {
+            const auto& active_voice = *m_dialogue_voice_state->active;
+            if (active_voice.wait_for_completion && active_voice.operation.completion_owner &&
+                active_voice.operation.completion) {
+                m_stopped_dialogue_voice_completions.push_back(
+                    {active_voice.operation.id, *active_voice.operation.completion_owner,
+                     *active_voice.operation.completion});
+            }
+            if (std::ranges::find(operations, active_voice.operation.id) == operations.end())
+                operations.push_back(active_voice.operation.id);
+        }
+        m_dialogue_voice_state.reset();
+    }
     record_structural_mutation();
     result.diagnostics = stop_line_voices(blocker.owner, operations);
     if (!has_blocking_diagnostic(result.diagnostics))
