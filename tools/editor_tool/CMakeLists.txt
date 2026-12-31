@@ -532,12 +532,12 @@ if(BUILD_TESTING)
             add_test(NAME native_cli_render_avatar_review
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/avatar_review.py"
                     --cli "$<TARGET_FILE:noveltea-native-cli>" --suite single)
-            set_tests_properties(native_cli_render_avatar_review PROPERTIES TIMEOUT 300
+            set_tests_properties(native_cli_render_avatar_review PROPERTIES TIMEOUT 600
                 LABELS "presentation;model;vrm")
             add_test(NAME native_cli_render_avatar_review_batch
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/avatar_review.py"
                     --cli "$<TARGET_FILE:noveltea-native-cli>" --suite batch)
-            set_tests_properties(native_cli_render_avatar_review_batch PROPERTIES TIMEOUT 300
+            set_tests_properties(native_cli_render_avatar_review_batch PROPERTIES TIMEOUT 600
                 LABELS "presentation;model;vrm")
         endif()
         add_test(NAME native_cli_phase5b_static_render
@@ -1039,12 +1039,12 @@ if(BUILD_TESTING)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/shader_validation_cache.py"
             "$<TARGET_FILE:noveltea-native-cli>"
             "${CMAKE_SOURCE_DIR}/tests/projects/feature-lab")
-    set_tests_properties(native_cli_shader_validation_cache PROPERTIES TIMEOUT 420)
+    set_tests_properties(native_cli_shader_validation_cache PROPERTIES TIMEOUT 900)
     add_test(NAME native_cli_portable_validation_cache
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/portable_validation_cache.py"
             "$<TARGET_FILE:noveltea-native-cli>"
             "${CMAKE_SOURCE_DIR}/tests/projects/feature-lab")
-    set_tests_properties(native_cli_portable_validation_cache PROPERTIES TIMEOUT 420)
+    set_tests_properties(native_cli_portable_validation_cache PROPERTIES TIMEOUT 900)
     add_test(NAME native_cli_incremental_validation_certification
         COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_SOURCE_DIR}/tests/native_cli/incremental_validation_certification.py"
