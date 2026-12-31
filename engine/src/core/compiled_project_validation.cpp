@@ -7653,6 +7653,10 @@ private:
             if (!interrupt_ids.insert(interrupt.id).second)
                 error("compiled_project.duplicate_nested_id", "Duplicate Line Interrupt ID.",
                       item_path + "/id");
+            if (interrupt.label)
+                validate_text(*interrupt.label, item_path + "/label");
+            if (interrupt.icon)
+                require(m_assets, *interrupt.icon, "asset", item_path + "/icon");
             std::unordered_set<DialogueInterruptFieldId> fields;
             for (std::size_t field = 0; field < interrupt.payload.size(); ++field)
                 if (!fields.insert(interrupt.payload[field].id).second)

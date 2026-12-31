@@ -1490,12 +1490,14 @@ RuntimeSession::Impl::apply_input(const core::RuntimeInputMessage& input, bool s
                     else {
                         result.observations.emplace_back(core::LayoutSignalObservation{
                             value.owner, value.key, value.occurrence, value.signal, value.fields});
-                        auto consumed = m_kernel->consume_layout_signal_wait(value);
-                        if (!consumed)
-                            result.diagnostics = std::move(consumed).error();
-                        else if (*consumed.value_if()) {
-                            record_structural_mutation();
-                            result.diagnostics = run_kernel(result.events, result.observations);
+                        if (!try_dialogue_interrupt_from_layout_signal(value, result)) {
+                            auto consumed = m_kernel->consume_layout_signal_wait(value);
+                            if (!consumed)
+                                result.diagnostics = std::move(consumed).error();
+                            else if (*consumed.value_if()) {
+                                record_structural_mutation();
+                                result.diagnostics = run_kernel(result.events, result.observations);
+                            }
                         }
                     }
                 } else if constexpr (std::is_same_v<T, core::CommitLayoutStateInput>) {

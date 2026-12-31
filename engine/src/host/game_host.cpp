@@ -325,6 +325,11 @@ public:
         if (m_delegate)
             m_delegate->detach_operation_completion(operation);
     }
+    void skip_presentation_operation(core::PresentationOperationId operation) noexcept override
+    {
+        if (m_delegate)
+            m_delegate->skip_presentation_operation(operation);
+    }
     [[nodiscard]] bool composition_signal_deliveries_pending() const noexcept override
     {
         return m_delegate && m_delegate->composition_signal_deliveries_pending();

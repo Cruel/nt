@@ -702,6 +702,75 @@
             "ref": "DialogueMediaSlotProjection"
           },
           "description": "Projected Dialogue media slots."
+        },
+        "manual_advance": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the current Dialogue or Sequence disables Auto and Skip advancement."
+        },
+        "can_previous": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether Statement Navigation can move to an earlier eligible Line."
+        },
+        "can_next": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether Statement Navigation can move to a later eligible Line."
+        },
+        "interrupts": {
+          "kind": "array",
+          "items": {
+            "kind": "object",
+            "ref": "DialogueInterruptProjection"
+          },
+          "description": "Effective Line Interrupts declared on the active Dialogue."
+        }
+      }
+    },
+    "DialogueInterruptProjection": {
+      "kind": "object",
+      "description": "Projected Line Interrupt control on the active Dialogue.",
+      "fields": {
+        "id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Declared Line Interrupt ID."
+        },
+        "label": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Localized display label, falling back to the interrupt ID."
+        },
+        "icon_url": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Optional project icon URL, or empty when none is configured."
+        },
+        "has_icon": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether an icon Asset URL is available."
+        },
+        "enabled": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the interrupt can currently be triggered on the waiting Line."
+        },
+        "binding_hint": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Primary effective keyboard or gamepad binding hint for declared Input Action sources."
+        },
+        "requires_payload": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the interrupt requires a typed payload supplied by a connected Layout Signal."
+        },
+        "hidden_from_built_in": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether built-in Dialogue controls hide this interrupt button while keeping shortcuts and external signals active."
         }
       }
     },
@@ -1730,6 +1799,37 @@
       "description": "Select an enabled Scene or Dialogue choice.",
       "prerequisites": "Active gameplay view with a matching enabled choice in the named kind.",
       "disallowedContexts": "Invalid kind, stale/unknown/disabled choice ID, static initialization, or blocked gameplay input."
+    },
+    {
+      "name": "ui_dialogue_interrupt",
+      "visibility": "public",
+      "domain": "gameplay",
+      "arguments": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Enabled payload-free Line Interrupt ID."
+        }
+      ],
+      "description": "Trigger a declared payload-free Line Interrupt on the active waiting Dialogue Line.",
+      "prerequisites": "Active foreground waiting Dialogue Line, unpaused gameplay, visible UI, and an enabled payload-free interrupt ID.",
+      "disallowedContexts": "Child Scene foreground, paused gameplay, hidden UI, stale/unknown/disabled/payload-requiring interrupt ID, static initialization, or blocked gameplay input."
+    },
+    {
+      "name": "ui_statement_navigate",
+      "visibility": "public",
+      "domain": "gameplay",
+      "arguments": [
+        {
+          "name": "direction",
+          "type": "string",
+          "enum": ["previous", "next"],
+          "description": "Statement Navigation direction."
+        }
+      ],
+      "description": "Navigate to the previous or next eligible Line in a Statement Navigation Sequence.",
+      "prerequisites": "Active foreground waiting Dialogue Line with an eligible statement in the requested direction.",
+      "disallowedContexts": "Child Scene foreground, paused gameplay, hidden UI, unavailable direction, invalid direction, static initialization, or blocked gameplay input."
     },
     {
       "name": "ui_navigate_room",

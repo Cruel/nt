@@ -482,7 +482,9 @@ RuntimeSession::Impl::advance_dialogue_reveal(const core::AdvanceDialogueRevealI
         target_snapshot.revision = target_revision;
 
         std::optional<core::PresentationOperation> operation;
+        bool cue_skippable = false;
         if (const auto* gesture = std::get_if<core::compiled::DialogueGestureCue>(&cue)) {
+            cue_skippable = gesture->skippable;
             const auto instance = core::StrongId<core::ScopedActorInstanceTag>::create(
                 "dialogue-" + std::to_string(frame->frame_id.number()) + "-" +
                 gesture->slot_id.text());
@@ -506,6 +508,7 @@ RuntimeSession::Impl::advance_dialogue_reveal(const core::AdvanceDialogueRevealI
             const auto operation_id =
                 core::PresentationOperationId::from_number(m_next_presentation_id++);
             const auto make_common = [&](std::uint64_t duration_ms, bool skippable) {
+                cue_skippable = skippable;
                 return core::FinitePresentationOperationCommon{
                     operation_id,
                     std::chrono::milliseconds{static_cast<std::int64_t>(duration_ms)},
@@ -556,7 +559,9 @@ RuntimeSession::Impl::advance_dialogue_reveal(const core::AdvanceDialogueRevealI
             m_dialogue_presentation_wait =
                 DialoguePresentationWait{{frame->frame_id, frame->dialogue, input.segment,
                                           input.progress, input.skipping, input.page},
-                                         *completion};
+                                         *completion,
+                                         operation_id,
+                                         cue_skippable};
             return {};
         }
     }
@@ -599,13 +604,107 @@ RuntimeSession::Impl::stop_line_voices(const core::FlowFrameId& owner,
     return diagnostics;
 }
 
+bool RuntimeSession::Impl::dialogue_line_interruptible() const noexcept
+{
+    if (m_pending_operation_publication || m_dialogue_filter_resume)
+        return false;
+    if (m_dialogue_presentation_wait && !m_dialogue_presentation_wait->skippable)
+        return false;
+    if (m_dialogue_audio_wait) {
+        const bool awaiting_voice =
+            m_pending_audio && m_pending_audio->purpose == core::compiled::AudioPurpose::Voice;
+        if (!awaiting_voice)
+            return false;
+    }
+    return true;
+}
+
+bool RuntimeSession::Impl::try_dialogue_interrupt_from_layout_signal(
+    const core::LayoutSignalInput& input, WorkResult& result)
+{
+    if (m_kernel->state().flow_stack().empty())
+        return false;
+    const auto* frame = std::get_if<core::DialogueFrame>(&m_kernel->state().flow_stack().back());
+    if (frame == nullptr)
+        return false;
+    const auto* definition = m_project.find_dialogue(frame->dialogue);
+    if (definition == nullptr || definition->interrupts.empty())
+        return false;
+    const auto& mounted = m_kernel->state().mounted_layouts();
+    const auto found_mount =
+        std::ranges::find_if(mounted, [&](const core::DesiredMountedLayout& m) {
+            return m.owner == input.owner && m.key == input.key && m.occurrence &&
+                   *m.occurrence == input.occurrence;
+        });
+    if (found_mount == mounted.end())
+        return false;
+
+    const core::compiled::DialogueInterruptDefinition* matched = nullptr;
+    for (const auto& interrupt : definition->interrupts) {
+        const bool has_source = std::ranges::any_of(
+            interrupt.sources, [&](const core::compiled::DialogueInterruptSource& source) {
+                const auto* signal_source =
+                    std::get_if<core::compiled::DialogueInterruptLayoutSignalSource>(&source);
+                return signal_source && signal_source->layout == found_mount->layout &&
+                       signal_source->signal == input.signal;
+            });
+        if (has_source) {
+            matched = &interrupt;
+            break;
+        }
+    }
+    if (matched == nullptr)
+        return false;
+
+    const auto* active = active_blocker<core::InputFlowBlocker>(*m_kernel);
+    if (!active || !core::FlowExecutor::dialogue_line_waiting(m_kernel->state(), active->owner,
+                                                              active->handle)) {
+        result.disposition = RuntimeInputDisposition::Unhandled;
+        return true;
+    }
+
+    std::vector<core::InterruptPayloadInput> payload;
+    payload.reserve(matched->payload.size());
+    for (const auto& declared : matched->payload) {
+        const auto field =
+            std::ranges::find_if(input.fields, [&](const core::LayoutSignalFieldValue& candidate) {
+                return candidate.field.text() == declared.id.text();
+            });
+        if (field == input.fields.end()) {
+            result.disposition = RuntimeInputDisposition::Unhandled;
+            auto warning =
+                diagnostic("runtime.invalid_interrupt_payload",
+                           "Layout Signal is missing declared interrupt payload field '" +
+                               declared.id.text() + "'");
+            warning.severity = core::ErrorSeverity::Warning;
+            result.diagnostics.push_back(std::move(warning));
+            return true;
+        }
+        payload.push_back({declared.id, field->value});
+    }
+
+    bool dismiss_source = false;
+    const core::DialogueInterruptInput interrupt_input{
+        matched->id, std::move(payload),
+        core::DialogueLineOccurrence{active->owner, active->handle}};
+    leave_dialogue_line(interrupt_input, result, &dismiss_source);
+    if (result.disposition == RuntimeInputDisposition::Handled && dismiss_source) {
+        auto dismissed = m_kernel->state().remove_mounted_layout(input.key, input.owner);
+        if (!dismissed)
+            core::append_diagnostics(result.diagnostics, std::move(dismissed).error());
+    }
+    return true;
+}
+
 template<class Input>
-void RuntimeSession::Impl::leave_dialogue_line(const Input& input, WorkResult& result)
+void RuntimeSession::Impl::leave_dialogue_line(const Input& input, WorkResult& result,
+                                               bool* dismiss_source)
 {
     result.disposition = RuntimeInputDisposition::Unhandled;
+    if (dismiss_source)
+        *dismiss_source = false;
     const auto* active = active_blocker<core::InputFlowBlocker>(*m_kernel);
-    if (!active || m_pending_operation_publication || m_dialogue_filter_resume ||
-        m_dialogue_presentation_wait ||
+    if (!active || !dialogue_line_interruptible() ||
         !core::FlowExecutor::dialogue_line_waiting(m_kernel->state(), active->owner,
                                                    active->handle) ||
         (input.occurrence &&
@@ -613,8 +712,6 @@ void RuntimeSession::Impl::leave_dialogue_line(const Input& input, WorkResult& r
         return;
     const bool awaiting_voice = m_dialogue_audio_wait && m_pending_audio &&
                                 m_pending_audio->purpose == core::compiled::AudioPurpose::Voice;
-    if (m_dialogue_audio_wait && !awaiting_voice)
-        return;
 
     const auto reject = [&result](core::Diagnostics diagnostics) {
         for (auto& value : diagnostics)
@@ -625,12 +722,14 @@ void RuntimeSession::Impl::leave_dialogue_line(const Input& input, WorkResult& r
     const auto voices = current_line_voice_operations();
     std::vector<core::AudioOperationId> operations{voices.begin(), voices.end()};
     auto left = core::Result<void, core::Diagnostics>::success();
+    bool accepted_dismiss_source = false;
     if constexpr (std::is_same_v<Input, core::DialogueInterruptInput>) {
         auto selected = m_kernel->select_dialogue_interrupt(input.interrupt, input.payload);
         if (!selected)
             return reject(std::move(selected).error());
         if (!*selected.value_if())
             return;
+        accepted_dismiss_source = (*selected.value_if())->dismiss_source;
         left = m_kernel->flow().interrupt_dialogue_line(
             blocker.owner, blocker.handle, std::move((*selected.value_if())->interrupt));
     } else {
@@ -646,6 +745,15 @@ void RuntimeSession::Impl::leave_dialogue_line(const Input& input, WorkResult& r
         return reject(std::move(left).error());
 
     result.disposition = RuntimeInputDisposition::Handled;
+    if (dismiss_source)
+        *dismiss_source = accepted_dismiss_source;
+    if (m_dialogue_presentation_wait) {
+        const auto operation = m_dialogue_presentation_wait->operation;
+        m_presentation.skip_presentation_operation(operation);
+        if (m_pending_presentation && m_pending_presentation->operation == operation)
+            m_pending_presentation.reset();
+        m_dialogue_presentation_wait.reset();
+    }
     if (awaiting_voice) {
         m_abandoned_audio.push_back(m_pending_audio->id);
         m_pending_audio.reset();
@@ -674,9 +782,9 @@ void RuntimeSession::Impl::leave_dialogue_line(const Input& input, WorkResult& r
 }
 
 template void RuntimeSession::Impl::leave_dialogue_line(const core::DialogueInterruptInput&,
-                                                        WorkResult&);
+                                                        WorkResult&, bool*);
 template void RuntimeSession::Impl::leave_dialogue_line(const core::StatementNavigationInput&,
-                                                        WorkResult&);
+                                                        WorkResult&, bool*);
 
 RuntimeDispatchResult RuntimeSession::Impl::commit_locale(std::string locale)
 {

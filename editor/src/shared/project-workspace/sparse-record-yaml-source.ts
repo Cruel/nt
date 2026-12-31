@@ -278,6 +278,7 @@ const defaults: Record<ConversionFamily, Readonly<Record<string, unknown>>> = {
     ...Object.fromEntries(
       ['data', 'data.blocks.*', 'data.blocks.*.segments.*'].flatMap((scope) => [
         [`${scope}.interrupts.*.disabled`, false],
+        [`${scope}.interrupts.*.hideFromBuiltIn`, false],
         [`${scope}.interrupts.*.payload`, []],
         [`${scope}.interrupts.*.sources`, []],
         [`${scope}.interrupts.*.routes`, []],

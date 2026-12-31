@@ -434,13 +434,21 @@ void dialogue(const Json& project, const NativeMessageProjection& messages, cons
                 item["layout"] = reference(source.at("layout"), "layout");
             sources.push_back(std::move(item));
         }
-        interrupts.push_back(Json::object(
+        Json lowered = Json::object(
             {{"id", interrupt.at("id")},
              {"payload", array(interrupt, "payload")},
              {"sources", std::move(sources)},
              {"routes", interrupt_routes(project, messages, array(interrupt, "routes"),
                                          path + "/interrupts/@" + escape(str(interrupt, "id")) +
-                                             "/routes")}}));
+                                             "/routes")}});
+        if (interrupt.contains("label") && !interrupt.at("label").is_null())
+            lowered["label"] = lower_authoring_text(project, messages, interrupt.at("label"),
+                                                    path + "/interrupts/@" +
+                                                        escape(str(interrupt, "id")) + "/label");
+        if (interrupt.contains("icon") && !interrupt.at("icon").is_null())
+            lowered["icon"] = reference(interrupt.at("icon"), "asset");
+        copy_changed(interrupt, lowered, {{"hideFromBuiltIn", false}});
+        interrupts.push_back(std::move(lowered));
     }
     if (!interrupts.empty())
         target["interrupts"] = std::move(interrupts);

@@ -1135,6 +1135,10 @@ bool RuntimeUI::State::dispatch_shell_command(const core::RuntimeShellCommand& c
 
 bool RuntimeUI::State::dispatch_layout_typed_input(const core::RuntimeInputMessage& input)
 {
+    if (gameplay_ui_hidden &&
+        (input.holds<core::LayoutSignalInput>() || input.holds<core::DialogueInterruptInput>() ||
+         input.holds<core::StatementNavigationInput>()))
+        return false;
     return action_gateway && action_gateway->dispatch_layout_input(input);
 }
 

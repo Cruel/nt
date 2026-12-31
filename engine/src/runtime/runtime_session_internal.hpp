@@ -287,6 +287,8 @@ struct RuntimeSession::Impl final : RuntimeCommandGatewayServices {
     };
     struct DialoguePresentationWait : DialogueCueWait {
         core::PresentationFlowBlockerHandle completion;
+        core::PresentationOperationId operation;
+        bool skippable = false;
     };
 
     struct RoomDescriptionVisit {
@@ -390,7 +392,12 @@ struct RuntimeSession::Impl final : RuntimeCommandGatewayServices {
     [[nodiscard]] bool logical_stage_sample_settled() const;
     [[nodiscard]] bool layout_profile_event_ready() const noexcept;
     void apply_layout_profile_event(const core::LayoutProfileEventInput&, WorkResult&);
-    template<class Input> void leave_dialogue_line(const Input& input, WorkResult& result);
+    [[nodiscard]] bool dialogue_line_interruptible() const noexcept;
+    bool try_dialogue_interrupt_from_layout_signal(const core::LayoutSignalInput& input,
+                                                   WorkResult& result);
+    template<class Input>
+    void leave_dialogue_line(const Input& input, WorkResult& result,
+                             bool* dismiss_source = nullptr);
     [[nodiscard]] core::Diagnostics
     stop_line_voices(const core::FlowFrameId& owner,
                      const std::vector<core::AudioOperationId>& operations);

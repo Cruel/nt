@@ -304,6 +304,10 @@ public:
     // Ports without a host frame loop can advance media before the runtime polls playback waits.
     virtual void advance_playback(std::chrono::microseconds, std::chrono::microseconds) {}
     virtual void detach_operation_completion(core::PresentationOperationId) noexcept {}
+    virtual void skip_presentation_operation(core::PresentationOperationId operation) noexcept
+    {
+        detach_operation_completion(operation);
+    }
 
     [[nodiscard]] virtual core::DropMaskLookup drop_masks(const core::StageSnapshot&) const
     {

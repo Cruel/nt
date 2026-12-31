@@ -412,6 +412,9 @@ export const dialogueInterruptRouteSchema = strict({
 });
 export const dialogueInterruptSchema = strict({
   id: entityIdSchema,
+  label: dialogueTextDataSchema.optional(),
+  icon: assetRefSchema.optional(),
+  hideFromBuiltIn: z.boolean().default(false).optional(),
   payload: z.array(
     strict({ id: layoutContractIdSchema, type: z.enum(dialogueInterruptPayloadTypeValues) }),
   ),

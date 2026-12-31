@@ -2629,6 +2629,9 @@ struct DialogueInterruptDefinition {
     std::vector<DialogueInterruptPayloadField> payload;
     std::vector<DialogueInterruptSource> sources;
     std::vector<DialogueInterruptRoute> routes;
+    std::optional<TextContent> label = std::nullopt;
+    std::optional<AssetId> icon = std::nullopt;
+    bool hide_from_built_in = false;
 };
 enum class InterruptContinuationPolicy : std::uint8_t {
     Preserve,

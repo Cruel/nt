@@ -128,8 +128,9 @@ and Comment blocks are tooling-only and are removed by compilation.
 ## Line Interrupts
 
 A Dialogue can declare `interrupts`: named responses that the player may trigger while a Line waits,
-such as pressing a witness or presenting evidence. Each declaration has a stable ID, typed `payload`
-fields, its `sources` and ordered `routes`.
+such as pressing a witness or presenting evidence. Each declaration has a stable ID, optional UI
+metadata (`label`, image Asset `icon`, and `hideFromBuiltIn`), typed `payload` fields, its `sources`
+and ordered `routes`.
 
 - **Payload** fields are `boolean`, `integer`, `number`, `string` or `interactable-instance`. Every
   field is required. Only a `layout-signal` source can supply a payload, and its Signal fields must
@@ -142,6 +143,20 @@ fields, its `sources` and ordered `routes`.
 - **Scopes.** A Sequence or Line can list `interrupts` entries that add more specific routes or set
   `disabled`. Routes are tried from Line to Sequence to Dialogue, and the first match wins. A disabled
   scope hides its own and all broader routes.
+- **Live input routing.** `input-action` sources trigger from keyboard or gamepad bindings in `VN`
+  mode when unpaused and foreground Dialogue owns input. `dialogue-control` triggers through the
+  engine-defined `ui_dialogue_interrupt` callback on the `noveltea` model (keeping the `dialogue`
+  System Layout contract empty). `layout-signal` sources match exact `(layout, signalId)` pairs from
+  live coexisting Gameplay or Inventory Mounts without broadcasting by signal name; on an accepted
+  route with `dismissSource: true`, only that exact originating Mount occurrence is dismissed
+  (including wrong-evidence fallback routes). Rejected, stale, disabled, or unmatched inputs leave
+  the Mount open and the Line untouched. Shell menus, Pause, Hide UI, modal Activities, and child
+  Scene foreground ownership block underlying signals and interrupt actions.
+- **Built-in controls and data model.** `RuntimeUI` publishes `gameplay.dialogue.interrupts`
+  (ID, localized label, optional icon URL, availability, effective binding hint, payload requirement,
+  and `hidden_from_built_in`) plus `can_previous` / `can_next` for Statement Navigation. The built-in
+  Dialogue Layout renders touch-accessible buttons for visible payload-free interrupts and Statement
+  Navigation while keeping hidden controls active for shortcuts and external signals.
 
 Inside a route, Conditions, commands and the Handoff payload can read a field with
 `{ kind: interrupt-payload, fieldId }`. The operand is valid wherever a command or Condition accepts an
@@ -236,6 +251,10 @@ The Dialogue editor supports:
 - a cue timeline for stable cue IDs, text offsets, deterministic same-position order, Gesture
   targeting/wait/skip policy, Voice/SFX Asset and audio policy, and Camera emphasis parameters, plus
   inline markup-source round-tripping over the same cue model;
+- Dialogue-level `manualAdvance` and `interrupts` declarations (labels, icons, hidden-from-built-in,
+  typed payloads, sources, and ordered routes), Sequence/Line route overrides and disablement,
+  Statement Navigation with wrapping, `return-from-interrupt` segments, and `interruptContinuations`
+  on Next edges, Choice edges, and Redirect blocks;
 - derived preview and diagnostics;
 - atomic creation paths that never publish an invalid intermediate Choice block.
 
@@ -292,9 +311,10 @@ An accepted Line Interrupt or Statement Navigation leaves the Line without compl
 text is fully revealed. State from crossed cues, the visit and the Text Log entry stay. Uncrossed cues,
 Line effects, the completion autosave and seen credit are dropped, and the Line's Voice stops. A live
 source must name the exact Line visit through `DialogueLineOccurrence`; Tests and Playback omit it to
-address the current Line. Stale, malformed, disabled or unmatched input is Unhandled and changes
-nothing; it is never queued. Input is also Unhandled while the Line awaits a Sound Effect or a
-presentation operation.
+address the current Line. stale, malformed, disabled or unmatched input is Unhandled and changes nothing; it is never queued.
+Synchronized Voice can be interrupted (stopping Line Voice), and skippable awaited presentation work
+settles on acceptance. Input is Unhandled while pending operation publication/admission, filter
+resume, non-Voice audio waits, or non-skippable awaited presentation work is active.
 
 Rollback returns to the entry of a Line visit. If a causal operation blocks the checkpoint at entry, the
 visit gets no Rollback entry; a later state with crossed cues or revealed text never replaces it.
@@ -341,6 +361,7 @@ editor/src/shared/project-schema/authoring-dialogue-interrupts.ts
 editor/src/shared/project-schema/dialogue-project.ts
 editor/src/renderer/project/dialogue-operations.ts
 editor/src/renderer/editors/dialogues/DialogueEditor.tsx
+editor/src/renderer/editors/dialogues/DialogueInterruptsEditor.tsx
 editor/src/renderer/editors/dialogues/DialogueGraph.tsx
 tools/project_authoring/dialogue_scene_semantics.cpp
 tools/project_authoring/native_authoring_dialogue_interaction.cpp

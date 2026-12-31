@@ -1012,6 +1012,8 @@ RuntimeExecutor::dialogue_view(const core::DialogueFrame& frame,
         foreground && blocker && blocker->owner == frame.frame_id &&
         frame.position.stage == core::DialogueFramePosition::Stage::ApplySegmentEffects &&
         !frame.position.awaiting_completion && frame.position.segment;
+    if (revealing)
+        view.line_wait = blocker->handle;
     const auto locale = runtime_locale.empty()
                             ? std::string_view(m_project.localization().default_locale)
                             : runtime_locale;
@@ -1089,6 +1091,92 @@ RuntimeExecutor::dialogue_view(const core::DialogueFrame& frame,
         }
     }
     return core::Result<core::DialogueView, core::Diagnostics>::success(std::move(view));
+}
+
+void RuntimeExecutor::populate_dialogue_controls(core::DialogueView& view,
+                                                 std::string_view runtime_locale)
+{
+    view.interrupts.clear();
+    view.can_navigate_previous = false;
+    view.can_navigate_next = false;
+
+    const auto* definition = m_project.find_dialogue(view.dialogue);
+    if (definition == nullptr)
+        return;
+
+    const bool waiting = view.line_wait.has_value();
+    const core::DialogueFrame* frame =
+        !m_state.flow_stack().empty()
+            ? std::get_if<core::DialogueFrame>(&m_state.flow_stack().back())
+            : nullptr;
+    const bool foreground = frame != nullptr && frame->frame_id == view.frame;
+    const auto* block = foreground ? find_block(*definition, frame->position.block) : nullptr;
+    const auto* sequence =
+        block ? std::get_if<core::compiled::DialogueSequenceBlock>(block) : nullptr;
+    const auto* segment = sequence && frame->position.segment
+                              ? find_segment(*sequence, *frame->position.segment)
+                              : nullptr;
+    const auto* line =
+        segment ? std::get_if<core::compiled::DialogueLineSegment>(segment) : nullptr;
+
+    if (waiting && foreground && sequence && sequence->statement_navigation && line) {
+        auto prev = select_statement(core::StatementNavigationDirection::Previous);
+        auto next = select_statement(core::StatementNavigationDirection::Next);
+        view.can_navigate_previous = prev && prev.value_if()->has_value();
+        view.can_navigate_next = next && next.value_if()->has_value();
+    }
+
+    if (definition->interrupts.empty())
+        return;
+    view.interrupts.reserve(definition->interrupts.size());
+    for (const auto& interrupt : definition->interrupts) {
+        std::string label = interrupt.id.text();
+        if (interrupt.label) {
+            auto resolved = resolve(interrupt.label->source, runtime_locale);
+            if (auto* text = resolved.value_if())
+                label = std::move(*text);
+        }
+        std::vector<std::string> input_actions;
+        for (const auto& source : interrupt.sources) {
+            if (const auto* action =
+                    std::get_if<core::compiled::DialogueInterruptInputActionSource>(&source))
+                input_actions.push_back(action->action);
+        }
+        const bool payload_required = !interrupt.payload.empty();
+        bool enabled = false;
+        if (waiting && foreground && sequence && line) {
+            const auto routes =
+                core::compiled::effective_interrupt_routes(interrupt, *sequence, *line);
+            const bool at_continuation_limit =
+                frame->interrupt_continuations.size() >= core::max_interrupt_continuations;
+            for (const auto* route : routes) {
+                if (route->returnable && at_continuation_limit)
+                    continue;
+                if (payload_required) {
+                    enabled = true;
+                    break;
+                }
+                if (!route->condition) {
+                    enabled = true;
+                    break;
+                }
+                auto condition = evaluate(*route->condition);
+                if (condition && *condition.value_if()) {
+                    enabled = true;
+                    break;
+                }
+            }
+        }
+        view.interrupts.push_back(core::DialogueInterruptView{
+            .id = interrupt.id,
+            .label = std::move(label),
+            .icon = interrupt.icon,
+            .enabled = enabled,
+            .payload_required = payload_required,
+            .hide_from_built_in = interrupt.hide_from_built_in,
+            .input_actions = std::move(input_actions),
+        });
+    }
 }
 
 } // namespace noveltea::runtime

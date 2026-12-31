@@ -553,4 +553,131 @@ TEST_CASE("Compiled Dialogue interrupts reject invalid contracts", "[dialogue-in
     }
 }
 
+TEST_CASE("Coexisting Layout Signals route into Line Interrupts and dismiss only their Mount",
+          "[dialogue-interrupt]")
+{
+    auto fixture = make_session([](Json& document, Json& dialogue) {
+        auto& layouts = document["resources"]["layouts"];
+        REQUIRE_FALSE(layouts.empty());
+        Json layout = layouts[0];
+        layout["id"] = "court-record";
+        layout["contract"] = parse(R"json({
+          "inputs":[],
+          "signals":[{"id":"present_evidence","fields":[
+            {"id":"item","type":"string","required":true,"nullable":false}]}],
+          "state":null
+        })json");
+        layouts.push_back(std::move(layout));
+        dialogue["interrupts"][1]["sources"] = parse(
+            R"([{"kind":"layout-signal","layout":{"kind":"layout","id":"court-record"},"signalId":"present_evidence"}])");
+        dialogue["interrupts"][1]["payload"] =
+            parse(R"([{"id":"item","type":"interactable-instance"}])");
+        dialogue["interrupts"][1]["routes"] = parse(R"json([
+          {"id":"present-key","condition":{"kind":"interrupt-payload-comparison","fieldId":"item",
+             "operator":"equal","value":{"interactable":{"kind":"interactable","id":"key"}}},
+           "dismissSource":true,"effects":[],"target":{"kind":"block","blockId":"verdict"}},
+          {"id":"present-wrong","dismissSource":true,"effects":[],
+           "target":{"kind":"block","blockId":"aside"}}
+        ])json");
+    });
+    auto started = dispatch(fixture, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(execute_session_lua(fixture,
+                                "assert(noveltea.layouts.mount('picker-a', 'court-record', "
+                                "{owner='session', signals={'present_evidence'}})) "
+                                "assert(noveltea.layouts.mount('picker-b', 'court-record', "
+                                "{owner='session', signals={'present_evidence'}}))",
+                                "mount-pickers"));
+    REQUIRE(dispatch(fixture, core::AdvanceTimeInput{std::chrono::milliseconds{0}})
+                .diagnostics.empty());
+
+    const auto find_mount = [&](std::string_view instance) {
+        const auto& mounts = fixture.session->presentation_state().mounted_layouts();
+        return std::ranges::find_if(mounts, [&](const core::DesiredMountedLayout& value) {
+            const auto* key = std::get_if<core::ScopedLayoutMountKey>(&value.key);
+            return key && key->instance.text() == instance;
+        });
+    };
+    const auto mount_a = find_mount("picker-a");
+    const auto mount_b = find_mount("picker-b");
+    REQUIRE(mount_a != fixture.session->presentation_state().mounted_layouts().end());
+    REQUIRE(mount_b != fixture.session->presentation_state().mounted_layouts().end());
+    const auto owner_a = mount_a->owner;
+    const auto key_a = mount_a->key;
+    const auto occ_a = *mount_a->occurrence;
+
+    const auto signal_id = core::LayoutSignalId::create("present_evidence").value();
+    const auto field_id = core::LayoutSignalFieldId::create("item").value();
+
+    // Pause blocks signal delivery and leaves both Mounts open and Line untouched.
+    REQUIRE(execute_session_lua(fixture, "assert(Game.pause())", "pause-game"));
+    const auto paused_result = dispatch(
+        fixture, core::LayoutSignalInput{owner_a,
+                                         key_a,
+                                         occ_a,
+                                         signal_id,
+                                         {{field_id, core::RuntimeValue{std::string{"key"}}}}});
+    CHECK(paused_result.disposition == runtime::RuntimeInputDisposition::Unhandled);
+    CHECK(active_segment(fixture) == "first");
+    CHECK(find_mount("picker-a") != fixture.session->presentation_state().mounted_layouts().end());
+    CHECK(find_mount("picker-b") != fixture.session->presentation_state().mounted_layouts().end());
+    REQUIRE(execute_session_lua(fixture, "assert(Game.resume())", "resume-game"));
+
+    // Accepted wrong-evidence fallback route with dismissSource=true closes ONLY picker-a.
+    const auto accepted = dispatch(
+        fixture,
+        core::LayoutSignalInput{owner_a,
+                                key_a,
+                                occ_a,
+                                signal_id,
+                                {{field_id, core::RuntimeValue{std::string{"not-a-live-item"}}}}});
+    CHECK(accepted.disposition == runtime::RuntimeInputDisposition::Unhandled);
+    CHECK(active_segment(fixture) == "first");
+    CHECK(find_mount("picker-a") != fixture.session->presentation_state().mounted_layouts().end());
+
+    const auto submitted = dispatch(
+        fixture, core::LayoutSignalInput{owner_a,
+                                         key_a,
+                                         occ_a,
+                                         signal_id,
+                                         {{field_id, core::RuntimeValue{std::string{"key"}}}}});
+    REQUIRE(handled(submitted));
+    CHECK(active_segment(fixture) == "verdict-line");
+    CHECK(find_mount("picker-a") == fixture.session->presentation_state().mounted_layouts().end());
+    CHECK(find_mount("picker-b") != fixture.session->presentation_state().mounted_layouts().end());
+}
+
+TEST_CASE("Dialogue interrupts settle skippable presentation waits and reject non-skippable ones",
+          "[dialogue-interrupt]")
+{
+    for (const bool skippable : {false, true}) {
+        CAPTURE(skippable);
+        auto fixture = make_session([skippable](Json&, Json& dialogue) {
+            dialogue["program"]["blocks"][0]["segments"][0]["cues"] = parse(
+                std::string(R"json([{"id":"cam","kind":"camera","position":{"offset":0,"order":0},
+                  "emphasis":{"kind":"flash","durationMs":500,"waitForCompletion":true,
+                  "skippable":)json") +
+                (skippable ? "true" : "false") + R"json(,"color":"#ffffff","opacity":0.5}}])json");
+        });
+        REQUIRE(dispatch(fixture, core::StartRuntimeInput{}).diagnostics.empty());
+        const auto* frame = dialogue_frame(fixture);
+        REQUIRE(frame);
+        const auto reveal = dispatch(
+            fixture, core::AdvanceDialogueRevealInput{frame->frame_id, frame->dialogue,
+                                                      *frame->position.segment, 1.0, false});
+        REQUIRE(reveal.diagnostics.empty());
+        const auto result = dispatch(
+            fixture,
+            core::DialogueInterruptInput{
+                core::DialogueInterruptId::create("press").value(), {}, occurrence(fixture)});
+        if (skippable) {
+            REQUIRE(handled(result));
+            CHECK(active_segment(fixture) == "aside-line");
+        } else {
+            CHECK(result.disposition == runtime::RuntimeInputDisposition::Unhandled);
+            CHECK(active_segment(fixture) == "first");
+        }
+    }
+}
+
 } // namespace noveltea::script::test

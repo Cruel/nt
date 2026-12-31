@@ -120,6 +120,18 @@ export function validateDialogueInterrupts(
   );
   interrupts.forEach((interrupt, index) => {
     const path = `interrupts/${index}`;
+    if (interrupt.icon) {
+      const iconId = interrupt.icon.$ref.id;
+      const asset = project.assets[iconId];
+      if (!asset) report(`${path}/icon`, `Missing assets record '${iconId}'.`);
+      else if (
+        asset.data &&
+        typeof asset.data === 'object' &&
+        'kind' in asset.data &&
+        asset.data.kind !== 'image'
+      )
+        report(`${path}/icon`, 'Line Interrupt icon must reference an image asset.');
+    }
     unique(
       interrupt.payload.map((field) => field.id),
       `${path}/payload`,

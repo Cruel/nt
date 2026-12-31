@@ -554,6 +554,61 @@ bool RuntimeUiActionGateway::action_choose(std::string kind, std::string text)
     return invalid("runtime_ui.invalid_choice_kind", "Choice kind must be scene or dialogue");
 }
 
+bool RuntimeUiActionGateway::action_dialogue_interrupt(std::string text)
+{
+    if (!require_view())
+        return false;
+    if (view()->effective_gameplay_pause.paused)
+        return invalid("runtime_ui.gameplay_paused",
+                       "Dialogue interrupts are unavailable while paused");
+    if (!view()->dialogue || view()->scene || !view()->dialogue->line_wait)
+        return invalid("runtime_ui.dialogue_interrupt_unavailable",
+                       "No foreground waiting Dialogue Line can be interrupted");
+    auto id = core::DialogueInterruptId::create(std::move(text));
+    if (!id) {
+        core::append_diagnostics(m_diagnostics, id.error());
+        return false;
+    }
+    const auto& dialogue = *view()->dialogue;
+    const auto found =
+        std::ranges::find(dialogue.interrupts, *id.value_if(), &core::DialogueInterruptView::id);
+    if (found == dialogue.interrupts.end() || !found->enabled || found->payload_required)
+        return invalid("runtime_ui.invalid_dialogue_interrupt",
+                       "Dialogue interrupt is stale, unknown, disabled, or requires a payload");
+    return dispatch_layout_input(core::RuntimeInputMessage{core::DialogueInterruptInput{
+        *id.value_if(), {}, core::DialogueLineOccurrence{dialogue.frame, *dialogue.line_wait}}});
+}
+
+bool RuntimeUiActionGateway::action_statement_navigate(std::string direction)
+{
+    if (!require_view())
+        return false;
+    if (view()->effective_gameplay_pause.paused)
+        return invalid("runtime_ui.gameplay_paused",
+                       "Statement Navigation is unavailable while paused");
+    if (!view()->dialogue || view()->scene || !view()->dialogue->line_wait)
+        return invalid("runtime_ui.statement_navigation_unavailable",
+                       "No foreground waiting Dialogue Line supports Statement Navigation");
+    const auto& dialogue = *view()->dialogue;
+    core::StatementNavigationDirection target = core::StatementNavigationDirection::Next;
+    if (direction == "previous") {
+        if (!dialogue.can_navigate_previous)
+            return invalid("runtime_ui.statement_navigation_disabled",
+                           "Previous statement is not currently available");
+        target = core::StatementNavigationDirection::Previous;
+    } else if (direction == "next") {
+        if (!dialogue.can_navigate_next)
+            return invalid("runtime_ui.statement_navigation_disabled",
+                           "Next statement is not currently available");
+        target = core::StatementNavigationDirection::Next;
+    } else {
+        return invalid("runtime_ui.invalid_statement_direction",
+                       "Statement Navigation direction must be previous or next");
+    }
+    return dispatch_layout_input(core::RuntimeInputMessage{core::StatementNavigationInput{
+        target, core::DialogueLineOccurrence{dialogue.frame, *dialogue.line_wait}}});
+}
+
 bool RuntimeUiActionGateway::action_navigate_room(std::string text)
 {
     if (!require_view())
