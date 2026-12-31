@@ -449,6 +449,19 @@ private:
     std::set<core::StageOccurrenceId> m_pending;
 };
 
+const core::Model* character_model(const core::StageSnapshot& snapshot,
+                                   core::StageOccurrenceId occurrence)
+{
+    for (const auto& stage : snapshot.stages)
+        for (const auto& node : stage.nodes)
+            if (node.occurrence == occurrence)
+                for (const auto& attachment : node.attachments)
+                    if (const auto* model = std::get_if<core::Model>(&attachment);
+                        model && model->character)
+                        return model;
+    return nullptr;
+}
+
 core::Result<void, core::Diagnostics>
 evaluate_frame_ambient_samples(RealizedStageFrame& frame,
                                const std::optional<core::RuntimeClockUpdate>& clock,
@@ -475,8 +488,7 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
             character.speech_morph = {};
             character.speech_clip = {};
             character.automatic_sampled_at.reset();
-            character.expression_from.reset();
-            character.expression_fade_elapsed = 0;
+            character.settle_expression();
             character.reset = false;
         }
         if (focused && !frame.focused_model_sample_clips) {
@@ -491,9 +503,8 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
                     {{"model.character_pose_invalid", "Invalid Character Model clock."}});
             if (character.expression_from) {
                 character.expression_fade_elapsed += dt;
-                if (character.expression_fade_elapsed * 1000 >=
-                    character.semantic.expression_fade_ms)
-                    character.expression_from.reset();
+                if (character.expression_fade_elapsed * 1000 >= character.expression_fade_ms())
+                    character.settle_expression();
             }
             if (initialize_epochs || character.sampled_at)
                 character.sampled_at = clock->gameplay_time;
@@ -1154,11 +1165,37 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                     return old->second.playback.compose_steps(
                                         source, std::span(steps).first(2 * layer - 1), true);
                                 };
-                                if (old->second.semantic.expression ==
-                                    character.semantic.expression) {
+                                const auto transition = core::expression_transition(
+                                    old->second.semantic.expression_channel,
+                                    character.semantic.expression_channel);
+                                if (transition && transition->duration_ms) {
+                                    if (!capture_displayed())
+                                        return failure<std::shared_ptr<RealizedStageFrame>>(
+                                            "model.character_pose_invalid",
+                                            "Unable to sample outgoing Character Model semantics.");
+                                    character.expression_from = displayed->expression.morphs;
+                                    character.expression_transition = transition;
+                                    if (const auto* outgoing =
+                                            character_model(*previous->snapshot, node.occurrence))
+                                        character.expression_weights_from =
+                                            core::character_expression_weights(
+                                                (old_input->second->visual_humanoid
+                                                     ? *old_input->second->visual_humanoid
+                                                     : old_input->second->humanoid)
+                                                    .expressions,
+                                                *outgoing,
+                                                old_input->second->character_expression_fade);
+                                } else if (transition) {
+                                    // A span without a fade cuts, whatever the Expression authors.
+                                } else if (old->second.semantic.expression ==
+                                           character.semantic.expression) {
                                     character.expression_from = old->second.expression_from;
                                     character.expression_fade_elapsed =
                                         old->second.expression_fade_elapsed;
+                                    character.expression_transition =
+                                        old->second.expression_transition;
+                                    character.expression_weights_from =
+                                        old->second.expression_weights_from;
                                 } else if (character.semantic.expression_fade_ms) {
                                     if (!capture_displayed())
                                         return failure<std::shared_ptr<RealizedStageFrame>>(
@@ -1182,7 +1219,9 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                     const auto after =
                                         std::ranges::find(character.semantic.clips, layer,
                                                           &core::ModelClipRequest::layer);
-                                    const auto fade = layer == 1 ? character.semantic.pose_fade_ms
+                                    const auto span_fade = layer == 3 ? transition : std::nullopt;
+                                    const auto fade = layer == 1  ? character.semantic.pose_fade_ms
+                                                      : span_fade ? span_fade->duration_ms
                                                       : layer == 3
                                                           ? character.semantic.expression_fade_ms
                                                           : 0;
@@ -1190,12 +1229,19 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                         if (before != old->second.semantic.clips.end())
                                             if (const auto entry = character.playback.find_clip(
                                                     before->clip, layer, before->clip_asset);
-                                                entry &&
-                                                !character.playback.fade_out(*entry, fade, &source))
-                                                return failure<std::shared_ptr<RealizedStageFrame>>(
-                                                    "model.fade_source_unavailable",
-                                                    "Unable to fade outgoing Character Model "
-                                                    "clip.");
+                                                entry) {
+                                                if (!character.playback.fade_out(*entry, fade,
+                                                                                 &source))
+                                                    return failure<
+                                                        std::shared_ptr<RealizedStageFrame>>(
+                                                        "model.fade_source_unavailable",
+                                                        "Unable to fade outgoing Character Model "
+                                                        "clip.");
+                                                if (span_fade)
+                                                    character.playback.ease_fade(
+                                                        *entry, span_fade->duration_ms,
+                                                        span_fade->easing);
+                                            }
                                     } else if (before == old->second.semantic.clips.end() ||
                                                *before != *after ||
                                                (layer == 1 && old->second.semantic.pose_id !=
@@ -1221,6 +1267,10 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                             &source);
                                         if (!played)
                                             return Result::failure({played.error()});
+                                        if (span_fade)
+                                            character.playback.ease_fade(played.value(),
+                                                                         span_fade->duration_ms,
+                                                                         span_fade->easing);
                                         if (phase &&
                                             !character.playback.resume_at(played.value(), *phase))
                                             return failure<std::shared_ptr<RealizedStageFrame>>(
@@ -1234,8 +1284,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         if (snap_springs) {
                             character.playback.snap_crossfades();
                             character.playback.snap_humanoid_disposable();
-                            character.expression_from.reset();
-                            character.expression_fade_elapsed = 0;
+                            character.settle_expression();
                         }
                         // A newly selected semantic clip need not reference the
                         // outgoing VRMA. Its disposable fade still samples that
@@ -1739,7 +1788,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 previous ? &previous->dormant_motions : nullptr, key, visual, world.has_value(),
                 panel_material_keys.contains(key), m_resources, refresh_resources,
                 !refresh_resources || m_continue_playback, m_clock,
-                playback == playback_by_sprite.end() ? nullptr : playback->second);
+                playback == playback_by_sprite.end() ? nullptr : playback->second, snap_springs);
             if (!prepared)
                 return Result::failure(std::move(prepared).error());
             if (visual.automatic_track && visual.automatic_track->blink_timing) {
@@ -3064,8 +3113,7 @@ bool StagePresentationBackend::set_focused_preview_sample_time(
         playback.speech_morph = {};
         playback.speech_clip = {};
         playback.automatic_sampled_at.reset();
-        playback.expression_from.reset();
-        playback.expression_fade_elapsed = 0;
+        playback.settle_expression();
     }
     for (auto& [_, motion] : frame.dormant_motions)
         motion.started_at = epoch;
@@ -3606,6 +3654,10 @@ void StagePresentationBackend::retire_unreferenced_streams(
                 callback(sprite.resource.video_stream.get());
             for (const auto& track : sprite.tracks)
                 for (const auto& pose : track.frames)
+                    if (pose.replacement && pose.replacement->video_stream)
+                        callback(pose.replacement->video_stream.get());
+            if (sprite.expression_hold)
+                for (const auto& pose : sprite.expression_hold->outgoing.frames)
                     if (pose.replacement && pose.replacement->video_stream)
                         callback(pose.replacement->video_stream.get());
         }
@@ -4173,8 +4225,7 @@ void StagePresentationBackend::reset_model_springs() noexcept
         for (auto& [_, character] : frame->character_model_playbacks) {
             character.playback.snap_crossfades();
             character.playback.snap_humanoid_disposable();
-            character.expression_from.reset();
-            character.expression_fade_elapsed = 0;
+            character.settle_expression();
         }
     }
 }

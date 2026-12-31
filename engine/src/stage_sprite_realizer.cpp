@@ -220,6 +220,15 @@ static bool sample_material_clock(StageSpriteResource& sprite,
     if (!sprite.material_unscaled_started_at)
         sprite.material_unscaled_started_at = clock.unscaled_presentation_time;
     bool animated = std::exchange(sprite.speech_needs_rebuild, false);
+    if (auto& hold = sprite.expression_hold) {
+        if (!hold->started_at)
+            hold->started_at = clock.gameplay_time;
+        if (std::chrono::duration<double, std::milli>(
+                elapsed_since(clock.gameplay_time, hold->started_at))
+                .count() >= hold->duration_ms)
+            hold.reset();
+        animated = true;
+    }
     if (sprite.visual.scroll_per_second.x != 0 || sprite.visual.scroll_per_second.y != 0) {
         if (!sprite.scroll_started_at)
             sprite.scroll_started_at = clock_time(clock, sprite.visual.clock);
@@ -398,11 +407,111 @@ core::Result<void, core::Diagnostics> sample_track_pose(const StageSpriteResourc
     return Result::success();
 }
 
+static std::string sprite_context(StageSpriteKey key)
+{
+    return "stage/sprite/" + std::to_string(key.node.number()) + "/" +
+           std::to_string(key.attachment);
+}
+
+static core::Result<PreparedSpriteTrack, core::Diagnostics>
+prepare_track(const core::SpriteTrack& track, bool fill_missing, bool world,
+              SpriteResourceResolver& resources, const std::string& context)
+{
+    using Result = core::Result<PreparedSpriteTrack, core::Diagnostics>;
+    PreparedSpriteTrack prepared_track{track.id, track.clock, {}};
+    for (const auto& pose : track.frames) {
+        PreparedSpriteTrackFrame prepared_pose{pose, std::nullopt, {}, {}};
+        if (pose.visible && (pose.replace_source || pose.replace_material || fill_missing)) {
+            const auto material_id =
+                pose.material ? std::optional{pose.material->material} : std::nullopt;
+            auto replacement =
+                pose.source
+                    ? resources.resolve_visual(*pose.source, material_id,
+                                               context + "/track/" + track.id)
+                    : resources.resolve(std::nullopt, material_id, context + "/track/" + track.id);
+            if (!replacement)
+                return Result::failure(std::move(replacement).error());
+            if (world && replacement.value().video_stream &&
+                replacement.value().video_stream->has_alpha_mask())
+                return failure<PreparedSpriteTrack>(
+                    "stage.world_video_mask_unavailable",
+                    "World Sprite tracks cannot sample a separate video alpha mask");
+            if (world && pose.material) {
+                const auto* definition =
+                    replacement.value().material_lease
+                        ? replacement.value().material_lease->asset().definition
+                        : nullptr;
+                if (!definition || definition->role != ShaderRole::Engine3D)
+                    return failure<PreparedSpriteTrack>(
+                        "stage.world_material_role_mismatch",
+                        "World Sprite track requires an Engine3D Material");
+            }
+            prepared_pose.replacement = std::move(replacement).value();
+            if (pose.material)
+                for (const auto& texture : pose.material->textures) {
+                    auto binding = resources.resolve(texture.source, std::nullopt, context);
+                    if (!binding)
+                        return Result::failure(std::move(binding).error());
+                    if (!binding.value().texture || !binding.value().texture_lease)
+                        return failure<PreparedSpriteTrack>(
+                            "stage.track_texture_missing",
+                            "Sprite track material texture is unavailable");
+                    prepared_pose.texture_bindings.push_back({texture.name,
+                                                              binding.value().texture->path,
+                                                              binding.value().texture->sampler});
+                    prepared_pose.texture_overrides.push_back(*binding.value().texture_lease);
+                }
+        }
+        prepared_track.frames.push_back(std::move(prepared_pose));
+    }
+    if (!track_duration(prepared_track))
+        return failure<PreparedSpriteTrack>(
+            "stage.track_invalid", "Sprite track requires nonempty, positive-duration samples");
+    return Result::success(std::move(prepared_track));
+}
+
+// Keeps the art on screen until the eased fade is halfway. An unfinished hold carries over, so
+// republishing a snapshot or replacing a span always continues from the displayed layer.
+static core::Result<void, core::Diagnostics>
+prepare_expression_hold(StageSpriteResource& sprite, const StageSpriteResource* old, bool world,
+                        SpriteResourceResolver& resources, const std::string& context)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    sprite.expression_hold.reset();
+    if (!old)
+        return Result::success();
+    const auto transition = core::expression_transition(old->visual.expression_channel,
+                                                        sprite.visual.expression_channel);
+    if (!transition) {
+        if (sprite.visual.expression_channel)
+            sprite.expression_hold = old->expression_hold;
+        return Result::success();
+    }
+    const auto displayed = [](const core::Visual& visual) {
+        return core::SpriteTrackFrame{1,    visual.bounds, visual.base_visible, true,
+                                      true, visual.source, visual.material};
+    };
+    const auto outgoing = old->expression_hold ? old->expression_hold->outgoing.frames.front().pose
+                                               : displayed(old->visual);
+    const auto incoming = displayed(sprite.visual);
+    if (!transition->duration_ms || outgoing == incoming ||
+        (!outgoing.visible && !incoming.visible))
+        return Result::success();
+    auto track = prepare_track({"expression", core::LayoutClockDomain::Gameplay, {outgoing}}, false,
+                               world, resources, context);
+    if (!track)
+        return Result::failure(std::move(track).error());
+    sprite.expression_hold.emplace(std::move(track).value(),
+                                   transition->duration_ms *
+                                       core::compiled::transition_midpoint(transition->easing));
+    return Result::success();
+}
+
 core::Result<void, core::Diagnostics>
 prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* dormant,
                StageSpriteKey key, const core::Visual& visual, bool world, bool panel_material,
                SpriteResourceResolver& resources, bool refresh_resources, bool retain_video_stream,
-               const Clock& clock, const ControlledStagePlayback* playback)
+               const Clock& clock, const ControlledStagePlayback* playback, bool settle)
 {
     using Result = core::Result<void, core::Diagnostics>;
     if (sprites.contains(key))
@@ -432,11 +541,14 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
             reused.blink_sample_time.reset();
         }
         reused.visual = visual;
+        auto held = prepare_expression_hold(reused, settle ? nullptr : old, world, resources,
+                                            sprite_context(key));
+        if (!held)
+            return held;
         sprites.emplace(key, std::move(reused));
         return Result::success();
     }
-    const auto context =
-        "stage/sprite/" + std::to_string(key.node.number()) + "/" + std::to_string(key.attachment);
+    const auto context = sprite_context(key);
     const auto material = visual.material ? std::optional{visual.material->material} : std::nullopt;
     auto prepared =
         world && !panel_material && material &&
@@ -611,55 +723,11 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
     if (old && old->visual.clock == sprite.visual.clock)
         sprite.scroll_started_at = old->scroll_started_at;
     for (const auto& track : visual.tracks) {
-        PreparedSpriteTrack prepared_track{track.id, track.clock, {}};
-        for (const auto& pose : track.frames) {
-            PreparedSpriteTrackFrame prepared_pose{pose, std::nullopt, {}, {}};
-            if (pose.visible && (pose.replace_source || pose.replace_material ||
-                                 (!visual.source && !visual.material))) {
-                const auto material_id =
-                    pose.material ? std::optional{pose.material->material} : std::nullopt;
-                auto replacement = pose.source
-                                       ? resources.resolve_visual(*pose.source, material_id,
-                                                                  context + "/track/" + track.id)
-                                       : resources.resolve(std::nullopt, material_id,
-                                                           context + "/track/" + track.id);
-                if (!replacement)
-                    return Result::failure(std::move(replacement).error());
-                if (world && replacement.value().video_stream &&
-                    replacement.value().video_stream->has_alpha_mask())
-                    return failure<void>(
-                        "stage.world_video_mask_unavailable",
-                        "World Sprite tracks cannot sample a separate video alpha mask");
-                if (world && pose.material) {
-                    const auto* definition =
-                        replacement.value().material_lease
-                            ? replacement.value().material_lease->asset().definition
-                            : nullptr;
-                    if (!definition || definition->role != ShaderRole::Engine3D)
-                        return failure<void>("stage.world_material_role_mismatch",
-                                             "World Sprite track requires an Engine3D Material");
-                }
-                prepared_pose.replacement = std::move(replacement).value();
-                if (pose.material)
-                    for (const auto& texture : pose.material->textures) {
-                        auto binding = resources.resolve(texture.source, std::nullopt, context);
-                        if (!binding)
-                            return Result::failure(std::move(binding).error());
-                        if (!binding.value().texture || !binding.value().texture_lease)
-                            return failure<void>("stage.track_texture_missing",
-                                                 "Sprite track material texture is unavailable");
-                        prepared_pose.texture_bindings.push_back(
-                            {texture.name, binding.value().texture->path,
-                             binding.value().texture->sampler});
-                        prepared_pose.texture_overrides.push_back(*binding.value().texture_lease);
-                    }
-            }
-            prepared_track.frames.push_back(std::move(prepared_pose));
-        }
-        if (!track_duration(prepared_track))
-            return failure<void>("stage.track_invalid",
-                                 "Sprite track requires nonempty, positive-duration samples");
-        sprite.tracks.push_back(std::move(prepared_track));
+        auto prepared_track =
+            prepare_track(track, !visual.source && !visual.material, world, resources, context);
+        if (!prepared_track)
+            return Result::failure(std::move(prepared_track).error());
+        sprite.tracks.push_back(std::move(prepared_track).value());
     }
     if (old && old->visual.automatic_track == sprite.visual.automatic_track &&
         old->visual.tracks == sprite.visual.tracks) {
@@ -674,6 +742,10 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
         sprite.speaking_state = old->speaking_state;
         sprite.speech_sample_time = old->speech_sample_time;
     }
+    auto held = prepare_expression_hold(sprite, settle || refresh_resources ? nullptr : old, world,
+                                        resources, context);
+    if (!held)
+        return held;
     sprites.emplace(key, std::move(sprite));
     return Result::success();
 }
@@ -1117,11 +1189,17 @@ core::Result<void, core::Diagnostics>
 sample_automatic_sprite_track(const StageSpriteResource& sprite, const core::CanvasSpriteDraw& draw,
                               QuadCommand& command, const Clock& clock, bool sample_media)
 {
+    const auto& hold = sprite.expression_hold;
     if (const auto* selected = clock ? selected_automatic_track(sprite) : nullptr) {
         const auto& automatic = *selected;
         const auto track = std::ranges::find_if(
             sprite.tracks, [&](const auto& value) { return value.id == automatic.track; });
-        if (track != sprite.tracks.end()) {
+        // Blink and speech draw over the base, so only the layers they replace hide the hold.
+        const bool covers = track != sprite.tracks.end() &&
+                            std::ranges::any_of(track->frames, [](const auto& frame) {
+                                return frame.pose.replace_source || frame.pose.replace_material;
+                            });
+        if (track != sprite.tracks.end() && (!hold || covers)) {
             const auto duration = track_duration(*track);
             if (automatic.blink_timing) {
                 if (sprite.blink_sample.active) {
@@ -1143,7 +1221,8 @@ sample_automatic_sprite_track(const StageSpriteResource& sprite, const core::Can
             }
         }
     }
-    return core::Result<void, core::Diagnostics>::success();
+    return hold ? sample_track_pose(sprite, hold->outgoing, 0, draw, command, sample_media)
+                : core::Result<void, core::Diagnostics>::success();
 }
 
 bool SpriteClockSample::advance(Sprites& sprites, const core::RuntimeClockUpdate& clock,
@@ -1397,6 +1476,14 @@ append_sprite_binding_samples(QuadBatch& samples, const StageSpriteResource& res
             }
             elapsed += pose.pose.duration_ms;
         }
+    }
+    if (sprite.expression_hold) {
+        auto command = base;
+        auto sampled =
+            sample_track_pose(sprite, sprite.expression_hold->outgoing, 0, draw, command, false);
+        if (!sampled)
+            return Result::failure(std::move(sampled).error());
+        samples.draw(std::move(command));
     }
     return Result::success();
 }

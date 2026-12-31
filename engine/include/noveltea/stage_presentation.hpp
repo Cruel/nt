@@ -53,6 +53,13 @@ struct PreparedSpriteTrack {
     std::vector<PreparedSpriteTrackFrame> frames;
 };
 
+// Layered art cannot blend, so the outgoing layer stays until the eased fade is halfway.
+struct SpriteExpressionHold {
+    PreparedSpriteTrack outgoing;
+    double duration_ms = 0;
+    std::optional<std::chrono::microseconds> started_at = std::nullopt;
+};
+
 // Sprite resource ownership is by occurrence/attachment, not by output. A
 // Stage observed through two cameras has one playback stream and one lease set.
 struct StageSpriteResource {
@@ -80,6 +87,7 @@ struct StageSpriteResource {
     bool motion_paused = false;
     bool awaiting_initial_fixed_video_sample = false;
     StagePlaybackOverrides playback = {};
+    std::optional<SpriteExpressionHold> expression_hold = std::nullopt;
 };
 
 // Leases of the surfaces one mounted Stage produces, shared by its outputs.
@@ -317,6 +325,23 @@ struct RealizedStageFrame {
         std::optional<std::chrono::microseconds> automatic_sampled_at = std::nullopt;
         std::optional<core::ModelMorphPose> expression_from = std::nullopt;
         double expression_fade_elapsed = 0;
+        // Set while a span boundary, not the authored Expression fade, times the ease.
+        std::optional<core::ExpressionTransition> expression_transition = std::nullopt;
+        std::map<std::string, float> expression_weights_from = {};
+        [[nodiscard]] double expression_fade_ms() const noexcept
+        {
+            return static_cast<double>(expression_transition ? expression_transition->duration_ms
+                                                             : semantic.expression_fade_ms);
+        }
+        // One when settled.
+        [[nodiscard]] double expression_fade_progress() const noexcept;
+        void settle_expression() noexcept
+        {
+            expression_from.reset();
+            expression_fade_elapsed = 0;
+            expression_transition.reset();
+            expression_weights_from.clear();
+        }
         std::optional<core::ModelGesturePlayback> preview_gesture = std::nullopt;
     };
     std::map<core::StageOccurrenceId, CharacterModelPlayback> character_model_playbacks = {};

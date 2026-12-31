@@ -1367,6 +1367,39 @@ bool decode_expression_weight(Decoder& decoder, const jsoncons::json& owner,
     return weight.has_value();
 }
 
+std::optional<ExpressionSpanFade>
+decode_expression_span_fade(Decoder& decoder, const jsoncons::json& owner, std::string_view pointer)
+{
+    ExpressionSpanFade fade;
+    const auto duration = [&](std::string_view name, std::uint32_t& output) {
+        const auto* value = json_access::member(owner, name);
+        if (value == nullptr)
+            return true;
+        const auto parsed =
+            decoder.unsigned_integer<std::uint32_t>(*value, pointer_child(pointer, name));
+        if (parsed && *parsed > ExpressionSpanFade::max_ms) {
+            decoder.error(k_code_number, "Expression fade cannot exceed 10000 ms.",
+                          pointer_child(pointer, name));
+            return false;
+        }
+        output = parsed.value_or(0);
+        return parsed.has_value();
+    };
+    bool valid = duration("fadeInMs", fade.in_ms);
+    valid = duration("fadeOutMs", fade.out_ms) && valid;
+    if (const auto* value = json_access::member(owner, "easing")) {
+        const auto easing =
+            decoder.enumeration<TransitionEasing>(*value, pointer_child(pointer, "easing"),
+                                                  {{"linear", TransitionEasing::Linear},
+                                                   {"ease-in", TransitionEasing::EaseIn},
+                                                   {"ease-out", TransitionEasing::EaseOut},
+                                                   {"ease-in-out", TransitionEasing::EaseInOut}});
+        fade.easing = easing.value_or(TransitionEasing::Linear);
+        valid = easing.has_value() && valid;
+    }
+    return valid ? std::optional{fade} : std::nullopt;
+}
+
 std::optional<NormalizedRect> decode_rect(Decoder& decoder, const jsoncons::json& value,
                                           std::string_view pointer)
 {

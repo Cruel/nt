@@ -68,7 +68,9 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/player_profile.hpp
     engine/include/noveltea/core/property_resolver.hpp
     engine/include/noveltea/core/result.hpp
+    engine/include/noveltea/core/dialogue_cues.hpp
     engine/include/noveltea/core/displayed_text.hpp
+    engine/include/noveltea/core/transition_easing.hpp
     engine/include/noveltea/core/rich_text.hpp
     engine/include/noveltea/core/subtitles.hpp
     engine/include/noveltea/core/room_presentation_contracts.hpp
@@ -136,6 +138,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/src/core/property_resolver.cpp
     engine/src/core/player_profile.cpp
     engine/src/core/presentation_operation_contracts.cpp
+    engine/src/core/dialogue_cues.cpp
     engine/src/core/displayed_text.cpp
     engine/src/core/displayed_text_map.cpp
     engine/src/core/rich_text.cpp

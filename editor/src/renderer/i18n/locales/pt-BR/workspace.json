@@ -4230,5 +4230,61 @@
     "resources": "{{width}} × {{height}} · {{attachments}} anexos · {{format}} · {{slots}} posições no pool · {{views}} vistas · {{kib}} KiB",
     "particleResources": "{{maxParticles}} partículas máx. · {{width}} × {{height}} · {{attachments}} anexos · {{format}} · {{slots}} posições no pool · {{views}} vistas · {{kib}} KiB",
     "failed": "O comando de simulação foi rejeitado."
+  },
+  "cueText": {
+    "title": "Cues",
+    "help": "Clique no texto para posicionar o cursor ou arraste sobre as palavras para selecioná-las e adicione um cue. Arraste a borda de um destaque para movê-la.",
+    "lineText": "Texto da fala com cues",
+    "translationText": "Texto de {{label}} com cues",
+    "empty": "Nenhum texto exibido",
+    "caretAt": "Cursor em {{position}}",
+    "selected": "Seleção de {{start}} a {{end}}",
+    "cue": "Cue de {{kind}} {{id}}",
+    "startHandle": "Início do cue de {{kind}} {{id}}",
+    "endHandle": "Fim do cue de {{kind}} {{id}}",
+    "repairSpan": "Usar seleção",
+    "repairSpanHint": "Selecione primeiro as palavras que este cue deve cobrir.",
+    "repairPoint": "Mover para o cursor",
+    "remove": "Remover cue",
+    "kinds": {
+      "speaker-expression": "Expressão",
+      "voice": "Voz",
+      "sound-effect": "Efeito sonoro",
+      "stage": "Palco",
+      "media": "Mídia",
+      "gesture": "Gesto",
+      "camera": "Câmera",
+      "audio-filter": "Filtro de áudio",
+      "model-playback": "Reprodução de modelo"
+    },
+    "issues": {
+      "span-unsupported": "O cue {{id}} não aceita intervalo.",
+      "span-invalid": "O cue {{id}} não cobre mais nenhum texto.",
+      "out-of-range": "O cue {{id}} está além do texto exibido.",
+      "duplicate": "O cue {{id}} tem o mesmo início e ordem de outro cue.",
+      "overlap": "O cue {{id}} se sobrepõe a outro intervalo do mesmo tipo.",
+      "order": "O cue {{id}} está fora de ordem."
+    },
+    "commands": {
+      "move": "Mover cue de diálogo",
+      "remove": "Remover cue de diálogo",
+      "addExpression": "Adicionar cue de expressão ao diálogo"
+    },
+    "expression": {
+      "add": "Adicionar expressão",
+      "needsSpeaker": "Escolha primeiro quem fala nesta linha.",
+      "expression": "Expressão",
+      "fadeInMs": "Fade de entrada (ms)",
+      "fadeOutMs": "Fade de saída (ms)",
+      "easing": "Suavização",
+      "spanHint": "Temporária. A expressão atual volta quando o intervalo termina.",
+      "pointHint": "Muda a expressão a partir daqui. Defina o Fim para torná-la temporária.",
+      "easings": {
+        "linear": "Linear",
+        "ease-in": "Acelerar",
+        "ease-out": "Desacelerar",
+        "ease-in-out": "Acelerar e desacelerar"
+      }
+    }
   }
 }

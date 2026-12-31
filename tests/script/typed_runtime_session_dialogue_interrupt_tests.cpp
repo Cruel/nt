@@ -654,7 +654,7 @@ TEST_CASE("Dialogue interrupts settle skippable presentation waits and reject no
         CAPTURE(skippable);
         auto fixture = make_session([skippable](Json&, Json& dialogue) {
             dialogue["program"]["blocks"][0]["segments"][0]["cues"] = parse(
-                std::string(R"json([{"id":"cam","kind":"camera","position":{"offset":0,"order":0},
+                std::string(R"json([{"id":"cam","kind":"camera","position":{"start":0,"order":0},
                   "emphasis":{"kind":"flash","durationMs":500,"waitForCompletion":true,
                   "skippable":)json") +
                 (skippable ? "true" : "false") + R"json(,"color":"#ffffff","opacity":0.5}}])json");

@@ -381,6 +381,7 @@ add_executable(noveltea_script_lua_tests
     script/typed_runtime_session_composition_input_tests.cpp
     script/typed_runtime_session_dialogue_choice_tests.cpp
     script/typed_runtime_session_dialogue_interrupt_tests.cpp
+    script/typed_runtime_session_expression_span_tests.cpp
     script/typed_runtime_session_fixture.cpp
     script/typed_runtime_session_flow_tests.cpp
     script/typed_runtime_session_layout_profile_tests.cpp
@@ -437,6 +438,7 @@ if(NOVELTEA_ENABLE_CI_UNITY_GROUPS)
         script/typed_runtime_session_composition_input_tests.cpp
         script/typed_runtime_session_dialogue_choice_tests.cpp
         script/typed_runtime_session_dialogue_interrupt_tests.cpp
+        script/typed_runtime_session_expression_span_tests.cpp
         script/typed_runtime_session_layout_profile_tests.cpp
         script/typed_runtime_session_locale_tests.cpp
         script/typed_runtime_session_model_tests.cpp

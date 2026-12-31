@@ -1732,10 +1732,11 @@ TEST_CASE("Dynamic zero-mesh VRMA failure preserves committed Model pixels picki
             std::make_shared<RetainedRenderSurface>(
                 RetainedRenderSurface{{1, ++surface_generation}, {100, 100}}));
     });
-    const auto publish = [&](std::uint64_t revision) {
+    const auto publish = [&](std::uint64_t revision, bool snap = false) {
         RuntimePresentationSnapshot snapshot;
         snapshot.revision = PresentationSnapshotRevision::from_number(revision);
         snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+        snapshot.snap_audio_filters = snap;
         return backend.reconcile(snapshot, {100, 100});
     };
     const auto color = [&] {
@@ -1849,6 +1850,34 @@ TEST_CASE("Dynamic zero-mesh VRMA failure preserves committed Model pixels picki
     backend.retain_only({});
     CHECK(character_library->pins() == 0);
 
+    // A span eases named VRM channels both ways, and settles at once on Semantic Skip.
+    const auto show_span = [&](std::uint64_t revision, std::optional<double> weight,
+                               std::optional<ExpressionSpanPresentation> span, bool snap = false) {
+        model.expression_weights.clear();
+        if (weight)
+            model.expression_weights["happy"] = *weight;
+        model.character->expression_channel = ExpressionChannel{std::move(span)};
+        recompose_character();
+        REQUIRE(publish(revision, snap));
+    };
+    const ExpressionSpanPresentation span{id<DialogueCueId>("smile"),
+                                          {200, 100, compiled::TransitionEasing::EaseIn}};
+    show_span(8, std::nullopt, std::nullopt);
+    show_span(9, 1, span);
+    CHECK(color().g == Catch::Approx(1));
+    backend.realize(RuntimeClockUpdate{.gameplay_time = 400ms});
+    CHECK(color().g == Catch::Approx(1 - ease_transition(compiled::TransitionEasing::EaseIn, .5)));
+    backend.realize(RuntimeClockUpdate{.gameplay_time = 500ms});
+    CHECK(color().g == Catch::Approx(0));
+    show_span(10, std::nullopt, std::nullopt);
+    CHECK(color().g == Catch::Approx(0));
+    backend.realize(RuntimeClockUpdate{.gameplay_time = 550ms});
+    CHECK(color().g == Catch::Approx(ease_transition(compiled::TransitionEasing::EaseIn, .5)));
+    backend.realize(RuntimeClockUpdate{.gameplay_time = 600ms});
+    CHECK(color().g == Catch::Approx(1));
+    show_span(11, 1, span, true);
+    CHECK(color().g == Catch::Approx(0));
+
     // Focused preparation consumes the same native expression evaluator and
     // retargeted external clips as runtime publication. Inspect the actual
     // draw commands, including binary conversion after override attenuation.
@@ -1881,13 +1910,13 @@ TEST_CASE("Dynamic zero-mesh VRMA failure preserves committed Model pixels picki
         CHECK(uv[1] == Catch::Approx(.8f * weight));
         CHECK(uv[2] == Catch::Approx(1 + weight));
     };
-    focused(8, 250);
+    focused(12, 250);
     check_audition(.25f, 1);
     // An explicit authored expression wins over a raw Model clip channel.
     // Release that one manual weight before auditioning the clip itself.
     model.expression_weights.erase("happy");
     model.initial_clips = {{.clip = 0, .layer = 0, .clip_asset = motion}};
-    focused(9, 750);
+    focused(13, 750);
     check_audition(.75f, 0);
     REQUIRE(backend.set_focused_preview_sample_time(250));
     check_audition(.25f, 1);
@@ -6430,6 +6459,74 @@ TEST_CASE("Automatic Character speaking selects live speech tracks without remou
     CHECK(backend.frame(outgoing)->outputs.front().geometry.sprites[1].node == face);
     CHECK(backend.frame(outgoing)->outputs.front().batch.commands()[1].material.value() ==
           "expression-material");
+}
+
+TEST_CASE("Layered Expression spans swap art halfway through their eased boundary",
+          "[character][stage-backend][expression-span]")
+{
+    using namespace std::chrono_literals;
+    FakeWorldResources resources;
+    resources.add_texture("pose", 1, 640, 960);
+    resources.add_texture("expression", 2, 640, 960);
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    auto snapshot = room_draft(1);
+    auto value = actor(ActorPresentationKey{CharacterActorKey{id<CharacterId>("hero")}});
+    value.expression_channel.emplace();
+    snapshot.actors.push_back(value);
+    std::uint64_t revision = 1;
+    const auto show = [&](const char* material, std::optional<ExpressionSpanPresentation> span,
+                          bool snap = false) {
+        auto& shown = snapshot.actors.back();
+        shown.layers[1].material = id<core::MaterialId>(material);
+        shown.expression_channel->span = std::move(span);
+        snapshot.publication.revision = PresentationSnapshotRevision::from_number(++revision);
+        snapshot.publication.snap_audio_filters = snap;
+        REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000, 500}));
+    };
+    RuntimeClockUpdate clock;
+    const auto after = [&](std::chrono::milliseconds elapsed) {
+        clock.gameplay_time += elapsed;
+        clock.unscaled_presentation_time += elapsed;
+        backend.realize(clock);
+        backend.sample_character_speech(clock, {});
+        return backend.frame()->outputs.front().batch.commands()[1].material.value();
+    };
+    const ExpressionSpanPresentation angry{id<DialogueCueId>("angry"),
+                                           {100, 200, compiled::TransitionEasing::Linear}};
+    const ExpressionSpanPresentation happy{id<DialogueCueId>("happy"),
+                                           {100, 0, compiled::TransitionEasing::Linear}};
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000, 500}));
+    CHECK(after(0ms) == "expression-material");
+
+    show("angry-material", angry);
+    CHECK(after(0ms) == "expression-material");
+    CHECK(after(40ms) == "expression-material");
+    // An unrelated publication must not restart the boundary.
+    show("angry-material", angry);
+    CHECK(after(0ms) == "expression-material");
+    CHECK(after(20ms) == "angry-material");
+    CHECK(after(100ms) == "angry-material");
+
+    // The next span holds the displayed art, never the durable Expression beneath it.
+    show("happy-material", happy);
+    CHECK(after(0ms) == "angry-material");
+    CHECK(after(60ms) == "happy-material");
+    after(100ms);
+
+    show("angry-material", angry);
+    after(0ms);
+    CHECK(after(200ms) == "angry-material");
+    // The leaving span owns the exit, and the baseline that appears is the latest one.
+    show("sad-material", std::nullopt);
+    CHECK(after(0ms) == "angry-material");
+    CHECK(after(80ms) == "angry-material");
+    CHECK(after(40ms) == "sad-material");
+
+    show("angry-material", angry);
+    CHECK(after(0ms) == "sad-material");
+    show("expression-material", std::nullopt, true);
+    CHECK(after(0ms) == "expression-material");
 }
 
 TEST_CASE("Character blink schedules advance only after picking and reset on restore",

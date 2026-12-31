@@ -1,6 +1,7 @@
 #pragma once
 #ifndef NOVELTEA_CORE_COMPILED_PROJECT_HPP
 #define NOVELTEA_CORE_COMPILED_PROJECT_HPP
+#include "noveltea/core/transition_easing.hpp"
 #include "noveltea/core/accessibility_settings.hpp"
 #include "noveltea/core/acoustic_evaluator.hpp"
 #include "noveltea/core/compiled_types.hpp"
@@ -663,12 +664,6 @@ enum class TransitionKind : std::uint8_t {
     Material,
     CameraBlend,
     CameraTrack
-};
-enum class TransitionEasing : std::uint8_t {
-    Linear,
-    EaseIn,
-    EaseOut,
-    EaseInOut
 };
 [[nodiscard]] constexpr bool is_room_camera_transition(TransitionKind kind) noexcept
 {
@@ -2482,11 +2477,20 @@ struct DialogueMediaMutation {
     DialogueSlotMutationAction action = DialogueSlotMutationAction::Update;
     std::optional<DialogueMediaContent> content;
 };
+struct ExpressionSpanFade {
+    static constexpr std::uint32_t max_ms = 10'000;
+    std::uint32_t in_ms = 0;
+    std::uint32_t out_ms = 0;
+    TransitionEasing easing = TransitionEasing::Linear;
+    bool operator==(const ExpressionSpanFade&) const = default;
+};
 struct DialogueSpeakerExpressionCue {
     DialogueCueId id;
     DialogueCuePosition position;
     CharacterExpressionId expression_id;
     double expression_weight = 1.0;
+    // Only a span fades. A point changes the durable Expression.
+    ExpressionSpanFade fade = {};
 };
 struct DialogueStageCue {
     DialogueCueId id;

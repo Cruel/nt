@@ -302,14 +302,19 @@
       "onClick": 9
     },
     "dialogues/DialogueEditor.tsx": {
-      "onChange": 56,
-      "onCheckedChange": 23,
-      "onClick": 31,
+      "onChange": 69,
+      "onCheckedChange": 25,
+      "onClick": 32,
       "onCommit": 6,
       "onConnectBlocks": 1,
+      "onFocus": 1,
       "onMoveBlock": 1,
+      "onPlace": 1,
+      "onRemove": 1,
       "onSelectBlock": 1,
-      "onValueChange": 36,
+      "onSelectCue": 1,
+      "onSelectionChange": 1,
+      "onValueChange": 38,
       "onViewportChange": 1
     },
     "dialogues/DialogueGraph.tsx": {
@@ -367,6 +372,9 @@
       "onChange": 10,
       "onCheckedChange": 2,
       "onClick": 37,
+      "onPlace": 1,
+      "onSelectCue": 1,
+      "onSelectionChange": 1,
       "onValueChange": 12
     },
     "localization/VirtualTranslationList.tsx": {},
@@ -1118,6 +1126,10 @@
       "onClick": 3,
       "onCommit": 1,
       "onConvert": 1
+    },
+    "dialogues/DialogueCueFields.tsx": {
+      "onChange": 2,
+      "onValueChange": 2
     }
   }
 }

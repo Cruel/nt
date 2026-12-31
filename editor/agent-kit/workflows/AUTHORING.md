@@ -133,7 +133,8 @@ Block/Stage Slot/Media Slot and Scene Event/Input/Outcome labels default to thei
 record labels, stable IDs and union discriminators remain explicit. Dialogue cues are structured
 `cues:` entries, never tags in the Line text. Their `position` is `{start, end, order}`, where `start`
 and the exclusive `end` count displayed graphemes: ActiveText tags count nothing, an icon counts one and
-a Message argument counts one. Only `speaker-expression` and `voice` cues accept `end`.
+a Message argument counts one. Only `speaker-expression` and `voice` cues accept `end`. An Expression with
+`end` is temporary and may set `fadeInMs`, `fadeOutMs` and `easing`; one without `end` is durable and may not.
 
 ## Resolve diagnostics and verify behavior
 

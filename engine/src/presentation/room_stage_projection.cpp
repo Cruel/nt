@@ -319,7 +319,8 @@ StageNode lower_actor(const RoomStageCatalog& catalog, const PresentationLowerin
                 dimensions.height});
         bind_material_parameters(child, source.publication, actor.material_owner,
                                  stage_actor_material(actor.key, layer.id));
-        if (child.attachments.empty() && !actor.animation_clips.empty())
+        if (child.attachments.empty() &&
+            (!actor.animation_clips.empty() || actor.expression_channel))
             child.attachments.emplace_back(
                 Visual{std::nullopt,
                        std::nullopt,
@@ -437,7 +438,9 @@ StageNode lower_actor(const RoomStageCatalog& catalog, const PresentationLowerin
                 sprite->automatic_track =
                     SpriteAutomaticTrack{actor.automatic_animations.blink->clip_id.text(), 0,
                                          actor.automatic_animations.blink->timing()};
-            if (!sprite->tracks.empty())
+            sprite->expression_channel = actor.expression_channel;
+            // An unseen layer stays mounted, so it can hold outgoing art during a fade.
+            if (!sprite->tracks.empty() || actor.expression_channel)
                 child.visible = true;
         }
         node.children.push_back(std::move(child));

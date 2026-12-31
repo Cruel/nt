@@ -124,6 +124,26 @@ struct VideoAudio {
 };
 [[nodiscard]] bool valid_video_audio(const VideoAudio& audio);
 
+// Identifies the Expression span an occurrence shows, so the renderer can ease its boundaries.
+struct ExpressionSpanPresentation {
+    DialogueCueId cue;
+    compiled::ExpressionSpanFade fade;
+    bool operator==(const ExpressionSpanPresentation&) const = default;
+};
+struct ExpressionChannel {
+    std::optional<ExpressionSpanPresentation> span = std::nullopt;
+    bool operator==(const ExpressionChannel&) const = default;
+};
+struct ExpressionTransition {
+    std::uint32_t duration_ms = 0;
+    compiled::TransitionEasing easing = compiled::TransitionEasing::Linear;
+    bool operator==(const ExpressionTransition&) const = default;
+};
+// Empty when neither side crosses a span boundary.
+[[nodiscard]] std::optional<ExpressionTransition>
+expression_transition(const std::optional<ExpressionChannel>& before,
+                      const std::optional<ExpressionChannel>& after);
+
 struct Visual {
     std::optional<compiled::Visual> source;
     std::optional<compiled::MaterialApplication> material;
@@ -143,6 +163,7 @@ struct Visual {
     std::optional<StageSurfaceSource> surface = std::nullopt; // Replaces source.
     // Kept beside the source, so a new mix never looks like a new picture.
     std::optional<VideoAudio> video_audio = std::nullopt;
+    std::optional<ExpressionChannel> expression_channel = std::nullopt;
     bool operator==(const Visual&) const = default;
 };
 
@@ -203,6 +224,7 @@ struct CharacterModelPresentation {
     std::set<AssetId> gesture_libraries = {};
     // VRM channels that blend over the lower layers instead of replacing them.
     std::map<std::string, double> expression_blends = {};
+    std::optional<ExpressionChannel> expression_channel = std::nullopt;
     bool operator==(const CharacterModelPresentation&) const = default;
 };
 
@@ -1741,6 +1763,18 @@ model_shadow_participation(const Model& model, bool blended, bool unlit) noexcep
     return {model.cast_shadows && !blended && !unlit, model.receive_shadows && !unlit};
 }
 
+// A disposable ease of named VRM weights. `from` is absolute.
+struct CharacterExpressionFade {
+    std::map<std::string, float> from = {};
+    float progress = 1;
+    bool operator==(const CharacterExpressionFade&) const = default;
+};
+// The authored weights of `model` over the clip expressions `beneath` them.
+[[nodiscard]] std::map<std::string, float>
+character_expression_weights(const std::map<std::string, float, std::less<>>& beneath,
+                             const Model& model,
+                             const std::optional<CharacterExpressionFade>& fade);
+
 // Immutable candidate-owned pose inputs. Geometry is borrowed from the same
 // retained prepared Model lease that owns the draw buffers.
 struct ModelPoseInputs {
@@ -1774,6 +1808,7 @@ struct ModelPoseInputs {
     std::map<std::uint32_t, ModelMaterialExpressionSample> material_expressions = {};
     std::optional<Vec3> spring_wind = std::nullopt;
     std::set<std::string> character_facial_expression_keys = {};
+    std::optional<CharacterExpressionFade> character_expression_fade = std::nullopt;
 };
 using ModelPoseInputMap = std::map<StageOccurrenceId, std::shared_ptr<const ModelPoseInputs>>;
 

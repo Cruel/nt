@@ -6,6 +6,7 @@
 #include "noveltea/core/spatial_math.hpp"
 #include "noveltea/core/stage_node_key.hpp"
 #include "noveltea/core/prepared_model.hpp"
+#include "noveltea/core/transition_easing.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -159,6 +160,11 @@ struct ModelLayerCrossfade {
     ModelClock clock = ModelClock::Gameplay;
     double duration = 0;
     double elapsed = 0;
+    compiled::TransitionEasing easing = compiled::TransitionEasing::Linear;
+    [[nodiscard]] float progress() const noexcept
+    {
+        return static_cast<float>(compiled::ease_transition(easing, elapsed / duration));
+    }
     ModelLayerSettings outgoing_settings;
     std::vector<ModelClipEntry> outgoing;
     std::set<ModelChannel> channels;
@@ -278,6 +284,8 @@ public:
     [[nodiscard]] const auto& gaze_smooth_ms() const { return m_gaze_smooth_ms; }
     [[nodiscard]] const auto& ik() const { return m_ik; }
     [[nodiscard]] const auto& crossfades() const { return m_crossfades; }
+    // Curves the fade of `id`. A clip that replaced nothing fades in over the layers below it.
+    void ease_fade(ModelEntryId id, std::uint32_t fade_ms, compiled::TransitionEasing easing);
     void snap_crossfades() noexcept { m_crossfades.clear(); }
     [[nodiscard]] std::uint64_t last_id() const noexcept { return m_last_id; }
     [[nodiscard]] bool empty() const noexcept

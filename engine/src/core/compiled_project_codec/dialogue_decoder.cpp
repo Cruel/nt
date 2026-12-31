@@ -649,7 +649,9 @@ std::optional<DialogueSemanticCue> decode_dialogue_semantic_cue(Decoder& decoder
         return std::nullopt;
 
     if (*kind == "speaker-expression") {
-        decoder.object(value, pointer, {"expressionId", "id", "kind", "position", "weight"});
+        decoder.object(value, pointer,
+                       {"easing", "expressionId", "fadeInMs", "fadeOutMs", "id", "kind", "position",
+                        "weight"});
         const auto* expression_value = decoder.member(value, "expressionId", pointer);
         auto expression = expression_value
                               ? decoder.id<CharacterExpressionId>(
@@ -657,9 +659,16 @@ std::optional<DialogueSemanticCue> decode_dialogue_semantic_cue(Decoder& decoder
                               : std::nullopt;
         std::optional<double> weight;
         const bool weight_ok = decode_expression_weight(decoder, value, pointer, weight);
-        return expression && weight_ok
+        const auto fade = decode_expression_span_fade(decoder, value, pointer);
+        if (fade && *fade != ExpressionSpanFade{} && !position->end) {
+            decoder.error("compiled_project.invalid_dialogue_cue",
+                          "Only an Expression span can fade.", std::string(pointer));
+            return std::nullopt;
+        }
+        return expression && weight_ok && fade
                    ? std::optional<DialogueSemanticCue>(DialogueSpeakerExpressionCue{
-                         std::move(*id), *position, std::move(*expression), weight.value_or(1.0)})
+                         std::move(*id), *position, std::move(*expression), weight.value_or(1.0),
+                         *fade})
                    : std::nullopt;
     }
     if (*kind == "gesture") {

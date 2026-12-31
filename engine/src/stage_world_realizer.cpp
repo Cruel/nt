@@ -6,7 +6,20 @@
 #include <array>
 #include <cmath>
 
-namespace noveltea::stage_detail {
+namespace noveltea {
+
+double RealizedStageFrame::CharacterModelPlayback::expression_fade_progress() const noexcept
+{
+    const auto duration = expression_fade_ms();
+    if (!expression_from || duration <= 0)
+        return 1;
+    const auto progress = std::clamp(expression_fade_elapsed * 1000 / duration, 0.0, 1.0);
+    return expression_transition
+               ? core::compiled::ease_transition(expression_transition->easing, progress)
+               : progress;
+}
+
+namespace stage_detail {
 
 std::optional<core::CharacterModelPresentation>
 displayed_character_model_semantics(const core::ModelPlaybackSampleSource& source,
@@ -14,12 +27,8 @@ displayed_character_model_semantics(const core::ModelPlaybackSampleSource& sourc
                                     const core::ModelPlayback& playback)
 {
     auto semantic = state.semantic;
-    const bool fading = state.expression_from && state.semantic.expression_fade_ms;
-    const auto progress =
-        fading ? std::clamp(state.expression_fade_elapsed * 1000 /
-                                static_cast<double>(state.semantic.expression_fade_ms),
-                            0.0, 1.0)
-               : 1.0;
+    const auto progress = state.expression_fade_progress();
+    const bool fading = progress < 1;
     if (progress >= 1 && semantic.expression.morph_blends.empty())
         return semantic;
     const std::array<core::ModelPoseCompositionStep, 3> lower_steps{
@@ -63,8 +72,13 @@ bool sample_realized_character_model_pose(core::ModelPoseInputs& inputs,
 {
     if (!core::sample_character_model_playback_inputs(inputs, state.semantic, playback, visual))
         return false;
-    if (!visual || !state.expression_from || !state.semantic.expression_fade_ms)
+    const auto progress = state.expression_fade_progress();
+    inputs.character_expression_fade.reset();
+    if (!visual || progress >= 1)
         return true;
+    if (state.expression_transition)
+        inputs.character_expression_fade.emplace(state.expression_weights_from,
+                                                 static_cast<float>(progress));
     const auto tracks =
         inputs.morph_tracks
             ? std::span<const std::vector<core::ModelMorphTrack>>(*inputs.morph_tracks)
@@ -660,4 +674,5 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
     }
 }
 
-} // namespace noveltea::stage_detail
+} // namespace stage_detail
+} // namespace noveltea

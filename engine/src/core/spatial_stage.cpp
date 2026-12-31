@@ -6509,6 +6509,48 @@ evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
     return result;
 }
 
+std::optional<ExpressionTransition>
+expression_transition(const std::optional<ExpressionChannel>& before,
+                      const std::optional<ExpressionChannel>& after)
+{
+    const auto* from = before && before->span ? &*before->span : nullptr;
+    const auto* to = after && after->span ? &*after->span : nullptr;
+    if (to && (!from || from->cue != to->cue))
+        return ExpressionTransition{to->fade.in_ms, to->fade.easing};
+    if (from && !to)
+        return ExpressionTransition{from->fade.out_ms, from->fade.easing};
+    return std::nullopt;
+}
+
+std::map<std::string, float>
+character_expression_weights(const std::map<std::string, float, std::less<>>& beneath,
+                             const Model& model, const std::optional<CharacterExpressionFade>& fade)
+{
+    const auto base = [&](const std::string& name) {
+        const auto value = beneath.find(name);
+        return value == beneath.end() ? 0.f : value->second;
+    };
+    std::map<std::string, float> result;
+    for (const auto& [name, weight] : model.expression_weights) {
+        auto value = static_cast<float>(weight);
+        if (model.character)
+            if (const auto blend = model.character->expression_blends.find(name);
+                blend != model.character->expression_blends.end())
+                value = std::lerp(base(name), value, static_cast<float>(blend->second));
+        result.insert_or_assign(name, value);
+    }
+    if (!fade)
+        return result;
+    for (const auto& [name, _] : fade->from)
+        result.try_emplace(name, base(name));
+    for (auto& [name, value] : result) {
+        const auto from = fade->from.find(name);
+        value =
+            std::lerp(from == fade->from.end() ? base(name) : from->second, value, fade->progress);
+    }
+    return result;
+}
+
 Rect reflect_surface_uv(const StageSurfaceSource& source, Rect uv) noexcept
 {
     if (source.flip_x) {
@@ -7051,7 +7093,7 @@ Result<WorldStageOutputFrame, Diagnostics> evaluate_world_output(
         for (std::size_t i = 0; i < node.attachments.size(); ++i) {
             const auto& attachment = node.attachments[i];
             if (const auto* visual = std::get_if<Visual>(&attachment)) {
-                if (visual->base_visible || !visual->tracks.empty()) {
+                if (visual->base_visible || !visual->tracks.empty() || visual->expression_channel) {
                     const auto& b = visual->bounds;
                     auto sampled = *visual;
                     apply_input_tint(sampled, node.occurrence, samples);
@@ -7189,10 +7231,10 @@ Result<WorldStageOutputFrame, Diagnostics> evaluate_world_output(
                         (prepared_model->spring_bones &&
                          (springs || samples.model_spring_rotations.contains(node.occurrence))) ||
                         !model->expression_weights.empty() || !source.expression_weights.empty() ||
-                        disposable_morphs || model->gaze || source.gaze || !model->ik.empty() ||
-                        !source.ik.empty() || !source.automatic_nodes.empty() ||
-                        !source.blink_morphs.empty() || !source.automatic_morphs.empty() ||
-                        !source.automatic_expressions.empty()) {
+                        source.character_expression_fade || disposable_morphs || model->gaze ||
+                        source.gaze || !model->ik.empty() || !source.ik.empty() ||
+                        !source.automatic_nodes.empty() || !source.blink_morphs.empty() ||
+                        !source.automatic_morphs.empty() || !source.automatic_expressions.empty()) {
                         auto evaluated = evaluate_sampled_model_pose(
                             *model, node.occurrence, samples, identity_matrix, disposable, true,
                             &targets, &gaze_channels);
@@ -8259,14 +8301,9 @@ evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
             const auto& clip_expressions =
                 (input.visual_humanoid ? *input.visual_humanoid : input.humanoid).expressions;
             auto desired = clip_expressions;
-            for (const auto& [name, weight] : model.expression_weights) {
-                auto value = static_cast<float>(weight);
-                if (model.character)
-                    if (const auto blend = model.character->expression_blends.find(name);
-                        blend != model.character->expression_blends.end())
-                        value = std::lerp(desired[name], value, static_cast<float>(blend->second));
-                desired.insert_or_assign(name, value);
-            }
+            for (const auto& [name, weight] : character_expression_weights(
+                     clip_expressions, model, input.character_expression_fade))
+                desired.insert_or_assign(name, weight);
             if (model.character)
                 for (const auto& name : input.character_facial_expression_keys)
                     if (const auto sample = clip_expressions.find(name);

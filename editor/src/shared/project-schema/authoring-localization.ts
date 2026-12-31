@@ -404,7 +404,7 @@ export const dialogueCuePlacementSchema = z
     position: z
       .object({
         start: z.number().int().nonnegative(),
-        end: z.number().int().positive().optional(),
+        end: z.number().int().nonnegative().optional(),
         order: z.number().int().nonnegative(),
       })
       .strict(),

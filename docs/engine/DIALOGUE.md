@@ -66,8 +66,23 @@ same `start` and `order`, positions past the end of the Line, overlapping Voice 
 Expression spans in one Line. Positions are shared by formatting, bidirectional layout and page
 breaks: a multi-page Line keeps one continuous count.
 
-An Expression with `end` is prepared and validated, but runtime does not display it yet. It never
-changes the durable Expression. An Expression without `end` is the durable baseline change.
+An Expression without `end` changes the durable Expression. An Expression with `end` shows only while the
+reveal is inside `[start, end)` and never changes the durable one:
+
+- It covers every visible `speakerSync` Stage Slot whose Character is the Line's speaker. Other slots and
+  Media Slots ignore it.
+- When it ends, the slot shows its latest durable Expression, including one a point cue set during the
+  span. When the next span starts where it ends, that span takes over without showing the durable one.
+- Which span is active is derived from the reveal position (`active_expression_span` in
+  `engine/src/core/dialogue_cues.cpp`). It is never saved, so Load, Rollback and a text-only scrub need no
+  extra state, and leaving the Line removes it.
+- `fadeInMs`, `fadeOutMs` (0 to 10000, default 0) and one `easing` (`linear`, `ease-in`, `ease-out`,
+  `ease-in-out`; default `linear`) time its two boundaries. They replace the Expression's own `fadeMs`
+  there, so an omitted fade is an immediate cut. A cue without `end` cannot have them.
+- A boundary eases from whatever is displayed. Between two spans, the starting one's `fadeInMs` applies.
+  Models ease morphs, VRM expressions and the facial clip; their Material overrides change at once. Layered
+  art keeps the outgoing layer until the eased fade is halfway.
+- Easing belongs to the renderer. A passive Save does not disturb it, and Semantic Skip settles it.
 
 Localized Message realizations give every source Cue ID exactly one position of their own in the
 translated text. A cue keeps its form: a span stays a span and a point stays a point. Point cues and
@@ -264,7 +279,12 @@ The Dialogue editor supports:
 - typed text-source, Character, Condition, shared Gameplay Command, show-once, logging, autosave, and completion fields;
 - Stage Slot and Media Slot creation/removal/configuration, initial retained state, speaker sync, and
   line-level sparse semantic cues;
-- a cue timeline for stable cue IDs, displayed-grapheme positions and spans, deterministic same-position order, Gesture
+- a text-first cue view (`editor/src/renderer/components/cue-text/`): the prose without tags, colored
+  highlights for spans, an icon per cue and stacked rows where cues overlap. A new cue lands at the caret, and a
+  selection makes a new Expression or Voice a span. Boundaries move by dragging or with the arrow keys, and each
+  move is one Undo step. Editing the text moves positions with their words; a cue whose words are gone gets a
+  diagnostic with a repair action;
+- an Inspector per cue with numeric positions, same-position order, Expression fades, Gesture
   targeting/wait/skip policy, Voice/SFX Asset and audio policy, and Camera emphasis parameters;
 - Dialogue-level `manualAdvance` and `interrupts` declarations (labels, icons, hidden-from-built-in,
   typed payloads, sources, and ordered routes), Sequence/Line route overrides and disablement,

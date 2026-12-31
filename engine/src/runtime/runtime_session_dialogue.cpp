@@ -1,74 +1,10 @@
 #include "runtime_session_internal.hpp"
 #include "model_playback_target.hpp"
 
-#include <noveltea/core/displayed_text.hpp>
+#include <noveltea/core/dialogue_cues.hpp>
 
 namespace noveltea::runtime {
 namespace {
-
-core::DialogueCueId dialogue_cue_id(const core::compiled::DialogueSemanticCue& cue)
-{
-    return std::visit([](const auto& value) { return value.id; }, cue);
-}
-
-const core::compiled::DialogueLineSegment* find_dialogue_line(const core::CompiledProject& project,
-                                                              const core::DialogueFrame& frame)
-{
-    if (!frame.position.segment)
-        return nullptr;
-    const auto* dialogue = project.find_dialogue(frame.dialogue);
-    if (!dialogue)
-        return nullptr;
-    for (const auto& candidate : dialogue->program.blocks) {
-        const auto* sequence = std::get_if<core::compiled::DialogueSequenceBlock>(&candidate);
-        if (!sequence || sequence->id != frame.position.block)
-            continue;
-        for (const auto& segment : sequence->segments) {
-            const auto* line = std::get_if<core::compiled::DialogueLineSegment>(&segment);
-            if (line && line->id == *frame.position.segment)
-                return line;
-        }
-    }
-    return nullptr;
-}
-
-core::DialogueCuePlacementInput
-resolved_dialogue_cue_placement(const core::compiled::DialogueSemanticCue& cue,
-                                const core::CompiledProject& project, std::string_view locale,
-                                std::optional<core::MessageId> message_id)
-{
-    auto result = core::dialogue_cue_placement(cue);
-    if (message_id) {
-        const core::MessageRealizer realizer(project.localization());
-        if (const auto* entry = realizer.resolved_entry(*message_id, locale)) {
-            const auto placement =
-                std::ranges::find(entry->dialogue_cues, dialogue_cue_id(cue),
-                                  &core::compiled::LocalizedDialogueCuePlacement::id);
-            if (placement != entry->dialogue_cues.end()) {
-                result.start = placement->position.start;
-                result.end = placement->position.end;
-                result.order = placement->position.order;
-            }
-        }
-    }
-    return result;
-}
-
-core::DisplayedTextMap displayed_text_map(const core::CompiledProject& project,
-                                          std::string_view locale,
-                                          const std::optional<core::PresentedTextState>& text)
-{
-    if (!text)
-        return core::DisplayedTextMap::identity({}, core::TextMarkup::Plain);
-    if (text->localized_message) {
-        const core::MessageRealizer realizer(project.localization());
-        if (auto map = core::DisplayedTextMap::message(
-                realizer, {text->localized_message->message_id, locale,
-                           text->localized_message->arguments, text->markup}))
-            return std::move(*map);
-    }
-    return core::DisplayedTextMap::identity(text->text, text->markup);
-}
 
 bool is_single_line_start_sync_voice(const core::compiled::DialogueLineSegment& line,
                                      const core::compiled::DialogueSemanticCue& cue,
@@ -85,7 +21,7 @@ bool is_single_line_start_sync_voice(const core::compiled::DialogueLineSegment& 
             ++sync_voice_count;
     }
     return sync_voice_count == 1 &&
-           resolved_dialogue_cue_placement(cue, project, locale, message_id).start == 0;
+           core::resolved_dialogue_cue_placement(cue, project, locale, message_id).start == 0;
 }
 
 } // namespace
@@ -155,11 +91,7 @@ RuntimeSession::Impl::advance_dialogue_reveal(const core::AdvanceDialogueRevealI
     // ordinary Continue when the line is already completely revealed.
     m_transaction_snap_audio_filters |=
         input.skipping && input.progress > frame->position.reveal_progress;
-    std::optional<core::MessageId> message_id;
-    if (presented_text && presented_text->localized_message)
-        message_id = presented_text->localized_message->message_id;
-    else if (const auto* message = std::get_if<core::MessageRef>(&line->text.source))
-        message_id = message->id;
+    const auto message_id = core::dialogue_cue_message(*line, presented_text);
 
     std::optional<core::DisplayedTextMap> text_map;
     while (frame->position.next_cue < line->cues.size()) {
@@ -173,9 +105,10 @@ RuntimeSession::Impl::advance_dialogue_reveal(const core::AdvanceDialogueRevealI
             break;
         const auto& cue = line->cues[cue_index];
         if (!text_map)
-            text_map = displayed_text_map(m_project, m_runtime_locale, presented_text);
+            text_map = core::displayed_text_map(m_project, m_runtime_locale, presented_text);
         const auto cue_progress = text_map->progress(
-            resolved_dialogue_cue_placement(cue, m_project, m_runtime_locale, message_id).start);
+            core::resolved_dialogue_cue_placement(cue, m_project, m_runtime_locale, message_id)
+                .start);
         if (cue_progress > input.progress)
             break;
 
@@ -914,7 +847,7 @@ RuntimeDispatchResult RuntimeSession::Impl::commit_locale(std::string locale)
     if (result.diagnostics.empty() && !m_kernel->state().flow_stack().empty()) {
         if (auto* frame =
                 std::get_if<core::DialogueFrame>(&m_kernel->state().flow_stack().back())) {
-            const auto* line = find_dialogue_line(m_project, *frame);
+            const auto* line = core::find_dialogue_line(m_project, *frame);
             if (line &&
                 frame->position.stage == core::DialogueFramePosition::Stage::ApplySegmentEffects)
                 m_pending_locale_cue_reconciliation = core::AdvanceDialogueRevealInput{
