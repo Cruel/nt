@@ -21,6 +21,8 @@ current vocabulary is generated directly from the workspace schemas:
 - **No alternate game setup:** Tests run the Project's ordinary entrypoint. Setup needed for a test
   belongs in normal authoring content or the semantic flow the test drives. Test records are
   tooling-only (excluded from gameplay compilation).
+- **Line Interrupts and navigation:** Use `input: line-interrupt` with `lineInterrupt: {interruptId, payload}` and
+  `input: statement-navigation` with `statementNavigation: {direction: previous | next}`. The Line must be waiting.
 - **Zero-duration settle:** Playback performs a zero-duration runtime drain after every enabled
   input step before evaluating expectations or accepting the next input. Use a positive
   `tick.deltaSeconds` only when behavior depends on advancing logical time.

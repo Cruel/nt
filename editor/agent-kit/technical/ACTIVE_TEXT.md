@@ -75,9 +75,14 @@ remain literal and cannot inject markup.
 | `[fast]`                           | Immediately reveal the preceding text without crossing a hard stop |
 | `[page]`, `[page 1s]`              | Page break, optionally timed                                       |
 | `[nw]`                             | No wait; must end the text                                         |
+| `[say="…"]…[/say]`                 | Spoken pronunciation of the span; display shows the inner text     |
+
+`[say]` needs a nonempty double-quoted value, where only `\"` and `\\` are escapes. It may contain
+formatting, but not another `[say]`, pacing tags, `[page]` or `[icon]`. It affects speech timing and
+generated speech only, never the displayed text or Text Log.
 
 Durations are positive, at most 60 seconds, with `ms` or `s` suffix. Stage Text and Text Style
-samples accept formatting and Material spans only, not dialogue pacing or object links.
+samples accept formatting and Material spans only, not dialogue pacing, `[say]` or object links.
 Composition String content inputs are literal plain text.
 
 ## Validation and preview

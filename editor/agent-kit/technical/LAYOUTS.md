@@ -35,6 +35,9 @@ choices, and VN controls (`ui/runtime/dialogue.rml`). A Dialogue record may spec
 `layout` override, which replaces the `dialogue` role document while that Dialogue is active and
 serves as the `<nt-active-text>` host whenever the Dialogue has a line.
 
+A replacement Dialogue Layout must also draw Line Interrupt and Statement Navigation controls, or touch players
+cannot use them. A replacement settings menu should keep the speech blip volume and text-to-voice controls.
+
 Custom `licenses` System Layout overrides must provide a scrolling container element with id
 `nt-license-text-scroll` in the invoking document so `shell_select_license(index)` can reset its
 scroll position and `shell_scroll_license(direction)` can scroll the selected notice text.

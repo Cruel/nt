@@ -21,6 +21,7 @@ shapes live in [`../reference/records/characters.md`](../reference/records/chara
 - Both `layered-2d` and `model-3d` share `blink.mode` (`interval` or `random-range`, strictly
   `Disposable`) and `Speech Signal` automatic speaking (`syncMode: auto | voice | text | always`;
   see [`audio-and-video.md`](audio-and-video.md)).
+- An Expression's `blinkPolicy` (`inherit`, `block` or `allow`) decides whether blinks play over it.
 
 ## Dialogues and retained Dialogue Windows
 
@@ -44,6 +45,35 @@ shapes live in [`../reference/records/characters.md`](../reference/records/chara
     single current revealing entry.
   - Localized `CapturedMessageOccurrence` entries re-realize on locale switch; `LuaTextExpression`
     entries remain frozen as resolved on arrival.
+
+## Line Interrupts and Statement Navigation
+
+- A **Line Interrupt** is a named response the player can trigger while a Line waits, such as pressing a
+  witness. Declare it in the Dialogue's `interrupts:` with `id`, optional `label`, `icon` and `hideFromBuiltIn`,
+  typed `payload` fields, `sources` and ordered `routes`.
+- `sources` are `input-action`, `dialogue-control` (a Dialogue Layout button) or `layout-signal`. Only a
+  `layout-signal` can carry a payload, and its Signal fields must match by name, be required and non-nullable.
+- A route has an optional `condition`, `effects`, and a `block` or `handoff` target. Routes are tried on the Line,
+  then its Sequence, then the Dialogue; the first match wins. Sequences and Lines add routes, or set
+  `disabled: true` to hide theirs and all broader ones, through their own `interrupts:` entries (`interruptId`).
+- Inside a route, read a field with `{kind: interrupt-payload, fieldId: <id>}`, or test it with an
+  `interrupt-payload-comparison` Condition. `dismissSource: true` closes only the Layout Mount that sent the Signal.
+- `canReturn: true` remembers the interrupted Line, up to eight deep. A `return-from-interrupt` segment goes back to
+  it with `position: current-line` or `next-line`, and faults when nothing is remembered. `interruptContinuations`
+  (`preserve`, `discard-current` or `discard-all`) on edges and Redirects drops remembered Lines.
+- `statementNavigation: {wrap: true}` on a Sequence lets the player step between its Lines. Such a Sequence holds
+  only Lines and comments. Avoid `showOnce` there.
+- `manualAdvance: true` on a Dialogue or Sequence stops Auto and Skip on every Line.
+- Accepted interrupts and navigation clear Rollforward and give no seen credit for the Line they leave.
+
+## Expression intensity and speech blips
+
+- An Expression selection takes an optional `weight` in `[0, 1]` (default `1`) in Dialogue slots and cues, Scene
+  steps and Lua. It scales Expression morphs and weights without changing the selected Expression.
+- `speechBlip` on a Text Style plays a short sound as text appears on unvoiced lines. A Character's
+  `dialogue.speechBlip` replaces it, or turns it off with `{enabled: false}`. Blips stay silent during pauses, Skip,
+  instant reveal and any Voice of that Line.
+- Players control `syncTextToVoice` and `speechBlipVolume` in Settings. Never make story logic depend on either.
 
 ## Scenes and detached lifetimes
 

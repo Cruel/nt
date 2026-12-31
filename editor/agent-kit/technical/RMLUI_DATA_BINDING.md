@@ -110,6 +110,8 @@ Do not rely on memorized field lists or callback signatures. The generated autho
 Key behavioral rules:
 
 - Scene and Dialogue choices are projected independently. `gameplay.scene.choices` may temporarily overlay the game while `gameplay.dialogue.choices` remains available to the Dialogue layout underneath.
+- `gameplay.dialogue.interrupts` lists the Line Interrupts of the active Dialogue. Draw buttons only where `hidden_from_built_in` and `requires_payload` are false, disable them when `enabled` is false, and call `ui_dialogue_interrupt(interrupt.id)`. An interrupt that requires a payload must come from a Layout Signal.
+- `ui_statement_navigate('previous' | 'next')` works only while `gameplay.dialogue.can_previous` or `can_next` is true. `manual_advance` means Auto and Skip do not advance the Line.
 - `gameplay.room.objects` and `gameplay.inventory.items` omit invisible entries; `gameplay.room.exits` includes disabled exits, so filter with `exit.enabled`.
 - Clearing gameplay resets all gameplay scalars and arrays rather than leaving stale values visible.
 - `profile` is read-only and independent of gameplay revision.

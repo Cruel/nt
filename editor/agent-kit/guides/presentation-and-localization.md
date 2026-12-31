@@ -53,6 +53,8 @@ and localization rules. Exact schemas and contracts live in:
   sparse and inherit along `locale → parentLocale → sourceLocale`.
 - Managed localizable Lua/RML edits require explicit `noveltea localization sync` (or `reconcile`
   when ambiguous); passive `validate` never mutates tracking.
+- A Dialogue Line's cues are declared once in the Dialogue. Each translation may place them at its own displayed
+  `start`, `end` and `order`. Keep the order of point cues, because translations may not change it.
 - Localized media (Images, Audio, Video) keeps the base Asset ID in gameplay/presentation and swaps
   physical realizations by locale. `AudioPurpose::Voice` resolves `voiceLocale → textLocale →
 parentLocale → sourceLocale`; cinematic subtitles resolve independently along the Project locale

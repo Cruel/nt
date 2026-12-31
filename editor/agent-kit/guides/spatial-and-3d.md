@@ -307,6 +307,12 @@ directional first, authored tree order)` and demotes excess casters rather than 
 - Bounded IK provides up to **4 two-bone chains** plus anatomical `chest → neck → head` aim,
   composed with `lookAt` (`bone` or `expression` `RangeMap`s). Both VRM avatars and non-VRM `.glb`
   models share the same gaze/IK schema.
+- Gaze intents take optional `headWeight` (default `1`), `neckWeight` and `chestWeight` (default `0.35`) in `[0, 1]`,
+  and an eye-only `eyeOffsetDeg: {yaw, pitch}` in `[-60, 60]` degrees for glances. Lua uses `head_weight` and so on.
+- Model `blink` accepts `blinkOnGazeShift`, `gazeShiftThresholdDeg` (default `20`) and `gazeShiftCooldownMs`
+  (default `400`).
+- A Profile's `expressionSmoothing` is `smooth-damp` over `120` ms by default, or `mode: spring`. An Expression's
+  `fadeMs` overrides it: omit it to inherit, or set `0` to cut.
 - SpringBones run fixed-step Verlet (`120 Hz`, max `6` substeps/frame), reset to current upstream
   pose on Load, Rollback, Skip, remount, teleport (`> 2.0 m`), static scrub, and `noveltea render`.
   Hard admission caps per Asset: `64` springs, `256` joints, `128` colliders, `64` groups, `4,096`

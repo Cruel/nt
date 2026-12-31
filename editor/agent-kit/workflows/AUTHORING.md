@@ -61,6 +61,8 @@ transactions, external tooling, or execution. Key commands:
 - **Workspace recovery:** `noveltea repair project [<dir>]` (`--confirm-weak` only for a lone weak
   manifest) restores `.noveltea/agent/`, the managed `AGENTS.md` block, and a missing `.gitignore`
   without modifying authored source.
+- **Voice timing:** `noveltea speech generate|generate-visemes|export|import|validate`. Add `--dry-run` to
+  preview. Regeneration keeps locked markers. `--replace` permits a result that loses a track or a locked marker.
 - **Asset/Model/Stage authoring:** `noveltea asset import`, `noveltea asset audit`,
   `noveltea asset inspect <id>` (scenes, skins, morphs, clips, bindings, VRM meta),
   `noveltea stage import-gltf <asset-id> <stage-id>`, `noveltea media-tool check` (FFmpeg check).

@@ -21,6 +21,8 @@ and [`../reference/traits.md`](../reference/traits.md).
   references only where polymorphic (such as Composition resource values or `Condition` targets).
   Source defaults expand on read; `noveltea entity inspect <collection> <id> --provenance` shows
   explicit vs. defaulted fields.
+- `speech/<audio-asset-id>.json` holds Voice timing for one Audio Asset. It is strict JSON owned by that Asset, not a
+  record. See [`audio-and-video.md`](audio-and-video.md#voice-timed-text).
 - **Script Modules are file-backed only** (`kind: project-file` under `scripts/`). Persisted
   `records/scripts/*.yaml` records never embed inline Lua; inline Lua snippets exist only on
   expression, condition, and command records. See [`../reference/records/scripts.md`](../reference/records/scripts.md).

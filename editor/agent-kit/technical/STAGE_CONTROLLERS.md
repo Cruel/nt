@@ -49,6 +49,7 @@ Resource-creating or resource-referencing controller calls must stay within the 
 - Each controller may own at most 64 live transient Models and 16 simultaneously active `play_sfx` voices. Rejected spawns or voices fail closed without modifying committed state or interrupting existing voices.
 - `play_sfx` accepts `spatial_binding = {node = handle, ...}` with a live Node handle of the same controller, authored or transient. The effect starts with the next drawn frame. A stale or foreign handle returns `nil, "spatial.stale_node"`. Unmounting the controller stops its effects.
 - `node:trigger_audio()` fires the one-shot `audioSource` of a mounted Node. A loop, an interval, a Node without a source or a transient Node is an error, and Audio Sources in transient Compositions do not play. Triggers are never saved.
+- `node:trigger_blink()` plays one disposable blink on a Character's root or cast-anchor Node, for both `layered-2d` and `model-3d` Profiles. It obeys the Expression's `blinkPolicy`, does nothing during a blink, and rejects a Node without configured blinking.
 
 ## Remappable controls and input order
 
