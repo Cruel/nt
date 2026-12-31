@@ -436,6 +436,19 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
         if (record.value.position_offset || !primary || record.value.camera != *primary)
             save.inherited_stage_cameras.emplace(stage, record.value);
     }
+    for (const auto& [key, camera] : session.m_stage_cameras) {
+        auto owner = save_presentation_owner(session, frame_ids, key.mount.owner);
+        if (!owner)
+            return Result<SaveState, Diagnostics>::failure(owner.error());
+        auto selection_owner = save_presentation_owner(session, frame_ids, key.selection_owner);
+        if (!selection_owner)
+            return Result<SaveState, Diagnostics>::failure(selection_owner.error());
+        if (*owner.value_if() && *selection_owner.value_if())
+            save.stage_cameras.emplace(SavedStageCameraSelectionKey{**owner.value_if(),
+                                                                    key.mount.slot, key.output,
+                                                                    **selection_owner.value_if()},
+                                       camera);
+    }
     for (const auto& [key, light] : session.m_stage_lights) {
         auto owner = save_presentation_owner(session, frame_ids, key.mount.owner);
         if (!owner)

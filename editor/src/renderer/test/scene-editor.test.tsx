@@ -221,6 +221,95 @@ describe('SceneEditor', () => {
     await waitFor(() => expect(current()).toMatchObject({ durationMs: 3000, await: true }));
   });
 
+  it('authors a Camera Selection with diagnostics and Undo', async () => {
+    const project = createAuthoringProject();
+    const lens = { projection: 'canvas-2d' } as never;
+    const view = { compositionInstances: [], terminal: ['rig', 'wide'] };
+    const wall = defaultStageData();
+    wall.space = 'canvas-2d';
+    wall.nodes = [
+      {
+        id: 'rig',
+        children: [{ id: 'wide', camera: lens }, { id: 'close', camera: lens }, { id: 'prop' }],
+      },
+      { id: 'badge', composition: { $ref: { collection: 'compositions', id: 'badge' } } },
+    ];
+    wall.outputs = [
+      { id: 'main-view', camera: view, target: { kind: 'viewport' } },
+      { camera: view, target: { kind: 'surface', surface: 'monitor' } },
+    ] as unknown as typeof wall.outputs;
+    project.compositions.badge = {
+      id: 'badge',
+      label: 'Badge',
+      data: { nodes: [{ id: 'hidden-lens', camera: lens }] } as never,
+    };
+    project.stages.wall = { id: 'wall', label: 'Wall', data: wall };
+    project.sessionStages = [
+      { slotId: 'main', stage: { $ref: { collection: 'stages', id: 'wall' } } },
+    ];
+    project.scenes.opening = { id: 'opening', label: 'Opening', data: defaultSceneData('Opening') };
+    admitNativeRendererCommandFixture(project);
+    render(<SceneEditor tab={tab} />);
+    const current = () =>
+      useProjectStore
+        .getState()
+        .admittedProject?.scenes.opening?.data.events.find(
+          (step) => step.type === 'set-stage-camera',
+        );
+    const open = async (box: string) => {
+      (await screen.findByRole('combobox', { name: box })).focus();
+      await userEvent.keyboard('{ArrowDown}');
+    };
+    const choose = async (box: string, option: string) => {
+      await open(box);
+      await userEvent.click(await screen.findByRole('option', { name: option }));
+    };
+
+    await userEvent.click(screen.getByRole('button', { name: 'Add step' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Add Stage Camera' }));
+    await waitFor(() =>
+      expect(current()).toMatchObject({
+        owner: 'runtime-session',
+        target: { slotId: 'main' },
+        selectionOwner: 'invocation',
+        camera: view,
+      }),
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    // Only public Cameras are offered.
+    await open('Camera');
+    expect(await screen.findByRole('option', { name: 'rig/wide' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /prop|hidden-lens/ })).toBeNull();
+    await userEvent.click(screen.getByRole('option', { name: 'rig/close' }));
+    await waitFor(() =>
+      expect(current()).toMatchObject({ camera: { terminal: ['rig', 'close'] } }),
+    );
+    await choose('Output', 'monitor');
+    await waitFor(() =>
+      expect(current()).toMatchObject({ target: { slotId: 'main', output: 'monitor' } }),
+    );
+    // A Session mount accepts this Scene or the Session.
+    await open('Selection lasts for');
+    for (const name of ['The Room visit', 'The continuous Stage'])
+      expect(await screen.findByRole('option', { name })).toHaveAttribute('aria-disabled', 'true');
+    await userEvent.click(screen.getByRole('option', { name: 'The Session' }));
+    await waitFor(() => expect(current()).toMatchObject({ selectionOwner: 'runtime-session' }));
+
+    await userEvent.click(screen.getByRole('switch', { name: "Clear this owner's selection" }));
+    await waitFor(() => expect(current()).toMatchObject({ clear: true }));
+    expect(current()).not.toHaveProperty('camera');
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(current()).toMatchObject({ camera: { terminal: ['rig', 'close'] } });
+    expect(current()).not.toHaveProperty('clear');
+    await act(async () => {
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    });
+    expect(current()).toMatchObject({ clear: true });
+  });
+
   it('authors a direct Stage transform with diagnostics, a preview and Undo', async () => {
     const project = createAuthoringProject();
     const stage = defaultStageData();

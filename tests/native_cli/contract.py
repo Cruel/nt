@@ -820,6 +820,32 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
         assert old in transform_scene
         composition_scene.write_text(transform_scene.replace(old, new))
         assert envelope('--project', str(spatial), 'validate', code=4)['diagnostics'], new
+    camera_scene = (
+        'id: composition-cue\nlabel: Composition Cue\ndata:\n  displayName: Composition Cue\n'
+        '  stage:\n    kind: inherited\n  events:\n'
+        '    - id: cut\n      type: set-stage-camera\n      owner: active-room\n'
+        '      target: {slotId: world}\n'
+        '      camera: {compositionInstances: [], terminal: [camera]}\n'
+        '  terminal:\n    kind: return\n    outcome: null\n')
+    composition_scene.write_text(camera_scene)
+    envelope('--project', str(spatial), 'validate')
+    envelope('--project', str(spatial), 'fmt')
+    for name in ('selectionOwner', 'output', 'clear'):
+        assert name not in composition_scene.read_text(), composition_scene.read_text()
+    composition_scene.write_text(camera_scene.replace(
+        'camera: {compositionInstances: [], terminal: [camera]}', 'clear: true'))
+    envelope('--project', str(spatial), 'validate')
+    for old, new in [
+        ('terminal: [camera]}', 'terminal: [camera]}\n      clear: true'),
+        ('      camera: {compositionInstances: [], terminal: [camera]}\n', ''),
+        ('terminal: [camera]', 'terminal: [prop]'),
+        ('compositionInstances: []', 'compositionInstances: [[prop]]'),
+        ('{slotId: world}', '{slotId: world, output: missing}'),
+        ('{slotId: world}', '{slotId: world}\n      selectionOwner: runtime-session'),
+    ]:
+        assert old in camera_scene
+        composition_scene.write_text(camera_scene.replace(old, new))
+        assert envelope('--project', str(spatial), 'validate', code=4)['diagnostics'], new
     composition_scene.unlink()
     scene_asset_record.unlink()
     (spatial / scene_asset).unlink()

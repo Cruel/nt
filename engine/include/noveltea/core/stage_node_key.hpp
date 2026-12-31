@@ -79,6 +79,31 @@ struct InheritedStageCamera {
     std::optional<Vec3> position_offset = std::nullopt;
     bool operator==(const InheritedStageCamera&) const = default;
 };
+// One owner's Camera Selection on one output of a physical mount.
+struct StageCameraSelectionKey {
+    StageMountKey mount;
+    StageOutputKey output;
+    PresentationOwner selection_owner;
+    auto operator<=>(const StageCameraSelectionKey&) const = default;
+};
+// Sparse. An entry pins its Camera even when a lower layer selects the same one.
+using StageCameraSelections = std::map<StageCameraSelectionKey, StageNodeAddress>;
+// Whether an owner of this kind may select on the mount. The caller checks that a Scene or Dialogue
+// can reach the mount and that a visit is live.
+[[nodiscard]] inline bool valid_stage_camera_selection_owner(const PresentationOwner& selection,
+                                                             const PresentationOwner& mount)
+{
+    if (std::holds_alternative<ScenePresentationOwner>(selection) ||
+        std::holds_alternative<DialoguePresentationOwner>(selection))
+        return true;
+    if (std::holds_alternative<CurrentRoomPresentationOwner>(selection))
+        return std::holds_alternative<CurrentRoomPresentationOwner>(mount) ||
+               std::holds_alternative<RoomPresentationOwner>(mount) ||
+               std::holds_alternative<ContinuousStagePresentationOwner>(mount);
+    return (std::holds_alternative<ContinuousStagePresentationOwner>(selection) ||
+            std::holds_alternative<SessionPresentationOwner>(selection)) &&
+           selection == mount;
+}
 using StageLightState = std::map<StageNodeKey, LightOverride>;
 using StageParameterState = std::map<StageNodeKey, StageParameterOverride>;
 using StageAudioState = std::map<StageNodeKey, StageAudioOverride>;

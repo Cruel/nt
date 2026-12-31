@@ -2,6 +2,8 @@ import { registerWorkbenchTargetHandler } from '@/workbench/workbench-navigation
 import { initialStageImpulse, StageImpulseFields } from './StageImpulseFields';
 import { SceneInputEasingFields } from './SceneInputEasingFields';
 import { StageMotionFields } from './StageMotionFields';
+import { StageCameraFields } from './StageCameraFields';
+import { stageCameraSlots } from './stage-camera-choices';
 import { StageTransformFields } from './StageTransformFields';
 import { stageTransformPreview, stageTransformTargets } from './stage-transform-preview';
 import { particleEmitterTargets, StageParticleFields } from './StageParticleFields';
@@ -199,6 +201,7 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
       | 'stage-motion'
       | 'set-composition-inputs'
       | 'set-stage-transform'
+      | 'set-stage-camera'
       | 'set-stage-light'
       | 'set-stage-parameters'
       | 'set-stage-audio-playing'
@@ -223,6 +226,7 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
     step.type === 'stage-motion' ||
     step.type === 'set-composition-inputs' ||
     step.type === 'set-stage-transform' ||
+    step.type === 'set-stage-camera' ||
     step.type === 'set-stage-light' ||
     step.type === 'set-stage-parameters' ||
     step.type === 'set-stage-audio-playing' ||
@@ -513,7 +517,9 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
         ? t(`stageParticles.title.${type}`)
         : type === 'set-stage-transform'
           ? t('stageTransform.title')
-          : title(type);
+          : type === 'set-stage-camera'
+            ? t('stageCamera.title')
+            : title(type);
   const stepForProject = (
     type: SceneStepType,
     label?: string,
@@ -545,6 +551,16 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
         const target = particleEmitterTargets(project, data, owner).values().next().value;
         if (target) return { ...step, owner, target };
       }
+      return step;
+    }
+    if (step.type === 'set-stage-camera') {
+      for (const owner of ['active-room', 'invocation', 'runtime-session'] as const)
+        for (const [slotId, slot] of stageCameraSlots(project, data, owner)) {
+          const camera = slot.cameras.values().next().value;
+          const output = slot.hasViewport ? undefined : slot.outputs[0];
+          if (camera && (slot.hasViewport || output))
+            return { ...step, owner, target: { slotId, ...(output ? { output } : {}) }, camera };
+        }
       return step;
     }
     if (step.type === 'set-stage-transform') {
@@ -825,7 +841,9 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                       ? t(`stageParticles.add.${type}`)
                       : type === 'set-stage-transform'
                         ? t('stageTransform.add')
-                        : 'Add ' + stepTitle(type)}
+                        : type === 'set-stage-camera'
+                          ? t('stageCamera.add')
+                          : 'Add ' + stepTitle(type)}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
@@ -1559,6 +1577,15 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
             )}
             {selected.type === 'set-composition-inputs' && (
               <SceneInputEasingFields sceneId={sceneId} step={selected} replace={replaceStep} />
+            )}
+            {selected.type === 'set-stage-camera' && (
+              <StageCameraFields
+                key={selected.id}
+                project={project}
+                scene={data}
+                step={selected}
+                replace={replaceStep}
+              />
             )}
             {selected.type === 'set-stage-transform' && (
               <StageTransformFields

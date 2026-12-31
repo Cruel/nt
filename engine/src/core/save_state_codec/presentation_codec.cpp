@@ -4090,6 +4090,20 @@ jsoncons::json encode_presentation_records(const CompiledProject& project, const
         }
         presentation.insert_or_assign("inheritedStageCameras", std::move(cameras));
     }
+    if (!save.stage_cameras.empty()) {
+        auto cameras = jsoncons::json::array();
+        for (const auto& [key, camera] : save.stage_cameras) {
+            auto record = jsoncons::json::object(
+                {{"owner", encode_presentation_owner(key.owner)},
+                 {"slot", key.slot.text()},
+                 {"selectionOwner", encode_presentation_owner(key.selection_owner)},
+                 {"camera", encode_stage_address(camera)}});
+            if (key.output.id)
+                record.insert_or_assign("output", key.output.id->text());
+            cameras.push_back(std::move(record));
+        }
+        presentation.insert_or_assign("stageCameras", std::move(cameras));
+    }
     return presentation;
 }
 
@@ -4129,6 +4143,51 @@ decode_inherited_stage_cameras(Decoder& d, const jsoncons::json& value, const st
     return result;
 }
 
+// A record without `output` selects for the first authored viewport.
+std::optional<SavedStageCameraSelections>
+decode_stage_cameras(Decoder& d, const jsoncons::json& value, const std::string& pointer)
+{
+    if (!value.is_array() || value.empty()) {
+        d.error(k_type, "Expected a nonempty array of Camera Selections.", pointer);
+        return std::nullopt;
+    }
+    SavedStageCameraSelections result;
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        const auto path = child(pointer, std::to_string(i));
+        const auto& entry = *json_access::element(value, i);
+        if (!d.object(entry, path, {"owner", "slot", "output", "selectionOwner", "camera"}))
+            return std::nullopt;
+        const auto* owner_value = d.member(entry, "owner", path);
+        const auto* slot_value = d.member(entry, "slot", path);
+        const auto* selection_value = d.member(entry, "selectionOwner", path);
+        const auto* camera_value = d.member(entry, "camera", path);
+        if (!owner_value || !slot_value || !selection_value || !camera_value)
+            return std::nullopt;
+        auto owner = decode_presentation_owner(d, *owner_value, child(path, "owner"));
+        auto slot = d.id<StageMountSlotId>(*slot_value, child(path, "slot"));
+        auto selection =
+            decode_presentation_owner(d, *selection_value, child(path, "selectionOwner"));
+        auto camera = decode_stage_address(d, *camera_value, child(path, "camera"));
+        StageOutputKey output;
+        if (const auto* output_value = json_access::member(entry, "output")) {
+            output.id = d.id<StageOutputId>(*output_value, child(path, "output"));
+            if (!output.id)
+                return std::nullopt;
+        }
+        if (!owner || !slot || !selection || !camera)
+            return std::nullopt;
+        if (!result
+                 .emplace(SavedStageCameraSelectionKey{std::move(*owner), std::move(*slot),
+                                                       std::move(output), std::move(*selection)},
+                          std::move(*camera))
+                 .second) {
+            d.error(k_value, "Duplicate Camera Selection.", path);
+            return std::nullopt;
+        }
+    }
+    return result;
+}
+
 std::optional<SavedPresentationRecords>
 decode_presentation_records(Decoder& d, const jsoncons::json& value, std::string_view pointer)
 {
@@ -4136,8 +4195,15 @@ decode_presentation_records(Decoder& d, const jsoncons::json& value, std::string
                   {"stageNodes", "cinematics", "motionSelections", "materialSelections",
                    "materialParameters", "postprocessEffects", "desiredMountedStages",
                    "mountedLayouts", "layoutStateSlots", "desiredAudio", "desiredAudioFilters",
-                   "presentedText", "activeChoice", "inheritedStageCameras"}))
+                   "presentedText", "activeChoice", "inheritedStageCameras", "stageCameras"}))
         return std::nullopt;
+    SavedStageCameraSelections stage_cameras;
+    if (const auto* cameras = json_access::member(value, "stageCameras")) {
+        auto decoded = decode_stage_cameras(d, *cameras, child(pointer, "stageCameras"));
+        if (!decoded)
+            return std::nullopt;
+        stage_cameras = std::move(*decoded);
+    }
     SavedInheritedStageCameras inherited_cameras;
     if (const auto* cameras = json_access::member(value, "inheritedStageCameras")) {
         auto decoded =
@@ -4814,7 +4880,8 @@ decode_presentation_records(Decoder& d, const jsoncons::json& value, std::string
                                     std::move(stage_records->particle_emitting),
                                     std::move(stage_records->controlled),
                                     std::move(*cinematics),
-                                    std::move(inherited_cameras)};
+                                    std::move(inherited_cameras),
+                                    std::move(stage_cameras)};
 }
 
 } // namespace noveltea::core::save_state_codec

@@ -170,6 +170,7 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "material.texture-override",
                                                    "scene.material-value",
                                                    "scene.stage-transform-change",
+                                                   "scene.stage-camera-selection",
                                                    "spatial.camera-id",
                                                    "spatial.model-node-visibility-count",
                                                    "spatial.model-playback-command",
@@ -1403,6 +1404,24 @@ class Validator {
                     issue(errors, at, "semantic." + id,
                           "Transform channel " + channel + " cannot be both set and cleared.");
             }
+        } else if (id == "scene.stage-camera-selection") {
+            if (!value || !value->is_object())
+                return;
+            const bool camera = value->contains("camera");
+            if (camera == value->contains("clear"))
+                issue(errors, path + (camera ? "/clear" : "/camera"), "semantic." + id,
+                      "Name a Camera or clear the selection.");
+            const auto text = [&](const char* name, const char* fallback) {
+                return value->contains(name) && value->at(name).is_string()
+                           ? value->at(name).as<std::string>()
+                           : std::string(fallback);
+            };
+            const auto selection = text("selectionOwner", "invocation");
+            const bool session = text("owner", "") == "runtime-session";
+            if (selection != "invocation" && (selection == "runtime-session") != session)
+                issue(errors, path + "/selectionOwner", "semantic." + id,
+                      session ? "A Session mount accepts only an invocation or Session selection."
+                              : "A Session selection requires a Session mount.");
         } else if (id == "spatial.model-playback-command") {
             if (!value || !value->is_object() || !value->contains("action"))
                 return;

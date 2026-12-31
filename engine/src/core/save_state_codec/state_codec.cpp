@@ -1362,6 +1362,7 @@ Result<SaveState, Diagnostics> decode_save_state_wire_impl(const jsoncons::json&
     save.controlled_playback = std::move(saved_presentation->controlled_playback);
     save.cinematics = std::move(saved_presentation->cinematics);
     save.inherited_stage_cameras = std::move(saved_presentation->inherited_stage_cameras);
+    save.stage_cameras = std::move(saved_presentation->stage_cameras);
     return Result<SaveState, Diagnostics>::success(std::move(save));
 }
 

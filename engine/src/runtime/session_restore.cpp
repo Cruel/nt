@@ -613,6 +613,25 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
     for (const auto& [stage, inherited] : save.inherited_stage_cameras)
         state->m_inherited_stage_cameras.emplace(
             stage, InheritedStageCameraRecord{inherited, state->m_room_visit_instance});
+    state->m_stage_cameras.clear();
+    for (const auto& [key, camera] : save.stage_cameras) {
+        auto owner = restore_presentation_owner(key.owner, frame_ids, *state);
+        if (!owner)
+            return Result<SessionState, Diagnostics>::failure(owner.error());
+        auto selection_owner = restore_presentation_owner(key.selection_owner, frame_ids, *state);
+        if (!selection_owner)
+            return Result<SessionState, Diagnostics>::failure(selection_owner.error());
+        const StageMountKey mount{*owner.value_if(), key.slot};
+        auto restored = state->set_stage_camera(project, *selection_owner.value_if(), mount,
+                                                key.output.id, camera);
+        if (!restored)
+            return Result<SessionState, Diagnostics>::failure(restored.error());
+        // A saved primary viewport must not carry its ID.
+        if (!state->m_stage_cameras.contains({mount, key.output, *selection_owner.value_if()}))
+            return Result<SessionState, Diagnostics>::failure(
+                {{.code = "spatial.invalid_camera_selection_output",
+                  .message = "Saved Camera Selection does not use the canonical output"}});
+    }
     state->m_stage_motion.clear();
     for (const auto& [key, value] : save.stage_motion) {
         auto owner = restore_presentation_owner(key.owner, frame_ids, *state);

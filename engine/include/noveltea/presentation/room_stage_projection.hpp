@@ -41,6 +41,9 @@ struct RoomStageCatalog {
         interactable_presentation;
     // Binds live Property values to an authored Stage before its resolve hooks apply.
     std::function<void(Stage&)> bind_inputs = {};
+    // The live Camera Selection of one output, or null. It replaces the resolved Camera.
+    std::function<const StageNodeAddress*(const StageMountKey&, const StageOutputKey&)>
+        selected_camera = {};
 };
 
 struct SharedStageRoomVisuals {

@@ -1077,6 +1077,7 @@ void FlowExecutor::discard_handed_off_dialogue_for_active_scene() noexcept
         return;
     clear_blocker_for(dialogue->frame_id);
     set_execution_state(dialogue->frame_id, ExecutionState::Cancelled);
+    m_state.remove_scene_presentation(m_state.m_flow_stack[suspended_index]);
     m_state.m_flow_stack.erase(m_state.m_flow_stack.begin() +
                                static_cast<std::ptrdiff_t>(suspended_index));
 }

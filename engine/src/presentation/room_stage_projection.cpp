@@ -701,7 +701,10 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const CompiledPro
                 return &definition->presentation;
             return nullptr;
         },
-        [&](Stage& stage) { bind_property_inputs(project, state, stage); }};
+        [&](Stage& stage) { bind_property_inputs(project, state, stage); },
+        [&](const StageMountKey& mount, const StageOutputKey& output) {
+            return state.selected_stage_camera(mount, output);
+        }};
     return prepare(previous, catalog, rooms, authored, composition_inputs, desired_mounts);
 }
 
@@ -1621,6 +1624,11 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
         mounts.insert(before, {desired->key, desired->stage});
         resolved.emplace(desired->key, std::move(stage));
     }
+    if (catalog.selected_camera)
+        for (auto& [key, stage] : resolved)
+            for (const auto& output_key : stage_output_keys(stage.outputs))
+                if (const auto* camera = catalog.selected_camera(key, output_key.key))
+                    stage.outputs[output_key.index].camera = *camera;
     CompositionDesiredInputs mounted_inputs;
     for (const auto& [key, inputs] : composition_inputs)
         if (std::ranges::find(mounts, key.mount, &StageMount::key) != mounts.end())

@@ -482,6 +482,26 @@ decode_playback_target(Decoder& decoder, const jsoncons::json& value, std::strin
     return target;
 }
 
+static std::optional<StageNodeAddress>
+decode_public_node_address(Decoder& decoder, const jsoncons::json& value, const std::string& path)
+{
+    if (!decoder.object(value, path, {"compositionInstances", "terminal"}))
+        return std::nullopt;
+    const auto* instances = decoder.member(value, "compositionInstances", path);
+    const auto* terminal_value = decoder.member(value, "terminal", path);
+    if (!instances || !terminal_value)
+        return std::nullopt;
+    if (!instances->is_array() || !instances->empty()) {
+        decoder.error(k_code_variant, "Nodes inside a Composition are private.",
+                      pointer_child(path, "compositionInstances"));
+        return std::nullopt;
+    }
+    auto terminal = decoder.array<StageNodeId>(
+        *terminal_value, pointer_child(path, "terminal"),
+        [&](const auto& id, const auto& id_path) { return decoder.id<StageNodeId>(id, id_path); });
+    return terminal ? std::optional{StageNodeAddress{{}, std::move(*terminal)}} : std::nullopt;
+}
+
 // The timing fields that every eased Stage change shares.
 struct StageEaseTiming {
     std::uint64_t duration_ms = 0;
@@ -3113,6 +3133,61 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
         return SceneInstruction{SetStageTransformInstruction{
             std::move(*id), std::move(condition), *owner, std::move(*target), std::move(*change),
             timing->duration_ms, timing->easing, timing->clock, timing->skippable, timing->wait}};
+    }
+    if (*kind == "set-stage-camera") {
+        if (!SCENE_FIELDS("camera", "clear", "owner", "selectionOwner", "target"))
+            return std::nullopt;
+        const auto* owner_value = decoder.member(value, "owner", pointer);
+        const auto* selection_value = decoder.member(value, "selectionOwner", pointer);
+        const auto* target_value = decoder.member(value, "target", pointer);
+        const auto target_path = pointer_child(pointer, "target");
+        if (!owner_value || !selection_value || !target_value ||
+            !decoder.object(*target_value, target_path, {"slotId", "output"}))
+            return std::nullopt;
+        const auto* slot_value = decoder.member(*target_value, "slotId", target_path);
+        auto owner =
+            decode_scene_presentation_owner(decoder, *owner_value, pointer_child(pointer, "owner"));
+        const auto selection = decoder.enumeration<CameraSelectionOwner>(
+            *selection_value, pointer_child(pointer, "selectionOwner"),
+            {{"invocation", CameraSelectionOwner::Invocation},
+             {"active-room", CameraSelectionOwner::ActiveRoom},
+             {"continuous", CameraSelectionOwner::Continuous},
+             {"runtime-session", CameraSelectionOwner::RuntimeSession}});
+        auto slot = slot_value ? decoder.id<StageMountSlotId>(*slot_value,
+                                                              pointer_child(target_path, "slotId"))
+                               : std::nullopt;
+        if (!owner || !selection || !slot)
+            return std::nullopt;
+        std::optional<StageOutputId> output;
+        if (const auto* output_value = json_access::member(*target_value, "output")) {
+            output = decoder.id<StageOutputId>(*output_value, pointer_child(target_path, "output"));
+            if (!output)
+                return std::nullopt;
+        }
+        const auto* camera_value = json_access::member(value, "camera");
+        const auto* clear_value = json_access::member(value, "clear");
+        if ((camera_value != nullptr) == (clear_value != nullptr)) {
+            decoder.error(k_code_variant, "Name a Camera or clear the selection.",
+                          std::string(pointer));
+            return std::nullopt;
+        }
+        std::optional<StageNodeAddress> camera;
+        if (camera_value) {
+            camera = decode_public_node_address(decoder, *camera_value,
+                                                pointer_child(pointer, "camera"));
+            if (!camera)
+                return std::nullopt;
+        } else if (const auto clear =
+                       decoder.boolean(*clear_value, pointer_child(pointer, "clear"));
+                   clear != true) {
+            if (clear)
+                decoder.error(k_code_variant, "`clear` must be true.",
+                              pointer_child(pointer, "clear"));
+            return std::nullopt;
+        }
+        return SceneInstruction{SetStageCameraInstruction{
+            std::move(*id), std::move(condition), *owner, std::move(*slot), std::move(output),
+            *selection, std::move(camera)}};
     }
     if (*kind == "stage-motion") {
         const auto* mode_value = decoder.member(value, "mode", pointer);

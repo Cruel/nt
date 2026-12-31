@@ -22,8 +22,8 @@ A Scene is an ordered sequence of stable semantic Events. `sceneStepTypeValues` 
 - Presentation: `set-background`, `actor-cue`, `set-layout`, `material-parameter`,
   `postprocess-effect`, `transition-group`
 - Stages: `mount-stage`, `unmount-stage`, `run-stage-activity`, `stage-motion`, `stage-playback`,
-  `set-composition-inputs`, `set-stage-transform`, `set-stage-light`, `set-stage-parameters`,
-  `set-stage-audio-playing`, `set-stage-audio-loop-range`, `trigger-stage-audio`, `inject-stage-impulse`,
+  `set-composition-inputs`, `set-stage-transform`, `set-stage-camera`, `set-stage-light`,
+  `set-stage-parameters`, `set-stage-audio-playing`, `set-stage-audio-loop-range`, `trigger-stage-audio`, `inject-stage-impulse`,
   `model-playback`
   An ambient `stage-motion` step names an [Ambient Motion Entry](MOTION_TRACK.md#live-realization-scene-cues-and-persistence)
   with `entry`.
@@ -115,6 +115,39 @@ described in [Lua binding behavior](../runtime/LUA_BINDING_REFERENCE.md#composit
 The derived preview samples the step from the authored Node and the earlier `set-stage-transform` steps
 of the Scene. It leaves out resolve hooks, saved overrides and Motion Tracks, and it needs one known
 target.
+
+### Selecting a Camera
+
+`set-stage-camera` chooses the Camera that one output of a mounted Stage shows. It never moves a Camera:
+
+```yaml
+- id: cut-to-witness
+  type: set-stage-camera
+  owner: active-room
+  target: { slotId: main, output: monitor }
+  selectionOwner: continuous
+  camera: { compositionInstances: [], terminal: [rig, close] }
+```
+
+- **Target:** `owner` and `slotId` find the mounted Stage, as for `set-stage-transform`. `output` is a
+  viewport ID or a surface name. Without it, the step targets the first authored viewport.
+- **Change:** exactly one of `camera`, a public Camera Node of that Stage, or `clear: true`, which removes
+  this selection owner's choice. The change is a cut.
+- **`selectionOwner`** sets how long the choice lasts, and which one wins. The default is `invocation`:
+
+  | Value | Ends with | Mounts it accepts |
+  | --- | --- | --- |
+  | `invocation` | this Scene | any mount the Scene can reach |
+  | `active-room` | the Room visit | Room and continuous |
+  | `continuous` | `resetContinuous` | continuous |
+  | `runtime-session` | the Session | Session |
+
+  Unmounting the Stage ends every choice on it. See
+  [Camera Selection](../architecture/SPATIAL_STAGE_CONTRACTS.md#output-names-and-camera-selection) for the
+  order between owners.
+- **Equal and hidden choices:** choosing the Camera that already shows still saves the choice, so a later
+  change underneath cannot replace it. A choice below the winning one is saved without a new picture.
+- An isolated Scene cannot reach a continuous Stage of the Room.
 
 ### Stage playback
 

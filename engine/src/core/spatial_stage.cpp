@@ -4842,6 +4842,20 @@ resolve_stage_output(std::span<const StageOutput> outputs,
     return std::nullopt;
 }
 
+std::vector<ResolvedStageOutput> stage_output_keys(std::span<const StageOutput> outputs)
+{
+    std::vector<ResolvedStageOutput> result;
+    const auto primary = resolve_stage_output(outputs, std::nullopt);
+    for (std::size_t index = 0; index < outputs.size(); ++index) {
+        if (primary && primary->index == index)
+            result.push_back(*primary);
+        else if (const auto name = stage_output_name(outputs[index]); !name.empty())
+            if (auto id = StageOutputId::create(std::string(name)))
+                result.push_back({{std::move(id).value()}, index});
+    }
+    return result;
+}
+
 const StageNodeAddress* primary_stage_camera(const SpatialDefinitions& spatial,
                                              const StageId& stage)
 {
@@ -4851,6 +4865,17 @@ const StageNodeAddress* primary_stage_camera(const SpatialDefinitions& spatial,
     const auto& outputs = definition->second.outputs;
     const auto output = resolve_stage_output(outputs, std::nullopt);
     return output ? &outputs[output->index].camera : nullptr;
+}
+
+bool valid_public_stage_camera(const SpatialDefinitions& spatial, const RoomStageMount& mount,
+                               const StageNodeAddress& camera)
+{
+    const auto* node = camera.composition_instances.empty()
+                           ? find_mounted_stage_node(spatial, mount, camera)
+                           : nullptr;
+    return node && std::ranges::any_of(node->attachments, [](const auto& attachment) {
+               return std::holds_alternative<Camera>(attachment);
+           });
 }
 
 bool valid_inherited_stage_camera(const SpatialDefinitions& spatial, const StageId& stage,

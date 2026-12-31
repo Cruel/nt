@@ -594,6 +594,13 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
         result["clear"] = step.contains("clear") ? step.at("clear") : Json::array();
         result["resetAll"] = step.contains("resetAll") ? step.at("resetAll") : Json(false);
         lower_stage_ease_timing(result, step);
+    } else if (type == "set-stage-camera") {
+        result.merge_or_update(static_cast<const Json&>(fields(step, {"owner", "target"})));
+        result["selectionOwner"] =
+            step.contains("selectionOwner") ? step.at("selectionOwner") : Json("invocation");
+        for (const auto* name : {"camera", "clear"})
+            if (step.contains(name))
+                result[name] = step.at(name);
     } else if (type == "stage-motion") {
         result["owner"] = step.at("owner");
         result["target"] = step.at("target");

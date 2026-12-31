@@ -153,6 +153,7 @@ protected:
     std::set<StageNodeKey> m_stage_blur_reservations;
     std::set<StageId> m_continuous_stages;
     InheritedStageCameraState m_inherited_stage_cameras;
+    StageCameraSelections m_stage_cameras;
     std::optional<RoomVisitInstanceId> m_continuous_reset;
     StageFeatureState m_stage_features;
     StageMotionState m_stage_motion;
@@ -397,6 +398,21 @@ public:
     {
         return m_inherited_stage_cameras;
     }
+    [[nodiscard]] const StageCameraSelections& stage_cameras() const noexcept
+    {
+        return m_stage_cameras;
+    }
+    // The winning Camera Selection of one output, or null when the resolved mount decides. A
+    // Dialogue suspended by a Handoff keeps its layer but does not take part.
+    [[nodiscard]] const StageNodeAddress* selected_stage_camera(const StageMountKey& mount,
+                                                                const StageOutputKey& output) const;
+    // Selects a public Camera for one output of a live mount, or clears the owner's layer without
+    // one. Without a selector the output is the first authored viewport. Returns whether the
+    // winning selection changed. A failure changes nothing.
+    [[nodiscard]] Result<bool, Diagnostics>
+    set_stage_camera(const CompiledProject& project, const PresentationOwner& selection_owner,
+                     const StageMountKey& mount, const std::optional<StageOutputId>& output,
+                     std::optional<StageNodeAddress> camera);
     // Zero unless `key` is a baseline Camera with an unconsumed offset.
     [[nodiscard]] Vec3 inherited_camera_offset(const StageNodeKey& key) const;
     // Stores the baselines of an accepted Stage publication. Returns whether a Save File changes.

@@ -5789,6 +5789,72 @@ private:
         report(*rejected);
     }
 
+    void validate_stage_camera_cue(const SceneDefinition& scene,
+                                   const SetStageCameraInstruction& cue, const std::string& path)
+    {
+        const bool isolated = !std::holds_alternative<InheritedSceneStage>(scene.stage);
+        const bool owned_by_scene = isolated && cue.owner == ScenePresentationOwner::Invocation;
+        const bool session_mount = cue.owner == ScenePresentationOwner::RuntimeSession;
+        const auto invalid_owner = [&](const char* message) {
+            error("spatial.invalid_camera_selection_owner", message, path + "/selectionOwner");
+        };
+        if (cue.selection_owner == CameraSelectionOwner::RuntimeSession && !session_mount)
+            return invalid_owner("A Session Camera Selection requires a Session mount.");
+        if (cue.selection_owner == CameraSelectionOwner::ActiveRoom &&
+            (session_mount || owned_by_scene))
+            return invalid_owner(
+                "A Room visit Camera Selection requires a Room or continuous mount.");
+        if (cue.selection_owner == CameraSelectionOwner::Continuous && (session_mount || isolated))
+            return invalid_owner(
+                "A continuous Camera Selection requires a continuous mount that the Scene can "
+                "reach.");
+        if (!m_input.spatial || (cue.camera && (!valid_stage_node_address(*cue.camera) ||
+                                                !cue.camera->composition_instances.empty())))
+            return error("spatial.invalid_camera_selection",
+                         "A Camera Selection requires a public Camera Node.", path + "/camera");
+        const auto stages = stages_for_cue(scene, cue.owner, cue.slot);
+        // Lua can still mount one, so the runtime checks the target.
+        if (stages.empty())
+            return;
+        // One Stage that accepts the cue is enough. The runtime checks the mounted one.
+        bool reachable = false;
+        bool lifetime = false;
+        bool output = false;
+        for (const auto& id : stages) {
+            const auto stage = m_input.spatial->stages.find(id);
+            if (stage == m_input.spatial->stages.end())
+                continue;
+            // An isolated Scene cannot reach a continuous Stage of the Room.
+            if (isolated && cue.owner == ScenePresentationOwner::ActiveRoom &&
+                stage->second.continuity == StageContinuity::Continuous)
+                continue;
+            reachable = true;
+            if (cue.selection_owner == CameraSelectionOwner::Continuous &&
+                stage->second.continuity != StageContinuity::Continuous)
+                continue;
+            lifetime = true;
+            if (!resolve_stage_output(stage->second.outputs, cue.output))
+                continue;
+            output = true;
+            if (!cue.camera || valid_public_stage_camera(*m_input.spatial,
+                                                         RoomStageMount{cue.slot, id}, *cue.camera))
+                return;
+        }
+        if (!reachable)
+            return error("execution.scene_continuous_stage_isolated",
+                         "An isolated Scene cannot mutate the Current Room's continuous Stage.",
+                         path + "/owner");
+        if (!lifetime)
+            return invalid_owner("No Stage in this slot is continuous.");
+        if (!output)
+            return error("spatial.invalid_camera_selection_output",
+                         cue.output ? "No Stage in this slot has this output."
+                                    : "No Stage in this slot has a viewport. Name an output.",
+                         path + "/target");
+        error("spatial.invalid_camera_selection",
+              "No Stage in this slot has a public Camera at this address.", path + "/camera");
+    }
+
     void validate_scenes()
     {
         const auto scene_input_value_matches = [](SceneInputType type, bool nullable,
@@ -6756,6 +6822,8 @@ private:
                                       instruction_path + "/targetRect");
                         } else if constexpr (std::is_same_v<T, SetStageTransformInstruction>) {
                             validate_stage_transform_cue(scene, instruction, instruction_path);
+                        } else if constexpr (std::is_same_v<T, SetStageCameraInstruction>) {
+                            validate_stage_camera_cue(scene, instruction, instruction_path);
                         } else if constexpr (std::is_same_v<T, SetStageLightInstruction>) {
                             if (!m_input.spatial ||
                                 !valid_stage_node_address(instruction.target.address) ||

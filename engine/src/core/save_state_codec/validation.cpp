@@ -2530,6 +2530,27 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
                   "Inherited Stage Camera has a stale Stage, invalid Camera, or invalid offset.");
     }
 
+    // Restore resolves the mount and checks the output and Camera against its Stage.
+    for (const auto& [key, camera] : save.stage_cameras) {
+        const auto& selection = key.selection_owner;
+        const bool invocation = std::holds_alternative<SavedScenePresentationOwner>(selection) ||
+                                std::holds_alternative<SavedDialoguePresentationOwner>(selection);
+        const bool visit =
+            std::holds_alternative<SavedCurrentRoomPresentationOwner>(selection) &&
+            (std::holds_alternative<SavedCurrentRoomPresentationOwner>(key.owner) ||
+             std::holds_alternative<SavedRoomPresentationOwner>(key.owner) ||
+             std::holds_alternative<SavedContinuousStagePresentationOwner>(key.owner));
+        const bool mount =
+            (std::holds_alternative<SavedContinuousStagePresentationOwner>(selection) ||
+             std::holds_alternative<SavedSessionPresentationOwner>(selection)) &&
+            selection == key.owner;
+        if (!valid_saved_owner(project, save, selection) || !(invocation || visit || mount) ||
+            !valid_saved_stage_key(project, save, {key.owner, key.slot, camera}) ||
+            !valid_stage_node_address(camera) || !camera.composition_instances.empty())
+            error("save_codec.invalid_presentation_record",
+                  "Camera Selection has a stale or mismatched owner, or an invalid Camera.");
+    }
+
     for (const auto& [key, feature] : save.stage_features) {
         if (!valid_saved_stage_key(project, save, key) || !valid_stage_node_address(key.address) ||
             key != saved_stage_feature_key(feature))

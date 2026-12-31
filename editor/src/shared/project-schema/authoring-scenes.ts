@@ -104,6 +104,7 @@ export const sceneStepTypeValues = [
   'stage-motion',
   'set-composition-inputs',
   'set-stage-transform',
+  'set-stage-camera',
   'set-stage-light',
   'set-stage-parameters',
   'set-stage-audio-playing',
@@ -785,6 +786,58 @@ const setStageTransformStepSchema = nativeOperation(
     });
   }),
 );
+export const cameraSelectionOwnerValues = [
+  'invocation',
+  'active-room',
+  'continuous',
+  'runtime-session',
+] as const;
+const setStageCameraStepSchema = nativeOperation(
+  'scene.stage-camera-selection',
+  strict({
+    ...commonRuntimeStep,
+    type: z.literal('set-stage-camera'),
+    owner: z.enum(scenePresentationOwnerValues),
+    target: strict({
+      slotId: entityIdSchema,
+      output: entityIdSchema
+        .optional()
+        .describe('A viewport ID or surface name. Omitted, the first authored viewport.'),
+    }),
+    selectionOwner: z
+      .enum(cameraSelectionOwnerValues)
+      .default('invocation')
+      .describe(
+        'How long the selection lasts. It ends with this owner or when the Stage unmounts.',
+      ),
+    camera: strict({
+      compositionInstances: z.array(z.array(entityIdSchema).min(1)).max(0),
+      terminal: z.array(entityIdSchema).min(1).max(128),
+    })
+      .optional()
+      .describe('A public Camera Node of the mounted Stage.'),
+    clear: z.literal(true).optional().describe("Removes the selection owner's choice."),
+  }).superRefine((value, ctx) => {
+    if ((value.camera === undefined) === (value.clear === undefined))
+      ctx.addIssue({
+        code: 'custom',
+        path: [value.camera ? 'clear' : 'camera'],
+        message: 'Name a Camera or clear the selection.',
+      });
+    const session = value.owner === 'runtime-session';
+    if (
+      value.selectionOwner !== 'invocation' &&
+      (value.selectionOwner === 'runtime-session') !== session
+    )
+      ctx.addIssue({
+        code: 'custom',
+        path: ['selectionOwner'],
+        message: session
+          ? 'A Session mount accepts only an invocation or Session selection.'
+          : 'A Session selection requires a Session mount.',
+      });
+  }),
+);
 const setStageLightStepSchema = strict({
   ...commonRuntimeStep,
   type: z.literal('set-stage-light'),
@@ -981,6 +1034,7 @@ export const sceneStepDataSchema = z.discriminatedUnion('type', [
   stageMotionStepSchema,
   setCompositionInputsStepSchema,
   setStageTransformStepSchema,
+  setStageCameraStepSchema,
   setStageLightStepSchema,
   setStageParametersStepSchema,
   setStageAudioPlayingStepSchema,
@@ -1340,6 +1394,15 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
         clock: 'gameplay',
         skippable: true,
         await: false,
+      };
+    case 'set-stage-camera':
+      return {
+        ...common,
+        type,
+        owner: 'active-room',
+        target: { slotId: 'default' },
+        selectionOwner: 'invocation',
+        camera: { compositionInstances: [], terminal: ['camera'] },
       };
     case 'set-stage-light':
       return {

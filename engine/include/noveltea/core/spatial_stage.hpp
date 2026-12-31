@@ -1172,6 +1172,9 @@ struct ResolvedStageOutput {
 [[nodiscard]] std::optional<ResolvedStageOutput>
 resolve_stage_output(std::span<const StageOutput> outputs,
                      const std::optional<StageOutputId>& selector);
+// Every output that a selector can name. A later viewport without an ID is left out.
+[[nodiscard]] std::vector<ResolvedStageOutput>
+stage_output_keys(std::span<const StageOutput> outputs);
 
 [[nodiscard]] inline bool stage_has_hdr_output(std::span<const StageOutput> outputs) noexcept
 {
@@ -2326,6 +2329,10 @@ lower_inline_room_stage(SpatialDefinitions& spatial, const CurrentRoomPresentati
 // The Camera of the first authored viewport, or null.
 [[nodiscard]] const StageNodeAddress* primary_stage_camera(const SpatialDefinitions& spatial,
                                                            const StageId& stage);
+// Whether `camera` names a Camera Node outside every Composition of the mounted Stage.
+[[nodiscard]] bool valid_public_stage_camera(const SpatialDefinitions& spatial,
+                                             const RoomStageMount& mount,
+                                             const StageNodeAddress& camera);
 // Whether `camera` can be the inherited baseline of a continuous Stage with a viewport.
 [[nodiscard]] bool valid_inherited_stage_camera(const SpatialDefinitions& spatial,
                                                 const StageId& stage,

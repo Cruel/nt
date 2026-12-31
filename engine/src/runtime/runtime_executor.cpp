@@ -1045,6 +1045,29 @@ resolved_node_position(const std::optional<core::RoomPresentationResolution>& ro
     return node == draft->nodes.end() ? std::nullopt : node->second.position;
 }
 
+// Empty when no such owner exists for the mount. SessionState checks the rest.
+std::optional<core::PresentationOwner>
+resolve_camera_selection_owner(const core::SessionState& state, const core::SceneFrame& frame,
+                               core::compiled::CameraSelectionOwner owner,
+                               const core::StageMountKey& mount)
+{
+    switch (owner) {
+    case core::compiled::CameraSelectionOwner::Invocation:
+        return core::ScenePresentationOwner{frame.frame_id, frame.scene};
+    case core::compiled::CameraSelectionOwner::ActiveRoom:
+        if (const auto current = state.current_room_presentation_owner())
+            return *current;
+        return std::nullopt;
+    case core::compiled::CameraSelectionOwner::Continuous:
+        if (std::holds_alternative<core::ContinuousStagePresentationOwner>(mount.owner))
+            return mount.owner;
+        return std::nullopt;
+    case core::compiled::CameraSelectionOwner::RuntimeSession:
+        return core::SessionPresentationOwner{state.presentation_session_id()};
+    }
+    return std::nullopt;
+}
+
 // An inherited Scene's committed track covers the mount with its own layer. A later direct write of
 // the mount must show, so the layers give up the channels that it names.
 core::Result<void, core::Diagnostics>
@@ -3294,6 +3317,44 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                      *m_state.blocker()}}
                                : std::optional<core::FlowRunOutcome>{
                                      core::FlowPresentationBoundaryOutcome{}};
+                } else if constexpr (std::is_same_v<T, core::compiled::SetStageCameraInstruction>) {
+                    auto owner = resolve_scene_presentation_owner(m_state, *frame, value.owner);
+                    if (!owner)
+                        return fault(owner.error());
+                    const auto mount = resolve_model_playback_mount(m_project, m_state,
+                                                                    *owner.value_if(), value.slot);
+                    if (!mount)
+                        return fault(execution_error("spatial.invalid_camera_selection_target",
+                                                     "Target Stage mount is unavailable."));
+                    if (enclosing_isolated_scene(m_project, m_state) &&
+                        std::holds_alternative<core::ContinuousStagePresentationOwner>(
+                            mount->key.owner))
+                        return fault(execution_error(
+                            "execution.scene_continuous_stage_isolated",
+                            "An isolated Scene cannot mutate the Current Room's continuous Stage"));
+                    auto selection_owner = resolve_camera_selection_owner(
+                        m_state, *frame, value.selection_owner, mount->key);
+                    if (!selection_owner)
+                        return fault(execution_error(
+                            "spatial.invalid_camera_selection_owner",
+                            "This owner cannot select a Camera on the target Stage mount"));
+                    const core::SessionState source_state = m_state;
+                    const auto source_room = m_room_presentation;
+                    const auto changed = m_state.set_stage_camera(
+                        m_project, *selection_owner, mount->key, value.output, value.camera);
+                    if (!changed)
+                        return fault(changed.error());
+                    if (auto advanced =
+                            commit(frame->scene, step, {sequential, core::SceneStepReady{}})) {
+                        m_state = source_state;
+                        return advanced;
+                    }
+                    // A hidden or repeated selection leaves the picture alone.
+                    if (!*changed.value_if())
+                        return std::nullopt;
+                    stage_pending_presentation(PendingSpatialCutOperation{}, source_state,
+                                               source_room);
+                    return core::FlowPresentationBoundaryOutcome{};
                 } else if constexpr (std::is_same_v<T, core::compiled::PlayVideoInstruction>) {
                     auto resolved_owner =
                         resolve_scene_presentation_owner(m_state, *frame, value.owner);

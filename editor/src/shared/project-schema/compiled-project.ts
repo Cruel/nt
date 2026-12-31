@@ -2493,6 +2493,18 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     skippable: z.boolean(),
     await: z.boolean(),
   }),
+  strict({
+    ...sceneInstructionCommon,
+    kind: z.literal('set-stage-camera'),
+    owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+    target: strict({ slotId: id, output: id.optional() }),
+    selectionOwner: z.enum(['invocation', 'active-room', 'continuous', 'runtime-session']),
+    camera: strict({
+      compositionInstances: z.array(z.array(id).min(1)).max(0),
+      terminal: z.array(id).min(1).max(128),
+    }).optional(),
+    clear: z.literal(true).optional(),
+  }),
   z.discriminatedUnion('mode', [
     strict({
       ...sceneInstructionCommon,

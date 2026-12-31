@@ -223,6 +223,14 @@ struct SavedStageNodeKey {
 
 // Keyed by continuous Stage. A mount that has its authored primary Camera and no offset is omitted.
 using SavedInheritedStageCameras = std::map<StageId, InheritedStageCamera>;
+struct SavedStageCameraSelectionKey {
+    SavedPresentationOwner owner;
+    StageMountSlotId slot;
+    StageOutputKey output;
+    SavedPresentationOwner selection_owner;
+    auto operator<=>(const SavedStageCameraSelectionKey&) const = default;
+};
+using SavedStageCameraSelections = std::map<SavedStageCameraSelectionKey, StageNodeAddress>;
 using SavedStageDesiredState = std::map<SavedStageNodeKey, TransformOverride>;
 using SavedStageLightState = std::map<SavedStageNodeKey, LightOverride>;
 using SavedStageParameterState = std::map<SavedStageNodeKey, StageParameterOverride>;
@@ -528,6 +536,7 @@ struct SaveState {
     // Every live cinematic, in stacking order.
     std::vector<SavedCinematic> cinematics = {};
     SavedInheritedStageCameras inherited_stage_cameras = {};
+    SavedStageCameraSelections stage_cameras = {};
 };
 
 [[nodiscard]] Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,

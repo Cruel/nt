@@ -213,6 +213,29 @@
       "clipNeedsIsolation": "Isto gira um recorte filho para fora dos eixos. Ative Flatten no Node dono do recorte e defina seus limites."
     }
   },
+  "stageCamera": {
+    "title": "Definir Camera do Stage",
+    "add": "Adicionar Camera do Stage",
+    "mount": "Montagem do Stage",
+    "output": "Saída",
+    "primaryViewport": "Primeira viewport",
+    "camera": "Camera",
+    "selectionOwner": "A seleção dura durante",
+    "clear": "Limpar a seleção deste proprietário",
+    "unavailable": "{{name}} (indisponível)",
+    "owners": {
+      "invocation": "Esta Scene",
+      "active-room": "A visita à Room",
+      "continuous": "O Stage contínuo",
+      "runtime-session": "A Session"
+    },
+    "issues": {
+      "mount": "Nenhum Stage conhecido usa este slot. O runtime faz a verificação.",
+      "output": "Nenhum Stage neste slot tem esta saída.",
+      "camera": "Nenhum Stage neste slot tem uma Camera pública neste caminho.",
+      "selectionOwner": "Este proprietário não pode selecionar uma Camera nesta montagem."
+    }
+  },
   "stageImpulse": {
     "title": "Injetar impulso no palco",
     "add": "Adicionar impulso ao palco",

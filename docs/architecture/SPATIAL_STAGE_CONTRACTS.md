@@ -140,6 +140,28 @@ native authoring, the compiled decoder and Stage validation.
   override the authored output, the Room mount `camera` and the inherited baseline.
 - A drafted Camera never becomes the inherited baseline.
 
+A live Camera Selection is a layer in `SessionState` (`StageCameraSelections`), one per physical mount,
+output and selection owner. `SessionState::set_stage_camera()` is the only writer, also for Load. The
+first of these that exists decides each output:
+
+1. The innermost Scene or Dialogue invocation. A Dialogue suspended by a Handoff keeps its layer but takes
+   no part until it resumes.
+2. The current Room visit
+3. The continuous Stage
+4. The Session
+5. The resolved mount: `resolve` hooks, then the Room mount `camera` or the inherited baseline
+6. The authored output
+
+- Layers change only which Camera an output uses, never the baseline or a Node.
+- A layer ends with its owner or its physical mount, whichever comes first. Discarding a handed-off
+  Dialogue removes its layer.
+- A Save File stores the layers in `presentation.stageCameras`. A record without `output` is for the first
+  authored viewport. Load rejects a primary viewport saved with its ID, an unknown output or Camera, and an
+  owner that the mount does not accept.
+- The first visible viewport in authored order decides the implicit Audio Listener and the `activeCamera`
+  gaze target. Surface outputs never do. Gaze uses the selected Camera for every output of the mount, so a
+  Model has one pose.
+
 ### Inherited Camera
 
 Each continuous mount stores its baseline primary Camera (`InheritedStageCamera`), apart from desired

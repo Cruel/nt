@@ -153,6 +153,12 @@ Pan, zoom and rotation change the saved view. Focus, shake, punch and flash do n
 target once and does not follow it. `contain` keeps the view inside the world bounds; `overscan` does
 not.
 
+Which Camera a Stage output shows is separate from that view and from Node transforms. A
+[Camera Selection](../architecture/SPATIAL_STAGE_CONTRACTS.md#output-names-and-camera-selection) is keyed by
+selection owner, physical mount and output, and its owner can differ from the owner of the mount. Changing
+the winning selection publishes one cut. A write that leaves the winner as it was publishes nothing and
+starts no operation.
+
 ### Material parameters
 
 A desired parameter is keyed by owner, occurrence, Material and uniform. It holds a value or a binding to

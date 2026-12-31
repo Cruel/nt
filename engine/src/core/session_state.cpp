@@ -1280,6 +1280,9 @@ void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) 
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
     if (const auto* continuous = std::get_if<ContinuousStagePresentationOwner>(&owner))
         m_inherited_stage_cameras.erase(continuous->stage);
+    std::erase_if(m_stage_cameras, [&owner](const auto& value) {
+        return value.first.selection_owner == owner || value.first.mount.owner == owner;
+    });
     std::erase_if(m_stage_lights,
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_stage_parameters,
@@ -1369,6 +1372,7 @@ Result<void, Diagnostics> SessionState::remove_mounted_stage(const StageMountKey
         return Result<void, Diagnostics>::success();
     std::erase_if(m_desired_mounted_stages, [&](const auto& mount) { return mount.key == key; });
     std::erase_if(m_stage_desired, [&](const auto& entry) { return entry.first.mount == key; });
+    std::erase_if(m_stage_cameras, [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_stage_lights, [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_stage_parameters, [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_stage_audio, [&](const auto& entry) { return entry.first.mount == key; });
@@ -1414,6 +1418,8 @@ Result<void, Diagnostics> SessionState::upsert_mounted_stage(const CompiledProje
         if (found->stage != mount.stage) {
             const auto key = mount.key;
             std::erase_if(m_stage_desired,
+                          [&](const auto& entry) { return entry.first.mount == key; });
+            std::erase_if(m_stage_cameras,
                           [&](const auto& entry) { return entry.first.mount == key; });
             std::erase_if(m_stage_lights,
                           [&](const auto& entry) { return entry.first.mount == key; });
@@ -1548,18 +1554,17 @@ Result<void, Diagnostics> SessionState::set_stage_node_transform(const CompiledP
 }
 
 namespace {
-std::optional<StageId> resolve_authored_stage(const CompiledProject& project,
-                                              const SessionState& state, const StageNodeKey& key)
+std::optional<StageId> resolve_mounted_stage(const CompiledProject& project,
+                                             const SessionState& state, const StageMountKey& key)
 {
     const auto* spatial = project.spatial();
-    if (!spatial || !valid_stage_node_address(key.address))
+    if (!spatial)
         return std::nullopt;
     std::optional<StageId> stage_id;
-    if (const auto* mounted = state.mounted_stage(key.mount))
+    if (const auto* mounted = state.mounted_stage(key))
         stage_id = mounted->stage;
-    else if (const auto* continuous =
-                 std::get_if<ContinuousStagePresentationOwner>(&key.mount.owner)) {
-        if (!valid_continuous_stage_node(*spatial, key))
+    else if (const auto* continuous = std::get_if<ContinuousStagePresentationOwner>(&key.owner)) {
+        if (key != continuous_stage_mount_key(continuous->stage))
             return std::nullopt;
         stage_id = continuous->stage;
     } else {
@@ -1577,12 +1582,11 @@ std::optional<StageId> resolve_authored_stage(const CompiledProject& project,
                 }
                 return std::nullopt;
             },
-            key.mount.owner);
+            key.owner);
         if (room)
             if (const auto* mounts =
                     room_configuration_mounts(*spatial, *room, runtime_room(state, *room))) {
-                const auto mount =
-                    std::ranges::find(*mounts, key.mount.slot, &RoomStageMount::slot);
+                const auto mount = std::ranges::find(*mounts, key.slot, &RoomStageMount::slot);
                 if (mount != mounts->end())
                     stage_id = mount->stage;
             }
@@ -1593,6 +1597,17 @@ std::optional<StageId> resolve_authored_stage(const CompiledProject& project,
     if (stage == spatial->stages.end())
         return std::nullopt;
     return stage_id;
+}
+
+std::optional<StageId> resolve_authored_stage(const CompiledProject& project,
+                                              const SessionState& state, const StageNodeKey& key)
+{
+    const auto* spatial = project.spatial();
+    if (!spatial || !valid_stage_node_address(key.address) ||
+        (std::holds_alternative<ContinuousStagePresentationOwner>(key.mount.owner) &&
+         !state.mounted_stage(key.mount) && !valid_continuous_stage_node(*spatial, key)))
+        return std::nullopt;
+    return resolve_mounted_stage(project, state, key.mount);
 }
 
 std::optional<StageId> resolve_authored_world_stage(const CompiledProject& project,
@@ -2109,6 +2124,86 @@ SessionState::change_stage_node_transform(const CompiledProject& project, const 
         consume_inherited_camera_offset(key);
     write.serial = mark_stage_channel_writes({{key, std::move(named)}}, StageChannelWriter::Direct);
     return Result::success(std::move(write));
+}
+
+const StageNodeAddress* SessionState::selected_stage_camera(const StageMountKey& mount,
+                                                            const StageOutputKey& output) const
+{
+    if (m_stage_cameras.empty())
+        return nullptr;
+    const auto layer = [&](PresentationOwner owner) -> const StageNodeAddress* {
+        const auto found = m_stage_cameras.find({mount, output, std::move(owner)});
+        return found == m_stage_cameras.end() ? nullptr : &found->second;
+    };
+    std::set<FlowFrameId> suspended;
+    for (const auto& frame : m_flow_stack)
+        if (const auto* scene = std::get_if<SceneFrame>(&frame); scene && scene->dialogue_handoff)
+            suspended.insert(scene->dialogue_handoff->dialogue_frame);
+    for (auto frame = m_flow_stack.rbegin(); frame != m_flow_stack.rend(); ++frame) {
+        const StageNodeAddress* selected = nullptr;
+        if (const auto* scene = std::get_if<SceneFrame>(&*frame))
+            selected = layer(ScenePresentationOwner{scene->frame_id, scene->scene});
+        else if (const auto* dialogue = std::get_if<DialogueFrame>(&*frame);
+                 dialogue && !suspended.contains(dialogue->frame_id))
+            selected = layer(DialoguePresentationOwner{dialogue->frame_id, dialogue->dialogue});
+        if (selected)
+            return selected;
+    }
+    if (const auto current = current_room_presentation_owner())
+        if (const auto* selected = layer(*current))
+            return selected;
+    // A continuous or Session layer always belongs to the owner of its mount.
+    return std::holds_alternative<ContinuousStagePresentationOwner>(mount.owner) ||
+                   std::holds_alternative<SessionPresentationOwner>(mount.owner)
+               ? layer(mount.owner)
+               : nullptr;
+}
+
+Result<bool, Diagnostics> SessionState::set_stage_camera(const CompiledProject& project,
+                                                         const PresentationOwner& selection_owner,
+                                                         const StageMountKey& mount,
+                                                         const std::optional<StageOutputId>& output,
+                                                         std::optional<StageNodeAddress> camera)
+{
+    using Result = core::Result<bool, Diagnostics>;
+    if (!presentation_owner_is_active(selection_owner) ||
+        !valid_stage_camera_selection_owner(selection_owner, mount.owner))
+        return Result::failure(
+            feature_error("spatial.invalid_camera_selection_owner",
+                          "This owner cannot select a Camera on the target Stage mount"));
+    const auto stage = validate_presentation_owner(project, mount.owner)
+                           ? resolve_mounted_stage(project, *this, mount)
+                           : std::nullopt;
+    // Aliases are not physical mounts. An authored Room mount belongs to its visit, or to the
+    // continuous Stage.
+    if (!stage ||
+        (!mounted_stage(mount) && (std::holds_alternative<RoomPresentationOwner>(mount.owner) ||
+                                   normalize_configured_room_mount(*project.spatial(), mount.owner,
+                                                                   {mount.slot, *stage}) != mount)))
+        return Result::failure(feature_error("spatial.invalid_camera_selection_target",
+                                             "A Camera Selection requires a mounted Stage"));
+    const auto& definition = project.spatial()->stages.find(*stage)->second;
+    const auto resolved = resolve_stage_output(definition.outputs, output);
+    if (!resolved)
+        return Result::failure(feature_error(
+            "spatial.invalid_camera_selection_output",
+            output ? "The target Stage has no output named " + output->text()
+                   : "The target Stage has no viewport output. Name a surface output"));
+    if (camera && !valid_public_stage_camera(*project.spatial(), {mount.slot, *stage}, *camera))
+        return Result::failure(feature_error("spatial.invalid_camera_selection",
+                                             "A Camera Selection requires a public Camera Node of "
+                                             "the target Stage"));
+    const auto winner = [&]() -> std::optional<StageNodeAddress> {
+        const auto* selected = selected_stage_camera(mount, resolved->key);
+        return selected ? std::optional{*selected} : std::nullopt;
+    };
+    const auto before = winner();
+    const StageCameraSelectionKey key{mount, resolved->key, selection_owner};
+    if (camera)
+        m_stage_cameras.insert_or_assign(key, std::move(*camera));
+    else
+        m_stage_cameras.erase(key);
+    return Result::success(before != winner());
 }
 
 void SessionState::remove_scene_presentation(const FlowFrame& frame) noexcept

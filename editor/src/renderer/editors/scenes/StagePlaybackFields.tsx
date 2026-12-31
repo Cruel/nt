@@ -50,7 +50,12 @@ export function stageNodeTargets(
   project: AuthoringProject,
   scene: SceneData,
   owner: Step['owner'],
-  accepts: (node: StageNodeData, key: string, record: SpatialRecordData) => boolean,
+  accepts: (
+    node: StageNodeData,
+    key: string,
+    record: SpatialRecordData,
+    target: Step['target'],
+  ) => boolean,
 ) {
   const choices = new Map<string, Step['target']>();
   function visit(
@@ -65,7 +70,7 @@ export function stageNodeTargets(
       const terminal = [...parent, node.id];
       const address = { compositionInstances: instances, terminal };
       const key = slotId + ' / ' + addressLabel(address);
-      if (accepts(node, key, record)) choices.set(key, { slotId, address });
+      if (accepts(node, key, record, { slotId, address })) choices.set(key, { slotId, address });
       if (
         node.composition &&
         instances.length < 16 &&

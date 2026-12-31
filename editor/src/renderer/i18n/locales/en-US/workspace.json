@@ -213,6 +213,29 @@
       "clipNeedsIsolation": "This turns a child clip away from the axes. Flatten the Node that owns the clip and give it bounds."
     }
   },
+  "stageCamera": {
+    "title": "Set Stage Camera",
+    "add": "Add Stage Camera",
+    "mount": "Stage mount",
+    "output": "Output",
+    "primaryViewport": "First viewport",
+    "camera": "Camera",
+    "selectionOwner": "Selection lasts for",
+    "clear": "Clear this owner's selection",
+    "unavailable": "{{name}} (unavailable)",
+    "owners": {
+      "invocation": "This Scene",
+      "active-room": "The Room visit",
+      "continuous": "The continuous Stage",
+      "runtime-session": "The Session"
+    },
+    "issues": {
+      "mount": "No known Stage uses this slot. The runtime checks it.",
+      "output": "No Stage in this slot has this output.",
+      "camera": "No Stage in this slot has a public Camera at this path.",
+      "selectionOwner": "This owner cannot select a Camera on this mount."
+    }
+  },
   "stageImpulse": {
     "title": "Inject Stage impulse",
     "add": "Add Stage impulse",
