@@ -76,12 +76,12 @@ flowchart LR
 | Spec | Dependencies | Readiness | Core Focus |
 |---|---|---|---|
 | **1. Same-Stage Camera Choreography & Direct Stage Transform/FOV Easing** | None | Specced ([#1076](https://github.com/Cruel/nt/issues/1076), [ADR 0030](../../adr/0030-stage-camera-selection-and-direct-transform-easing.md)) | Per-output Camera Selection, synchronized Stage Node transform and lens easing, captured `lookAt`, continuous Camera inheritance and pure resolve hooks. |
-| **2. Spatial Controller Primitives, Kinematic `Collider`, 3D Input & Two-Way Controller ↔ RmlUi Channel** | None | Pre-grilling | World-space queries & projection (`world_position`/`rotation`/`matrix`, `world_to_screen`, `screen_to_ray`, `pick_at`), generalized `Collider` attachment + stateless `move_and_slide` / `overlap` / `raycast`, pointer lock & analog gamepad axes, and a two-way strictly `Disposable` data/event channel between `Stage Controller`s and RmlUi Layouts. |
+| **2. Spatial Controller Primitives, Kinematic `Collider`, 3D Input & Two-Way Controller ↔ RmlUi Channel** | Shared aim solver and selectors with **1**, either delivery order | Ready for `noveltea-to-spec` ([ADR 0031](../../adr/0031-stage-controller-spatial-queries-and-hud-channels.md)) | World-space queries and projection, planar movement and 3D Collider queries, pointer lock, analog gamepad axes and disposable HUD Channels. |
 | **3A. Interactive Dialogue & Audio-Synced ActiveText** | None *(shares Voice playhead & prepared sidecar seam with **3B**)* | In progress (`#1049`, `#1050`–`#1053` merged, `#1054`–`#1063` open, ADR `0028`) | Mid-line Dialogue interrupts, payloads, branching continuations & testimony navigation; out-of-band displayed-grapheme point & span cues + `[say=...]` phonetic tag; optional `[0, 1]` expression weight; ActiveText reveal audio blips; prepared audio-to-text reveal timing track playback + waveform adjustment & canonical track import. |
 | **3B. Stylized 15-Viseme Lip-Sync & Expressive Avatar Polish** | Sequenced seams on `#1049` (`#1057`, `#1058`, `#1059`, `#1060`, `#1061`; `#1052` & `#1053` merged) | Specced (`#1064`, ADR `0029` — ticketing) | `model_limits::morph_targets` `64 → 256` per mesh (`4M` sparse deltas/model) + host-prepared blink-safe per-vertex `mouth_mask`; canonical 15-viseme / VRM-5 prepared lip-sync with decoupled zero-AI MFCC generator, waveform Viseme lane & Audio Asset Character audition; categorical Expression ↔ 15-viseme smooth mouth override, post-smoothing `PP` closure & `[0, 1]` VRM clamping; Twink-backed `Disposable` expression/gaze smoothing; customizable gaze weights, eye-only offsets & blink presets/triggers. |
 | **4. 3D / Point-and-Click Ergonomics & UI/World Bridge** | Soft dependency on **Spec 2** (shared pointer/input conventions) | Pre-grilling *(modular — may grill as one spec or split per slice)* | Live `SurfaceOutput` embeds inside RmlUi + diegetic `Render Surface` pointer UV input forwarding; `Model Node` bone sockets; authored logical pixel dimensions for `LayoutSurface`; Inventory drag-and-drop onto Room-claimed `Drop Surface`s. |
 
-> **Schema cutover coordination:** Even though Specs 1, 2, 3A, and 3B are architecturally independent, serialize atomic cutovers touching `engine/contracts/stage-node-attachments.json`, `contracts.tsv`, compiled-project wire, Save File V1, or `feature-lab` under `SCHEMA_VERSION_POLICY.md`. When grilling **3A** and **3B** back-to-back, pass the first spec's proposed ADR into the second session so the shared Voice playhead timestamp (`RuntimeAudioAdapter`) and prepared Audio Asset sidecar convention align cleanly.
+> **Schema cutover coordination:** Serialize atomic cutovers touching `engine/contracts/stage-node-attachments.json`, `contracts.tsv`, compiled-project wire, Save File V1, or `feature-lab` under `SCHEMA_VERSION_POLICY.md`. Specs 1 and 2 share one domain aim solver and the ADR 0030 selector conventions. Coordinate those changes regardless of implementation order. When grilling **3A** and **3B** back-to-back, pass the first spec's proposed ADR into the second session so the shared Voice playhead timestamp (`RuntimeAudioAdapter`) and prepared Audio Asset sidecar convention align cleanly.
 
 ---
 
@@ -119,6 +119,8 @@ flowchart LR
 
 ### 2. Spatial Controller Primitives, Kinematic `Collider`, 3D Input & Two-Way Controller ↔ RmlUi Channel
 
+**Grilling complete.** [ADR 0031](../../adr/0031-stage-controller-spatial-queries-and-hud-channels.md) records the accepted design. The next step is `noveltea-to-spec` for one parent issue. Coordinate the shared domain aim solver, Camera Selection and mount selectors with [ADR 0030](../../adr/0030-stage-camera-selection-and-direct-transform-easing.md).
+
 **Primary Goals:**
 1. Give `Stage Controller` Lua the missing spatial math, projection, and picking primitives needed to script 3D evidence examination, 3D levers/dials, crosshair inspection, and floating 3D prompts without engine hardcoding.
 2. Replace dedicated "walkable regions" with a general, lightweight, deterministic **kinematic `Collider` attachment + spatial queries** (`move_and_slide`, `overlap`, `raycast`) that covers *Danganronpa* / *Hotel Dusk* corridor exploration and *Myst* ray interactions without introducing a rigid-body physics engine.
@@ -127,34 +129,43 @@ flowchart LR
 
 **Planned Scope:**
 - **World-Space & Projection Primitives in `Stage Controller`:**
-  - `ControllerNode`: `world_position()`, `world_rotation()`, `world_matrix()`, and `look_at(target, up?)` helper.
-  - `ControllerContext`: `world_to_screen(vec3, output?)`, `screen_to_ray(x, y, output?)`, and `pick_at(x, y, output?)` (testing admitted `Input Region`s at an arbitrary reticle position, not just the OS mouse pointer).
+  - `ControllerNode`: `world_position()`, `world_rotation()`, `world_matrix()`, `local_to_world(point)`, `world_to_local(point)` and `look_at(target, up?)`. Aim from the pivot. Advise authors aiming a Camera with a nonzero pivot to use a zero-pivot Camera under a parent rig for exact framing.
+  - `ControllerContext`: `viewport`, `world_to_screen` (unclamped pixels and viewport-relative coordinates, omitted behind the Camera), World `screen_to_ray`, Canvas `screen_to_world` and reticle `pick_at`. Follow ADR 0030 output selectors. Use current logical Camera and lens writes even under pointer lock.
 - **Generalized Kinematic `Collider` Attachment & Stateless Queries:**
-  - Register `collider` in `engine/contracts/stage-node-attachments.json` (valid on 2D Canvas and 3D World Stage Nodes) with `role` (`solid` | `trigger`), collision `layers` bitmask, and analytic shapes (`box`, `sphere`, `cylinder`/`capsule`, 2D/XZ `polygon`, with optional boundary/inverted-polygon containment for room perimeters).
+  - Register `collider` in `engine/contracts/stage-node-attachments.json` (valid on 2D Canvas and 3D World Stage Nodes) with multiple named Colliders per Node. Support solids, triggers, polygonal containment unions and disposable enabled-state and layer overrides. Include transient Colliders and spawned Compositions.
   - Pure, stateless, deterministic C++ query functions in `noveltea_domain` exposed to `Stage Controller`:
-    - `ctx:move_and_slide(origin, delta, radius, layerMask?)` (wall-sliding kinematic sweep with contact normals & hit node/tag info)
+    - `ctx:move_and_slide(origin, delta, radius, options?)` (continuous swept circle on Canvas XY or World XZ, optional mover vertical extent, default four slides and full contact identities). Invalid starts stay put. `ctx:nearest_valid_position(...)` requires finite positive `max_distance` up to 1,000 m or 65,536 Canvas reference pixels. Exhausting the deterministic work budget returns `spatial.query_budget_exceeded`.
     - `ctx:overlap_point / overlap_sphere / overlap_box(...)` (trigger volumes, proximity prompts, floor-material zones)
-    - `ctx:raycast(origin, dir, maxDistance, layerMask?)` (first-person inspection, line-of-sight, 3D drag planes)
-  - Zero hidden physics state; shapes read the Stage's evaluated transforms. Edit-only `ViewportEditOverlay` wireframe gizmos in the Stage Editor.
+    - `ctx:raycast(...)` (first-person inspection, line-of-sight, 3D drag planes)
+  - Evaluate only enabled, selected geometry. Tilted World solids and triggers support inspection. Planar movement requires upright obstacles where orientation matters. Use `node:collider_identity(collider_id)` to exclude a shape before the first query. Provide edit-only `ViewportEditOverlay` wireframes.
 - **3D Host Input (Pointer Lock & Analog Gamepad Axes):**
-  - Controller-scoped relative mouse / pointer lock (`dx, dy` deltas in `on_pointer_move`, auto-released on `Escape`, focus loss, modal UI, or unmount, with Web/Emscripten pointer-lock compatibility).
-  - Analog gamepad stick & trigger axes exposed via `HostInputRouter` and `StageController` (`ctx.input:analog_axis(...)` with deadzone handling), preserving existing digital action bindings.
+  - Route locked mouse motion, buttons and wheel exclusively to the owner. Follow [ADR 0031's locked event contract](../../adr/0031-stage-controller-spatial-queries-and-hud-channels.md#unlocking-the-mouse-is-separate-from-cancelling-an-activity). Clear hover, return `nil` from `ctx.input:pointer()` and suspend cursor arbitration until immediate resumption on release. The first physical Escape only unlocks. Cover desktop and Web acquisition, denial and release.
+  - Expose `ctx.input:analog_axis(...)` and `ctx.input:stick(...)` with scalar and radial deadzones while preserving existing digital actions.
 - **Two-Way Disposable `Stage Controller` ↔ RmlUi Channel:**
-  - **Controller → RmlUi:** A controller publishes transient structured values (`ctx:set_hud_value(key, value)` / `ctx:patch_hud(table)` scoped to its mount slot or active `Stage Activity`) projected into RmlUi's `noveltea` data model at presentation frame rate—zero `SessionState` mutation, zero Save/Replay bloat, works inside read-only modal `Stage Activity` controllers.
-  - **RmlUi → Controller:** Mounted Gameplay / Activity-overlay Layouts dispatch typed disposable UI events directly to a target controller (`Game.ui.send_stage_event(...)`), handled by an optional `on_ui_event(ctx, name, payload)` controller export. Authoritative story outcomes still flow strictly through `ctx:finish` / `ctx:cancel` / `emit_signal` / Ambient batches per ADR `0010`.
+  - **Controller → RmlUi:** A Layout declares `contract.hud`. Controllers publish disposable structured values through `ctx:set_hud_value(key, value)` and `ctx:patch_hud(table)` to the mount-local `hud` root of the `noveltea` model. Flush mount writes before an Activity overlay first appears.
+  - **Activity overlays:** Inherit the primary Controller's `hudLayout` unless `showHud: false`. Expose the inherited Layout in the Scene Editor. Default to hiding ambient gameplay Layouts and allow an explicit display-only `duringModalActivity: visible` override. Neither policy lets a background Layout influence input, pause, dismissal or the cursor.
+  - **Inset placement:** Keep the overlay full-viewport. Expose mount-local `activity_bounds` beside `hud` in `noveltea`. Non-Activity Mounts report `available = false` with a full-viewport rectangle and `nil` from `Game.mount_context():activity_bounds()`. Unhandled clicks outside the Activity stay inside the modal boundary.
+  - **Ambient connections:** Persist the declarative mount selector, public Controller path and visibility policy. Restore against fresh occurrences. Expose `hud_connected` beside `hud` and through `Game.mount_context():hud_connected()`.
+  - **RmlUi → Controller:** Mounted gameplay Layouts and optional Activity-owned overlays send typed disposable UI events to a connected Controller (`Game.ui.send_stage_event(...)`), handled by an optional `on_ui_event(ctx, name, payload)` controller export. Only the primary Activity Controller may settle through `ctx:finish` or `ctx:cancel`. Ambient gameplay commands and signals use the existing atomic batches under ADR `0010`.
 
-**Existing Code Seams to Read Before Grilling:**
+**Reference docs and code seams for the specification:**
 - `docs/adr/0010-stage-controllers-and-activities.md`, `docs/ui/RMLUI_RUNTIME_UI.md`, `docs/ui/LAYOUT_MOUNTS.md`
-- `engine/contracts/stage-controller-api.json`, `engine/contracts/stage-node-attachments.json`, `engine/contracts/rmlui-data-model.json`
+- `engine/contracts/stage-controller-api.json`, `engine/contracts/stage-node-attachments.json`, `engine/contracts/rmlui-data-model.json`, `engine/contracts/lua-api.json`
 - `engine/src/script/lua/bind_stage_controller.cpp`, `engine/src/host/stage_controller_host.cpp`, `engine/src/host/host_input_router.cpp`
-- `engine/include/noveltea/core/spatial_stage.hpp`, `engine/include/noveltea/core/spatial_math.hpp`
+- `engine/include/noveltea/core/spatial_stage.hpp`, `engine/include/noveltea/core/spatial_math.hpp`, `engine/src/core/spatial_math.cpp`, `engine/src/stage_presentation.cpp`
+- `engine/include/noveltea/core/layout_contracts.hpp`, `editor/src/shared/project-schema/authoring-layouts.ts`, `engine/src/core/feature_contract_graph.cpp`
+- `engine/src/presentation/runtime_layout_manager.cpp`, `engine/src/host/cursor_presentation.cpp`
 - `engine/src/ui/rmlui/runtime_ui.cpp`, `engine/src/ui/rmlui/runtime_ui_data_model.cpp`, `engine/src/ui/rmlui/rmlui_host.cpp`
 
-**Pre-Grilling Decision Frontier:**
-1. **`Collider` shape scope & 2D vs. 3D:** Should v1 `move_and_slide` be planar 2D/XZ (circle/capsule vs. boxes & polygons, covering *Danganronpa* / *Hotel Dusk* / *Myst* cleanly) or full 3D sphere/capsule vs. oriented boxes from day one? Should `VRMC_springBone` optionally read Stage `Collider`s (e.g., capes resting on chairs/floors) now or as a follow-up?
-2. **Two-way Controller ↔ RmlUi contract & typing:** Should the disposable HUD channel be an explicitly declared contract on the Stage/Activity/Layout (validated statically like `CompositionContract`, enabling clean Editor preview mocking) or an open typed-value map (using `PersistableValue`/scalar/array shapes without project-level declarations)? Also settle whether pure-RmlUi Layouts without a `Stage Controller` need an opt-in `on_tick(dt)` hook or if real-time loops should stay exclusively in `Stage Controller`.
-3. **Pointer lock lifecycle & Web parity:** Define exact interaction between controller pointer lock, `HostInputRouter` priority, `Escape` handling (`escapeBehavior`), and browser pointer-lock user-gesture requirements on Web/WASM.
-4. **Transient colliders & picking alignment:** Can `Stage Controller` spawn transient colliders (bounded by `maxTransientNodes`), and should `ctx:raycast` optionally query `Input Region`s and `Collider`s through separate flags or separate functions?
+**Verification handoff for `noveltea-to-spec`:**
+- **V1:** Change each public contract atomically with its producers, consumers, generated references, fixtures and parity checks. Exercise geometry in `tests/core/spatial_stage_tests.cpp`, Lua and input in `tests/host/stage_controller_runtime_tests.cpp`, `tests/host/stage_controller_contract_tests.cpp` and `tests/host/host_input_router_tests.cpp`. Verify locked event field presence, stale pointer suppression and immediate cursor recovery without a click.
+- **V1:** Exercise per-Mount model isolation, bounds defaults, first-frame values and suppression in `tests/ui/runtime_ui_data_model_tests.cpp` and `tests/ui/runtime_layout_manager_tests.cpp`. Cover Activity authority and restoration in `tests/script/typed_runtime_session_stage_controller_tests.cpp` and headless outcomes in `tests/native_cli/stage_activity.py`.
+- **V2:** Assign integrated acceptance below to one certification owner blocked by all implementation slices. Set the deterministic geometry work limit from benchmarks before certification. Include Web pointer-lock gestures and denial, cross-feature regression and Agent Kit drift review. Leave packaged release and physical-device qualification to V3.
+
+**Integrated acceptance:**
+- Build a connected Feature Lab exploration and inspection station. Cross adjoining rooms around a courtyard, open a door with a separate proximity trigger, carry a continuous Stage between Rooms and explicitly commit exploration position at a meaningful checkpoint.
+- Use mouse look, gamepad movement, a minimap, floating prompts and reticle picking. Open an inset 3D evidence Activity with drag rotation, rotate/reset/examine/cancel controls and a display-only ambient overlay.
+- Add a Canvas companion for polygon movement, mirrored geometry and transient triggers. Automate numeric boundaries, failed admission, stale identities, budget exhaustion, Save reconstruction, Replay at different frame rates and input arbitration. Check HUD budgets and seam tolerances on native and Web. Require ordinary 2D VN parity with zero unused allocations or per-frame work for these features.
 
 ---
 

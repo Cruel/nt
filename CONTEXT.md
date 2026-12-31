@@ -288,10 +288,13 @@ An immutable engine-owned snapshot of activation pointer/source geometry carried
 An engine-owned persistable state value addressed independently from a Layout Mount by a stable scope, semantic owner, and key. A Slot may outlive an unmounted Layout and hydrate a later Mount, while transient Lua and DOM state remain occurrence-local.
 
 **Layout Contract**:
-The declared typed boundary of a Layout's mount inputs, optional Layout Signals, and optional local-state persistence participation. System Layout Roles provide engine-defined contracts, while custom Layouts may define project-specific contracts and reuse admitted standard data facets.
+The typed boundary of a Layout's mount inputs, Layout Signals, HUD Channel and local-state persistence. System Layout Roles have fixed engine contracts. Custom Layouts can declare their own contracts and reuse standard data facets.
 
 **Layout Signal**:
 An optional named, typed semantic message emitted by a Layout Mount to its owner. Layout Signals cross the reusable Layout boundary; internal pointer, focus, and other DOM events remain private UI behavior.
+
+**HUD Channel**:
+A disposable connection between a Stage Controller and a Layout Mount. The Controller publishes values for the Layout to display, and the Layout sends events back to the Controller.
 
 **System Layout Role**:
 An engine-defined runtime UI responsibility, such as the game HUD or pause menu, whose lifecycle, authority, and fallback behavior remain fixed when a Project supplies a replacement Layout.
@@ -303,7 +306,7 @@ An engine-defined composition stratum that governs how presentation occurrences 
 A backend-neutral data tree containing null, boolean, integer, finite number, string, arrays, and string-keyed objects. It mirrors JSON's value domain without making a JSON document or Lua table authoritative runtime state.
 
 **State Shape**:
-A Project-authored recursive contract for a Persistable Value, composed from scalars, Objects, Lists, Maps, Tuples, and One Of variants. An explicit Any Persistable Value node permits unstructured data while intentionally reducing field-level validation and tooling.
+A Project-authored description of the Persistable Values a field accepts, built from booleans, integers, numbers, strings, arrays and objects. A HUD Channel may also explicitly allow any Persistable Value.
 
 **Desired Presentation State**:
 Typed reconstructible intent describing what should currently exist in a presentation context. It remains authoritative independently of finite operations and disposable backend realization.
@@ -382,7 +385,7 @@ The set of images, Continuous Captures and findings produced by applying one Rev
 A mount-owned Lua behavior attached to a Stage Node (on a Stage or Composition) that drives disposable subtree visuals, bounded transient child nodes, spatial input handling, and gameplay signals or commands across its owning occurrence lifetime without serializing Lua VM state.
 
 **Stage Activity**:
-A Flow-blocking modal Scene invocation that mounts a Stage with one uniquely owning Stage Controller and typed inputs under a checkpoint barrier, suppresses Room Exploration while keeping Shell UI active, and resumes Scene Flow with a declared typed outcome and optional payload.
+A modal Scene invocation that mounts a Stage with typed inputs, one primary Stage Controller and an optional overlay Layout under a checkpoint barrier. It suspends Room Exploration and Scene Flow while keeping Shell UI available, then returns a declared outcome and optional payload on completion.
 _Avoid_: Minigame Mode
 
 **Composition**:
@@ -412,6 +415,9 @@ A non-seekable, disposable continuous presentation filter (such as pointer paral
 
 **Input Region**:
 A spatial hit-test and optional shader-highlight geometry attachment on a Stage Node—using 2D shapes or configurable masks (with hit tolerance), 3D primitive meshes, or 3D volumes—that resolves ray or 2D pointer intersections into a structured hit result (Stage Node, Input Region, local and world intersection positions, 3D ray distance, and optional UV coordinates and surface normal) for semantic VN targets, world-projected Layouts, or scripted controllers.
+
+**Collider**:
+A Stage Node attachment defining a solid obstacle, a trigger zone or a containment boundary for spatial queries within one mounted Stage. A Collider and an Input Region can describe different parts of the same Node.
 
 **Stage Output**:
 A view of a Stage through one of its Cameras, directed to a viewport or a Render Surface. Several Stage Outputs can show the same Stage from different viewpoints, and Nodes of that Stage, or of a sibling mount in the same Room, Session or Scene, can show a Render Surface output as a camera feed.
