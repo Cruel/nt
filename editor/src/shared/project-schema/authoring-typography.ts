@@ -30,6 +30,21 @@ export const textStyleLocaleOverrideSchema = strict({
   letterSpacing: spacingSchema.optional(),
 });
 
+export const speechBlipConfigSchema = strict({
+  asset: fontAssetRefSchema,
+  gain: z.number().finite().min(0).max(1).default(1),
+  cadenceGraphemes: z.number().int().min(1).max(64).default(1),
+  minIntervalMs: z.number().int().min(0).max(5000).default(45),
+  pitchJitter: z.number().finite().min(0).max(0.5).default(0.05),
+  skipWhitespace: z.boolean().default(true),
+  skipPunctuation: z.boolean().default(true),
+});
+
+export const speechBlipOverrideSchema = z.union([
+  strict({ enabled: z.literal(false) }),
+  speechBlipConfigSchema,
+]);
+
 export const textStyleSchema = strict({
   extends: textStyleIdSchema.optional(),
   fontFamily: fontFamilyIdSchema.optional(),
@@ -55,6 +70,7 @@ export const textStyleSchema = strict({
     intensity: z.number().finite().nonnegative(),
   }).optional(),
   material: materialApplicationSchema.optional(),
+  speechBlip: speechBlipConfigSchema.optional(),
   localeOverrides: z.record(localeIdSchema, textStyleLocaleOverrideSchema).optional(),
 });
 
@@ -69,3 +85,5 @@ export const authoringTypographySchema = strict({
 export type AuthoringTypography = z.infer<typeof authoringTypographySchema>;
 export type FontFamily = z.infer<typeof fontFamilySchema>;
 export type TextStyle = z.infer<typeof textStyleSchema>;
+export type SpeechBlipConfig = z.infer<typeof speechBlipConfigSchema>;
+export type SpeechBlipOverride = z.infer<typeof speechBlipOverrideSchema>;

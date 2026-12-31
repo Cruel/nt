@@ -225,6 +225,8 @@ TypographyExportProjection project_typography_for_export(const core::CompiledPro
         if (style.fields.material)
             for (const auto& texture : style.fields.material->textures)
                 result.discarded_assets.insert(texture.source.text());
+        if (style.fields.speech_blip)
+            result.discarded_assets.insert(style.fields.speech_blip->asset.text());
     }
     for (const auto& id : style_materials) {
         if (retained.contains(id))

@@ -814,6 +814,10 @@ Json character_data(const Json& project, const NativeMessageProjection& messages
                     const std::string& path, const Json& data, bool archetype,
                     bool presentation_only = false)
 {
+    Json dialogue = data.at("dialogue");
+    if (dialogue.contains("speechBlip") && dialogue.at("speechBlip").is_object() &&
+        dialogue.at("speechBlip").contains("asset"))
+        dialogue["speechBlip"]["asset"] = reference(dialogue.at("speechBlip").at("asset"), "asset");
     Json defaults = Json::object({{"profileId", data.at("defaults").at("profileId")},
                                   {"expressionId", data.at("defaults").at("expressionId")},
                                   {"appearanceId", data.at("defaults").at("appearanceId")}});
@@ -826,7 +830,7 @@ Json character_data(const Json& project, const NativeMessageProjection& messages
               ? Json::object({{"markup", "plain"},
                               {"source", Json::object({{"kind", "inline"}, {"text", ""}})}})
               : label_text(project, messages, data.at("displayName"), path + "/displayName")},
-         {"dialogue", data.at("dialogue")},
+         {"dialogue", std::move(dialogue)},
          {"defaults", defaults},
          {"profiles", map_array(array(data, "profiles"), profile)},
          {"expressions", map_array(array(data, "expressions"), appearance)},
@@ -2056,6 +2060,9 @@ Json lower_typography(const Json& typography)
     }
     for (auto& entry : result["styles"].object_range()) {
         auto& style = entry.value();
+        if (style.contains("speechBlip") && style.at("speechBlip").is_object() &&
+            style.at("speechBlip").contains("asset"))
+            style["speechBlip"]["asset"] = reference(style.at("speechBlip").at("asset"), "asset");
         if (!style.contains("material"))
             continue;
         const auto lowered = material_application(style.at("material"));

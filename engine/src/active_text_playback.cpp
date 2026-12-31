@@ -46,6 +46,148 @@ double active_text_speech_activity(const ActiveTextPlaybackState& state,
            .35 * std::sin(static_cast<double>(state.elapsed_seconds) * 2 * 3.141592653589793 * 5);
 }
 
+namespace {
+
+[[nodiscard]] bool is_blip_whitespace(std::string_view cluster) noexcept
+{
+    if (cluster.empty())
+        return true;
+    if (cluster.size() == 1) {
+        const unsigned char c = static_cast<unsigned char>(cluster[0]);
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
+    }
+    return cluster == "\xC2\xA0" || cluster == "\xE3\x80\x80" || cluster == "\xE2\x80\x89" ||
+           cluster == "\xE2\x80\x8B";
+}
+
+[[nodiscard]] bool is_blip_punctuation(std::string_view cluster) noexcept
+{
+    if (cluster.size() == 1) {
+        const unsigned char c = static_cast<unsigned char>(cluster[0]);
+        return (c >= 0x21 && c <= 0x2F) || (c >= 0x3A && c <= 0x40) || (c >= 0x5B && c <= 0x60) ||
+               (c >= 0x7B && c <= 0x7E);
+    }
+    return cluster == "。" || cluster == "、" || cluster == "…" || cluster == "—" ||
+           cluster == "–" || cluster == "！" || cluster == "？" || cluster == "：" ||
+           cluster == "；" || cluster == "「" || cluster == "」" || cluster == "『" ||
+           cluster == "』" || cluster == "（" || cluster == "）" || cluster == "“" ||
+           cluster == "”" || cluster == "‘" || cluster == "’" || cluster == "·" ||
+           cluster == "〜" || cluster == "《" || cluster == "》";
+}
+
+} // namespace
+
+std::optional<ActiveTextBlipRequest>
+step_active_text_speech_blip(ActiveTextBlipState& blip_state,
+                             const ActiveTextPlaybackState& playback,
+                             const ActiveTextBlipInput& input) noexcept
+{
+    if (!input.config)
+        return std::nullopt;
+    const auto& config = *input.config;
+    // On a new instance, keep initial_graphemes as passed only if instance_id changed;
+    // reset_playback() clears instance_id to 0 before the next line.
+    if (playback.instance_id != blip_state.instance_id)
+        blip_state.reset(playback.instance_id, 0, config.min_interval_ms);
+
+    if (!input.gameplay_paused && input.delta_seconds > 0.0f &&
+        std::isfinite(input.delta_seconds)) {
+        const double delta_ms = static_cast<double>(input.delta_seconds) * 1000.0;
+        blip_state.elapsed_since_last_blip_ms =
+            std::min(blip_state.elapsed_since_last_blip_ms + delta_ms, 60000.0);
+    }
+
+    if (!input.page)
+        return std::nullopt;
+
+    std::size_t total_graphemes = 0;
+    for (const auto& run : input.page->runs) {
+        if (run.beat != core::RichTextBeat::None)
+            continue;
+        total_graphemes += text::split_utf8_graphemes(run.text).size();
+    }
+    float scaled = playback.reveal_progress * static_cast<float>(total_graphemes);
+    if (std::abs(scaled - std::round(scaled)) < 1e-5f)
+        scaled = std::round(scaled);
+    const std::size_t current_graphemes =
+        total_graphemes == 0
+            ? 0
+            : std::min<std::size_t>(static_cast<std::size_t>(std::max(scaled, 0.0f)),
+                                    total_graphemes);
+
+    if (current_graphemes < blip_state.last_grapheme_count) {
+        blip_state.last_grapheme_count = current_graphemes;
+        blip_state.eligible_graphemes_since_blip = 0;
+        return std::nullopt;
+    }
+    if (current_graphemes == blip_state.last_grapheme_count)
+        return std::nullopt;
+
+    const bool suppressed = input.gameplay_paused || input.semantic_skip || input.instant_reveal ||
+                            input.click_reveal || input.line_voice_active ||
+                            (playback.phase != ActiveTextPlaybackPhase::Appearing &&
+                             playback.phase != ActiveTextPlaybackPhase::Revealing) ||
+                            playback.pause_remaining > 0.0f || playback.inline_wait ||
+                            playback.pacing_complete || !std::isfinite(input.player_blip_volume) ||
+                            input.player_blip_volume <= 0.0 || !std::isfinite(input.sfx_volume) ||
+                            input.sfx_volume <= 0.0 || !std::isfinite(config.gain) ||
+                            config.gain <= 0.0;
+
+    if (suppressed) {
+        blip_state.last_grapheme_count = current_graphemes;
+        return std::nullopt;
+    }
+
+    const std::size_t start = blip_state.last_grapheme_count;
+    blip_state.last_grapheme_count = current_graphemes;
+
+    std::size_t index = 0;
+    bool should_trigger = false;
+    const std::uint32_t cadence = std::max<std::uint32_t>(config.cadence_graphemes, 1u);
+    for (const auto& run : input.page->runs) {
+        if (run.beat != core::RichTextBeat::None)
+            continue;
+        for (const auto& cluster : text::split_utf8_graphemes(run.text)) {
+            if (index >= current_graphemes)
+                break;
+            if (index >= start) {
+                const bool filtered = (config.skip_whitespace && is_blip_whitespace(cluster)) ||
+                                      (config.skip_punctuation && is_blip_punctuation(cluster));
+                if (!filtered) {
+                    ++blip_state.eligible_graphemes_since_blip;
+                    if (blip_state.eligible_graphemes_since_blip >= cadence) {
+                        blip_state.eligible_graphemes_since_blip = 0;
+                        should_trigger = true;
+                    }
+                }
+            }
+            ++index;
+        }
+        if (index >= current_graphemes)
+            break;
+    }
+
+    if (!should_trigger)
+        return std::nullopt;
+    if (blip_state.elapsed_since_last_blip_ms + 1e-6 < static_cast<double>(config.min_interval_ms))
+        return std::nullopt;
+
+    blip_state.elapsed_since_last_blip_ms = 0.0;
+    float pitch = 1.0f;
+    if (config.pitch_jitter > 0.0) {
+        std::uint64_t z = (blip_state.rng_state += 0x9E3779B97F4A7C15ULL);
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+        z = z ^ (z >> 31);
+        const double unit = static_cast<double>(z >> 11) * (1.0 / 9007199254740992.0);
+        const double offset = (unit * 2.0 - 1.0) * config.pitch_jitter;
+        pitch = static_cast<float>(std::clamp(1.0 + offset, 0.25, 4.0));
+    }
+    const float gain =
+        static_cast<float>(std::clamp(config.gain * input.player_blip_volume, 0.0, 1.0));
+    return ActiveTextBlipRequest{.asset = config.asset, .gain = gain, .pitch = pitch};
+}
+
 ActiveTextPacingPlan make_active_text_pacing_plan(const core::RichTextDocument& page,
                                                   const ActiveTextPlaybackConfig& config)
 {

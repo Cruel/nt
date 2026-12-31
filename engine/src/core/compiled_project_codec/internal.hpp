@@ -70,6 +70,10 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder&,
 std::optional<StageMountDeclaration> decode_stage_mount_declaration(Decoder&, const jsoncons::json&,
                                                                     const std::string&);
 Typography decode_typography(Decoder&, const jsoncons::json&);
+std::optional<SpeechBlipConfig> decode_speech_blip_config(Decoder&, const jsoncons::json&,
+                                                          const std::string&);
+std::optional<SpeechBlipOverride> decode_speech_blip_override(Decoder&, const jsoncons::json&,
+                                                              const std::string&);
 ProjectInputActions decode_input_actions(Decoder&, const jsoncons::json&,
                                          const std::string& path = "");
 std::optional<LayoutStateShape> decode_layout_state_shape(Decoder&, const jsoncons::json&,

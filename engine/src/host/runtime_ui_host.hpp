@@ -1,8 +1,10 @@
 #pragma once
 
+#include "noveltea/core/presentation_keys.hpp"
 #include "noveltea/runtime_ui_contracts.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -12,6 +14,13 @@ struct SpeechSignalFrame;
 } // namespace noveltea::core
 
 namespace noveltea::host {
+
+struct ActiveTextSpeechBlipHost {
+    std::function<bool(const std::optional<core::CharacterId>& speaker,
+                       const std::optional<core::PresentationOwner>& owner)>
+        line_voice_active;
+    std::function<bool(const core::AssetId& asset, float gain, float pitch)> play_blip;
+};
 
 // Narrow application-scoped RuntimeUI dependency used by GameHost. The concrete RmlUi facade
 // implements this contract, while host unit tests use a backend-free fake.
@@ -55,6 +64,7 @@ public:
     [[nodiscard]] virtual core::ActiveTextPresentationPhase
     active_text_presentation_phase() const noexcept = 0;
     virtual void append_speech_signal(core::SpeechSignalFrame&, bool) {}
+    virtual void bind_speech_blip_host(ActiveTextSpeechBlipHost) {}
     virtual void bind_title_document(const std::string& project_title, const std::string& subtitle,
                                      const std::string& start_label) = 0;
 

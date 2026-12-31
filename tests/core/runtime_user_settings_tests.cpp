@@ -36,6 +36,7 @@ TEST_CASE("runtime user settings defaults and round-trip through the strict curr
         "textScale":1.5,"uiScale":1.25,
         "volumes":{"master":1.0,"music":1.0,"ambience":1.0,"voice":1.0,"sfx":1.0},
         "textRevealSpeed":1.0,"autoAdvanceDelayMs":1500,"autoWaitForVoice":true,
+        "syncTextToVoice":true,"speechBlipVolume":1.0,
         "skipUnseen":false,"skipAfterChoices":false,"touchGesturesEnabled":true,
         "textLocale":"en","voiceLocale":null,"inputBindings":{},
         "subtitles":{"enabled":true,"scale":1.0,"backgroundOpacity":0.65,"outline":true}
@@ -218,6 +219,8 @@ TEST_CASE("runtime user settings round-trip complete typed player preferences")
     document["textRevealSpeed"] = "instant";
     document["autoAdvanceDelayMs"] = 10000;
     document["autoWaitForVoice"] = false;
+    document["syncTextToVoice"] = false;
+    document["speechBlipVolume"] = 0.4;
     document["skipUnseen"] = true;
     document["skipAfterChoices"] = true;
     document["touchGesturesEnabled"] = false;
@@ -234,6 +237,8 @@ TEST_CASE("runtime user settings round-trip complete typed player preferences")
     const auto& preferences = decoded.value().preferences();
     CHECK(std::holds_alternative<InstantTextReveal>(preferences.text_reveal_speed));
     CHECK(preferences.volumes.voice == 0.6);
+    CHECK_FALSE(preferences.sync_text_to_voice);
+    CHECK(preferences.speech_blip_volume == 0.4);
     CHECK(preferences.text_locale == "fr");
     CHECK(preferences.voice_locale == "ja");
     const auto& rollback = preferences.input_bindings.at("rollback");
@@ -371,6 +376,10 @@ TEST_CASE("runtime user settings reject invalid player preference wire values")
                                                              {"autoAdvanceDelayMs", 10001},
                                                              {"autoAdvanceDelayMs", 1.5},
                                                              {"autoWaitForVoice", 1},
+                                                             {"syncTextToVoice", "yes"},
+                                                             {"speechBlipVolume", -0.01},
+                                                             {"speechBlipVolume", 1.01},
+                                                             {"speechBlipVolume", "loud"},
                                                              {"textLocale", ""},
                                                              {"voiceLocale", ""},
                                                              {"inputBindings", nullptr}}) {

@@ -45,6 +45,8 @@ struct RuntimePlayerPreferences {
     TextRevealSpeed text_reveal_speed = 1.0;
     std::uint32_t auto_advance_delay_ms = 1500;
     bool auto_wait_for_voice = true;
+    bool sync_text_to_voice = true;
+    double speech_blip_volume = 1.0;
     bool skip_unseen = false;
     bool skip_after_choices = false;
     bool touch_gestures_enabled = true;
@@ -81,6 +83,7 @@ struct RuntimeAutoAdvanceDelayChange {
 
 enum class RuntimePlaybackFlag : std::uint8_t {
     AutoWaitForVoice,
+    SyncTextToVoice,
     SkipUnseen,
     SkipAfterChoices,
     TouchGesturesEnabled,
@@ -90,6 +93,11 @@ struct RuntimePlaybackFlagChange {
     RuntimePlaybackFlag flag;
     bool enabled;
     bool operator==(const RuntimePlaybackFlagChange&) const = default;
+};
+
+struct RuntimeSpeechBlipVolumeChange {
+    double volume;
+    bool operator==(const RuntimeSpeechBlipVolumeChange&) const = default;
 };
 
 struct RuntimeVoiceLocaleChange {
@@ -134,11 +142,11 @@ struct RuntimeInputBindingEdit {
 };
 
 using RuntimePlayerPreferenceChange =
-    std::variant<RuntimeAudioVolumeChange, RuntimeTextRevealSpeedChange,
-                 RuntimeAutoAdvanceDelayChange, RuntimePlaybackFlagChange, RuntimeVoiceLocaleChange,
-                 RuntimeSubtitleEnabledChange, RuntimeSubtitleScaleChange,
-                 RuntimeSubtitleBackgroundOpacityChange, RuntimeSubtitleOutlineChange,
-                 RuntimeInputBindingEdit>;
+    std::variant<RuntimeAudioVolumeChange, RuntimeSpeechBlipVolumeChange,
+                 RuntimeTextRevealSpeedChange, RuntimeAutoAdvanceDelayChange,
+                 RuntimePlaybackFlagChange, RuntimeVoiceLocaleChange, RuntimeSubtitleEnabledChange,
+                 RuntimeSubtitleScaleChange, RuntimeSubtitleBackgroundOpacityChange,
+                 RuntimeSubtitleOutlineChange, RuntimeInputBindingEdit>;
 
 class RuntimeUserSettings {
 public:

@@ -1006,6 +1006,7 @@ struct CharacterDialoguePresentation {
     std::optional<std::string> name_color;
     std::string style_class;
     std::optional<std::string> text_color;
+    std::optional<SpeechBlipOverride> speech_blip;
 };
 struct CharacterDefaults {
     CharacterPresentationProfileId profile_id;

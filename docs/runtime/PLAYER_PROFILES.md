@@ -134,7 +134,9 @@ remain read-only; busy runtime callbacks cannot borrow profile write authority.
 
 `settings.json` holds the player's `RuntimeUserSettings`. They never enter a gameplay save. The strict
 codec is `engine/src/core/runtime_user_settings_codec.cpp`: every field is required and unknown fields
-are rejected. The fields cover UI and text scale, five volumes, text reveal, auto-advance and skip,
+are rejected. The fields cover UI and text scale, five volumes, speech blip volume (`speechBlipVolume`, finite
+`[0, 1]`, default `1.0`, multiplied with Sound Effect volume; `0` mutes blips), text reveal,
+synchronize text to voice (`syncTextToVoice`, boolean, default `true`), auto-advance and skip,
 touch gestures, subtitles, text and voice language, and input bindings.
 
 - **Loading:** invalid or unreadable settings are backed up, reported and replaced with defaults. If

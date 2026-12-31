@@ -194,6 +194,10 @@ constexpr std::array kSystemMessages{
                             "Prev Statement", "Anterior"},
     SystemMessageDefinition{kSystemMessageIdBase + 105, "noveltea.vn.statement_next",
                             "Next Statement", "Próxima"},
+    SystemMessageDefinition{kSystemMessageIdBase + 106, "noveltea.settings.sync_text_to_voice",
+                            "Synchronize text to voice", "Sincronizar texto com voz"},
+    SystemMessageDefinition{kSystemMessageIdBase + 107, "noveltea.settings.speech_blip_volume",
+                            "Speech blip volume", "Volume dos bipes de fala"},
 };
 
 const SystemMessageDefinition* find_system_message(MessageId id) noexcept

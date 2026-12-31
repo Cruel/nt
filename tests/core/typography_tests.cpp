@@ -110,3 +110,55 @@ TEST_CASE("Font Family chooses real faces before synthesis and respects opt-out"
     CHECK_FALSE(selection.synthetic_italic);
     CHECK(selection.unsatisfied_style);
 }
+
+TEST_CASE("Speech blip inheritance, character override, disablement, and validation bounds",
+          "[typography][speech-blip]")
+{
+    const auto base = id<TextStyleId>("base");
+    const auto child = id<TextStyleId>("child");
+    const SpeechBlipConfig style_blip{.asset = id<AssetId>("blip-default"),
+                                      .gain = 0.8,
+                                      .cadence_graphemes = 2,
+                                      .min_interval_ms = 50,
+                                      .pitch_jitter = 0.1,
+                                      .skip_whitespace = true,
+                                      .skip_punctuation = true};
+    const SpeechBlipConfig char_blip{.asset = id<AssetId>("blip-alice"),
+                                     .gain = 0.6,
+                                     .cadence_graphemes = 1,
+                                     .min_interval_ms = 30,
+                                     .pitch_jitter = 0.0,
+                                     .skip_whitespace = false,
+                                     .skip_punctuation = false};
+
+    Typography typography;
+    typography.default_style = child;
+    typography.styles[base].fields.speech_blip = style_blip;
+    typography.styles[child].extends = base;
+    const auto resolved = resolve_typography(typography, {}, {}, {});
+    REQUIRE(resolved);
+    REQUIRE(resolved.value().speech_blip);
+    CHECK(*resolved.value().speech_blip == style_blip);
+
+    CHECK(resolve_speech_blip(resolved.value().speech_blip, std::nullopt) == style_blip);
+    CHECK(resolve_speech_blip(resolved.value().speech_blip, SpeechBlipOverride{char_blip}) ==
+          char_blip);
+    CHECK_FALSE(
+        resolve_speech_blip(resolved.value().speech_blip, SpeechBlipOverride{SpeechBlipDisabled{}})
+            .has_value());
+    CHECK(resolve_speech_blip(std::nullopt, SpeechBlipOverride{char_blip}) == char_blip);
+
+    // Invalid bounds fail closed.
+    auto bad = style_blip;
+    bad.gain = 1.5;
+    typography.styles[base].fields.speech_blip = bad;
+    CHECK_FALSE(resolve_typography(typography, {}, {}, {}));
+    bad = style_blip;
+    bad.cadence_graphemes = 0;
+    typography.styles[base].fields.speech_blip = bad;
+    CHECK_FALSE(resolve_typography(typography, {}, {}, {}));
+    bad = style_blip;
+    bad.pitch_jitter = 0.6;
+    typography.styles[base].fields.speech_blip = bad;
+    CHECK_FALSE(resolve_typography(typography, {}, {}, {}));
+}

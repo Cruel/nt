@@ -11,6 +11,7 @@ import type { JsonValue } from '@/project/json-value';
 import { GameplayArchetypeControls } from '@/components/GameplayArchetypeControls';
 import { GameplayInventoriesField } from '@/components/inventories/GameplayInventoriesField';
 import { MaterialApplicationEditor } from '@/components/materials/MaterialApplicationEditor';
+import { SpeechBlipEditor } from '@/components/speech-blip/SpeechBlipEditor';
 import {
   OwnerLocalPropertiesEditor,
   type OwnerPropertyTraitState,
@@ -1350,6 +1351,27 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
                   characterField('/dialogue/styleClass', next, 'Update character style class')
                 }
                 placeholder="dialogue-speaker"
+              />
+            </div>
+            <div className="space-y-1 @3xl:col-span-2">
+              <Label>Speech blip</Label>
+              <SpeechBlipEditor
+                value={data.dialogue.speechBlip}
+                audioAssetIds={audioAssets.map((asset) => asset.id)}
+                allowDisable
+                onChange={(next) => {
+                  const nextDialogue = { ...data.dialogue };
+                  if (next === undefined) delete nextDialogue.speechBlip;
+                  else nextDialogue.speechBlip = next;
+                  void projectEdits.execute(
+                    projectEdits.recordField({
+                      record: { collection: 'characters', id: activeCharacterId },
+                      field: '/dialogue',
+                      value: toJsonValue(nextDialogue),
+                      label: 'Update character speech blip',
+                    }),
+                  );
+                }}
               />
             </div>
           </section>

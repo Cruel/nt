@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { authoringTypographySchema } from '../../shared/project-schema/authoring-typography';
+import {
+  authoringTypographySchema,
+  speechBlipOverrideSchema,
+} from '../../shared/project-schema/authoring-typography';
 
 const font = (id: string) => ({ $ref: { collection: 'assets', id } });
 
@@ -38,5 +41,36 @@ describe('Typography authoring schema', () => {
     ]) {
       expect(authoringTypographySchema.safeParse(input).success).toBe(false);
     }
+  });
+
+  it('validates speech blip defaults, character disablement, and bounds', () => {
+    const parsed = authoringTypographySchema.parse({
+      styles: {
+        dialogue: {
+          speechBlip: { asset: font('blip-sfx') },
+        },
+      },
+    });
+    expect(parsed.styles.dialogue?.speechBlip).toEqual({
+      asset: font('blip-sfx'),
+      gain: 1,
+      cadenceGraphemes: 1,
+      minIntervalMs: 45,
+      pitchJitter: 0.05,
+      skipWhitespace: true,
+      skipPunctuation: true,
+    });
+    expect(speechBlipOverrideSchema.safeParse({ enabled: false }).success).toBe(true);
+    expect(speechBlipOverrideSchema.safeParse({ enabled: true }).success).toBe(false);
+    expect(
+      authoringTypographySchema.safeParse({
+        styles: { dialogue: { speechBlip: { asset: font('blip-sfx'), gain: 1.5 } } },
+      }).success,
+    ).toBe(false);
+    expect(
+      authoringTypographySchema.safeParse({
+        styles: { dialogue: { speechBlip: { asset: font('blip-sfx'), pitchJitter: 0.8 } } },
+      }).success,
+    ).toBe(false);
   });
 });

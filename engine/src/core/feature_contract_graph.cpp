@@ -470,6 +470,8 @@ compiled_feature_resources(std::span<const compiled::AssetResource> assets,
             for (const auto& texture : style.fields.material->textures)
                 edges.emplace_back(texture.source);
         }
+        if (style.fields.speech_blip)
+            edges.emplace_back(style.fields.speech_blip->asset);
         for (const auto& fallback : typography.fallback_font_stack)
             edges.emplace_back(fallback);
     }

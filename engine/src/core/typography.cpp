@@ -33,6 +33,7 @@ void apply(ResolvedTypography& target, const TextStyleFields& fields)
     replace(target.shadow, fields.shadow);
     replace(target.glow, fields.glow);
     replace(target.material, fields.material);
+    replace(target.speech_blip, fields.speech_blip);
 }
 
 void merge(TextLocaleOverride& target, const TextLocaleOverride& fields)
@@ -158,6 +159,12 @@ resolve_typography(const Typography& typography, const Localization& localizatio
         (!in_range(resolved.glow->radius, 0, 6) || !std::isfinite(resolved.glow->intensity) ||
          resolved.glow->intensity < 0 || !valid_color(resolved.glow->color)))
         return failure("typography.invalid_glow", "Invalid Text Style glow");
+    if (resolved.speech_blip && (!in_range(resolved.speech_blip->gain, 0, 1) ||
+                                 resolved.speech_blip->cadence_graphemes < 1 ||
+                                 resolved.speech_blip->cadence_graphemes > 64 ||
+                                 resolved.speech_blip->min_interval_ms > 5000 ||
+                                 !in_range(resolved.speech_blip->pitch_jitter, 0, 0.5)))
+        return failure("typography.invalid_speech_blip", "Invalid Text Style speech blip");
     return result;
 }
 
@@ -181,6 +188,17 @@ TypographyFaceSelection select_typography_face(const FontFamilyDefinition& famil
             return {*family.bold, false, true};
     }
     return {family.regular, bold, italic};
+}
+
+std::optional<SpeechBlipConfig>
+resolve_speech_blip(const std::optional<SpeechBlipConfig>& style_blip,
+                    const std::optional<SpeechBlipOverride>& character_override) noexcept
+{
+    if (!character_override)
+        return style_blip;
+    if (const auto* config = std::get_if<SpeechBlipConfig>(&*character_override))
+        return *config;
+    return std::nullopt;
 }
 
 } // namespace noveltea::core::compiled
