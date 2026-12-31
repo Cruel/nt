@@ -444,10 +444,7 @@
         },
         {
           "source": "rmlui",
-          "areas": [
-            "Documentation/",
-            "Include/RmlUi/Core/"
-          ]
+          "areas": ["Documentation/", "Include/RmlUi/Core/"]
         }
       ],
       "watches": [
@@ -467,16 +464,11 @@
       "sources": [
         {
           "source": "lua-5.5-manual",
-          "areas": [
-            "Lua 5.5 language and standard-library semantics for opened libraries"
-          ]
+          "areas": ["Lua 5.5 language and standard-library semantics for opened libraries"]
         },
         {
           "source": "noveltea",
-          "areas": [
-            "cmake/NovelTeaLua.cmake",
-            "engine/contracts/lua-api.json"
-          ]
+          "areas": ["cmake/NovelTeaLua.cmake", "engine/contracts/lua-api.json"]
         }
       ],
       "watches": [
@@ -536,10 +528,7 @@
         },
         {
           "source": "rmlui",
-          "areas": [
-            "Documentation/",
-            "Include/RmlUi/Core/"
-          ]
+          "areas": ["Documentation/", "Include/RmlUi/Core/"]
         },
         {
           "source": "rmlui-docs",
@@ -600,22 +589,15 @@
         },
         {
           "source": "rmlui",
-          "areas": [
-            "readme.md"
-          ]
+          "areas": ["readme.md"]
         },
         {
           "source": "rmlui-docs",
-          "areas": [
-            "pages/rml.html",
-            "pages/rcss.html"
-          ]
+          "areas": ["pages/rml.html", "pages/rcss.html"]
         },
         {
           "source": "rmlui-docs-html4",
-          "areas": [
-            "pages/rml/html4_style_sheet.md"
-          ]
+          "areas": ["pages/rml/html4_style_sheet.md"]
         }
       ],
       "watches": [
@@ -666,9 +648,7 @@
         },
         {
           "source": "rmlui",
-          "areas": [
-            "RmlUi custom element documentation"
-          ]
+          "areas": ["RmlUi custom element documentation"]
         }
       ],
       "watches": [
@@ -707,10 +687,7 @@
         },
         {
           "source": "rmlui-docs",
-          "areas": [
-            "pages/data_bindings.html",
-            "pages/data_bindings/expressions.html"
-          ]
+          "areas": ["pages/data_bindings.html", "pages/data_bindings/expressions.html"]
         }
       ],
       "watches": [
@@ -744,15 +721,11 @@
         },
         {
           "source": "rmlui",
-          "areas": [
-            "Include/RmlUi/Lua/"
-          ]
+          "areas": ["Include/RmlUi/Lua/"]
         },
         {
           "source": "lua-5.5-manual",
-          "areas": [
-            "Lua 5.5 function, table, and lexical semantics"
-          ]
+          "areas": ["Lua 5.5 function, table, and lexical semantics"]
         }
       ],
       "watches": [
