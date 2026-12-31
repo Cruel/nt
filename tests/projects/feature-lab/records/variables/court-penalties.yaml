@@ -1,0 +1,5 @@
+id: court-penalties
+label: Courtroom penalty code
+data:
+  type: integer
+  value: 0

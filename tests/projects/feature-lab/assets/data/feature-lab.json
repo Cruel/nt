@@ -42,6 +42,7 @@
   ],
   "launches": [
     {"id":"lab-animated-models","roomId":"lab-animated-models"},
+    {"id":"court-interrogation","roomId":"court-interrogation"},
     {"id":"lab-humanoid-models","roomId":"lab-humanoid-models"},
     {"id":"lab-hybrid-vn","roomId":"lab-hybrid-vn"},
     {"id":"runtime-diagnostics","roomId":"runtime-diagnostics"},
@@ -2357,6 +2358,71 @@
             "cursor-images"
           ],
           "automation": []
+        }
+      ]
+    },
+    {
+      "id": "court-interrogation",
+      "categoryId": "dialogue-presentation",
+      "title": "Courtroom Interrogation",
+      "description": "Compact courtroom interrogation exercising Line Interrupts, per-Line Press/Present overrides, coexisting Court Record exact-instance submission, Statement Navigation, branching returns, end-of-loop advice, localized cue placements, [say] pronunciation, .ntsp-aligned Voice, speechSync:false barks, unvoiced speech blips, weighted layered-2D and 3D Expressions, and mismatched voice/text locale fallback.",
+      "status": "ready",
+      "created": "2026-12-31T00:00:00Z",
+      "modified": "2026-12-31T00:00:00Z",
+      "launch": {
+        "entry": "court-interrogation"
+      },
+      "checks": [
+        {
+          "id": "court-interrupts-and-navigation",
+          "title": "Navigable testimony, overrides, branching returns, and advice loop",
+          "action": "Navigate statements with Previous/Next, reach co-counsel advice on Continue, unlock the conditional statement, press stmt-2 to choose current-line/next-line returns, and exit with discard-all.",
+          "expected": "Statement Navigation wraps independently of Continue, the advice block unlocks stmt-3, per-Line overrides route stmt-2 Press and Present, and discard-all exits permanently.",
+          "status": "ready",
+          "verification": "semantic",
+          "created": "2026-12-31T00:00:00Z",
+          "modified": "2026-12-31T00:00:00Z",
+          "assetRequirements": [],
+          "automation": [
+            {
+              "kind": "semantic-test",
+              "id": "court-interrogation-flow"
+            }
+          ]
+        },
+        {
+          "id": "court-coexisting-evidence-ui",
+          "title": "Coexisting Court Record submission, built-in controls, hidden controls, and modal blocking",
+          "action": "Launch from the catalog, verify built-in Press and Statement Navigation buttons while hidden/payload interrupts stay absent, confirm modal blocking via the child Scene, and submit the signed badge from Court Record.",
+          "expected": "Only visible payload-free interrupts render, foreground child Scene blocks Dialogue controls, and submitting court-badge-signed exposes the contradiction while dismissing Court Record.",
+          "status": "ready",
+          "verification": "ui",
+          "created": "2026-12-31T00:00:00Z",
+          "modified": "2026-12-31T00:00:00Z",
+          "assetRequirements": [],
+          "automation": [
+            {
+              "kind": "ui-test",
+              "id": "court-interrogation-ui"
+            }
+          ]
+        },
+        {
+          "id": "court-speech-and-expressions",
+          "title": "Aligned Voice, pronunciation, bark, blips, weighted Expressions, and locale fallback",
+          "action": "Observe stmt-1 with English Voice (.ntsp) and French text (localized out-of-band cues and fallback), unvoiced stmt-2 speech blips and layered-2D weighted Expression spans, and co-counsel 3D weighted Expression with a speechSync:false bark.",
+          "expected": "Localized placements track French graphemes, mismatched voice/text locales fall back cleanly without errors, speech blips play on unvoiced witness text, and layered-2D/3D Expressions respond to weights.",
+          "status": "ready",
+          "verification": "audio",
+          "created": "2026-12-31T00:00:00Z",
+          "modified": "2026-12-31T00:00:00Z",
+          "assetRequirements": [],
+          "automation": [
+            {
+              "kind": "semantic-test",
+              "id": "court-interrogation-flow"
+            }
+          ]
         }
       ]
     }

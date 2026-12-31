@@ -1,0 +1,53 @@
+id: court-witness
+label: Court Witness
+data:
+  displayName: Court Witness
+  defaults:
+    profileId: stage
+    expressionId: neutral
+  dialogue:
+    name: Court Witness
+    nameColor: "#ffd27f"
+    speechBlip:
+      asset: spatial-drip
+      gain: 0.4
+      cadenceGraphemes: 2
+      minIntervalMs: 45
+      pitchJitter: 0.05
+      skipWhitespace: true
+      skipPunctuation: true
+  profiles:
+    - id: stage
+      label: Stage
+      layers:
+        - id: body
+          label: Body
+          role: body
+      defaultPoseId: standing
+      poses:
+        - id: standing
+          label: Standing
+          layers:
+            - layerId: body
+              visual:
+                kind: image
+                image: pilot-character-neutral
+  expressions:
+    - id: neutral
+      label: Neutral
+      profiles:
+        - profileId: stage
+          layers:
+            - layerId: body
+              visual:
+                kind: image
+                image: pilot-character-neutral
+    - id: smile
+      label: Smile
+      profiles:
+        - profileId: stage
+          layers:
+            - layerId: body
+              visual:
+                kind: image
+                image: pilot-character-smile

@@ -1,0 +1,354 @@
+id: court-interrogation-flow
+label: Courtroom interrogation flow
+data:
+  displayName: Courtroom interrogation flow
+  preview:
+    selectedStepId: start
+  steps:
+    - id: start
+      label: Start with English voice locale
+      input: set-voice-locale
+      setVoiceLocale:
+        locale: en
+    - id: enter-hub
+      label: Enter world-composition transit hub
+      input: navigate
+      navigate:
+        exitId: world-composition-test-entry
+    - id: enter
+      label: Enter courtroom interrogation station
+      input: navigate
+      navigate:
+        exitId: court-interrogation-test-entry
+      expectations:
+        - id: dialogue-active
+          type: active-flow
+          operator: eq
+          activeFlow:
+            kind: dialogue
+            flowId: court-interrogation
+        - id: stmt-1-initially-unseen
+          type: expect-seen
+          operator: eq
+          seenContent:
+            target:
+              kind: dialogue-line
+              recordId: court-interrogation
+              itemId: stmt-1
+            seen: false
+    - id: shortcut-interrupt
+      label: Trigger hidden quick-objection shortcut interrupt
+      input: line-interrupt
+      lineInterrupt:
+        interruptId: objection-shortcut
+      expectations:
+        - id: shortcut-fired
+          type: property
+          operator: eq
+          property:
+            scope: global
+            ownerId: ""
+            propertyId: court-shortcut-fired
+            value: true
+    - id: return-from-shortcut
+      label: Advance shortcut aside to return to stmt-1
+      input: continue
+      expectations:
+        - id: stmt-1-unseen-after-shortcut
+          type: expect-seen
+          operator: eq
+          seenContent:
+            target:
+              kind: dialogue-line
+              recordId: court-interrogation
+              itemId: stmt-1
+            seen: false
+    - id: press-stmt-1
+      label: Press stmt-1 via Dialogue default route
+      input: line-interrupt
+      lineInterrupt:
+        interruptId: press
+      expectations:
+        - id: press-default-branch
+          type: property
+          operator: eq
+          property:
+            scope: global
+            ownerId: ""
+            propertyId: court-press-branch
+            value: generic
+    - id: dismiss-press-modal
+      label: Dismiss child Scene modal blocking Dialogue controls
+      input: continue
+    - id: return-from-press-generic
+      label: Advance generic press response to return to stmt-1
+      input: continue
+    - id: nav-to-stmt-2
+      label: Navigate forward to stmt-2 without earning seen credit on stmt-1
+      input: statement-navigation
+      statementNavigation:
+        direction: next
+      expectations:
+        - id: stmt-1-still-unseen
+          type: expect-seen
+          operator: eq
+          seenContent:
+            target:
+              kind: dialogue-line
+              recordId: court-interrogation
+              itemId: stmt-1
+            seen: false
+    - id: present-copy-wrong
+      label: Present duplicate badge instance on stmt-2
+      input: line-interrupt
+      lineInterrupt:
+        interruptId: present
+        payload:
+          evidence_id: court-badge-copy
+      expectations:
+        - id: penalty-copy-route
+          type: property
+          operator: eq
+          property:
+            scope: global
+            ownerId: ""
+            propertyId: court-penalties
+            value: 1
+    - id: return-from-wrong-evidence
+      label: Advance wrong evidence response to return to stmt-2
+      input: continue
+    - id: press-stmt-2-current
+      label: Press stmt-2 using per-Line override
+      input: line-interrupt
+      lineInterrupt:
+        interruptId: press
+      expectations:
+        - id: press-override-branch
+          type: property
+          operator: eq
+          property:
+            scope: global
+            ownerId: ""
+            propertyId: court-press-branch
+            value: stmt-2
+    - id: choose-return-current
+      label: Choose return-from-interrupt current-line
+      input: dialogue-choice
+      dialogueChoice:
+        edgeId: press-choice-current
+    - id: return-press-current
+      label: Advance current-line return response back to stmt-2
+      input: continue
+      expectations:
+        - id: branch-current
+          type: property
+          operator: eq
+          property:
+            scope: global
+            ownerId: ""
+            propertyId: court-press-branch
+            value: current-line
+    - id: press-stmt-2-next
+      label: Press stmt-2 again for next-line return
+      input: line-interrupt
+      lineInterrupt:
+        interruptId: press
+    - id: choose-return-next
+      label: Choose return-from-interrupt next-line
+      input: dialogue-choice
+      dialogueChoice:
+        edgeId: press-choice-next
+    - id: return-press-next-to-advice
+      label: Advance next-line return past stmt-2 to co-counsel advice
+      input: continue
+      expectations:
+        - id: branch-next
+          type: property
+          operator: eq
+          property:
+            scope: global
+            ownerId: ""
+            propertyId: court-press-branch
+            value: next-line
+    - id: finish-advice
+      label: Finish advice to unlock stmt-3 and loop back to testimony
+      input: continue
+      expectations:
+        - id: hint-heard
+          type: property
+          operator: eq
+          property:
+            scope: global
+            ownerId: ""
+            propertyId: court-hint-heard
+            value: true
+        - id: advice-seen
+          type: expect-seen
+          operator: eq
+          seenContent:
+            target:
+              kind: dialogue-line
+              recordId: court-interrogation
+              itemId: advice-line
+            seen: true
+    - id: switch-text-french
+      label: Switch text locale to French (deliberate mismatch with English voice)
+      input: set-text-locale
+      setTextLocale:
+        locale: fr
+    - id: complete-stmt-1
+      label: Complete localized stmt-1 under mismatched voice/text pairing
+      input: continue
+      expectations:
+        - id: stmt-1-seen
+          type: expect-seen
+          operator: eq
+          seenContent:
+            target:
+              kind: dialogue-line
+              recordId: court-interrogation
+              itemId: stmt-1
+            seen: true
+        - id: can-rewind-stmt-1
+          type: expect-rollback-available
+          operator: eq
+          rollbackAvailable:
+            canRollback: true
+            canRollforward: false
+    - id: complete-stmt-2
+      label: Complete stmt-2 to advance to unlocked conditional stmt-3
+      input: continue
+      expectations:
+        - id: stmt-2-seen
+          type: expect-seen
+          operator: eq
+          seenContent:
+            target:
+              kind: dialogue-line
+              recordId: court-interrogation
+              itemId: stmt-2
+            seen: true
+    - id: rollback-to-stmt-2
+      label: Roll back from stmt-3 to stmt-2 while preserving seen credit
+      input: rollback
+      rollback:
+        steps: 1
+      expectations:
+        - id: rollforward-available
+          type: expect-rollback-available
+          operator: eq
+          rollbackAvailable:
+            canRollback: true
+            canRollforward: true
+        - id: seen-preserved
+          type: expect-seen
+          operator: eq
+          seenContent:
+            target:
+              kind: dialogue-line
+              recordId: court-interrogation
+              itemId: stmt-2
+            seen: true
+    - id: rollforward-to-stmt-3
+      label: Roll forward back to stmt-3
+      input: rollforward
+      rollforward:
+        steps: 1
+      expectations:
+        - id: rollforward-consumed
+          type: expect-rollback-available
+          operator: eq
+          rollbackAvailable:
+            canRollback: true
+            canRollforward: false
+    - id: rollback-for-divergence
+      label: Roll back to stmt-2 before diverging
+      input: rollback
+      rollback:
+        steps: 1
+    - id: diverge-navigation
+      label: Diverge with statement navigation to clear Rollforward
+      input: statement-navigation
+      statementNavigation:
+        direction: next
+      expectations:
+        - id: rollforward-cleared
+          type: expect-rollback-available
+          operator: eq
+          rollbackAvailable:
+            canRollback: true
+            canRollforward: false
+    - id: nav-wrap-forward
+      label: Wrap forward from stmt-3 back to stmt-1
+      input: statement-navigation
+      statementNavigation:
+        direction: next
+    - id: nav-wrap-backward
+      label: Wrap backward from stmt-1 to stmt-3
+      input: statement-navigation
+      statementNavigation:
+        direction: previous
+    - id: nav-back-to-stmt-2
+      label: Navigate backward to stmt-2
+      input: statement-navigation
+      statementNavigation:
+        direction: previous
+    - id: press-for-discard-all
+      label: Press stmt-2 to test discard-all departure
+      input: line-interrupt
+      lineInterrupt:
+        interruptId: press
+    - id: choose-discard-all
+      label: Leave testimony with discard-all
+      input: dialogue-choice
+      dialogueChoice:
+        edgeId: press-choice-leave
+    - id: finish-abandoned
+      label: Advance adjourned line to record abandoned outcome
+      input: continue
+      expectations:
+        - id: outcome-abandoned
+          type: property
+          operator: eq
+          property:
+            scope: global
+            ownerId: ""
+            propertyId: court-outcome
+            value: abandoned
+    - id: rollback-from-abandon
+      label: Roll back before discard-all departure
+      input: rollback
+      rollback:
+        steps: 2
+    - id: choose-return-after-rollback
+      label: Return to stmt-2 from restored continuation stack
+      input: dialogue-choice
+      dialogueChoice:
+        edgeId: press-choice-current
+    - id: execute-return-after-rollback
+      label: Advance return line back to stmt-2
+      input: continue
+    - id: present-signed-contradiction
+      label: Present exact signed badge instance to expose contradiction
+      input: line-interrupt
+      lineInterrupt:
+        interruptId: present
+        payload:
+          evidence_id: court-badge-signed
+      expectations:
+        - id: contradiction-found
+          type: property
+          operator: eq
+          property:
+            scope: global
+            ownerId: ""
+            propertyId: court-contradiction-found
+            value: true
+        - id: outcome-contradiction
+          type: property
+          operator: eq
+          property:
+            scope: global
+            ownerId: ""
+            propertyId: court-outcome
+            value: contradiction

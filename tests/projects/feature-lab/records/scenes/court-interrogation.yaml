@@ -1,0 +1,22 @@
+id: court-interrogation
+label: Courtroom Interrogation
+data:
+  displayName: Courtroom Interrogation
+  stage:
+    kind: inherited
+  events:
+    - id: mount-court-record
+      type: run-lua
+      source: assert(noveltea.layouts.mount('court-record', 'court-record', {owner='session', clock='unscaled-presentation', signals={'present_evidence'}}))
+      mayYield: false
+    - id: run-interrogation
+      type: call-dialogue
+      dialogue: court-interrogation
+      startBlockId: null
+    - id: unmount-court-record
+      type: run-lua
+      source: pcall(function() noveltea.layouts.unmount('court-record') end)
+      mayYield: false
+  terminal:
+    kind: return
+    outcome: null

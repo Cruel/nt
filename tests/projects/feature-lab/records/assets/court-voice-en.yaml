@@ -1,0 +1,12 @@
+id: court-voice-en
+label: Courtroom witness voice (English)
+data:
+  kind: audio
+  source:
+    type: project-file
+    path: assets/audio/court-voice-en.mp3
+  aliases: []
+  mimeType: audio/mpeg
+  extension: .mp3
+  imageMetadata: null
+  speechSidecar: true

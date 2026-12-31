@@ -1,0 +1,28 @@
+id: court-exhibit
+label: Court Exhibit
+data:
+  displayName: Court Exhibit
+  stackable: false
+  stackLimit: null
+  presentation:
+    visual:
+      kind: image
+      image: pilot-button-sprite
+    cursor: null
+    inputRegions:
+      - id: exhibit
+        label: Exhibit
+        condition: always
+        inputOrder: 0
+        highlight:
+          kind: default
+        target:
+          kind: owner
+        shape:
+          kind: rect
+          bounds:
+            x: 0
+            "y": 0
+            width: 1
+            height: 1
+        sampleVisualAlpha: true

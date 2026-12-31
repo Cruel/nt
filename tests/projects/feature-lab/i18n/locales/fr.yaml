@@ -58,6 +58,26 @@
   review: needs-review
   sourceFingerprint: fnv1a:3abe155c86fe42781692ecc676c8e7ec
   text: Langue — Feature Lab
+25700000-0000-4000-8000-000000000010:
+  dialogueCues:
+    - id: stmt-1-voice
+      position:
+        end: 67
+        order: 0
+        start: 0
+    - id: stmt-1-expr-span
+      position:
+        end: 39
+        order: 1
+        start: 27
+    - id: stmt-1-sfx-point
+      position:
+        order: 0
+        start: 11
+  origin: human
+  review: needs-review
+  sourceFingerprint: fnv1a:9902efa3c551a9d7d1f66519432b1793
+  text: Avant midi, j’ai déposé le dossier n°07, puis j’ai quitté la salle.
 48d01321-b758-5fcd-8380-42872aef0bd1:
   origin: ai
   review: needs-review

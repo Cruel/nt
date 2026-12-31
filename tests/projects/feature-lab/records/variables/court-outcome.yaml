@@ -1,0 +1,5 @@
+id: court-outcome
+label: Courtroom outcome
+data:
+  type: string
+  value: ""

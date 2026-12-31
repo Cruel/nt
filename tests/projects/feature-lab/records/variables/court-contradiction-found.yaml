@@ -1,0 +1,5 @@
+id: court-contradiction-found
+label: Courtroom contradiction found
+data:
+  type: boolean
+  value: false

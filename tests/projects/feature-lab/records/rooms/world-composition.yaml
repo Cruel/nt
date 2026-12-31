@@ -466,6 +466,10 @@ data:
       label: Sound Desk
       direction: north
       target: sound-desk
+    - id: court-interrogation-test-entry
+      label: Courtroom Interrogation (automation entry)
+      direction: custom
+      target: court-interrogation
     - id: spatial-listening-test-entry
       label: Spatial Listening Station (automation entry)
       direction: southeast

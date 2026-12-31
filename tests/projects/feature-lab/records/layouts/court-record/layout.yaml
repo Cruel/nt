@@ -1,0 +1,24 @@
+id: court-record
+label: Court Record Overlay
+data:
+  displayName: Court Record Overlay
+  contract:
+    signals:
+      present_evidence:
+        fields:
+          evidence_id:
+            type: string
+            required: true
+            nullable: false
+  lua:
+    sourceMode: file
+  mount:
+    defaultParent: nt-layout-preview-mount
+  rcss:
+    sourceMode: file
+  rml:
+    sourceMode: file
+  script:
+    additionalDependencies:
+      targets: []
+    namespace: court_record_ui

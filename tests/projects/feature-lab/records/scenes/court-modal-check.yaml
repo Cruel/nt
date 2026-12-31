@@ -1,0 +1,13 @@
+id: court-modal-check
+label: Courtroom modal blocking check
+data:
+  displayName: Courtroom modal blocking check
+  stage:
+    kind: inherited
+  events:
+    - id: modal-notice
+      type: show-text
+      text: Order in court. Foreground modal blocks underlying Dialogue controls.
+  terminal:
+    kind: return
+    outcome: null

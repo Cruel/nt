@@ -1,0 +1,74 @@
+{
+  "recording": {
+    "fingerprint": "xxh3-128:81cffeca73cc05ccb2639969e8d6a2c2",
+    "durationMs": 4000
+  },
+  "revealTimingTracks": [
+    {
+      "dialogue": "court-interrogation",
+      "line": "stmt-1",
+      "voiceCue": "stmt-1-voice",
+      "textLocale": "en",
+      "displayFingerprint": "xxh3-128:08794992a2d3f14dfc2c95d1fd355834",
+      "spokenFingerprint": "xxh3-128:f6404812cbba84a9736c999ae71fd477",
+      "markers": [
+        {
+          "timeMs": 0,
+          "grapheme": 0
+        },
+        {
+          "timeMs": 94,
+          "grapheme": 2
+        },
+        {
+          "timeMs": 500,
+          "grapheme": 8
+        },
+        {
+          "timeMs": 1000,
+          "grapheme": 8
+        },
+        {
+          "timeMs": 1282,
+          "grapheme": 19
+        },
+        {
+          "timeMs": 1412,
+          "grapheme": 26
+        },
+        {
+          "timeMs": 1500,
+          "grapheme": 32
+        },
+        {
+          "timeMs": 2000,
+          "grapheme": 32
+        },
+        {
+          "timeMs": 2250,
+          "grapheme": 37
+        },
+        {
+          "timeMs": 2500,
+          "grapheme": 42
+        },
+        {
+          "timeMs": 3000,
+          "grapheme": 42
+        },
+        {
+          "timeMs": 3119,
+          "grapheme": 46
+        },
+        {
+          "timeMs": 3276,
+          "grapheme": 51
+        },
+        {
+          "timeMs": 3500,
+          "grapheme": 58
+        }
+      ]
+    }
+  ]
+}

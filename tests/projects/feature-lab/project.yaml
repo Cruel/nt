@@ -206,6 +206,10 @@ sessionStages:
       }
     visible: false
     admitsInput: false
+inputActions:
+  court-press:
+    keyboard:
+      - p
 inventories:
   - id: inventory
     label: Inventory
@@ -309,6 +313,48 @@ interactableInstances:
     location:
       kind: room
       room: verbs-and-offers
+    enabled: true
+    visible: true
+    quantity: 1
+    traits:
+      add: []
+      remove: []
+    localProperties: []
+    materialApplication:
+      material: null
+      parameters: {}
+      textures: {}
+    featureOverrides: []
+  court-badge-copy:
+    id: court-badge-copy
+    definition: court-exhibit
+    location:
+      kind: inventory
+      inventory:
+        owner:
+          kind: project
+        inventoryId: inventory
+    enabled: true
+    visible: true
+    quantity: 1
+    traits:
+      add: []
+      remove: []
+    localProperties: []
+    materialApplication:
+      material: null
+      parameters: {}
+      textures: {}
+    featureOverrides: []
+  court-badge-signed:
+    id: court-badge-signed
+    definition: court-exhibit
+    location:
+      kind: inventory
+      inventory:
+        owner:
+          kind: project
+        inventoryId: inventory
     enabled: true
     visible: true
     quantity: 1

@@ -1,0 +1,419 @@
+id: court-interrogation
+label: Courtroom Interrogation
+data:
+  displayName: Courtroom Interrogation
+  manualAdvance: true
+  defaultSpeaker: court-witness
+  stageSlots:
+    - id: witness
+      label: Witness
+      initial:
+        character: court-witness
+        profileId: stage
+        poseId: standing
+        expressionId: neutral
+        position: left
+        offset:
+          x: 0
+          "y": 0
+        scale: 1
+  entryBlockId: testimony
+  interrupts:
+    - id: press
+      label: Press
+      sources:
+        - kind: dialogue-control
+        - kind: input-action
+          action: court-press
+      routes:
+        - id: press-default
+          canReturn: true
+          effects:
+            - id: record-press-default
+              kind: set-global-property
+              variable: court-press-branch
+              value: generic
+          target:
+            kind: block
+            blockId: press-generic
+    - id: present
+      label: Present
+      payload:
+        - id: evidence_id
+          type: interactable-instance
+      sources:
+        - kind: layout-signal
+          layout: court-record
+          signalId: present_evidence
+      routes:
+        - id: present-penalty-default
+          dismissSource: true
+          canReturn: true
+          effects:
+            - id: record-penalty-default
+              kind: set-global-property
+              variable: court-penalties
+              value: 2
+          target:
+            kind: block
+            blockId: wrong-evidence
+    - id: objection-shortcut
+      label: Quick Objection
+      hideFromBuiltIn: true
+      sources:
+        - kind: dialogue-control
+      routes:
+        - id: shortcut-default
+          canReturn: true
+          effects:
+            - id: record-shortcut
+              kind: set-global-property
+              variable: court-shortcut-fired
+              value: true
+          target:
+            kind: block
+            blockId: shortcut-aside
+  blocks:
+    - id: testimony
+      type: sequence
+      label: Witness testimony
+      defaultSpeaker: court-witness
+      statementNavigation:
+        wrap: true
+      segments:
+        - id: stmt-1
+          type: line
+          speaker: court-witness
+          text:
+            localized: court.testimony.stmt_1
+            markup: active-text
+          cues:
+            - id: stmt-1-voice
+              kind: voice
+              position:
+                end: 58
+              asset: court-voice-en
+              pausePolicy: owner
+              gain: 0.8
+              speechSync: true
+              revealSync:
+                policy: auto
+            - id: stmt-1-expr-span
+              kind: speaker-expression
+              position:
+                start: 8
+                end: 18
+                order: 1
+              expressionId: smile
+              weight: 0.8
+              fadeInMs: 80
+              fadeOutMs: 120
+              easing: ease-in-out
+            - id: stmt-1-sfx-point
+              kind: sound-effect
+              position:
+                start: 31
+              asset: pilot-cue-audio
+              pausePolicy: owner
+              gain: 0.5
+              causality: causal
+              skipBehavior: stop
+        - id: stmt-2
+          type: line
+          speaker: court-witness
+          text: Nobody checked the signed badge inside the court record.
+          cues:
+            - id: stmt-2-expr-low
+              kind: speaker-expression
+              position:
+                start: 1
+                end: 14
+              expressionId: smile
+              weight: 0.4
+            - id: stmt-2-expr-high
+              kind: speaker-expression
+              position:
+                start: 20
+                end: 36
+              expressionId: smile
+              weight: 0.6
+          interrupts:
+            - interruptId: press
+              routes:
+                - id: press-stmt-2
+                  canReturn: true
+                  effects:
+                    - id: record-press-stmt-2
+                      kind: set-global-property
+                      variable: court-press-branch
+                      value: stmt-2
+                  target:
+                    kind: block
+                    blockId: press-branch
+            - interruptId: present
+              routes:
+                - id: present-signed-contradiction
+                  dismissSource: true
+                  condition:
+                    kind: interrupt-payload-comparison
+                    fieldId: evidence_id
+                    operator: equal
+                    value:
+                      interactable: court-badge-signed
+                  effects:
+                    - id: set-contradiction
+                      kind: set-global-property
+                      variable: court-contradiction-found
+                      value: true
+                    - id: set-outcome-contradiction
+                      kind: set-global-property
+                      variable: court-outcome
+                      value: contradiction
+                  target:
+                    kind: block
+                    blockId: verdict-success
+                - id: present-copy-wrong
+                  dismissSource: true
+                  canReturn: true
+                  condition:
+                    kind: interrupt-payload-comparison
+                    fieldId: evidence_id
+                    operator: equal
+                    value:
+                      interactable: court-badge-copy
+                  effects:
+                    - id: record-penalty-copy
+                      kind: set-global-property
+                      variable: court-penalties
+                      value: 1
+                  target:
+                    kind: block
+                    blockId: wrong-evidence
+        - id: stmt-3
+          type: line
+          speaker: court-witness
+          text: "All right, co-counsel caught me: the seal was dated yesterday."
+          condition:
+            kind: variable-comparison
+            variable: court-hint-heard
+            operator: equal
+            value: true
+    - id: co-counsel-advice
+      type: sequence
+      label: Co-counsel advice
+      defaultSpeaker: lab-seed-host
+      interrupts:
+        - interruptId: press
+          disabled: true
+        - interruptId: present
+          disabled: true
+        - interruptId: objection-shortcut
+          disabled: true
+      segments:
+        - id: advice-line
+          type: line
+          speaker: lab-seed-host
+          text: Check the signed badge against that second statement.
+          cues:
+            - id: advice-bark
+              kind: voice
+              asset: spatial-chime
+              pausePolicy: owner
+              gain: 0.6
+              speechSync: false
+            - id: advice-happy-3d
+              kind: speaker-expression
+              position:
+                end: 22
+                order: 1
+              expressionId: happy
+              weight: 0.8
+              fadeInMs: 60
+              fadeOutMs: 60
+          effects:
+            - id: mark-hint-heard
+              kind: set-global-property
+              variable: court-hint-heard
+              value: true
+    - id: press-branch
+      type: choice
+      label: Press follow-up
+    - id: press-return-current
+      type: sequence
+      label: Return to current statement
+      defaultSpeaker: court-witness
+      interrupts:
+        - interruptId: press
+          disabled: true
+        - interruptId: present
+          disabled: true
+        - interruptId: objection-shortcut
+          disabled: true
+      segments:
+        - id: press-current-line
+          type: line
+          speaker: court-witness
+          text: Let me repeat that statement.
+          effects:
+            - id: mark-branch-current
+              kind: set-global-property
+              variable: court-press-branch
+              value: current-line
+        - id: press-current-return
+          type: return-from-interrupt
+          position: current-line
+    - id: press-return-next
+      type: sequence
+      label: Return to next statement
+      defaultSpeaker: court-witness
+      interrupts:
+        - interruptId: press
+          disabled: true
+        - interruptId: present
+          disabled: true
+        - interruptId: objection-shortcut
+          disabled: true
+      segments:
+        - id: press-next-line
+          type: line
+          speaker: court-witness
+          text: Moving on to the next point.
+          effects:
+            - id: mark-branch-next
+              kind: set-global-property
+              variable: court-press-branch
+              value: next-line
+        - id: press-next-return
+          type: return-from-interrupt
+          position: next-line
+    - id: press-generic
+      type: sequence
+      label: Generic press response
+      defaultSpeaker: court-witness
+      interrupts:
+        - interruptId: press
+          disabled: true
+        - interruptId: present
+          disabled: true
+        - interruptId: objection-shortcut
+          disabled: true
+      segments:
+        - id: press-generic-modal
+          type: call-scene
+          scene: court-modal-check
+        - id: press-generic-line
+          type: line
+          speaker: court-witness
+          text: I stand by what I just said.
+        - id: press-generic-return
+          type: return-from-interrupt
+          position: current-line
+    - id: wrong-evidence
+      type: sequence
+      label: Wrong evidence penalty
+      defaultSpeaker: lab-seed-host
+      interrupts:
+        - interruptId: press
+          disabled: true
+        - interruptId: present
+          disabled: true
+        - interruptId: objection-shortcut
+          disabled: true
+      segments:
+        - id: wrong-evidence-line
+          type: line
+          speaker: lab-seed-host
+          text: That exhibit does not contradict this statement.
+          cues:
+            - id: wrong-bark
+              kind: voice
+              asset: spatial-chime
+              pausePolicy: owner
+              gain: 0.6
+              speechSync: false
+        - id: wrong-evidence-return
+          type: return-from-interrupt
+          position: current-line
+    - id: shortcut-aside
+      type: sequence
+      label: Shortcut objection aside
+      defaultSpeaker: lab-seed-host
+      interrupts:
+        - interruptId: press
+          disabled: true
+        - interruptId: present
+          disabled: true
+        - interruptId: objection-shortcut
+          disabled: true
+      segments:
+        - id: shortcut-line
+          type: line
+          speaker: lab-seed-host
+          text: Hidden objection shortcut noted.
+        - id: shortcut-return
+          type: return-from-interrupt
+          position: current-line
+    - id: verdict-success
+      type: sequence
+      label: Contradiction exposed
+      defaultSpeaker: lab-seed-host
+      interrupts:
+        - interruptId: press
+          disabled: true
+        - interruptId: present
+          disabled: true
+        - interruptId: objection-shortcut
+          disabled: true
+      segments:
+        - id: verdict-line
+          type: line
+          speaker: lab-seed-host
+          text: The signed badge proves the contradiction!
+    - id: abandoned-ending
+      type: sequence
+      label: Testimony adjourned
+      defaultSpeaker: lab-seed-host
+      interrupts:
+        - interruptId: press
+          disabled: true
+        - interruptId: present
+          disabled: true
+        - interruptId: objection-shortcut
+          disabled: true
+      segments:
+        - id: abandoned-line
+          type: line
+          speaker: lab-seed-host
+          text: Cross-examination adjourned.
+          effects:
+            - id: mark-abandoned
+              kind: set-global-property
+              variable: court-outcome
+              value: abandoned
+  edges:
+    - id: testimony-to-advice
+      kind: next
+      fromBlockId: testimony
+      toBlockId: co-counsel-advice
+    - id: advice-to-testimony
+      kind: next
+      fromBlockId: co-counsel-advice
+      toBlockId: testimony
+    - id: press-choice-current
+      kind: choice
+      fromBlockId: press-branch
+      toBlockId: press-return-current
+      label: Hear that statement again
+    - id: press-choice-next
+      kind: choice
+      fromBlockId: press-branch
+      toBlockId: press-return-next
+      label: Move to the next statement
+    - id: press-choice-leave
+      kind: choice
+      fromBlockId: press-branch
+      toBlockId: abandoned-ending
+      interruptContinuations: discard-all
+      label: Leave testimony
+  completion:
+    kind: return

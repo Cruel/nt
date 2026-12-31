@@ -53,4 +53,8 @@ messages:
     key: noveltea.settings.language
     kind: named
     source: Language — Feature Lab
+  25700000-0000-4000-8000-000000000010:
+    key: court.testimony.stmt_1
+    kind: named
+    source: 'I filed [say="dock-et oh-seven"]Docket #07[/say] before noon, then left the hall calmly.'
 structuredMessageIds: {}

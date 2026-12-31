@@ -1,0 +1,157 @@
+id: court-interrogation-ui
+label: Courtroom interrogation UI
+data:
+  displayName: Courtroom interrogation UI
+  preview:
+    selectedStepId: start
+  steps:
+    - id: start
+      label: Fresh Lab home
+      input: tick
+    - id: category
+      label: Open Dialogue & Presentation category
+      input: ui-click
+      uiClick:
+        documentId: runtime_game
+        mountInstanceId: null
+        selector: "#feature-lab-category-dialogue-presentation"
+    - id: launch
+      label: Launch Courtroom Interrogation from catalog
+      input: ui-click
+      uiClick:
+        documentId: runtime_game
+        mountInstanceId: null
+        selector: "#feature-lab-launch-court-interrogation"
+      expectations:
+        - id: dialogue-open
+          type: active-flow
+          operator: eq
+          activeFlow:
+            kind: dialogue
+            flowId: court-interrogation
+        - id: court-record-mounted
+          type: layout
+          operator: present
+          layout:
+            layoutId: court-record
+            field: mounted
+            value: true
+    - id: verify-controls
+      label: Verify visible built-in controls and hidden interrupts
+      input: tick
+      expectations:
+        - id: press-visible
+          type: ui-element
+          operator: eq
+          uiElement:
+            documentId: runtime_dialogue
+            mountInstanceId: null
+            selector: "#nt-interrupt-press"
+            field: visible
+            value: true
+        - id: hidden-shortcut-hidden
+          type: ui-element
+          operator: eq
+          uiElement:
+            documentId: runtime_dialogue
+            mountInstanceId: null
+            selector: "#nt-interrupt-objection-shortcut"
+            field: visible
+            value: false
+        - id: payload-present-hidden
+          type: ui-element
+          operator: eq
+          uiElement:
+            documentId: runtime_dialogue
+            mountInstanceId: null
+            selector: "#nt-interrupt-present"
+            field: visible
+            value: false
+        - id: statement-next-visible
+          type: ui-element
+          operator: eq
+          uiElement:
+            documentId: runtime_dialogue
+            mountInstanceId: null
+            selector: "#nt-statement-next"
+            field: visible
+            value: true
+    - id: click-press
+      label: Click built-in Press button
+      input: ui-click
+      uiClick:
+        documentId: runtime_dialogue
+        mountInstanceId: null
+        selector: "#nt-interrupt-press"
+      expectations:
+        - id: press-generic-fired
+          type: property
+          operator: eq
+          property:
+            scope: global
+            ownerId: ""
+            propertyId: court-press-branch
+            value: generic
+        - id: modal-blocks-interrupts
+          type: ui-element
+          operator: eq
+          uiElement:
+            documentId: runtime_dialogue
+            mountInstanceId: null
+            selector: "#nt-dialogue-interrupts"
+            field: visible
+            value: false
+    - id: dismiss-modal
+      label: Dismiss child Scene modal to restore Dialogue foreground
+      input: continue
+    - id: return-from-press
+      label: Advance generic press response back to stmt-1
+      input: continue
+      expectations:
+        - id: interrupts-restored
+          type: ui-element
+          operator: eq
+          uiElement:
+            documentId: runtime_dialogue
+            mountInstanceId: null
+            selector: "#nt-interrupt-press"
+            field: visible
+            value: true
+    - id: nav-to-stmt-2
+      label: Click Statement Next button to advance to stmt-2
+      input: ui-click
+      uiClick:
+        documentId: runtime_dialogue
+        mountInstanceId: null
+        selector: "#nt-statement-next"
+    - id: submit-signed-badge
+      label: Submit exact signed badge from coexisting Court Record overlay
+      input: ui-click
+      uiClick:
+        documentId: null
+        mountInstanceId: court-record
+        selector: "#court-present-signed"
+      expectations:
+        - id: contradiction-found
+          type: property
+          operator: eq
+          property:
+            scope: global
+            ownerId: ""
+            propertyId: court-contradiction-found
+            value: true
+        - id: outcome-contradiction
+          type: property
+          operator: eq
+          property:
+            scope: global
+            ownerId: ""
+            propertyId: court-outcome
+            value: contradiction
+        - id: court-record-dismissed
+          type: layout
+          operator: absent
+          layout:
+            layoutId: court-record
+            field: mounted
+            value: false

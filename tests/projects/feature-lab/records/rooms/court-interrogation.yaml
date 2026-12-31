@@ -1,0 +1,20 @@
+id: court-interrogation
+label: Courtroom Interrogation
+data:
+  displayName: Courtroom Interrogation
+  stages:
+    - slotId: world
+      stage: lab-hybrid-vn
+  description:
+    text: Press statements, navigate testimony, and present exact evidence from the coexisting Court Record overlay.
+    markup: active-text
+  lifecycle:
+    afterEnter:
+      - id: start-court-interrogation
+        kind: call-scene
+        scene: court-interrogation
+  exits:
+    - id: return-home
+      label: Return to Feature Lab
+      direction: north
+      target: feature-lab-home

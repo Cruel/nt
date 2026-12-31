@@ -18,6 +18,32 @@
               data-attrif-disabled="!choice.enabled"
               data-event-click="ui_choose('dialogue', choice.id)">{{ choice.label }}</button>
     </div>
+    <div id="nt-dialogue-interrupts" class="dialogue-interrupts"
+         data-if="gameplay.dialogue.foreground && gameplay.dialogue.line_available && gameplay.dialogue.interrupts.size > 0">
+      <div class="dialogue-interrupt-item" data-for="interrupt : gameplay.dialogue.interrupts">
+        <button class="dialogue-interrupt-button"
+                data-if="!interrupt.hidden_from_built_in && !interrupt.requires_payload"
+                data-attr-id="'nt-interrupt-' + interrupt.id"
+                data-class-disabled="!interrupt.enabled"
+                data-attrif-disabled="!interrupt.enabled"
+                data-event-click="ui_dialogue_interrupt(interrupt.id)">
+          <img class="dialogue-interrupt-icon" data-if="interrupt.has_icon" data-attr-src="interrupt.icon_url"/>
+          <span class="dialogue-interrupt-label">{{ interrupt.label }}</span>
+          <span class="dialogue-interrupt-hint" data-if="interrupt.binding_hint != ''">{{ interrupt.binding_hint }}</span>
+        </button>
+      </div>
+    </div>
+    <div id="nt-dialogue-statement-nav" class="dialogue-statement-nav"
+         data-if="gameplay.dialogue.foreground && gameplay.dialogue.line_available && (gameplay.dialogue.can_previous || gameplay.dialogue.can_next)">
+      <button id="nt-statement-prev" class="dialogue-statement-button"
+              data-class-disabled="!gameplay.dialogue.can_previous"
+              data-attrif-disabled="!gameplay.dialogue.can_previous"
+              data-event-click="ui_statement_navigate('previous')">Previous</button>
+      <button id="nt-statement-next" class="dialogue-statement-button"
+              data-class-disabled="!gameplay.dialogue.can_next"
+              data-attrif-disabled="!gameplay.dialogue.can_next"
+              data-event-click="ui_statement_navigate('next')">Next</button>
+    </div>
   </div>
 </body>
 </rml>

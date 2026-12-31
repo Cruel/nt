@@ -1,0 +1,5 @@
+id: court-hint-heard
+label: Courtroom hint heard
+data:
+  type: boolean
+  value: false

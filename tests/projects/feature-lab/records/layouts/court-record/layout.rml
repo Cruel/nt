@@ -1,0 +1,10 @@
+<rml>
+<head><title>Court Record</title></head>
+<body>
+  <div id="court-record-panel">
+    <div id="court-record-title">Court Record</div>
+    <button id="court-present-signed" onclick="court_record_ui.present('court-badge-signed')">Present Signed Badge</button>
+    <button id="court-present-copy" onclick="court_record_ui.present('court-badge-copy')">Present Copy Badge</button>
+  </div>
+</body>
+</rml>

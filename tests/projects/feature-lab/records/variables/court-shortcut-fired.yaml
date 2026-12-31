@@ -1,0 +1,5 @@
+id: court-shortcut-fired
+label: Courtroom shortcut fired
+data:
+  type: boolean
+  value: false

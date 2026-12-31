@@ -3,5 +3,11 @@ body { width: 100%; height: 100%; pointer-events: none; font-family: Liberation 
 #rt_body { display: block; min-height: 64px; font-size: 22px; }
 #rt_options { margin-top: 10px; }
 #rt_options button { display: block; width: 100%; pointer-events: auto; background-color: #253b48; color: #eef5f6; padding: 8px; border: 1px #52798a; }
+.dialogue-interrupts, .dialogue-statement-nav { margin-top: 10px; display: flex; gap: 8px; pointer-events: none; }
+.dialogue-interrupt-item { display: inline-block; }
+.dialogue-interrupt-button, .dialogue-statement-button { pointer-events: auto; background-color: #2b3f52; color: #eef5f6; padding: 6px 12px; border: 1px #d9a441; border-radius: 4px; }
+.dialogue-interrupt-button.disabled, .dialogue-statement-button.disabled { opacity: 0.45; }
+.dialogue-interrupt-icon { width: 18px; height: 18px; margin-right: 6px; vertical-align: middle; }
+.dialogue-interrupt-hint { margin-left: 6px; color: #ffd27f; font-size: 16px; }
 #feature-lab-text-panel.dialogue-nvl { top: 10%; bottom: 14%; overflow-y: auto; }
 .dialogue-retained-entry { margin-bottom: 10px; font-size: 22px; pointer-events: none; }
