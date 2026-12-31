@@ -135,6 +135,8 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
         'agent sync', 'repair project', 'media-tool check', 'daemon status', 'daemon stop', 'narrative validate', 'narrative context', 'narrative readiness', 'narrative metrics',
         'comfyui status', 'comfyui workflows', 'comfyui verify',
         'narrative coverage',
+        'speech export', 'speech import', 'speech generate', 'speech generate-visemes',
+        'speech validate',
     }
     render_commands = {'render status', 'render model', 'render stage', 'render composition',
                        'render animation', 'render layout', 'render room', 'render text-style',
