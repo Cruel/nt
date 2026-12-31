@@ -52,6 +52,12 @@ and checksum-verified atomic publication prevent duplicate or partial downloads.
 `--offline` fails on absent or corrupted blobs instead of using the network.
 `--import-dir <directory>` verifies and seeds already downloaded files.
 `--materialize <directory>` makes private copies for mutable test projects.
+An entry with a `derivation` is the one exception to using originals unchanged: `url` and
+`sourceSha256` pin the untouched upstream file, and `sha256` pins the result of running the named
+script on it. `pink-claw-clip-girl` uses `scripts/fit_vrm_model_budgets.py`, because the original
+exceeds the skin-joint, spring, scene-node and texture-slot budgets. It shortens the hair rig and drops
+blank placeholder textures. Its geometry, 115 morph targets and expressions are
+unchanged. Derive only from a source whose license allows modification.
 There are no writable hard links into the shared cache. License/credit fields
 are included in the JSON report; preserve them when distributing captures.
 

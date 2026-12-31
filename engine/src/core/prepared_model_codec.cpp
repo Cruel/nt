@@ -17,7 +17,7 @@
 namespace noveltea::core {
 namespace {
 constexpr std::uint32_t magic = 0x4d50544e;           // NTPM in little endian
-constexpr std::uint32_t humanoid_layout = 0x3252564e; // NVR2 in little endian
+constexpr std::uint32_t humanoid_layout = 0x3352564e; // NVR3 in little endian
 constexpr auto absent = std::numeric_limits<std::uint32_t>::max();
 constexpr std::size_t max_artifact_bytes = prepared_model_max_artifact_bytes;
 
@@ -721,7 +721,12 @@ bool valid_model(const PreparedModel& model, std::optional<std::size_t> pending_
                 primitive.vertices.size() > model_limits::vertices - vertices ||
                 primitive.indices.size() > model_limits::indices - indices ||
                 !valid_index(primitive.material, model.materials.size()) ||
-                primitive.morph_deltas.size() != mesh.morph_targets.size())
+                primitive.morph_deltas.size() != mesh.morph_targets.size() ||
+                (!primitive.mouth_mask.empty() &&
+                 (mesh.morph_targets.empty() ||
+                  primitive.mouth_mask.size() != primitive.vertices.size() ||
+                  std::ranges::none_of(primitive.mouth_mask,
+                                       [](auto coverage) { return coverage != 0; }))))
                 return false;
             vertices += primitive.vertices.size();
             indices += primitive.indices.size();
@@ -1465,6 +1470,7 @@ DiagnosticResult<std::vector<std::byte>> encode_prepared_model(const PreparedMod
                         writer.numbers(*delta.tangent);
                 }
             }
+            writer.blob(std::as_bytes(std::span(primitive.mouth_mask)));
         }
     }
     writer.size(model.materials.size());
@@ -1589,7 +1595,7 @@ DiagnosticResult<PreparedModel> decode_prepared_model(std::span<const std::byte>
     std::size_t remaining_indices = model_limits::indices;
     std::size_t remaining_deltas = model_limits::sparse_morph_deltas;
     // Every mesh has at least one nonempty primitive.
-    const auto meshes = reader.count(8 + 16 + 84 + 12, model_limits::vertices);
+    const auto meshes = reader.count(8 + 20 + 84 + 12, model_limits::vertices);
     for (std::size_t i = 0; i < meshes && reader.ok; ++i) {
         auto& mesh = model.meshes.emplace_back();
         const auto targets = reader.count(12, model_limits::morph_targets);
@@ -1603,7 +1609,7 @@ DiagnosticResult<PreparedModel> decode_prepared_model(std::span<const std::byte>
                 reader.numbers(bounds.max);
             }
         }
-        const auto primitives = reader.count(16 + 84 + 12, remaining_vertices);
+        const auto primitives = reader.count(20 + 84 + 12, remaining_vertices);
         for (std::size_t j = 0; j < primitives && reader.ok; ++j) {
             auto& primitive = mesh.primitives.emplace_back();
             primitive.material = reader.optional();
@@ -1647,6 +1653,11 @@ DiagnosticResult<PreparedModel> decode_prepared_model(std::span<const std::byte>
                         target.push_back(delta);
                 }
             }
+            const auto mask = reader.blob(vertices);
+            primitive.mouth_mask.resize(mask.size());
+            std::ranges::transform(mask, primitive.mouth_mask.begin(), [](std::byte coverage) {
+                return std::to_integer<std::uint8_t>(coverage);
+            });
             if (!reader.ok)
                 break;
         }

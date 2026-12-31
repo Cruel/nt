@@ -83,6 +83,7 @@ TEST_CASE("Prepared Model deformation geometry round trips and expands joint env
     auto& primitive = mesh.primitives[0];
     primitive.has_skin_weights = true;
     primitive.morph_deltas = {{{1, {2, 0, 0}, std::array<float, 3>{0, 1, 0}}}};
+    primitive.mouth_mask = {0, 255, 64};
     model.skins = {{"skin", {{2, identity_matrix}}}};
     model.nodes[0].skin = 0;
     model.nodes[0].children = {2};
@@ -93,6 +94,19 @@ TEST_CASE("Prepared Model deformation geometry round trips and expands joint env
     const auto decoded = decode_prepared_model(encoded.value());
     REQUIRE(decoded);
     CHECK(decoded.value() == model);
+    auto stale_layout = encoded.value();
+    REQUIRE(stale_layout[11] == std::byte{'3'});
+    stale_layout[11] = std::byte{'2'};
+    CHECK_FALSE(prepared_model_has_current_layout(stale_layout));
+    CHECK_FALSE(decode_prepared_model(stale_layout));
+    for (const auto& mask : {std::vector<std::uint8_t>{255}, std::vector<std::uint8_t>(3)}) {
+        auto invalid = model;
+        invalid.meshes[0].primitives[0].mouth_mask = mask;
+        CHECK_FALSE(encode_prepared_model(invalid));
+    }
+    auto unmorphed = triangle_model();
+    unmorphed.meshes[0].primitives[0].mouth_mask = {0, 255, 64};
+    CHECK_FALSE(encode_prepared_model(unmorphed));
     const auto geometry = prepared_model_geometry_bounds(model);
     const PreparedModelStaticOccurrence occurrence{.scene = 0};
     const auto rest = evaluate_static_model_pose(model, geometry, occurrence, identity_matrix);

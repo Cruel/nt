@@ -358,6 +358,7 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_model_pose(
     std::vector<const PreparedModelNodePose*> worlds(model.nodes.size(), nullptr);
     for (const auto& sample : pose.nodes)
         worlds[sample.node] = &sample;
+    std::vector<float> weights;
     for (auto& sample : pose.nodes) {
         const auto& node = model.nodes[sample.node];
         if (!node.mesh)
@@ -365,7 +366,7 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_model_pose(
         const auto mesh_index = *node.mesh;
         const auto& mesh = model.meshes[mesh_index];
         std::vector<std::pair<std::uint32_t, float>> active;
-        std::array<float, model_limits::morph_targets> weights{};
+        weights.assign(mesh.morph_targets.size(), 0.0f);
         for (std::uint32_t target = 0; target < mesh.morph_targets.size(); ++target) {
             const auto found = morphs.find({sample.node, target});
             const auto weight = found != morphs.end() ? found->second

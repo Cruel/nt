@@ -1,4 +1,5 @@
 #include "model_preparation.hpp"
+#include "model_mouth_mask.hpp"
 #include <noveltea/core/prepared_model_paths.hpp>
 
 #include <noveltea/core/player_bootstrap.hpp>
@@ -2227,6 +2228,7 @@ ModelPreparation prepare(const fs::path& source, const fs::path& boundary)
     prepare_materials(*data, output);
     if (vrm)
         prepare_vrm(*data, output, extension_json(*vrm));
+    prepare_mouth_masks(output.model);
     std::optional<VrmaChannels> vrma_channels;
     if (vrma)
         vrma_channels = prepare_vrma(*data, output, extension_json(*vrma));

@@ -1,4 +1,5 @@
 #include "model_preparation.hpp"
+#include "model_mouth_mask.hpp"
 #include "model_stage_import.hpp"
 #if NOVELTEA_TEST_OZZ
 #include "model_ozz_conversion.hpp"
@@ -10,11 +11,14 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <noveltea/core/json_access.hpp>
 
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -593,6 +597,162 @@ TEST_CASE("Model geometry limits accept the boundary and reject the next primiti
     source["accessors"][1]["count"] = model_limits::indices / 4;
     source["meshes"][0]["primitives"].push_back(primitive);
     CHECK(fixture.prepare(source).error().code == "model.budget_exceeded");
+}
+
+TEST_CASE("Morph target budget admits 256 per mesh and rejects 257", "[model][morph]")
+{
+    Fixture fixture;
+    auto source = basic();
+    source["nodes"][0]["mesh"] = 0;
+    source["accessors"] = noveltea::core::json_access::parse(R"([
+        {"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[0,0,0]}])")
+                              .value();
+    auto primitive =
+        noveltea::core::json_access::parse(R"({"attributes":{"POSITION":0},"targets":[]})").value();
+    for (std::uint32_t target = 0; target < model_limits::morph_targets; ++target)
+        primitive["targets"].push_back(Json::object({{"POSITION", 0}}));
+    source["meshes"] = Json::array({Json::object({{"primitives", Json::array({primitive})}})});
+    const auto accepted = fixture.prepare(source);
+    REQUIRE(accepted);
+    auto model = accepted.value().model;
+    REQUIRE(model.meshes[0].morph_targets.size() == 256);
+    const auto encoded = encode_prepared_model(model);
+    REQUIRE(encoded);
+    const auto decoded = decode_prepared_model(encoded.value());
+    REQUIRE(decoded);
+    CHECK(decoded.value() == model);
+
+    model.meshes[0].morph_targets.emplace_back();
+    model.meshes[0].primitives[0].morph_deltas.emplace_back();
+    CHECK_FALSE(encode_prepared_model(model));
+    source["meshes"][0]["primitives"][0]["targets"].push_back(Json::object({{"POSITION", 0}}));
+    CHECK(fixture.prepare(source).error().code == "model.budget_exceeded");
+}
+
+TEST_CASE("Mouth masks exclude blink vertices, feather one ring and preserve seams",
+          "[model][morph]")
+{
+    // A strip whose column x runs from the mouth (0) past the eye (3, 4).
+    PreparedModel model;
+    model.meshes.resize(2);
+    auto& mesh = model.meshes[0];
+    mesh.primitives.resize(2);
+    auto& primitive = mesh.primitives[0];
+    for (std::uint32_t x = 0; x < 6; ++x)
+        for (std::uint32_t y = 0; y < 2; ++y)
+            primitive.vertices.push_back({.position = {float(x), float(y), 0}});
+    for (std::uint32_t i = 0; i < 10; i += 2)
+        primitive.indices.insert(primitive.indices.end(), {i, i + 1, i + 2, i + 2, i + 1, i + 3});
+    const auto displace = [](std::initializer_list<std::uint32_t> columns) {
+        std::vector<PreparedModelMorphDelta> deltas;
+        for (const auto x : columns)
+            for (std::uint32_t y = 0; y < 2; ++y)
+                deltas.push_back({2 * x + y, {0, 0, 1}});
+        return deltas;
+    };
+    // The vowel also drags the eyelid at column 3.
+    mesh.morph_targets = {{"Face.Fcl_MTH_A"}, {"eyeBlinkLeft"}, {"Fcl_ALL_Joy"}};
+    primitive.morph_deltas = {displace({0, 1, 3}), displace({3, 4}), displace({0, 1, 2, 3, 4, 5})};
+    // A seam duplicate on another primitive that no morph displaces.
+    auto& seam = mesh.primitives[1];
+    seam.vertices = {primitive.vertices[0], primitive.vertices[1], {.position = {-1, 0, 0}}};
+    seam.indices = {0, 1, 2};
+    seam.morph_deltas.resize(3);
+    model.meshes[1].primitives.push_back({.vertices = seam.vertices, .indices = seam.indices});
+
+    prepare_mouth_masks(model);
+    const auto& mask = model.meshes[0].primitives[0].mouth_mask;
+    REQUIRE(mask.size() == 12);
+    for (std::uint32_t y = 0; y < 2; ++y) {
+        CHECK(mask[0 + y] == 255);
+        CHECK(mask[2 + y] == 255);
+        CHECK((mask[4 + y] > 0 && mask[4 + y] < 255));
+        CHECK(mask[6 + y] == 0);
+        CHECK(mask[8 + y] == 0);
+        CHECK(mask[10 + y] == 0);
+    }
+    const auto& seam_mask = model.meshes[0].primitives[1].mouth_mask;
+    REQUIRE(seam_mask.size() == 3);
+    CHECK(seam_mask[0] == mask[0]);
+    CHECK(seam_mask[1] == mask[1]);
+    CHECK(model.meshes[1].primitives[0].mouth_mask.empty());
+}
+
+// Hidden: needs the pinned corpus. CTest runs it under NOVELTEA_ENABLE_EXTERNAL_MODEL_TESTS.
+TEST_CASE("Corpus VRM avatars receive blink-safe mouth masks", "[.external-model]")
+{
+    const auto* directory = std::getenv("NOVELTEA_TEST_MODEL_DIR");
+    REQUIRE(directory);
+    struct Avatar {
+        const char* file;
+        const char* whole_face;
+        std::size_t targets;
+    };
+    const auto avatar = GENERATE(
+        Avatar{"VRM1_Constraint_Twist_Sample.vrm", "Face_Blendshape.Fcl_ALL_Joy", 57},
+        Avatar{"Seed-san.vrm", "face_happy", 43}, Avatar{"pink_vtuber.vrm", "Fcl_ALL_Joy", 115});
+    CAPTURE(avatar.file);
+    const fs::path root(directory);
+    const auto prepared = prepare_model_source(root / avatar.file, root);
+    INFO((prepared ? std::string{} : prepared.error().code + ": " + prepared.error().message));
+    REQUIRE(prepared);
+    const auto& model = prepared.value().model;
+    REQUIRE(model.vrm);
+    CHECK(model.vrm->meta.allow_redistribution);
+    const auto bind = model.vrm->expressions.at("blink").morph_binds.at(0);
+    const auto& mesh = model.meshes[*model.nodes[bind.node].mesh];
+    REQUIRE(mesh.morph_targets.size() == avatar.targets);
+    const auto whole_face =
+        std::ranges::find(mesh.morph_targets, avatar.whole_face, &PreparedModelMorphTarget::name);
+    REQUIRE(whole_face != mesh.morph_targets.end());
+
+    const auto displacements = [&](const char* expression) {
+        std::vector<std::vector<float>> result;
+        for (const auto& primitive : mesh.primitives)
+            result.emplace_back(primitive.vertices.size());
+        for (const auto& item : model.vrm->expressions.at(expression).morph_binds)
+            for (std::size_t p = 0; p < mesh.primitives.size(); ++p)
+                for (const auto& delta : mesh.primitives[p].morph_deltas[item.target])
+                    result[p][delta.vertex] = std::max(
+                        result[p][delta.vertex],
+                        std::hypot(delta.position[0], delta.position[1], delta.position[2]));
+        return result;
+    };
+    const auto largest = [](const auto& values) {
+        float result = 0;
+        for (const auto& primitive : values)
+            for (const auto value : primitive)
+                result = std::max(result, value);
+        return result;
+    };
+    const auto blink = displacements("blink"), open = displacements("aa");
+    const auto blink_max = largest(blink), open_max = largest(open);
+    std::size_t eyelid = 0, eyelid_masked = 0, mouth = 0, mouth_uncovered = 0;
+    for (std::size_t p = 0; p < mesh.primitives.size(); ++p) {
+        const auto& primitive = mesh.primitives[p];
+        for (const auto& delta :
+             primitive
+                 .morph_deltas[static_cast<std::size_t>(whole_face - mesh.morph_targets.begin())]) {
+            const auto coverage =
+                primitive.mouth_mask.empty() ? 0 : int(primitive.mouth_mask[delta.vertex]);
+            if (blink[p][delta.vertex] > 0.1f * blink_max) {
+                ++eyelid;
+                eyelid_masked += coverage != 0;
+            } else if (open[p][delta.vertex] > 0.25f * open_max) {
+                ++mouth;
+                mouth_uncovered += coverage < 128;
+            }
+        }
+    }
+    CHECK(eyelid > 50);
+    CHECK(eyelid_masked == 0);
+    CHECK(mouth > 20);
+    CHECK(mouth_uncovered == 0);
+    const auto encoded = encode_prepared_model(model);
+    REQUIRE(encoded);
+    const auto decoded = decode_prepared_model(encoded.value());
+    REQUIRE(decoded);
+    CHECK(decoded.value() == model);
 }
 
 TEST_CASE("Model scene and hierarchy budgets reject over-limit valid trees", "[model]")

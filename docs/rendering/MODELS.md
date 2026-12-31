@@ -42,6 +42,13 @@ Decisions: [ADR 0013](../adr/0013-prepared-models-and-animation-evaluators.md) (
   calling Ozz. A matching hash is not proof that the data is valid.
 - Morph weights belong to a Node and a target, not to the mesh. Two Nodes that share a mesh keep their own
   defaults, bindings and animation.
+- The morph target limit is per mesh. The sparse delta limit is per Model. A mesh without targets does no
+  morph work when posed.
+- `mouth_mask` holds one byte per vertex on morphed primitives that mouth motion reaches, and is empty
+  elsewhere. `tools/project_authoring/model_mouth_mask.cpp` derives it from the VRM vowel expressions and
+  from recognized mouth, jaw, tongue and viseme names. Vertices moved strongly by a blink stay at 0, so a
+  whole-face expression can give up the mouth and keep the eyes. Coincident vertices share a value, so
+  seams stay closed.
 - Preparation keeps the exact list of channels each clip writes. Without it, the rest values Ozz fills
   in would erase other motion.
 - Images read on the CPU, such as Input Region masks, keep their exact dimensions and readable pixels.
@@ -137,9 +144,21 @@ does not track later changes to the file. The CLI command is in [CLI](../editor/
 Never use roadmap labels such as "3DA" in code, schemas, flags, tests or fixtures. Say "glTF scene" for
 a scene in the file; "Scene" means NovelTea's narrative record.
 
+## Morph buffers
+
+`ModelDrawBuffers` carries two sets of weights. `masked_morph_weights` are Character Expression weights,
+scaled at each vertex by `1 - mouth_override * mouth_mask / 255`. `morph_weights` are everything else,
+such as speech and blinks, and are never scaled. `RenderHost` caches a deformed buffer by both sets and the
+override, so a change to any of them rebuilds it. World bounds ignore the override and stay conservative.
+
+Nothing sends masked weights yet: every composed weight is still in `morph_weights`. `#1072` adds the split.
+
 ## Tests
 
-- `noveltea_content_tests`: `prepared_model_tests.cpp`, `model_preparation_tests.cpp`
+- `noveltea_content_tests`: `prepared_model_tests.cpp`, `model_preparation_tests.cpp`. Real avatars run in
+  `noveltea_corpus_avatar_mouth_masks`, which needs `NOVELTEA_ENABLE_EXTERNAL_MODEL_TESTS` and the
+  [model cache](../../tests/assets/README.md).
+- `noveltea_render_backend_tests`: `material_binder_tests.cpp`, `render_surface_pool_tests.cpp`
 - `noveltea_domain_tests`: `model_binding_tests.cpp`, `humanoid_vrm_core_tests.cpp`
 - `noveltea_presentation_tests`: `model_ozz_tests.cpp`, `spatial_stage_tests.cpp`
 - `noveltea_runtime_tests`: `model_playback_tests.cpp`

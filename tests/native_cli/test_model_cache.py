@@ -96,6 +96,7 @@ print(cache.ensure_model(json.loads(sys.argv[2]), pathlib.Path(sys.argv[3]),
                 "idle-talking",
                 "walk-loop",
                 "sprint-loop",
+                "pink-claw-clip-girl",
             },
         )
 
