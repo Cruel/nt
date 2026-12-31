@@ -10,9 +10,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <initializer_list>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -1054,8 +1056,13 @@ core::Result<core::StageLookAt, core::Diagnostics> parse_stage_look_at(const sol
     return Result::success(std::move(result));
 }
 
+// Exactly one native lens value: `{ zoom = ... }`, `{ fov_deg = ... }` or `{ vertical_size = ...
+// }`.
+core::Result<core::CameraLens, core::Diagnostics> parse_camera_lens_patch(const sol::table& table);
+
+// Resolve hooks set the lens on its own, so only the gameplay setters pass `lens` as true.
 core::Result<core::StageTransformChange, core::Diagnostics>
-parse_stage_transform_patch(const sol::table& table)
+parse_stage_transform_patch(const sol::table& table, bool lens)
 {
     using Result = core::Result<core::StageTransformChange, core::Diagnostics>;
     const auto bad = [](std::string message) {
@@ -1072,12 +1079,22 @@ parse_stage_transform_patch(const sol::table& table)
             result.look_at = std::move(aim).value();
             continue;
         }
+        if (lens && name == "lens") {
+            if (value.get_type() != sol::type::table)
+                return bad("Transform field lens requires a lens table");
+            auto parsed = parse_camera_lens_patch(value.as<sol::table>());
+            if (!parsed)
+                return Result::failure(parsed.error());
+            result.lens = parsed.value();
+            continue;
+        }
         auto* channel = name == "position"       ? &result.position
                         : name == "rotation_deg" ? &result.rotation_deg
                         : name == "scale"        ? &result.scale
                                                  : nullptr;
         if (!channel)
-            return bad("A transform patch accepts position, rotation_deg, look_at and scale");
+            return bad(std::string("A transform patch accepts position, rotation_deg, look_at") +
+                       (lens ? ", scale and lens" : " and scale"));
         *channel = parse_transform_vector(value);
         if (!*channel)
             return bad("Transform field " + name + " requires finite x, y and z");
@@ -1085,8 +1102,6 @@ parse_stage_transform_patch(const sol::table& table)
     return Result::success(std::move(result));
 }
 
-// Exactly one native lens value: `{ zoom = ... }`, `{ fov_deg = ... }` or `{ vertical_size = ...
-// }`.
 core::Result<core::CameraLens, core::Diagnostics> parse_camera_lens_patch(const sol::table& table)
 {
     using Result = core::Result<core::CameraLens, core::Diagnostics>;
@@ -1815,9 +1830,117 @@ std::optional<runtime::CompositionInputArgument> parse_input_value(const sol::ob
     return result;
 }
 
+// Whether `name` is an easing option. A bad value sets `error`.
+bool parse_timing_option(std::string_view name, const sol::object& value,
+                         runtime::StageChangeTiming& timing, std::string& error)
+{
+    const auto text =
+        value.get_type() == sol::type::string ? value.as<std::string>() : std::string{};
+    if (name == "duration_ms") {
+        if (const auto duration = audio_time_ms(value))
+            timing.duration_ms = *duration;
+        else
+            error = "duration_ms must be a nonnegative integer";
+    } else if (name == "easing") {
+        using Easing = core::compiled::TransitionEasing;
+        if (text == "linear")
+            timing.easing = Easing::Linear;
+        else if (text == "ease-in")
+            timing.easing = Easing::EaseIn;
+        else if (text == "ease-out")
+            timing.easing = Easing::EaseOut;
+        else if (text == "ease-in-out")
+            timing.easing = Easing::EaseInOut;
+        else
+            error = "easing must be linear, ease-in, ease-out or ease-in-out";
+    } else if (name == "clock") {
+        if (text == "gameplay")
+            timing.clock = core::LayoutClockDomain::Gameplay;
+        else if (text == "unscaled")
+            timing.clock = core::LayoutClockDomain::UnscaledPresentation;
+        else
+            error = "clock must be gameplay or unscaled";
+    } else if (name == "skippable") {
+        if (value.get_type() == sol::type::boolean)
+            timing.skippable = value.as<bool>();
+        else
+            error = "skippable must be a Boolean";
+    } else {
+        return false;
+    }
+    return true;
+}
+
+// Reads an options table or nil. `field` handles each other option and returns an error or "".
+core::Result<runtime::StageChangeTiming, core::Diagnostics> parse_stage_change_options(
+    const sol::object& options,
+    const std::function<std::string(const std::string&, const sol::object&)>& field)
+{
+    using Result = core::Result<runtime::StageChangeTiming, core::Diagnostics>;
+    const auto reject = [](std::string message) {
+        return Result::failure(invalid("spatial.invalid_stage_change", std::move(message)));
+    };
+    runtime::StageChangeTiming timing;
+    if (filter_nil(options))
+        return Result::success(timing);
+    if (options.get_type() != sol::type::table)
+        return reject("Stage change options must be a table");
+    for (const auto& [key, value] : options.as<sol::table>()) {
+        if (key.get_type() != sol::type::string)
+            return reject("Stage change options must be named");
+        const auto name = key.as<std::string>();
+        std::string error;
+        if (!parse_timing_option(name, value, timing, error))
+            error = field(name, value);
+        if (!error.empty())
+            return reject(std::move(error));
+    }
+    return Result::success(timing);
+}
+
+std::string parse_flag_option(const sol::object& value, std::string_view name, bool& flag)
+{
+    if (value.get_type() != sol::type::boolean)
+        return std::string(name) + " must be a Boolean";
+    flag = value.as<bool>();
+    return {};
+}
+
+// A dense array of channel names, each at most once.
+std::string parse_channel_list(const sol::object& value, std::set<core::StageNodeChannel>& channels)
+{
+    const std::string error =
+        "clear must be an array of position, rotation, scale and lens, each at most once";
+    if (value.get_type() != sol::type::table)
+        return error;
+    const auto table = value.as<sol::table>();
+    std::size_t fields = 0;
+    for ([[maybe_unused]] const auto& entry : table)
+        ++fields;
+    for (std::size_t i = 1; i <= fields; ++i) {
+        const auto item = table.raw_get<sol::object>(i);
+        const auto name =
+            item.get_type() == sol::type::string ? item.as<std::string>() : std::string{};
+        const auto channel = name == "position"   ? std::optional{core::StageNodeChannel::Position}
+                             : name == "rotation" ? std::optional{core::StageNodeChannel::Rotation}
+                             : name == "scale"    ? std::optional{core::StageNodeChannel::Scale}
+                             : name == "lens"     ? std::optional{core::StageNodeChannel::Lens}
+                                                  : std::nullopt;
+        if (!channel || !channels.insert(*channel).second)
+            return error;
+    }
+    return {};
+}
+
+std::optional<core::StageNodePath> parse_stage_path_argument(const sol::object& value)
+{
+    return value.get_type() == sol::type::string ? parse_stage_node_path(value.as<std::string>())
+                                                 : std::nullopt;
+}
+
 struct ParsedInputChange {
     runtime::CompositionInputArguments arguments;
-    runtime::CompositionInputTiming timing;
+    runtime::StageChangeTiming timing;
 };
 
 // Resolve hooks pass `timed` as false, because their changes are always instant.
@@ -1863,38 +1986,10 @@ parse_input_change(const sol::object& inputs, const sol::object& options, bool t
             if (value.get_type() != sol::type::boolean)
                 return reject("reset must be a Boolean");
             result.arguments.reset_all = value.as<bool>();
-        } else if (timed && name == "duration_ms") {
-            const auto duration = audio_time_ms(value);
-            if (!duration)
-                return reject("duration_ms must be a nonnegative integer");
-            result.timing.duration_ms = *duration;
-        } else if (timed && name == "easing") {
-            using Easing = core::compiled::TransitionEasing;
-            const auto easing =
-                value.get_type() == sol::type::string ? value.as<std::string>() : std::string{};
-            if (easing == "linear")
-                result.timing.easing = Easing::Linear;
-            else if (easing == "ease-in")
-                result.timing.easing = Easing::EaseIn;
-            else if (easing == "ease-out")
-                result.timing.easing = Easing::EaseOut;
-            else if (easing == "ease-in-out")
-                result.timing.easing = Easing::EaseInOut;
-            else
-                return reject("easing must be linear, ease-in, ease-out or ease-in-out");
-        } else if (timed && name == "clock") {
-            const auto clock =
-                value.get_type() == sol::type::string ? value.as<std::string>() : std::string{};
-            if (clock == "gameplay")
-                result.timing.clock = core::LayoutClockDomain::Gameplay;
-            else if (clock == "unscaled")
-                result.timing.clock = core::LayoutClockDomain::UnscaledPresentation;
-            else
-                return reject("clock must be gameplay or unscaled");
-        } else if (timed && name == "skippable") {
-            if (value.get_type() != sol::type::boolean)
-                return reject("skippable must be a Boolean");
-            result.timing.skippable = value.as<bool>();
+        } else if (std::string error;
+                   timed && parse_timing_option(name, value, result.timing, error)) {
+            if (!error.empty())
+                return reject(std::move(error));
         } else {
             return reject("Unknown input option: " + name);
         }
@@ -2654,8 +2749,9 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
     stage_presentation.set_function(
         "set_node_transform",
         [draft_change](sol::this_state state, sol::variadic_args args) -> MutationResult {
-            return draft_change(state, args, "stage_resolve.invalid_transform",
-                                parse_stage_transform_patch);
+            return draft_change(
+                state, args, "stage_resolve.invalid_transform",
+                [](const sol::table& table) { return parse_stage_transform_patch(table, false); });
         });
     stage_presentation.set_function(
         "set_camera_lens",
@@ -3827,21 +3923,177 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                     false};
             return {true, nil(view), result.value()};
         });
+    using StageChangeResult = core::Result<bool, core::Diagnostics>;
+    using StageChangeReply = std::tuple<bool, sol::object, bool>;
+    const auto stage_reply = [](sol::state_view view,
+                                const StageChangeResult& result) -> StageChangeReply {
+        if (result)
+            return {true, nil(view), *result.value_if()};
+        return {false,
+                sol::make_object(view, diagnostic_message(result.error(), "Stage change failed")),
+                false};
+    };
+    const auto bad_change = [](std::string message) {
+        return StageChangeResult::failure(
+            invalid("spatial.invalid_stage_change", std::move(message)));
+    };
+    stages.set_function(
+        "_set_camera",
+        [binding, stage_reply, bad_change](sol::object mount, sol::object camera,
+                                           sol::object options, bool await_completion,
+                                           sol::this_state state) -> StageChangeReply {
+            const auto change = [&]() -> StageChangeResult {
+                const auto selector = parse_stage_mount_selector(mount);
+                if (!selector)
+                    return StageChangeResult::failure(selector.error());
+                using Owner = core::compiled::CameraSelectionOwner;
+                std::optional<core::StageOutputId> output;
+                std::optional<Owner> owner;
+                bool clear = false;
+                const auto timing = parse_stage_change_options(
+                    options, [&](const std::string& name, const sol::object& value) -> std::string {
+                        const auto text = value.get_type() == sol::type::string
+                                              ? value.as<std::string>()
+                                              : std::string{};
+                        if (name == "clear")
+                            return parse_flag_option(value, name, clear);
+                        if (name == "output") {
+                            auto id = core::StageOutputId::create(text);
+                            if (!id)
+                                return "output must be the name of a Stage output";
+                            output = std::move(id).value();
+                            return {};
+                        }
+                        if (name != "selection_owner")
+                            return "Unknown Camera option: " + name;
+                        owner = text == "invocation"        ? std::optional{Owner::Invocation}
+                                : text == "active-room"     ? std::optional{Owner::ActiveRoom}
+                                : text == "continuous"      ? std::optional{Owner::Continuous}
+                                : text == "runtime-session" ? std::optional{Owner::RuntimeSession}
+                                                            : std::nullopt;
+                        return owner ? ""
+                                     : "selection_owner must be invocation, active-room, "
+                                       "continuous or runtime-session";
+                    });
+                if (!timing)
+                    return StageChangeResult::failure(timing.error());
+                std::optional<core::StageNodePath> path;
+                if (filter_nil(camera) != clear)
+                    return bad_change("set_camera takes a Camera path, or nil with clear = true");
+                if (!clear) {
+                    path = parse_stage_path_argument(camera);
+                    if (!path)
+                        return bad_change("Invalid Camera path");
+                }
+                return with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.set_stage_camera(*selector.value_if(), std::move(output),
+                                                 std::move(path), owner, *timing.value_if(),
+                                                 await_completion);
+                });
+            }();
+            return stage_reply(state, change);
+        });
+    // Both change one Node. `parse` reads the patch and options into the change.
+    const auto node_change = [&](const char* name, auto parse) {
+        stages.set_function(
+            name,
+            [binding, stage_reply, bad_change,
+             parse](sol::object mount, sol::object path, sol::object patch, sol::object options,
+                    bool await_completion, sol::this_state state) -> StageChangeReply {
+                const auto result = [&]() -> StageChangeResult {
+                    const auto selector = parse_stage_mount_selector(mount);
+                    if (!selector)
+                        return StageChangeResult::failure(selector.error());
+                    auto node = parse_stage_path_argument(path);
+                    if (!node)
+                        return bad_change("Invalid node path");
+                    if (!filter_nil(patch) && patch.get_type() != sol::type::table)
+                        return bad_change("The patch must be a table or nil");
+                    core::StageTransformChange change;
+                    const auto timing = parse(patch, options, change);
+                    if (!timing)
+                        return StageChangeResult::failure(timing.error());
+                    return with_capabilities(
+                        binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                            return caps.set_stage_transform(*selector.value_if(), std::move(*node),
+                                                            std::move(change), *timing.value_if(),
+                                                            await_completion);
+                        });
+                }();
+                return stage_reply(state, result);
+            });
+    };
+    using StageTimingResult = core::Result<runtime::StageChangeTiming, core::Diagnostics>;
+    node_change("_set_transform",
+                [](const sol::object& patch, const sol::object& options,
+                   core::StageTransformChange& change) -> StageTimingResult {
+                    if (!filter_nil(patch)) {
+                        auto parsed = parse_stage_transform_patch(patch.as<sol::table>(), true);
+                        if (!parsed)
+                            return StageTimingResult::failure(parsed.error());
+                        change = std::move(parsed).value();
+                    }
+                    return parse_stage_change_options(
+                        options,
+                        [&](const std::string& name, const sol::object& value) -> std::string {
+                            if (name == "reset")
+                                return parse_flag_option(value, name, change.reset_all);
+                            if (name == "clear")
+                                return parse_channel_list(value, change.clear);
+                            return "Unknown transform option: " + name;
+                        });
+                });
+    node_change(
+        "_set_camera_lens",
+        [](const sol::object& patch, const sol::object& options,
+           core::StageTransformChange& change) -> StageTimingResult {
+            bool clear = false;
+            auto timing = parse_stage_change_options(
+                options, [&](const std::string& name, const sol::object& value) -> std::string {
+                    return name == "clear" ? parse_flag_option(value, name, clear)
+                                           : "Unknown lens option: " + name;
+                });
+            if (!timing)
+                return timing;
+            if (filter_nil(patch) != clear)
+                return StageTimingResult::failure(
+                    invalid("spatial.invalid_stage_change",
+                            "set_camera_lens takes a lens patch, or nil with clear = true"));
+            if (clear) {
+                change.clear.insert(core::StageNodeChannel::Lens);
+                return timing;
+            }
+            auto lens = parse_camera_lens_patch(patch.as<sol::table>());
+            if (!lens)
+                return StageTimingResult::failure(lens.error());
+            change.lens = lens.value();
+            return timing;
+        });
     noveltea["stages"] = stages;
-    (void)lua.safe_script(
-        "local isyieldable, yield = coroutine.isyieldable, coroutine.yield\n"
-        "noveltea.stages.set_inputs = function(stage, path, inputs, options)\n"
-        "  local ok, err = noveltea.stages._set_inputs(stage, path, inputs, options, false)\n"
-        "  return ok, err\n"
-        "end\n"
-        "noveltea.stages.set_inputs_and_wait = function(stage, path, inputs, options)\n"
-        "  if not isyieldable() then return false, 'Waiting requires a yield-capable script' end\n"
-        "  local ok, err, waits = noveltea.stages._set_inputs(stage, path, inputs, options, true)\n"
-        "  if not ok then return false, err end\n"
-        "  if waits then yield() end\n"
-        "  return true, nil\n"
-        "end",
-        sol::script_pass_on_error);
+    (void)lua.safe_script("local isyieldable, yield = coroutine.isyieldable, coroutine.yield\n"
+                          "local stages = noveltea.stages\n"
+                          "local function setters(name, change)\n"
+                          "  stages[name] = function(target, path, value, options)\n"
+                          "    local ok, err = change(target, path, value, options, false)\n"
+                          "    return ok, err\n"
+                          "  end\n"
+                          "  stages[name .. '_and_wait'] = function(target, path, value, options)\n"
+                          "    if not isyieldable() then return false, 'Waiting requires a "
+                          "yield-capable script' end\n"
+                          "    local ok, err, waits = change(target, path, value, options, true)\n"
+                          "    if not ok then return false, err end\n"
+                          "    if waits then yield() end\n"
+                          "    return true, nil\n"
+                          "  end\n"
+                          "end\n"
+                          "setters('set_inputs', stages._set_inputs)\n"
+                          "setters('set_transform', stages._set_transform)\n"
+                          "setters('set_camera_lens', stages._set_camera_lens)\n"
+                          "local set_camera = stages._set_camera\n"
+                          "setters('set_camera', function(mount, path, options, _, waits)\n"
+                          "  return set_camera(mount, path, options, waits)\n"
+                          "end)\n",
+                          sol::script_pass_on_error);
 
     sol::table models = lua.create_table();
     const auto model_command = [binding](std::string slot_name, sol::table address,

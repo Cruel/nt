@@ -153,6 +153,39 @@ local lens = noveltea.stages.get_camera_lens(main, camera) -- {fov_deg = 28}
 
 `set_inputs`, `set_light` and the other earlier functions still take a Stage ID instead of a mount.
 
+## Changing a mounted Stage
+
+`noveltea.stages.set_camera(mount, camera_path, options?)`, `set_transform(mount, path, patch, options?)`
+and `set_camera_lens(mount, path, patch, options?)` save the same changes as the
+[Scene steps](../engine/SCENE.md). They take the mount of [the queries](#reading-a-mounted-stage):
+
+```lua
+local main = {owner = 'active-room', slot_id = 'main'}
+noveltea.stages.set_camera(main, 'rig/close', {selection_owner = 'active-room', duration_ms = 800})
+noveltea.stages.set_transform_and_wait(main, 'rig/close',
+    {look_at = {node = 'judge'}, lens = {fov_deg = 28}}, {duration_ms = 500, easing = 'ease-out'})
+noveltea.stages.set_camera_lens(main, 'rig/close', nil, {clear = true})
+```
+
+- **Timing:** `duration_ms` (default 0, instant), `easing`, `clock` and `skippable`.
+- **Clearing:** `set_camera` and `set_camera_lens` need `nil` with `clear = true`. `set_transform` takes
+  `reset = true` and a dense `clear` array of `position`, `rotation`, `scale` and `lens`. `reset` leaves
+  the lens alone. A `nil` alone never clears, and unknown options are errors.
+- **Selection owner:** `selection_owner` is `invocation`, `active-room`, `continuous` or
+  `runtime-session`, and does not depend on the owner of the mount. It defaults to the running Scene or
+  Dialogue. Outside of both it is required.
+- **Order:** changes join the command queue. Each one is checked after the changes queued before it, and
+  its target is checked again when it runs. An easing starts from the published picture, so it waits until
+  earlier changes are published (`deferred_command_held()`).
+- **Waiting:** the `_and_wait` forms need a yield-capable gameplay script. They return at once when nothing
+  eases: an instant or equal change, a covered Camera Selection, or an output that nothing shows. Otherwise
+  the script resumes once, when the easing completes, is skipped or is replaced. A refused picture or the
+  end of the owner cancels it.
+- **Implementation:** commands run through `RuntimeExecutor::apply_stage_transform()` and
+  `apply_stage_camera()`, like Scene steps and Dialogue cues. A command that can suspend a script has a
+  `script` field, which `discard_deferred_commands()` releases.
+- **Permissions:** gameplay scripts, gameplay Layout events and tools. Stage Controllers have no access.
+
 ## Node transforms in resolve hooks
 
 `noveltea.stage_presentation.set_node_transform([slot,] path, patch)` sets local transform channels of one

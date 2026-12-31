@@ -266,10 +266,28 @@ struct SetCompositionInputsCommand {
     core::StageOccurrenceId occurrence;
     core::StageNodeKey key;
     CompositionInputChange change;
-    CompositionInputTiming timing;
+    StageChangeTiming timing;
     // Resumes when the easing ends.
     std::optional<SuspendedScript> script;
     bool operator==(const SetCompositionInputsCommand&) const = default;
+};
+struct ChangeStageTransformCommand {
+    core::StageOccurrenceId occurrence;
+    core::StageNodeKey key;
+    core::StageTransformChange change;
+    StageChangeTiming timing;
+    // Resumes when the easing ends.
+    std::optional<SuspendedScript> script;
+    bool operator==(const ChangeStageTransformCommand&) const = default;
+};
+struct SelectStageCameraCommand {
+    // The first Node of the Stage, which identifies this mounting of the slot.
+    core::StageOccurrenceId occurrence;
+    StageCameraChange change;
+    StageChangeTiming timing;
+    // Resumes when the blend ends.
+    std::optional<SuspendedScript> script;
+    bool operator==(const SelectStageCameraCommand&) const = default;
 };
 struct SetStageLightCommand {
     core::StageOccurrenceId occurrence;
@@ -295,7 +313,7 @@ using DeferredRuntimeCommandPayloadVariant = std::variant<
     SetReservedLayoutCommand, SetStageNodeTransformCommand, UpsertMountedStageCommand,
     RemoveMountedStageCommand, ApplyModelPlaybackCommand, SetStageLightCommand,
     SetStageParametersCommand, SetStageAudioCommand, SetParticleEmittingCommand,
-    SetCompositionInputsCommand>;
+    SetCompositionInputsCommand, ChangeStageTransformCommand, SelectStageCameraCommand>;
 
 struct DeferredRuntimeCommandPayload {
     DeferredRuntimeCommandPayloadVariant value;

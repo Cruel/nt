@@ -67,12 +67,22 @@ struct ContinuousStageSelector {
 };
 using StageMountSelector = std::variant<StageSlotSelector, ContinuousStageSelector>;
 
-struct CompositionInputTiming {
+struct StageChangeTiming {
     std::uint64_t duration_ms = 0;
     core::compiled::TransitionEasing easing = core::compiled::TransitionEasing::Linear;
     core::LayoutClockDomain clock = core::LayoutClockDomain::Gameplay;
     bool skippable = true;
-    bool operator==(const CompositionInputTiming&) const = default;
+    bool operator==(const StageChangeTiming&) const = default;
+};
+
+// One Camera Selection write on a resolved mount. Without a camera it clears the owner's layer.
+struct StageCameraChange {
+    core::StageMountKey mount;
+    core::StageId stage;
+    std::optional<core::StageOutputId> output;
+    core::PresentationOwner selection_owner;
+    std::optional<core::StageNodeAddress> camera;
+    bool operator==(const StageCameraChange&) const = default;
 };
 
 struct SuspendedScript {
@@ -81,7 +91,8 @@ struct SuspendedScript {
     bool operator==(const SuspendedScript&) const = default;
 };
 
-struct CompositionInputContext {
+// What a queued Stage change may do right now.
+struct StageChangeContext {
     // Semantic Skip is running, so skippable changes are instant.
     bool fast_forward = false;
     bool can_ease = true;

@@ -117,6 +117,7 @@ struct PendingDirectTransformOperation {
     core::LayoutClockDomain clock = core::LayoutClockDomain::Gameplay;
     core::PresentationEasing easing = core::PresentationEasing::Linear;
     std::optional<core::PresentationFlowCompletion> completion;
+    std::optional<core::ScriptInvocationHandle> script = std::nullopt;
 };
 
 struct PendingCameraSelectionOperation {
@@ -126,6 +127,7 @@ struct PendingCameraSelectionOperation {
     core::LayoutClockDomain clock = core::LayoutClockDomain::Gameplay;
     core::PresentationEasing easing = core::PresentationEasing::Linear;
     std::optional<core::PresentationFlowCompletion> completion;
+    std::optional<core::ScriptInvocationHandle> script = std::nullopt;
 };
 
 struct PendingStageMotionOperation {
@@ -213,8 +215,8 @@ using PendingPresentationOperation =
                  PendingCompositionInputOperation, PendingPlayVideoOperation,
                  PendingCameraSelectionOperation, PendingSpatialCutOperation>;
 
-// A Stage command that a Scene Event or Dialogue cue wrote to the Session, before its flow cursor
-// moved. The host then advances its cursor and publishes the change.
+// A Stage command that a Scene Event, Dialogue cue or script wrote to the Session. The host then
+// advances its flow cursor, if it has one, and publishes the change.
 struct AppliedStageCommand {
     // Absent when the change is instant. The host adds the completion that it awaits.
     std::optional<std::variant<PendingDirectTransformOperation, PendingCameraSelectionOperation>>
@@ -223,13 +225,15 @@ struct AppliedStageCommand {
     bool publishes = true;
 
     [[nodiscard]] PendingPresentationOperation
-    operation(std::optional<core::PresentationFlowCompletion> completion) &&
+    operation(std::optional<core::PresentationFlowCompletion> completion,
+              std::optional<core::ScriptInvocationHandle> script = std::nullopt) &&
     {
         if (!easing)
             return PendingSpatialCutOperation{};
         return std::visit(
             [&](auto& value) -> PendingPresentationOperation {
                 value.completion = std::move(completion);
+                value.script = std::move(script);
                 return std::move(value);
             },
             *easing);
@@ -565,6 +569,14 @@ private:
     [[nodiscard]] core::Result<AppliedStageCommand, core::Diagnostics>
     apply_stage_command(const core::PresentationOwner& invocation,
                         const core::compiled::StageCameraCommand& command, bool fast_forward);
+    // The same changes on a resolved target.
+    [[nodiscard]] core::Result<AppliedStageCommand, core::Diagnostics>
+    apply_stage_transform(const core::StageNodeKey& key,
+                          const core::StageTransformChange& requested,
+                          const StageChangeTiming& timing, bool fast_forward);
+    [[nodiscard]] core::Result<AppliedStageCommand, core::Diagnostics>
+    apply_stage_camera(const StageCameraChange& change, const StageChangeTiming& timing,
+                       bool fast_forward);
     [[nodiscard]] bool has_current_room_context() const noexcept;
     void stage_pending_presentation(PendingPresentationOperation operation,
                                     core::SessionState source_state,

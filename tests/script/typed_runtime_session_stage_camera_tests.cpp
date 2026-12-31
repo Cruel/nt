@@ -919,4 +919,388 @@ TEST_CASE("Lua Stage queries never leave an isolated Scene", "[spatial][runtime]
     }
 }
 
+namespace stage_camera_tests {
+static jsoncons::json lua_step(const char* id, const std::string& source)
+{
+    return jsoncons::json::object({{"id", id},
+                                   {"kind", "run-lua"},
+                                   {"autosaveSafePoint", false},
+                                   {"mayYield", true},
+                                   {"source", query_helpers + source}});
+}
+
+template<class T> static std::vector<T> started(const Player& player)
+{
+    std::vector<T> result;
+    for (const auto& operation : player.fixture.presentation.presentation_operations)
+        if (const auto* value = operation.template get_if<T>())
+            result.push_back(*value);
+    return result;
+}
+
+static void run_as(Player& player, runtime::RuntimeCapabilityProfile profile,
+                   const std::string& source)
+{
+    const auto run = execute_session_lua_with_profile(player.fixture, query_helpers + source,
+                                                      "stage-command", profile);
+    if (!run)
+        FAIL(run.error().message);
+}
+
+static void ticks(Player& player, int count = 4)
+{
+    for (int i = 0; i < count; ++i)
+        player.send(core::AdvanceTimeInput{std::chrono::milliseconds{1}});
+}
+
+// Adds the Session Stage `flat`, a Canvas with a clipped `panel`.
+static void canvas(jsoncons::json& document)
+{
+    document["stages"].insert(document["stages"].array_range().begin(), parse(R"json(
+        {"id":"flat","space":"canvas-2d","nodes":[
+          {"id":"eye","camera":{"projection":"canvas-2d"}},
+          {"id":"panel","compositing":{"clip":{"x":0,"y":0,"width":10,"height":10}},
+           "children":[{"id":"item"}]},
+          {"id":"free"}]})json"));
+    document["sessionStages"].push_back(
+        parse(R"json({"slotId":"flat","stage":{"kind":"stage","id":"flat"}})json"));
+}
+} // namespace stage_camera_tests
+
+TEST_CASE("Lua Stage setters reject every malformed or unreachable change",
+          "[spatial][runtime][lua]")
+{
+    Player player([](auto& document) {
+        stages(document);
+        canvas(document);
+    });
+    player.start();
+    query(player, R"lua(
+        local function rejects(ok, err)
+            assert(ok == false and type(err) == 'string' and #err > 0, tostring(ok))
+        end
+        local session = {selection_owner='runtime-session'}
+        local flat = {owner='runtime-session', slot_id='flat'}
+
+        rejects(stages.set_camera({owner='continuous', slot_id='shared'}, 'rig/close'))
+        rejects(stages.set_camera(room, 'rig/close')) -- No Scene or Dialogue holds it.
+        for _, options in ipairs({
+            {selection_owner='invocation'}, {selection_owner='runtime-session'},
+            {selection_owner='session'}, {selection_owner=1},
+            {selection_owner='active-room', clear=true}, {selection_owner='active-room', reset=true},
+            {selection_owner='active-room', output='absent'}, {selection_owner='active-room', output=1},
+            {selection_owner='active-room', duration_ms=-1},
+            {selection_owner='active-room', duration_ms=1.5},
+            {selection_owner='active-room', easing='bounce'},
+            {selection_owner='active-room', clock='wall'},
+            {selection_owner='active-room', skippable=1}, {selection_owner='active-room', 'view'}, 5,
+        }) do
+            rejects(stages.set_camera(room, 'rig/close', options))
+        end
+        rejects(stages.set_camera({owner='active-room', slot_id='local'}, 'rig/close',
+            {selection_owner='continuous'}))
+        rejects(stages.set_camera(hud, 'rig/close', {selection_owner='active-room'}))
+        rejects(stages.set_camera(hud, nil, session))
+        rejects(stages.set_camera(hud, nil, {selection_owner='runtime-session', clear=false}))
+        for _, path in ipairs({'', 'rig/', 'rig', 'rig/prop', 'absent', 5}) do
+            rejects(stages.set_camera(hud, path, session))
+        end
+
+        local at = {x=1, y=2, z=3}
+        for _, case in ipairs({
+            {nil}, {{}}, {nil, {clear={}}}, {nil, {reset=false}}, {5}, {{position={x=1, y=2}}},
+            {{pivot=at}}, {{position=at}, {reset_all=true}}, {{position=at}, {reset=1}},
+            {{position=at}, {clear='scale'}}, {{position=at}, {clear={'position'}}},
+            {{position=at}, {clear={'scale', 'scale'}}}, {{position=at}, {clear={[2]='scale'}}},
+            {{position=at}, {clear={'pivot'}}}, {{position=at}, {clear={scale=true}}},
+            {{position=at}, {duration=5}}, {{lens={fov_deg=20}}}, {{lens=20}},
+            {nil, {clear={'lens'}}}, {{rotation_deg=at, look_at={world_point=at}}},
+            {{look_at={}}}, {{look_at={world_point=at, offset=at}}}, {{look_at={node='rig/prop'}}},
+            {{look_at={world_point=at, up={x=0, y=0, z=0}}}},
+            {{scale={x=-1, y=1, z=1}}, {duration_ms=100}},
+        }) do
+            rejects(stages.set_transform(room, 'rig/prop', case[1], case[2]))
+        end
+        for _, path in ipairs({'', 'absent', 5}) do
+            rejects(stages.set_transform(room, path, {position=at}))
+        end
+        for _, case in ipairs({
+            {nil}, {nil, {clear=false}}, {{fov_deg=20}, {clear=true}}, {{fov_deg=20}, {reset=true}},
+            {{}}, {{zoom=2}}, {{fov_deg=180}}, {{fov_deg=20, zoom=2}}, {nil, {clear={'lens'}}},
+        }) do
+            rejects(stages.set_camera_lens(room, 'rig/close', case[1], case[2]))
+        end
+        rejects(stages.set_camera_lens(room, 'rig/prop', {fov_deg=20}))
+        rejects(stages.set_camera_lens(room, 'rig/prop', nil, {clear=true}))
+
+        rejects(stages.set_transform(flat, 'free', {rotation_deg={x=1, y=0, z=0}}))
+        rejects(stages.set_transform(flat, 'free', {look_at={world_point=at}}))
+        rejects(stages.set_transform(flat, 'panel', {rotation_deg={x=0, y=0, z=90}},
+            {duration_ms=100}))
+        rejects(stages.set_camera_lens(flat, 'eye', {fov_deg=20}))
+
+        -- This script cannot yield.
+        rejects(stages.set_camera_and_wait(hud, 'rig/close', session))
+        rejects(stages.set_transform_and_wait(room, 'rig/prop', {position=at}))
+        rejects(stages.set_camera_lens_and_wait(room, 'rig/close', {fov_deg=20}))
+    )lua");
+    ticks(player);
+    CHECK(player.state().stage_desired_state().empty());
+    CHECK(player.state().stage_camera_lens_state().empty());
+    CHECK(shown(*player.published) == "wide wide wide");
+    CHECK(shown(*player.published, "hud") == "wide wide wide");
+}
+
+TEST_CASE("Only profiles with Presentation commands set Cameras, transforms and lenses",
+          "[spatial][runtime][lua]")
+{
+    using Profile = runtime::RuntimeCapabilityProfile;
+    Player player([](auto& document) {
+        stages(document);
+        // A suspended Scene script, which another profile must not wait for.
+        add_scene(document, "busy", steps({lua_step("wait", R"lua(
+            assert(stages.set_camera_lens_and_wait(room, 'rig/side', {fov_deg=20},
+                {duration_ms=900})))lua")}));
+        controlled(document);
+    });
+    player.start();
+    player.play("busy");
+    REQUIRE(player.state().blocker());
+    REQUIRE(std::holds_alternative<core::ScriptFlowBlocker>(*player.state().blocker()));
+    const auto profile =
+        GENERATE(Profile::GameplayLayoutEvent, Profile::Tooling, Profile::OnGameReady,
+                 Profile::StageControllerActivity, Profile::ShellLayoutEvent);
+    const bool writes = profile == Profile::GameplayLayoutEvent || profile == Profile::Tooling;
+    CAPTURE(static_cast<int>(profile));
+    run_as(player, profile, std::string("local writes = ") + (writes ? "true" : "false") + R"lua(
+        local at = {position={x=1, y=0, z=0}}
+        eq(stages.set_transform(room, 'rig/prop', at), writes)
+        eq(stages.set_camera(room, 'rig/close', {selection_owner='active-room'}), writes)
+        eq(stages.set_camera_lens(room, 'rig/close', {fov_deg=20}), writes)
+        -- Not even inside a coroutine of its own.
+        coroutine.wrap(function()
+            local ok, err = stages.set_transform_and_wait(room, 'rig/prop', at, {duration_ms=50})
+            assert(ok == false and type(err) == 'string')
+        end)()
+    )lua");
+}
+
+TEST_CASE("Lua Stage changes queue in order, ease and wait like Scene steps",
+          "[spatial][runtime][lua]")
+{
+    Player player([](auto& document) {
+        stages(document);
+        controlled(document);
+        add_scene(document, "shot",
+                  steps({pause("ready"), lua_step("change", R"lua(
+            local ease = {duration_ms=500, easing='ease-out', clock='unscaled'}
+            -- The aim must see the position that is still queued. It turns to -X.
+            assert(stages.set_transform(direct, 'rig/prop', {position={x=0, y=0, z=5}}))
+            assert(stages.set_transform(room, 'rig/close', {position={x=9, y=0, z=0}},
+                {clear={'scale'}}))
+            assert(stages.set_transform(room, 'rig/close',
+                {look_at={node='rig/prop', offset={x=0, y=0, z=-5}}, lens={fov_deg=28}}, ease))
+            -- The queue already lands here, so an equal change does not wait.
+            assert(stages.set_transform_and_wait(room, 'rig/prop', {position={x=0, y=0, z=5}},
+                ease))
+            -- Hidden and repeated selections do not wait either.
+            assert(stages.set_camera_and_wait(room, 'rig/side',
+                {output='inset', selection_owner='active-room', duration_ms=500}))
+            assert(stages.set_camera_and_wait(room, 'rig/close', {duration_ms=700}))
+            near(stages.get_transform(room, 'rig/close').rotation_deg, 0, 90, 0)
+            eq(stages.get_camera(calling), 'rig/close')
+            assert(stages.set_camera_and_wait(calling, 'rig/close', {duration_ms=700}))
+            -- Reset leaves the lens alone.
+            assert(stages.set_transform(room, 'rig/close', nil, {reset=true}))
+            assert(stages.set_camera_and_wait(room, nil, {clear=true, duration_ms=800}))
+        )lua"),
+                         pause("last")}));
+        document["stages"][document["stages"].size() - 3]["outputs"][2]["target"]["visible"] =
+            false;
+    });
+    player.start();
+    player.play("shot");
+    player.send(core::ContinueInput{});
+    ticks(player, 8);
+
+    const auto moves = started<core::DirectTransformOperation>(player);
+    REQUIRE(moves.size() == 1);
+    CHECK(moves[0].write.set ==
+          std::set{core::StageNodeChannel::Rotation, core::StageNodeChannel::Lens});
+    CHECK(moves[0].common.clock == core::LayoutClockDomain::UnscaledPresentation);
+    CHECK(moves[0].common.easing == core::PresentationEasing::EaseOut);
+    CHECK_FALSE(moves[0].completion);
+    auto blends = started<core::CameraSelectionOperation>(player);
+    REQUIRE(blends.size() == 1);
+    REQUIRE(blends[0].completion);
+    CHECK(shown(*player.published) == "wide close side");
+    CHECK_FALSE(player.fixture.session->checkpoint_service().readiness().can_capture());
+    player.send(core::CompletePresentationInput{blends[0].common.id, blends[0].completion->owner,
+                                                blends[0].completion->blocker});
+    ticks(player);
+
+    blends = started<core::CameraSelectionOperation>(player);
+    REQUIRE(blends.size() == 2);
+    REQUIRE(blends[1].completion);
+    CHECK(shown(*player.published) == "wide wide side");
+    query(player, R"lua(
+        near(stages.get_transform(room, 'rig/close').position, 5, 0, 0)
+        eq(stages.get_camera_lens(room, 'rig/close').fov_deg, 28)
+    )lua");
+    player.send(core::CompletePresentationInput{blends[1].common.id, blends[1].completion->owner,
+                                                blends[1].completion->blocker});
+    REQUIRE(player.state().blocker());
+    CHECK(std::holds_alternative<core::InputFlowBlocker>(*player.state().blocker()));
+}
+
+TEST_CASE("A Lua Stage wait is released exactly once", "[spatial][runtime][lua]")
+{
+    const std::string change = GENERATE(
+        as<std::string>{}, "stages.set_camera_and_wait(room, 'rig/close', {duration_ms=700})",
+        "stages.set_transform_and_wait(room, 'rig/prop', {position={x=1, y=0, z=0}}, "
+        "{duration_ms=700})",
+        "stages.set_camera_lens_and_wait(room, 'rig/close', {fov_deg=20}, {duration_ms=700})");
+    CAPTURE(change);
+    Player player([&](auto& document) {
+        stages(document);
+        controlled(document);
+        // Every release moves the hud once more.
+        add_scene(document, "shot",
+                  steps({pause("ready"), lua_step("change", "assert(" + change + R"lua()
+            local count = stages.get_transform(hud, 'rig/prop').position
+            count.x = count.x + 1
+            assert(stages.set_transform(hud, 'rig/prop', {position=count}))
+        )lua"),
+                         pause("last")}));
+    });
+    player.start();
+    player.play("shot");
+    const auto finish = [&] {
+        const auto& operation = player.fixture.presentation.presentation_operations.back();
+        return std::visit(
+            [&](const auto& value) -> std::optional<core::CompletePresentationInput> {
+                if constexpr (requires { value.completion->owner; })
+                    if (value.completion)
+                        return core::CompletePresentationInput{
+                            value.common.id, value.completion->owner, value.completion->blocker};
+                return std::nullopt;
+            },
+            operation.value);
+    };
+    const auto released = [&](int count) {
+        ticks(player);
+        query(player, "eq(stages.get_transform(hud, 'rig/prop').position.x, " +
+                          std::to_string(count) + ")");
+    };
+    SECTION("completion or replacement")
+    {
+        player.send(core::ContinueInput{});
+        released(0);
+        const auto input = finish();
+        REQUIRE(input);
+        player.send(*input);
+        released(1);
+        // A second fact for the same operation is stale.
+        (void)dispatch_settled(*player.fixture.session, *input);
+        released(1);
+    }
+    SECTION("Skip")
+    {
+        player.send(core::FastForwardInput{});
+        CHECK(player.fixture.presentation.presentation_operations.empty());
+        released(1);
+    }
+    SECTION("a refused picture")
+    {
+        player.fixture.presentation.defer_operation_publication = true;
+        player.send(core::ContinueInput{});
+        const auto input = finish();
+        REQUIRE(input);
+        REQUIRE(player.fixture.session->settle_presentation_publication(input->operation, false));
+        player.fixture.presentation.defer_operation_publication = false;
+        released(0); // Cancelled, like every other wait on a refused picture.
+        CHECK(player.state().stage_desired_state().empty());
+    }
+    SECTION("the owner ends")
+    {
+        player.send(core::ContinueInput{});
+        const auto input = finish();
+        REQUIRE(input);
+        player.send(core::StopRuntimeInput{});
+        (void)dispatch_settled(*player.fixture.session, *input);
+        CHECK_FALSE(player.state().blocker());
+    }
+}
+
+TEST_CASE("A Lua read-modify-write of a mounted Stage replays with the same bits",
+          "[spatial][runtime][lua]")
+{
+    const auto run = [] {
+        Player player([](auto& document) {
+            stages(document);
+            controlled(document);
+            add_scene(document, "shot",
+                      steps({lua_step("turn", R"lua(
+                for _ = 1, 5 do
+                    local pose = stages.get_transform(room, 'rig/close')
+                    local lens = stages.get_camera_lens(room, 'rig/close')
+                    pose.rotation_deg.x = pose.rotation_deg.x + 23
+                    pose.rotation_deg.y = pose.rotation_deg.y + 71
+                    pose.position.z = pose.position.z / 3 + 1
+                    lens.fov_deg = lens.fov_deg * 1.1
+                    pose.lens = lens
+                    assert(stages.set_transform_and_wait(room, 'rig/close', pose, {duration_ms=50}))
+                end
+            )lua"),
+                             pause("last")}));
+        });
+        player.start();
+        player.play("shot");
+        for (std::size_t i = 0; i < 5; ++i) {
+            const auto moves = started<core::DirectTransformOperation>(player);
+            REQUIRE(moves.size() == i + 1);
+            REQUIRE(moves[i].completion);
+            player.send(core::CompletePresentationInput{
+                moves[i].common.id, moves[i].completion->owner, moves[i].completion->blocker});
+            ticks(player);
+        }
+        const auto pose = execute_session_lua(player.fixture, R"lua(
+            local mount = {owner='continuous', stage_id='shared'}
+            local p = noveltea.stages.get_transform(mount, 'rig/close')
+            local r = p.rotation_deg
+            error(string.format('%a %a %a %a %a', r.x, r.y, r.z, p.position.z,
+                noveltea.stages.get_camera_lens(mount, 'rig/close').fov_deg), 0))lua",
+                                              "pose");
+        REQUIRE_FALSE(pose);
+        return pose.error().message;
+    };
+    CHECK(run() == run());
+}
+
+TEST_CASE("A directly started Dialogue holds the Camera that its scripts select",
+          "[spatial][runtime][lua]")
+{
+    Player player([](auto& document) {
+        stages(document);
+        controlled(document);
+    });
+    player.start();
+    const auto dialogue = make_id<core::DialogueIdTag>("intro");
+    const auto& rig = mounted(*player.published, "shared").nodes.front();
+    player.send(core::ControllerCommandBatchInput{
+        rig.occurrence,
+        rig.key,
+        {core::ControllerTransition{core::ControllerStartTransient{dialogue}}}});
+    ticks(player);
+    REQUIRE_FALSE(player.state().flow_stack().empty());
+    REQUIRE(std::holds_alternative<core::DialogueFrame>(player.state().flow_stack().back()));
+    query(player, "assert(stages.set_camera(calling, 'rig/close'))");
+    ticks(player);
+    CHECK(shown(*player.published) == "wide close wide");
+    const auto& selections = player.state().stage_cameras();
+    REQUIRE(selections.size() == 1);
+    CHECK(std::holds_alternative<core::DialoguePresentationOwner>(
+        selections.begin()->first.selection_owner));
+}
+
 } // namespace noveltea::script::test

@@ -1278,7 +1278,7 @@
       "methods": []
     },
     "StageLookAt": {
-      "description": "One-time aim that reads the current draft and stores only a rotation. Set exactly one of world_point or node. Example: {node=\"judge\", offset={x=0, y=1.6, z=0}}.",
+      "description": "One-time aim that stores only a rotation. A resolve hook reads the current draft, and set_transform the committed Stage. Set exactly one of world_point or node. Example: {node=\"judge\", offset={x=0, y=1.6, z=0}}.",
       "fields": {
         "world_point": {
           "type": "{x: number, y: number, z: number}",
@@ -1358,6 +1358,145 @@
         "scale": {
           "type": "{x: number, y: number, z: number}",
           "description": "Local scale."
+        }
+      },
+      "methods": []
+    },
+    "StageTransformPatch": {
+      "description": "Local transform channels to save, with an optional lens that eases together with them. Example: {position={x=1, y=0, z=0}, look_at={node=\"judge\"}, lens={fov_deg=28}}.",
+      "fields": {
+        "position": {
+          "type": "{x: number, y: number, z: number}",
+          "description": "Complete position relative to the parent Node.",
+          "optional": true
+        },
+        "rotation_deg": {
+          "type": "{x: number, y: number, z: number}",
+          "description": "Complete YXZ rotation in degrees. A Canvas Node requires zero x and y.",
+          "optional": true
+        },
+        "look_at": {
+          "type": "StageLookAt",
+          "description": "Aims local -Z once, instead of rotation_deg. World3D Stages only.",
+          "optional": true
+        },
+        "scale": {
+          "type": "{x: number, y: number, z: number}",
+          "description": "Complete scale.",
+          "optional": true
+        },
+        "lens": {
+          "type": "StageCameraLensPatch",
+          "description": "Lens of the same Node, which must have a Camera with that projection.",
+          "optional": true
+        }
+      },
+      "methods": []
+    },
+    "StageTransformOptions": {
+      "description": "Options for saved transform changes. Applies reset, then clear, then the patch. Example: {reset=true, clear={\"lens\"}, duration_ms=500}.",
+      "fields": {
+        "clear": {
+          "type": "(\"position\"|\"rotation\"|\"scale\"|\"lens\")[]",
+          "description": "Channels to clear, each at most once. A channel cannot be both set and cleared.",
+          "optional": true
+        },
+        "reset": {
+          "type": "boolean",
+          "description": "Clear position, rotation and scale. The lens stays unless clear names it.",
+          "optional": true
+        },
+        "duration_ms": {
+          "type": "integer",
+          "description": "Easing duration in milliseconds, default 0 (instant).",
+          "optional": true
+        },
+        "easing": {
+          "type": "\"linear\"|\"ease-in\"|\"ease-out\"|\"ease-in-out\"",
+          "description": "Easing curve, default linear.",
+          "optional": true
+        },
+        "clock": {
+          "type": "\"gameplay\"|\"unscaled\"",
+          "description": "Clock of the easing, default gameplay.",
+          "optional": true
+        },
+        "skippable": {
+          "type": "boolean",
+          "description": "Whether Skip ends the easing, default true.",
+          "optional": true
+        }
+      },
+      "methods": []
+    },
+    "StageCameraOptions": {
+      "description": "Options for Camera Selections. Example: {output=\"inset\", selection_owner=\"active-room\", duration_ms=800}.",
+      "fields": {
+        "output": {
+          "type": "string",
+          "description": "Viewport ID or surface name. Defaults to the first viewport.",
+          "optional": true
+        },
+        "selection_owner": {
+          "type": "\"invocation\"|\"active-room\"|\"continuous\"|\"runtime-session\"",
+          "description": "Who holds the selection, which ends with it. Defaults to the running Scene or Dialogue, and is required outside of both.",
+          "optional": true
+        },
+        "clear": {
+          "type": "boolean",
+          "description": "Remove the selection of this owner. Requires a nil Camera path.",
+          "optional": true
+        },
+        "duration_ms": {
+          "type": "integer",
+          "description": "Easing duration in milliseconds, default 0 (instant).",
+          "optional": true
+        },
+        "easing": {
+          "type": "\"linear\"|\"ease-in\"|\"ease-out\"|\"ease-in-out\"",
+          "description": "Easing curve, default linear.",
+          "optional": true
+        },
+        "clock": {
+          "type": "\"gameplay\"|\"unscaled\"",
+          "description": "Clock of the easing, default gameplay.",
+          "optional": true
+        },
+        "skippable": {
+          "type": "boolean",
+          "description": "Whether Skip ends the easing, default true.",
+          "optional": true
+        }
+      },
+      "methods": []
+    },
+    "StageCameraLensOptions": {
+      "description": "Options for saved lens changes. Example: {clear=true, duration_ms=500}.",
+      "fields": {
+        "clear": {
+          "type": "boolean",
+          "description": "Remove the saved lens. Requires a nil patch.",
+          "optional": true
+        },
+        "duration_ms": {
+          "type": "integer",
+          "description": "Easing duration in milliseconds, default 0 (instant).",
+          "optional": true
+        },
+        "easing": {
+          "type": "\"linear\"|\"ease-in\"|\"ease-out\"|\"ease-in-out\"",
+          "description": "Easing curve, default linear.",
+          "optional": true
+        },
+        "clock": {
+          "type": "\"gameplay\"|\"unscaled\"",
+          "description": "Clock of the easing, default gameplay.",
+          "optional": true
+        },
+        "skippable": {
+          "type": "boolean",
+          "description": "Whether Skip ends the easing, default true.",
+          "optional": true
         }
       },
       "methods": []
@@ -5747,6 +5886,262 @@
             "Tooling"
           ],
           "description": "Queues saved Compositing, Deformation, Audio Source, Simulation Surface and Particle Emitter overrides on a unique active Stage node path. Keys are parameter paths such as `compositing.mask.cutoff` or `particleEmitter.rateScale`; pairs are `{ x, y }` tables and `compositing.emission.tint` is an `{ r, g, b }` table of sRGB components from 0 to 1. An empty patch clears them.",
+          "capabilityGroup": "Presentation"
+        },
+        {
+          "name": "noveltea.stages.set_camera",
+          "kind": "function",
+          "vm": "runtime",
+          "binding": "live",
+          "access": "command",
+          "yields": false,
+          "returnConvention": "mutation",
+          "params": [
+            {
+              "name": "mount",
+              "type": "StageMountSelector"
+            },
+            {
+              "name": "camera_path",
+              "type": "string|nil"
+            },
+            {
+              "name": "options",
+              "type": "StageCameraOptions",
+              "optional": true
+            }
+          ],
+          "returns": [
+            {
+              "name": "ok",
+              "type": "boolean"
+            },
+            {
+              "name": "err",
+              "type": "string|nil"
+            }
+          ],
+          "profiles": [
+            "GameplayScript",
+            "GameplayLayoutEvent",
+            "Tooling"
+          ],
+          "description": "Selects a public Camera for one output of a mounted Stage, or clears the selection with a nil path and clear=true. A duration blends the picture. Queued changes apply in order.",
+          "capabilityGroup": "Presentation"
+        },
+        {
+          "name": "noveltea.stages.set_camera_and_wait",
+          "kind": "function",
+          "vm": "runtime",
+          "binding": "live",
+          "access": "command",
+          "yields": true,
+          "returnConvention": "mutation",
+          "params": [
+            {
+              "name": "mount",
+              "type": "StageMountSelector"
+            },
+            {
+              "name": "camera_path",
+              "type": "string|nil"
+            },
+            {
+              "name": "options",
+              "type": "StageCameraOptions",
+              "optional": true
+            }
+          ],
+          "returns": [
+            {
+              "name": "ok",
+              "type": "boolean"
+            },
+            {
+              "name": "err",
+              "type": "string|nil"
+            }
+          ],
+          "profiles": [
+            "GameplayScript"
+          ],
+          "description": "Works like noveltea.stages.set_camera, then yields until the blend ends or another selection replaces it. Returns without yielding when nothing eases. Fails without a change where yielding is not allowed.",
+          "capabilityGroup": "Presentation"
+        },
+        {
+          "name": "noveltea.stages.set_transform",
+          "kind": "function",
+          "vm": "runtime",
+          "binding": "live",
+          "access": "command",
+          "yields": false,
+          "returnConvention": "mutation",
+          "params": [
+            {
+              "name": "mount",
+              "type": "StageMountSelector"
+            },
+            {
+              "name": "path",
+              "type": "string"
+            },
+            {
+              "name": "patch",
+              "type": "StageTransformPatch|nil"
+            },
+            {
+              "name": "options",
+              "type": "StageTransformOptions",
+              "optional": true
+            }
+          ],
+          "returns": [
+            {
+              "name": "ok",
+              "type": "boolean"
+            },
+            {
+              "name": "err",
+              "type": "string|nil"
+            }
+          ],
+          "profiles": [
+            "GameplayScript",
+            "GameplayLayoutEvent",
+            "Tooling"
+          ],
+          "description": "Saves local transform channels of one public Node, and optionally its Camera lens, in one change. A nil patch needs clear or reset=true. A duration eases from the current picture. Queued changes apply in order.",
+          "capabilityGroup": "Presentation"
+        },
+        {
+          "name": "noveltea.stages.set_transform_and_wait",
+          "kind": "function",
+          "vm": "runtime",
+          "binding": "live",
+          "access": "command",
+          "yields": true,
+          "returnConvention": "mutation",
+          "params": [
+            {
+              "name": "mount",
+              "type": "StageMountSelector"
+            },
+            {
+              "name": "path",
+              "type": "string"
+            },
+            {
+              "name": "patch",
+              "type": "StageTransformPatch|nil"
+            },
+            {
+              "name": "options",
+              "type": "StageTransformOptions",
+              "optional": true
+            }
+          ],
+          "returns": [
+            {
+              "name": "ok",
+              "type": "boolean"
+            },
+            {
+              "name": "err",
+              "type": "string|nil"
+            }
+          ],
+          "profiles": [
+            "GameplayScript"
+          ],
+          "description": "Works like noveltea.stages.set_transform, then yields until the easing ends or later changes take over every channel. Returns without yielding when nothing eases. Fails without a change where yielding is not allowed.",
+          "capabilityGroup": "Presentation"
+        },
+        {
+          "name": "noveltea.stages.set_camera_lens",
+          "kind": "function",
+          "vm": "runtime",
+          "binding": "live",
+          "access": "command",
+          "yields": false,
+          "returnConvention": "mutation",
+          "params": [
+            {
+              "name": "mount",
+              "type": "StageMountSelector"
+            },
+            {
+              "name": "path",
+              "type": "string"
+            },
+            {
+              "name": "patch",
+              "type": "StageCameraLensPatch|nil"
+            },
+            {
+              "name": "options",
+              "type": "StageCameraLensOptions",
+              "optional": true
+            }
+          ],
+          "returns": [
+            {
+              "name": "ok",
+              "type": "boolean"
+            },
+            {
+              "name": "err",
+              "type": "string|nil"
+            }
+          ],
+          "profiles": [
+            "GameplayScript",
+            "GameplayLayoutEvent",
+            "Tooling"
+          ],
+          "description": "Saves the lens of one public Camera Node, or clears it with a nil patch and clear=true. A duration eases from the current picture. Queued changes apply in order.",
+          "capabilityGroup": "Presentation"
+        },
+        {
+          "name": "noveltea.stages.set_camera_lens_and_wait",
+          "kind": "function",
+          "vm": "runtime",
+          "binding": "live",
+          "access": "command",
+          "yields": true,
+          "returnConvention": "mutation",
+          "params": [
+            {
+              "name": "mount",
+              "type": "StageMountSelector"
+            },
+            {
+              "name": "path",
+              "type": "string"
+            },
+            {
+              "name": "patch",
+              "type": "StageCameraLensPatch|nil"
+            },
+            {
+              "name": "options",
+              "type": "StageCameraLensOptions",
+              "optional": true
+            }
+          ],
+          "returns": [
+            {
+              "name": "ok",
+              "type": "boolean"
+            },
+            {
+              "name": "err",
+              "type": "string|nil"
+            }
+          ],
+          "profiles": [
+            "GameplayScript"
+          ],
+          "description": "Works like noveltea.stages.set_camera_lens, then yields until the easing ends or a later lens change takes over. Returns without yielding when nothing eases. Fails without a change where yielding is not allowed.",
           "capabilityGroup": "Presentation"
         },
         {
@@ -10684,6 +11079,24 @@
       "kind": "function",
       "vm": "runtime",
       "reason": "Internal transport helper wrapped by noveltea.stages.set_inputs and set_inputs_and_wait."
+    },
+    {
+      "name": "noveltea.stages._set_camera",
+      "kind": "function",
+      "vm": "runtime",
+      "reason": "Internal transport helper wrapped by noveltea.stages.set_camera and set_camera_and_wait."
+    },
+    {
+      "name": "noveltea.stages._set_transform",
+      "kind": "function",
+      "vm": "runtime",
+      "reason": "Internal transport helper wrapped by noveltea.stages.set_transform and set_transform_and_wait."
+    },
+    {
+      "name": "noveltea.stages._set_camera_lens",
+      "kind": "function",
+      "vm": "runtime",
+      "reason": "Internal transport helper wrapped by noveltea.stages.set_camera_lens and set_camera_lens_and_wait."
     },
     {
       "name": "noveltea.presentation._play_motion",

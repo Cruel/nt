@@ -114,7 +114,7 @@ public:
         return std::nullopt;
     }
 
-    [[nodiscard]] virtual CompositionInputContext composition_input_context() const = 0;
+    [[nodiscard]] virtual StageChangeContext stage_change_context() const = 0;
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
     request_motion(MotionRequest request) = 0;
     [[nodiscard]] virtual core::Result<PlayVideoStarted, core::Diagnostics>
@@ -174,14 +174,18 @@ public:
 
     [[nodiscard]] const core::CompositionInputs*
     published_composition_inputs(const core::StageNodeKey& key) const;
-    // Replaces `look_at` with a rotation solved from the published committed Stage.
+    // Replaces `look_at` with a rotation solved from the published Stage and the transforms that
+    // `state` saves.
     [[nodiscard]] core::Result<core::StageTransformChange, core::Diagnostics>
-    solve_stage_look_at(const core::StageNodeKey& key, core::StageTransformChange change) const;
+    solve_stage_look_at(const core::StageNodeKey& key, core::StageTransformChange change,
+                        const core::SessionState& state) const;
     // Whether easing this change would show anything: the picture still moves on a named channel,
-    // or lands somewhere else. Call before the change is saved.
+    // or lands somewhere else. Call before the change is saved. `queued` replaces the published
+    // values, for a change that waits behind others.
     [[nodiscard]] bool
     stage_transform_change_visible(const core::StageNodeKey& key,
-                                   const core::StageTransformChange& change) const;
+                                   const core::StageTransformChange& change,
+                                   const core::SessionState* queued = nullptr) const;
     // Whether the published picture shows this output. Without one, realization decides.
     [[nodiscard]] bool stage_output_displayed(const core::StageMountKey& mount,
                                               std::uint32_t output) const;
@@ -477,8 +481,20 @@ public:
     // Returns whether the calling script must yield until the easing ends.
     [[nodiscard]] core::Result<bool, core::Diagnostics>
     set_composition_inputs(const core::StageId& stage, core::StageNodePath path,
-                           const CompositionInputArguments& arguments,
-                           CompositionInputTiming timing, bool await_completion);
+                           const CompositionInputArguments& arguments, StageChangeTiming timing,
+                           bool await_completion);
+    // Both check the change after every Stage change that is already queued, then queue it. They
+    // return whether the calling script must yield until the easing ends.
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    set_stage_transform(const StageMountSelector& mount, core::StageNodePath path,
+                        core::StageTransformChange change, StageChangeTiming timing,
+                        bool await_completion);
+    // Without a camera it clears. Without a selection owner the running Scene or Dialogue selects.
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    set_stage_camera(const StageMountSelector& mount, std::optional<core::StageOutputId> output,
+                     std::optional<core::StageNodePath> camera,
+                     std::optional<core::compiled::CameraSelectionOwner> selection_owner,
+                     StageChangeTiming timing, bool await_completion);
     // The only mounted gameplay Node at this path, or null when it is absent or ambiguous.
     [[nodiscard]] const core::MountedStageNode*
     unique_gameplay_stage_node(const core::StageId& stage, const core::StageNodeAddress& address,
@@ -643,6 +659,12 @@ private:
     [[nodiscard]] RuntimeSourceContext source_context() const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     enqueue(DeferredRuntimeCommandPayload payload);
+    // Drops an easing that Skip makes instant, and rejects a wait or an easing that cannot run.
+    [[nodiscard]] core::Result<StageChangeContext, core::Diagnostics>
+    admit_stage_change(StageChangeTiming& timing, bool await_completion) const;
+    // Writes the queued Camera Selections, transforms and lenses to `state`, in order.
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    apply_queued_stage_changes(core::SessionState& state) const;
     void record_structural_mutation() noexcept;
 
     const core::CompiledProject& m_project;

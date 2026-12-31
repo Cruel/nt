@@ -1,5 +1,6 @@
 #include "noveltea/runtime/runtime_command_gateway.hpp"
 #include "composition_input_change.hpp"
+#include "stage_change.hpp"
 #include "model_playback_target.hpp"
 #include "noveltea/core/feature_contract_graph.hpp"
 
@@ -2268,16 +2269,9 @@ RuntimeCommandGateway::resolve_stage_mount(const StageMountSelector& selector) c
         const auto& [owner, slot] = std::get<StageSlotSelector>(selector);
         switch (owner) {
         case core::compiled::ScenePresentationOwner::Invocation:
-            for (auto frame = m_state.flow_stack().rbegin();
-                 !target && frame != m_state.flow_stack().rend(); ++frame) {
-                if (const auto* scene = std::get_if<core::SceneFrame>(&*frame))
-                    target = {core::ScenePresentationOwner{scene->frame_id, scene->scene}, slot};
-                else if (const auto* dialogue = std::get_if<core::DialogueFrame>(&*frame))
-                    target = {
-                        core::DialoguePresentationOwner{dialogue->frame_id, dialogue->dialogue},
-                        slot};
-            }
-            if (!target)
+            if (auto invocation = running_stage_invocation(m_state))
+                target = {std::move(*invocation), slot};
+            else
                 return unavailable("An invocation mount requires an active Scene or Dialogue");
             break;
         case core::compiled::ScenePresentationOwner::ActiveRoom:
@@ -2450,7 +2444,8 @@ RuntimeCommandGateway::published_composition_inputs(const core::StageNodeKey& ke
 
 core::Result<core::StageTransformChange, core::Diagnostics>
 RuntimeCommandGateway::solve_stage_look_at(const core::StageNodeKey& key,
-                                           core::StageTransformChange change) const
+                                           core::StageTransformChange change,
+                                           const core::SessionState& state) const
 {
     using Result = core::Result<core::StageTransformChange, core::Diagnostics>;
     if (!change.look_at)
@@ -2458,14 +2453,20 @@ RuntimeCommandGateway::solve_stage_look_at(const core::StageNodeKey& key,
     if (!m_services || !m_project.spatial())
         return Result::failure(
             gateway_error("spatial.look_at_unavailable", "lookAt requires a published Stage"));
-    return core::solve_stage_look_at(*m_project.spatial(), m_services->controller_stage_snapshot(),
-                                     key, std::move(change));
+    return core::solve_stage_look_at(
+        *m_project.spatial(),
+        stage_with_saved_transforms(m_services->controller_stage_snapshot(), key.mount, state), key,
+        std::move(change));
 }
 
-bool RuntimeCommandGateway::stage_transform_change_visible(
-    const core::StageNodeKey& key, const core::StageTransformChange& change) const
+bool RuntimeCommandGateway::stage_transform_change_visible(const core::StageNodeKey& key,
+                                                           const core::StageTransformChange& change,
+                                                           const core::SessionState* queued) const
 {
     const auto* snapshot = m_services ? &m_services->controller_stage_snapshot() : nullptr;
+    std::optional<core::StageSnapshot> replaced;
+    if (snapshot && queued)
+        snapshot = &replaced.emplace(stage_with_saved_transforms(*snapshot, key.mount, *queued));
     const auto* node = snapshot ? core::mounted_stage_node(*snapshot, key) : nullptr;
     // Without a published picture, realization decides.
     if (!node)
@@ -2487,8 +2488,14 @@ bool RuntimeCommandGateway::stage_transform_change_visible(
             return landing.scale.value_or(authored.scale) != before.scale;
         case core::StageNodeChannel::Lens:
             if (const auto* camera = core::stage_camera(node->attachments)) {
-                const auto lens = core::camera_lens(camera->projection);
-                return change.lens.value_or(node->underlying_lens.value_or(lens)) != lens;
+                auto lens = core::camera_lens(camera->projection);
+                const auto underlying = node->underlying_lens.value_or(lens);
+                if (queued) {
+                    const auto& lenses = queued->stage_camera_lens_state();
+                    const auto found = lenses.find(node->key);
+                    lens = found == lenses.end() ? underlying : found->second;
+                }
+                return change.lens.value_or(underlying) != lens;
             }
             break;
         }
@@ -2518,10 +2525,170 @@ bool RuntimeCommandGateway::stage_output_displayed(const core::StageMountKey& mo
     return core::displayed_stage_mounts(*snapshot).contains(mount);
 }
 
+core::Result<StageChangeContext, core::Diagnostics>
+RuntimeCommandGateway::admit_stage_change(StageChangeTiming& timing, bool await_completion) const
+{
+    using Result = core::Result<StageChangeContext, core::Diagnostics>;
+    auto available = require_services("Stage change command");
+    if (!available)
+        return Result::failure(std::move(available).error());
+    auto context = m_services->stage_change_context();
+    if (await_completion && !context.script)
+        return Result::failure(
+            gateway_error("spatial.stage_wait_unavailable",
+                          "Waiting requires an active yield-capable Lua invocation"));
+    if (context.fast_forward && timing.skippable)
+        timing.duration_ms = 0;
+    if (timing.duration_ms != 0 && !context.can_ease)
+        return Result::failure(
+            gateway_error("spatial.stage_easing_unavailable",
+                          "A Stage cannot ease before a Room change is committed"));
+    return Result::success(std::move(context));
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::apply_queued_stage_changes(core::SessionState& state) const
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    for (const auto& pending : m_commands.pending()) {
+        if (const auto* moved = pending.payload.get_if<ChangeStageTransformCommand>()) {
+            auto change = solve_stage_look_at(moved->key, moved->change, state);
+            if (!change)
+                return Result::failure(std::move(change).error());
+            auto written = write_stage_transform(m_project, state, moved->key, *change.value_if());
+            if (!written)
+                return Result::failure(std::move(written).error());
+        } else if (const auto* selected = pending.payload.get_if<SelectStageCameraCommand>()) {
+            const auto& change = selected->change;
+            auto written = state.set_stage_camera(m_project, change.selection_owner, change.mount,
+                                                  change.output, change.camera);
+            if (!written)
+                return Result::failure(std::move(written).error());
+        } else if (const auto* committed = pending.payload.get_if<SetStageNodeTransformCommand>()) {
+            auto written =
+                state.write_stage_node_transform(m_project, committed->key, committed->transform);
+            if (!written)
+                return Result::failure(std::move(written).error());
+        }
+    }
+    return Result::success();
+}
+
+core::Result<bool, core::Diagnostics> RuntimeCommandGateway::set_stage_transform(
+    const StageMountSelector& mount, core::StageNodePath path, core::StageTransformChange change,
+    StageChangeTiming timing, bool await_completion)
+{
+    using Result = core::Result<bool, core::Diagnostics>;
+    const auto context = admit_stage_change(timing, await_completion);
+    if (!context)
+        return Result::failure(context.error());
+    const auto found = published_stage_node(mount, path);
+    if (!found)
+        return Result::failure(found.error());
+    const auto& target = **found.value_if();
+    auto candidate = m_state;
+    if (auto queued = apply_queued_stage_changes(candidate); !queued)
+        return Result::failure(std::move(queued).error());
+    const auto solved = solve_stage_look_at(target.key, change, candidate);
+    if (!solved)
+        return Result::failure(solved.error());
+
+    // An earlier easing of the same channel still runs when this change starts.
+    const bool interrupts = std::ranges::any_of(m_commands.pending(), [&](const auto& pending) {
+        const auto* earlier = pending.payload.template get_if<ChangeStageTransformCommand>();
+        return earlier && earlier->key == target.key && earlier->timing.duration_ms != 0 &&
+               std::ranges::any_of(core::stage_node_channels, [&](const auto channel) {
+                   return earlier->change.names(channel) && change.names(channel);
+               });
+    });
+    const bool eases =
+        timing.duration_ms != 0 &&
+        (interrupts || stage_transform_change_visible(target.key, *solved.value_if(), &candidate));
+    const auto saved_stage = [&] {
+        return stage_with_saved_transforms(m_services->controller_stage_snapshot(),
+                                           target.key.mount, candidate);
+    };
+    const auto before = eases ? saved_stage() : core::StageSnapshot{};
+    auto written = write_stage_transform(m_project, candidate, target.key, *solved.value_if());
+    if (!written)
+        return Result::failure(std::move(written).error());
+    if (eases) {
+        const auto after = saved_stage();
+        const auto pose = [&](const core::StageSnapshot& stage) {
+            const auto saved = stage.desired.find(target.key);
+            return core::committed_transform(
+                *core::mounted_stage_node(stage, target.key),
+                saved == stage.desired.end() ? core::TransformOverride{} : saved->second, {});
+        };
+        auto valid =
+            core::validate_stage_transform_ease(before.stages.front(), target.occurrence,
+                                                pose(before), pose(after), *written.value_if());
+        if (!valid)
+            return Result::failure(std::move(valid).error());
+    }
+    const bool waits = await_completion && eases;
+    auto queued = enqueue(
+        ChangeStageTransformCommand{target.occurrence, target.key, std::move(change), timing,
+                                    waits ? context.value_if()->script : std::nullopt});
+    return queued ? Result::success(waits) : Result::failure(std::move(queued).error());
+}
+
+core::Result<bool, core::Diagnostics> RuntimeCommandGateway::set_stage_camera(
+    const StageMountSelector& mount, std::optional<core::StageOutputId> output,
+    std::optional<core::StageNodePath> camera,
+    std::optional<core::compiled::CameraSelectionOwner> selection_owner, StageChangeTiming timing,
+    bool await_completion)
+{
+    using Result = core::Result<bool, core::Diagnostics>;
+    const auto context = admit_stage_change(timing, await_completion);
+    if (!context)
+        return Result::failure(context.error());
+    const auto key = resolve_stage_mount(mount);
+    if (!key)
+        return Result::failure(key.error());
+    const auto invocation = running_stage_invocation(m_state);
+    if (!selection_owner && !invocation)
+        return Result::failure(
+            gateway_error("spatial.camera_selection_owner_required",
+                          "Outside a Scene or Dialogue, set_camera requires a selection_owner"));
+    auto owner = resolve_camera_selection_owner(
+        m_state, invocation,
+        selection_owner.value_or(core::compiled::CameraSelectionOwner::Invocation),
+        *key.value_if());
+    if (!owner)
+        return Result::failure(
+            gateway_error("spatial.invalid_camera_selection_owner",
+                          "This owner cannot select a Camera on the target Stage mount"));
+    const auto& stage = *std::ranges::find(m_services->controller_stage_snapshot().stages,
+                                           *key.value_if(), &core::MountedStage::key);
+    if (stage.nodes.empty())
+        return Result::failure(
+            gateway_error("spatial.invalid_camera_selection_target", "The Stage has no Nodes"));
+    StageCameraChange change{stage.key, stage.stage, std::move(output), std::move(*owner),
+                             std::nullopt};
+    if (camera)
+        change.camera = core::StageNodeAddress{{}, std::move(*camera)};
+    auto candidate = m_state;
+    if (auto queued = apply_queued_stage_changes(candidate); !queued)
+        return Result::failure(std::move(queued).error());
+    const auto changed = candidate.set_stage_camera(m_project, change.selection_owner, change.mount,
+                                                    change.output, change.camera);
+    if (!changed)
+        return Result::failure(changed.error());
+    const auto resolved = core::resolve_stage_output(stage.outputs, change.output);
+    const bool waits =
+        await_completion && timing.duration_ms != 0 && *changed.value_if() && resolved &&
+        stage_output_displayed(change.mount, static_cast<std::uint32_t>(resolved->index));
+    auto queued =
+        enqueue(SelectStageCameraCommand{stage.nodes.front().occurrence, std::move(change), timing,
+                                         waits ? context.value_if()->script : std::nullopt});
+    return queued ? Result::success(waits) : Result::failure(std::move(queued).error());
+}
+
 core::Result<bool, core::Diagnostics>
 RuntimeCommandGateway::set_composition_inputs(const core::StageId& stage, core::StageNodePath path,
                                               const CompositionInputArguments& arguments,
-                                              CompositionInputTiming timing, bool await_completion)
+                                              StageChangeTiming timing, bool await_completion)
 {
     using Result = core::Result<bool, core::Diagnostics>;
     const auto reject = [](std::string code, std::string message) {
@@ -2530,7 +2697,7 @@ RuntimeCommandGateway::set_composition_inputs(const core::StageId& stage, core::
     auto available = require_services("Composition Input command");
     if (!available)
         return Result::failure(std::move(available).error());
-    const auto context = m_services->composition_input_context();
+    const auto context = m_services->stage_change_context();
     if (await_completion && !context.script)
         return reject("composition.input_wait_unavailable",
                       "Waiting requires an active yield-capable Lua invocation");

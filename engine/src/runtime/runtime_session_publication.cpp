@@ -56,6 +56,19 @@ pending_completion(const PendingPresentationOperation& operation)
         operation);
 }
 
+std::optional<core::ScriptInvocationHandle>
+pending_script(const PendingPresentationOperation& operation)
+{
+    return std::visit(
+        [](const auto& value) -> std::optional<core::ScriptInvocationHandle> {
+            if constexpr (requires { value.script; })
+                return value.script;
+            else
+                return std::nullopt;
+        },
+        operation);
+}
+
 std::optional<core::PresentationOperation> materialize_operation(
     const PendingPresentationOperation& pending, core::PresentationOperationId operation,
     core::PresentationSnapshotRevision source, core::PresentationSnapshotRevision target)
@@ -550,6 +563,17 @@ void RuntimeSession::Impl::project_publication(WorkResult& work,
             m_dialogue_filter_resume = core::RuntimeInputMessage{core::AdvanceDialogueRevealInput{
                 wait.frame, wait.dialogue, wait.segment, wait.target_progress, wait.skipping,
                 wait.page, wait.keeps_voice}};
+        } else if (const auto script = pending_script(*pending); completion && script) {
+            // Nothing on screen changes, so the script goes on at once.
+            auto resumed = m_kernel->resume_script(completion->owner, *script);
+            if (!resumed) {
+                core::append_diagnostics(result.diagnostics, as_diagnostics(resumed.error()));
+                result.disposition = runtime::RuntimeInputDisposition::Failed;
+                // The rolled back Flow would still wait for the failed script.
+                m_kernel->rollback_pending_presentation(true);
+                return;
+            }
+            record_structural_mutation();
         } else if (completion) {
             auto completed = m_kernel->complete(completion->owner,
                                                 core::AnyFlowBlockerHandle{completion->blocker});
@@ -734,12 +758,7 @@ void RuntimeSession::Impl::project_publication(WorkResult& work,
                 m_dialogue_presentation_wait->frame == completion->owner &&
                 m_dialogue_presentation_wait->completion == completion->blocker)
                 m_dialogue_presentation_wait->operation = operation_id;
-            if (const auto* motion = std::get_if<PendingMotionOperation>(&*pending))
-                m_pending_presentation->script = motion->script;
-            else if (const auto* video = std::get_if<PendingPlayVideoOperation>(&*pending))
-                m_pending_presentation->script = video->script;
-            else if (const auto* inputs = std::get_if<PendingCompositionInputOperation>(&*pending))
-                m_pending_presentation->script = inputs->script;
+            m_pending_presentation->script = pending_script(*pending);
             if (std::holds_alternative<PendingPlayVideoOperation>(*pending))
                 record_scene_event_presentation_operation(operation_id);
         } else if (!operations.empty()) {

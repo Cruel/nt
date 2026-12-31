@@ -461,10 +461,20 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_particle_emitting(const core::StageId& stage, core::StageNodePath path,
                           std::optional<bool> emitting) const;
+    // Both return whether the calling script must yield. Only a yield-capable profile may await.
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    set_stage_transform(const StageMountSelector& mount, core::StageNodePath path,
+                        core::StageTransformChange change, StageChangeTiming timing,
+                        bool await_completion) const;
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    set_stage_camera(const StageMountSelector& mount, std::optional<core::StageOutputId> output,
+                     std::optional<core::StageNodePath> camera,
+                     std::optional<core::compiled::CameraSelectionOwner> selection_owner,
+                     StageChangeTiming timing, bool await_completion) const;
     [[nodiscard]] core::Result<bool, core::Diagnostics>
     set_composition_inputs(const core::StageId& stage, core::StageNodePath path,
-                           const CompositionInputArguments& arguments,
-                           CompositionInputTiming timing, bool await_completion) const;
+                           const CompositionInputArguments& arguments, StageChangeTiming timing,
+                           bool await_completion) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_stage_light(const core::StageId& stage, core::StageNodePath path,
                     core::LightOverride patch) const;
@@ -677,6 +687,8 @@ private:
     require_query(RuntimeCapabilityGroup group, std::string_view operation) const;
     [[nodiscard]] core::Result<RuntimeCommandGateway*, core::Diagnostics>
     require_command(RuntimeCapabilityGroup group, std::string_view operation) const;
+    [[nodiscard]] core::Result<RuntimeCommandGateway*, core::Diagnostics>
+    require_stage_change(std::string_view operation, bool await_completion) const;
     [[nodiscard]] core::Result<RuntimeCursorCommandProvider*, core::Diagnostics>
     require_cursor_command(std::string_view operation) const;
     [[nodiscard]] const RuntimeCommandGateway*

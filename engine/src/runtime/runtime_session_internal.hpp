@@ -447,6 +447,14 @@ struct RuntimeSession::Impl final : RuntimeCommandGatewayServices {
     [[nodiscard]] core::Diagnostics execute_deferred_command(const DeferredRuntimeCommand& command);
     [[nodiscard]] core::Diagnostics
     execute_composition_inputs(const SetCompositionInputsCommand& command);
+    [[nodiscard]] StageChangeTiming admitted_timing(StageChangeTiming timing) const;
+    [[nodiscard]] core::Diagnostics
+    execute_stage_change(const ChangeStageTransformCommand& command);
+    [[nodiscard]] core::Diagnostics execute_stage_change(const SelectStageCameraCommand& command);
+    [[nodiscard]] core::Diagnostics
+    publish_stage_change(core::Result<AppliedStageCommand, core::Diagnostics> applied,
+                         const std::optional<SuspendedScript>& script,
+                         core::SessionState source_state);
     // True while the first queued command must wait for an earlier picture change.
     [[nodiscard]] bool deferred_command_held() const noexcept;
     // Drops the queue and releases the script that waits on a dropped or failed command. Call it
@@ -531,7 +539,7 @@ struct RuntimeSession::Impl final : RuntimeCommandGatewayServices {
     replay_audio_boundary(const core::ReplayAudioBoundaryInput& input);
     void commit_logical_stage_sample();
 
-    [[nodiscard]] CompositionInputContext composition_input_context() const override;
+    [[nodiscard]] StageChangeContext stage_change_context() const override;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_motion(MotionRequest request) override;
     [[nodiscard]] core::Result<PlayVideoStarted, core::Diagnostics>

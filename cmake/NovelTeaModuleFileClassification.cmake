@@ -289,6 +289,8 @@ set(NOVELTEA_MODULE_FILES_noveltea_runtime
     engine/src/runtime/model_playback_target.hpp
     engine/src/runtime/composition_input_change.cpp
     engine/src/runtime/composition_input_change.hpp
+    engine/src/runtime/stage_change.cpp
+    engine/src/runtime/stage_change.hpp
     engine/src/runtime/runtime_executor.cpp
     engine/src/runtime/runtime_executor_dialogue.cpp
     engine/src/runtime/runtime_executor_interaction.cpp

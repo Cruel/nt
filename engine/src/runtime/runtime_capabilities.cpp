@@ -1013,11 +1013,46 @@ RuntimeCapabilitySet::set_particle_emitting(const core::StageId& stage, core::St
                           });
 }
 
+core::Result<RuntimeCommandGateway*, core::Diagnostics>
+RuntimeCapabilitySet::require_stage_change(std::string_view operation, bool await_completion) const
+{
+    // Another script may be suspended while a Layout event or tool runs. It must not wait for them.
+    if (await_completion && !describe(m_profile).may_yield)
+        return core::Result<RuntimeCommandGateway*, core::Diagnostics>::failure(denied(operation));
+    return require_command(RuntimeCapabilityGroup::Presentation, operation);
+}
+
+core::Result<bool, core::Diagnostics>
+RuntimeCapabilitySet::set_stage_transform(const StageMountSelector& mount, core::StageNodePath path,
+                                          core::StageTransformChange change,
+                                          StageChangeTiming timing, bool await_completion) const
+{
+    return invoke_checked(require_stage_change("Stage transform", await_completion),
+                          [&](RuntimeCommandGateway* gateway) {
+                              return gateway->set_stage_transform(mount, std::move(path),
+                                                                  std::move(change), timing,
+                                                                  await_completion);
+                          });
+}
+
+core::Result<bool, core::Diagnostics> RuntimeCapabilitySet::set_stage_camera(
+    const StageMountSelector& mount, std::optional<core::StageOutputId> output,
+    std::optional<core::StageNodePath> camera,
+    std::optional<core::compiled::CameraSelectionOwner> selection_owner, StageChangeTiming timing,
+    bool await_completion) const
+{
+    return invoke_checked(require_stage_change("Stage Camera selection", await_completion),
+                          [&](RuntimeCommandGateway* gateway) {
+                              return gateway->set_stage_camera(mount, std::move(output),
+                                                               std::move(camera), selection_owner,
+                                                               timing, await_completion);
+                          });
+}
+
 core::Result<bool, core::Diagnostics>
 RuntimeCapabilitySet::set_composition_inputs(const core::StageId& stage, core::StageNodePath path,
                                              const CompositionInputArguments& arguments,
-                                             CompositionInputTiming timing,
-                                             bool await_completion) const
+                                             StageChangeTiming timing, bool await_completion) const
 {
     if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
         return core::Result<bool, core::Diagnostics>::failure(

@@ -1,6 +1,7 @@
 #include "noveltea/runtime/runtime_executor.hpp"
 #include "composition_input_change.hpp"
 #include "model_playback_target.hpp"
+#include "stage_change.hpp"
 #include "noveltea/core/property_resolver.hpp"
 #include "noveltea/core/stage_motion.hpp"
 #include "noveltea/runtime/runtime_profile_progression.hpp"
@@ -1053,63 +1054,10 @@ resolved_node_position(const std::optional<core::RoomPresentationResolution>& ro
     return node == draft->nodes.end() ? std::nullopt : node->second.position;
 }
 
-// Empty when no such owner exists for the mount. SessionState checks the rest.
-std::optional<core::PresentationOwner> resolve_camera_selection_owner(
-    const core::SessionState& state, const core::PresentationOwner& invocation,
-    core::compiled::CameraSelectionOwner owner, const core::StageMountKey& mount)
-{
-    switch (owner) {
-    case core::compiled::CameraSelectionOwner::Invocation:
-        return invocation;
-    case core::compiled::CameraSelectionOwner::ActiveRoom:
-        if (const auto current = state.current_room_presentation_owner())
-            return *current;
-        return std::nullopt;
-    case core::compiled::CameraSelectionOwner::Continuous:
-        if (std::holds_alternative<core::ContinuousStagePresentationOwner>(mount.owner))
-            return mount.owner;
-        return std::nullopt;
-    case core::compiled::CameraSelectionOwner::RuntimeSession:
-        return core::SessionPresentationOwner{state.presentation_session_id()};
-    }
-    return std::nullopt;
-}
-
 core::Diagnostics continuous_stage_isolated_error()
 {
     return execution_error("execution.scene_continuous_stage_isolated",
                            "An isolated Scene cannot mutate the Current Room's continuous Stage");
-}
-
-// An inherited Scene's committed track covers the mount with its own layer. A later direct write of
-// the mount must show, so the layers give up the channels that it names.
-core::Result<void, core::Diagnostics>
-uncover_scene_transform_layers(const core::CompiledProject& project, core::SessionState& state,
-                               const core::StageNodeKey& key, const core::StageDirectWrite& write)
-{
-    std::vector<std::pair<core::StageNodeKey, core::TransformOverride>> layers;
-    for (const auto& [layer, value] : state.stage_desired_state()) {
-        if (layer.mount == key.mount || layer.address != key.address ||
-            !std::holds_alternative<core::ScenePresentationOwner>(layer.mount.owner))
-            continue;
-        const auto mount =
-            resolve_model_playback_mount(project, state, layer.mount.owner, layer.mount.slot);
-        if (!mount || mount->key != key.mount)
-            continue;
-        auto kept = value;
-        if (write.names(core::StageNodeChannel::Position))
-            kept.position.reset();
-        if (write.names(core::StageNodeChannel::Rotation))
-            kept.rotation.reset();
-        if (write.names(core::StageNodeChannel::Scale))
-            kept.scale.reset();
-        if (kept != value)
-            layers.emplace_back(layer, kept);
-    }
-    for (auto& [layer, kept] : layers)
-        if (auto changed = state.set_stage_node_transform(project, layer, kept, true); !changed)
-            return changed;
-    return core::Result<void, core::Diagnostics>::success();
 }
 
 std::optional<core::MotionTrack> resolve_stage_motion_track(const core::SpatialDefinitions* spatial,
@@ -1295,31 +1243,34 @@ RuntimeExecutor::apply_stage_command(const core::PresentationOwner& invocation,
     if (enclosing_isolated_scene(m_project, m_state) &&
         std::holds_alternative<core::ContinuousStagePresentationOwner>(mount->key.owner))
         return Result::failure(continuous_stage_isolated_error());
-    const core::StageNodeKey key{mount->key, command.target.address};
-    const auto change = m_gateway.solve_stage_look_at(key, command.change);
+    return apply_stage_transform(
+        {mount->key, command.target.address}, command.change,
+        {command.duration_ms, command.easing, command.clock, command.skippable}, fast_forward);
+}
+
+core::Result<AppliedStageCommand, core::Diagnostics>
+RuntimeExecutor::apply_stage_transform(const core::StageNodeKey& key,
+                                       const core::StageTransformChange& requested,
+                                       const StageChangeTiming& timing, bool fast_forward)
+{
+    using Result = core::Result<AppliedStageCommand, core::Diagnostics>;
+    const auto change = m_gateway.solve_stage_look_at(key, requested, m_state);
     if (!change)
         return Result::failure(change.error());
-    const bool eases = command.duration_ms != 0 && !(fast_forward && command.skippable) &&
+    const bool eases = timing.duration_ms != 0 && !(fast_forward && timing.skippable) &&
                        m_gateway.stage_transform_change_visible(key, *change.value_if());
-    const core::SessionState source_state = m_state;
-    auto written = m_state.change_stage_node_transform(m_project, key, *change.value_if());
+    auto written = write_stage_transform(m_project, m_state, key, *change.value_if());
     if (!written)
         return Result::failure(written.error());
-    if (auto uncovered =
-            uncover_scene_transform_layers(m_project, m_state, key, *written.value_if());
-        !uncovered) {
-        m_state = source_state;
-        return Result::failure(uncovered.error());
-    }
     AppliedStageCommand result;
     if (eases)
         result.easing =
             PendingDirectTransformOperation{core::StageNodeOperationTarget{key.address, key.mount},
                                             std::move(written).value(),
-                                            std::chrono::milliseconds{command.duration_ms},
-                                            command.skippable,
-                                            command.clock,
-                                            command.easing,
+                                            std::chrono::milliseconds{timing.duration_ms},
+                                            timing.skippable,
+                                            timing.clock,
+                                            timing.easing,
                                             std::nullopt};
     return Result::success(std::move(result));
 }
@@ -1347,26 +1298,33 @@ RuntimeExecutor::apply_stage_command(const core::PresentationOwner& invocation,
         return Result::failure(
             execution_error("spatial.invalid_camera_selection_owner",
                             "This owner cannot select a Camera on the target Stage mount"));
-    const auto& outputs = m_project.spatial()->stages.find(mount->stage)->second.outputs;
-    const auto output = core::resolve_stage_output(outputs, command.output);
+    return apply_stage_camera(
+        {mount->key, mount->stage, command.output, std::move(*selection_owner), command.camera},
+        {command.duration_ms, command.easing, command.clock, command.skippable}, fast_forward);
+}
+
+core::Result<AppliedStageCommand, core::Diagnostics>
+RuntimeExecutor::apply_stage_camera(const StageCameraChange& change,
+                                    const StageChangeTiming& timing, bool fast_forward)
+{
+    using Result = core::Result<AppliedStageCommand, core::Diagnostics>;
+    const auto& outputs = m_project.spatial()->stages.find(change.stage)->second.outputs;
+    const auto output = core::resolve_stage_output(outputs, change.output);
     const core::StageOutputOperationTarget target{
-        mount->key, output ? static_cast<std::uint32_t>(output->index) : 0};
-    const bool blends = command.duration_ms != 0 && !(fast_forward && command.skippable) &&
-                        output && m_gateway.stage_output_displayed(target.mount, target.output);
-    const auto changed = m_state.set_stage_camera(m_project, *selection_owner, mount->key,
-                                                  command.output, command.camera);
+        change.mount, output ? static_cast<std::uint32_t>(output->index) : 0};
+    const bool blends = timing.duration_ms != 0 && !(fast_forward && timing.skippable) && output &&
+                        m_gateway.stage_output_displayed(target.mount, target.output);
+    const auto changed = m_state.set_stage_camera(m_project, change.selection_owner, change.mount,
+                                                  change.output, change.camera);
     if (!changed)
         return Result::failure(changed.error());
     // A hidden or repeated selection leaves the picture alone.
     AppliedStageCommand result{.publishes = *changed.value_if()};
     if (blends && result.publishes)
-        result.easing =
-            PendingCameraSelectionOperation{target,
-                                            std::chrono::milliseconds{command.duration_ms},
-                                            command.skippable,
-                                            command.clock,
-                                            command.easing,
-                                            std::nullopt};
+        result.easing = PendingCameraSelectionOperation{
+            target,           std::chrono::milliseconds{timing.duration_ms},
+            timing.skippable, timing.clock,
+            timing.easing,    std::nullopt};
     return Result::success(std::move(result));
 }
 

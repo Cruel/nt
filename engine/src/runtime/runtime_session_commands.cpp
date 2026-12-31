@@ -498,6 +498,9 @@ RuntimeSession::Impl::execute_deferred_command(const DeferredRuntimeCommand& com
                     stage_spatial_cut(std::move(source_state));
             } else if constexpr (std::is_same_v<T, runtime::SetCompositionInputsCommand>) {
                 diagnostics = execute_composition_inputs(payload);
+            } else if constexpr (std::is_same_v<T, runtime::ChangeStageTransformCommand> ||
+                                 std::is_same_v<T, runtime::SelectStageCameraCommand>) {
+                diagnostics = execute_stage_change(payload);
             } else if constexpr (std::is_same_v<T, runtime::SetStageNodeTransformCommand>) {
                 const auto* node = m_stage_occurrences.resolve(payload.occurrence);
                 if (!node || node->key != payload.key) {
@@ -530,8 +533,27 @@ bool RuntimeSession::Impl::deferred_command_held() const noexcept
     if (commands.empty())
         return false;
     // Everything queued after an easing waits until the easing is published.
-    if (pending && std::holds_alternative<PendingCompositionInputOperation>(*pending))
+    if (pending && (std::holds_alternative<PendingCompositionInputOperation>(*pending) ||
+                    std::holds_alternative<PendingDirectTransformOperation>(*pending) ||
+                    std::holds_alternative<PendingCameraSelectionOperation>(*pending)))
         return true;
+    const auto duration = std::visit(
+        [](const auto& payload) -> std::optional<std::uint64_t> {
+            using T = std::decay_t<decltype(payload)>;
+            if constexpr (std::is_same_v<T, ChangeStageTransformCommand> ||
+                          std::is_same_v<T, SelectStageCameraCommand>)
+                return payload.timing.duration_ms;
+            else
+                return std::nullopt;
+        },
+        commands.front().payload.value);
+    if (duration) {
+        // An easing starts from the published picture, so an earlier cut must be published first.
+        const bool eases = *duration != 0 && !m_kernel->room_precommit_active();
+        return m_pending_operation_publication ||
+               (pending &&
+                (eases || !std::holds_alternative<PendingSpatialCutOperation>(*pending)));
+    }
     return commands.front().payload.holds<SetCompositionInputsCommand>() &&
            (m_pending_operation_publication ||
             (pending && !std::holds_alternative<PendingSpatialCutOperation>(*pending)));
@@ -542,9 +564,13 @@ void RuntimeSession::Impl::discard_deferred_commands(const DeferredRuntimeComman
     auto& commands = m_kernel->gateway().command_queue();
     std::optional<SuspendedScript> waiting;
     const auto collect = [&](const DeferredRuntimeCommand& command) {
-        if (const auto* inputs = command.payload.get_if<SetCompositionInputsCommand>();
-            inputs && inputs->script)
-            waiting = inputs->script;
+        std::visit(
+            [&](const auto& payload) {
+                if constexpr (requires { payload.script; })
+                    if (payload.script)
+                        waiting = payload.script;
+            },
+            command.payload.value);
     };
     if (failed)
         collect(*failed);
@@ -620,6 +646,78 @@ RuntimeSession::Impl::execute_composition_inputs(const SetCompositionInputsComma
             std::move(changed).value(), std::chrono::milliseconds{command.timing.duration_ms},
             command.timing.skippable, command.timing.clock, command.timing.easing, completion,
             completion ? std::optional{command.script->handle} : std::nullopt},
+        std::move(source_state), std::move(source_room));
+    return {};
+}
+
+StageChangeTiming RuntimeSession::Impl::admitted_timing(StageChangeTiming timing) const
+{
+    // A Room change that is not committed yet has no picture to ease from.
+    if (m_kernel->room_precommit_active())
+        timing.duration_ms = 0;
+    return timing;
+}
+
+core::Diagnostics
+RuntimeSession::Impl::execute_stage_change(const ChangeStageTransformCommand& command)
+{
+    const auto* node = m_stage_occurrences.resolve(command.occurrence);
+    if (!node || node->key != command.key || node->transient)
+        return {diagnostic("runtime.stale_stage_node", "Stage Node target is no longer available")};
+    auto source_state = m_kernel->state();
+    return publish_stage_change(m_kernel->apply_stage_transform(command.key, command.change,
+                                                                admitted_timing(command.timing),
+                                                                m_fast_forward),
+                                command.script, std::move(source_state));
+}
+
+core::Diagnostics
+RuntimeSession::Impl::execute_stage_change(const SelectStageCameraCommand& command)
+{
+    const auto* node = m_stage_occurrences.resolve(command.occurrence);
+    const auto& stages = m_stage_occurrences.snapshot().stages;
+    const auto mounted = std::ranges::find(stages, command.change.mount, &core::MountedStage::key);
+    if (!node || node->key.mount != command.change.mount || mounted == stages.end() ||
+        mounted->stage != command.change.stage)
+        return {diagnostic("runtime.stale_stage_mount", "Stage is no longer mounted")};
+    auto source_state = m_kernel->state();
+    return publish_stage_change(m_kernel->apply_stage_camera(command.change,
+                                                             admitted_timing(command.timing),
+                                                             m_fast_forward),
+                                command.script, std::move(source_state));
+}
+
+core::Diagnostics RuntimeSession::Impl::publish_stage_change(
+    core::Result<AppliedStageCommand, core::Diagnostics> applied,
+    const std::optional<SuspendedScript>& script, core::SessionState source_state)
+{
+    if (!applied)
+        return std::move(applied).error();
+    if (!applied.value_if()->easing) {
+        if (applied.value_if()->publishes && !m_kernel->pending_presentation_operation() &&
+            !m_kernel->room_precommit_active())
+            stage_spatial_cut(std::move(source_state));
+        // The Stage changed after the script asked to wait, so nothing eases any more.
+        if (script)
+            if (auto resumed = m_kernel->resume_script(script->owner, script->handle); !resumed)
+                return as_diagnostics(resumed.error());
+        return {};
+    }
+    std::optional<core::PresentationFlowCompletion> completion;
+    if (script) {
+        auto handle = m_kernel->flow().allocate_presentation_completion_handle();
+        if (!handle) {
+            m_kernel->state() = std::move(source_state);
+            return std::move(handle).error();
+        }
+        completion = core::PresentationFlowCompletion{script->owner, *handle.value_if()};
+    }
+    std::optional<core::RoomPresentationResolution> source_room;
+    if (m_kernel->room_presentation())
+        source_room = *m_kernel->room_presentation();
+    m_kernel->stage_pending_presentation(
+        std::move(*applied.value_if())
+            .operation(completion, script ? std::optional{script->handle} : std::nullopt),
         std::move(source_state), std::move(source_room));
     return {};
 }

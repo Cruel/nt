@@ -85,6 +85,7 @@ For a visual or audio request, also follow the
 A new gameplay function that targets a mounted Stage takes a `mount` table. Parse it with
 `parse_stage_mount_selector()` and resolve it with `RuntimeCommandGateway::resolve_stage_mount()`, so that
 [every function reaches the same mounts](LUA_BINDING_REFERENCE.md#reading-a-mounted-stage).
+[Setters](LUA_BINDING_REFERENCE.md#changing-a-mounted-stage) queue a command.
 
 ### Change what a kind of script may do
 
