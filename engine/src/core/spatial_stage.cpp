@@ -5958,6 +5958,7 @@ bool character_model_intent_only(const ModelPlayback& playback)
 {
     auto snapshot = playback.save_snapshot();
     snapshot.gaze.reset();
+    snapshot.gaze_settings.reset();
     snapshot.ik.clear();
     return snapshot.empty() && playback.crossfades().empty() && !playback.pointer_gaze();
 }

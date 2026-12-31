@@ -327,7 +327,8 @@ TEST_CASE("Model Character profiles validate prepared selectors and declare Mode
         const compiled::ModelPlaybackCommand gaze{
             .target = {slot, address},
             .action = compiled::ModelPlaybackAction::SetGaze,
-            .gaze = ModelGazeIntent{ModelWorldPointTarget{{1, 2, 3}}, 200}};
+            .gaze = ModelGazeIntent{ModelWorldPointTarget{{1, 2, 3}}, 200, 0.f, 0.f, 0.f,
+                                    ModelGazeEyeOffset{10.f, -4.f}}};
         const auto intents = apply_model_playback_command(*selected, nullptr, gaze);
         REQUIRE(intents);
         CHECK(character_model_intent_only(intents.value()));
