@@ -2,6 +2,7 @@
 #ifndef NOVELTEA_PRESENTATION_ROOM_STAGE_PROJECTION_HPP
 #define NOVELTEA_PRESENTATION_ROOM_STAGE_PROJECTION_HPP
 
+#include "noveltea/core/inherited_stage_camera.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/room_presentation_contracts.hpp"
 #include "noveltea/presentation/runtime_presentation.hpp"
@@ -80,6 +81,9 @@ struct RoomStageSource {
     std::span<const StageCastVisual> stage_cast = {};
     bool background_override = false;
     bool camera_override = false;
+    // Baselines of the live continuous mounts. Without them each mount is fresh.
+    const InheritedStageCameraState* inherited_cameras = nullptr;
+    std::optional<RoomVisitInstanceId> visit = std::nullopt;
 };
 
 // The caller owns the occurrence lifetime. Failed resolution leaves the old stack intact.

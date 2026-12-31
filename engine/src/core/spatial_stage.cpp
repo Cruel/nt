@@ -4778,6 +4778,27 @@ bool StageOccurrences::bind_region_target(const StageNodeKey& key, const InputRe
     return false;
 }
 
+const StageNodeAddress* primary_stage_camera(const Stage& stage)
+{
+    const auto output = std::ranges::find_if(stage.outputs, [](const auto& value) {
+        return std::holds_alternative<ViewportOutput>(value.target);
+    });
+    return output == stage.outputs.end() ? nullptr : &output->camera;
+}
+
+bool valid_inherited_stage_camera(const SpatialDefinitions& spatial, const StageId& stage,
+                                  const StageNodeAddress& camera)
+{
+    const auto definition = spatial.stages.find(stage);
+    if (definition == spatial.stages.end() || !primary_stage_camera(definition->second))
+        return false;
+    const auto key = continuous_stage_mount_key(stage);
+    const auto* node = find_mounted_stage_node(spatial, {key.slot, stage}, camera);
+    return node && std::ranges::any_of(node->attachments, [](const auto& attachment) {
+               return std::holds_alternative<Camera>(attachment);
+           });
+}
+
 bool valid_continuous_stage_node(const SpatialDefinitions& spatial, const StageNodeKey& key)
 {
     if (normalize_room_stage_mount(spatial, key.mount.owner, key.mount.slot) != key.mount)
@@ -5286,19 +5307,40 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_direct_transform
     return Result<StageOccurrences, Diagnostics>::success(std::move(candidate));
 }
 
-Result<void, Diagnostics> StageOccurrences::inherit_camera_position(
-    const StageOccurrences& previous, const StageNodeKey& camera, const StageDesiredState& desired)
+Result<void, Diagnostics> StageOccurrences::bind_inherited_camera(const StageMountKey& mount,
+                                                                  InheritedStageCamera inherited)
 {
-    auto stage = std::ranges::find(m_snapshot.stages, camera.mount, &MountedStage::key);
-    const auto old_stage =
-        std::ranges::find(previous.snapshot().stages, camera.mount, &MountedStage::key);
+    const auto stage = std::ranges::find(m_snapshot.stages, mount, &MountedStage::key);
+    if (stage == m_snapshot.stages.end())
+        return fail<void>("spatial.camera_inherit_missing", "Inherited Camera Stage missing");
+    const auto node = std::ranges::find(stage->nodes, StageNodeKey{mount, inherited.camera},
+                                        &MountedStageNode::key);
+    if (node == stage->nodes.end())
+        return fail<void>("spatial.camera_inherit_missing", "Inherited Camera missing");
+    node->inherited_camera_offset = inherited.position_offset.value_or(Vec3{});
+    stage->inherited_camera = std::move(inherited);
+    return Result<void, Diagnostics>::success();
+}
+
+Result<void, Diagnostics>
+StageOccurrences::inherit_camera_position(const StageOccurrences& previous,
+                                          const StageMountKey& mount, InheritedStageCamera outgoing,
+                                          const StageDesiredState& desired)
+{
+    const StageNodeKey camera{mount, outgoing.camera};
+    const auto stage = std::ranges::find(m_snapshot.stages, mount, &MountedStage::key);
+    const auto old_stage = std::ranges::find(previous.snapshot().stages, mount, &MountedStage::key);
     if (stage == m_snapshot.stages.end() || old_stage == previous.snapshot().stages.end())
         return fail<void>("spatial.camera_inherit_missing", "Inherited Camera Stage missing");
-    auto node = std::ranges::find(stage->nodes, camera, &MountedStageNode::key);
+    const auto node = std::ranges::find(stage->nodes, camera, &MountedStageNode::key);
     const auto* old_node = previous.resolve(camera);
     if (node == stage->nodes.end() || !old_node || old_node->occurrence != node->occurrence)
         return fail<void>("spatial.camera_inherit_missing", "Inherited Camera occurrence missing");
-    auto before = evaluate_stage(*old_stage, desired, {}, {});
+    // The previous publication may predate a write that consumed its offset.
+    StageEvaluationSamples outgoing_offset;
+    outgoing_offset.inherited_offset_source.emplace(old_node->occurrence,
+                                                    outgoing.position_offset.value_or(Vec3{}));
+    auto before = evaluate_stage(*old_stage, desired, outgoing_offset);
     auto after = evaluate_stage(*stage, desired, {}, {});
     if (!before)
         return Result<void, Diagnostics>::failure(std::move(before).error());
@@ -5310,8 +5352,17 @@ Result<void, Diagnostics> StageOccurrences::inherit_camera_position(
         std::ranges::find(*after.value_if(), node->occurrence, &EvaluatedStageNode::occurrence);
     const auto old_position = transform_point(old_pose->transform.world, {});
     const auto new_position = transform_point(new_pose->transform.world, {});
-    const Vec3 difference{old_position.x - new_position.x, old_position.y - new_position.y,
-                          old_position.z - new_position.z};
+    Vec3 difference{old_position.x - new_position.x, old_position.y - new_position.y,
+                    old_position.z - new_position.z};
+    // Rounding from the matrix products must not leave a saved offset behind.
+    const auto snap = [](float& value, float a, float b) {
+        const auto scale = std::max({1.f, std::abs(a), std::abs(b)});
+        if (std::abs(value) <= 4 * std::numeric_limits<float>::epsilon() * scale)
+            value = 0;
+    };
+    snap(difference.x, old_position.x, new_position.x);
+    snap(difference.y, old_position.y, new_position.y);
+    snap(difference.z, old_position.z, new_position.z);
     if (node->parent) {
         const auto parent =
             std::ranges::find(*after.value_if(), *node->parent, &EvaluatedStageNode::occurrence);
@@ -5319,11 +5370,11 @@ Result<void, Diagnostics> StageOccurrences::inherit_camera_position(
         if (!inverse)
             return fail<void>("spatial.camera_inherit_invalid_parent",
                               "Inherited Camera parent is singular");
-        node->inherited_camera_offset = transform_vector(*inverse, difference);
-    } else {
-        node->inherited_camera_offset = difference;
+        difference = transform_vector(*inverse, difference);
     }
-    return Result<void, Diagnostics>::success();
+    outgoing.position_offset =
+        difference == Vec3{} ? std::nullopt : std::optional<Vec3>{difference};
+    return bind_inherited_camera(mount, std::move(outgoing));
 }
 
 Result<std::vector<StageNodeKey>, Diagnostics>
@@ -5351,8 +5402,13 @@ StageOccurrences::bind_desired(const StageDesiredState& desired)
             alias->second.mount.owner == key.mount.owner || !resolve(alias->second))
             continue;
         auto& target = mounted[alias->second];
-        if (value.position)
+        if (value.position) {
             target.position = value.position;
+            // The Scene position covers the inherited pose until the invocation ends. The mount
+            // keeps its offset for the override underneath.
+            const auto index = m_indices.at(resolve(alias->second)->occurrence);
+            m_snapshot.stages[index.first].nodes[index.second].inherited_camera_offset = {};
+        }
         if (value.rotation)
             target.rotation = value.rotation;
         if (value.scale)
@@ -6412,12 +6468,37 @@ Transform bound_transform(const MountedStageNode& node, const StageEvaluationSam
     return bound_transform(node, samples.inputs);
 }
 
+static Transform committed_transform(const MountedStageNode& node, const TransformOverride& desired,
+                                     const std::map<StageOccurrenceId, StageInputValues>& inputs,
+                                     const std::map<StageOccurrenceId, Vec3>& offsets)
+{
+    auto transform = bound_transform(node, inputs);
+    transform.position = desired.position.value_or(transform.position);
+    transform.rotation = desired.rotation.value_or(transform.rotation);
+    transform.scale = desired.scale.value_or(transform.scale);
+    transform.pivot = desired.pivot.value_or(transform.pivot);
+    transform.billboard = desired.billboard.value_or(transform.billboard);
+    const auto found = offsets.find(node.occurrence);
+    const auto& offset = found == offsets.end() ? node.inherited_camera_offset : found->second;
+    transform.position.x += offset.x;
+    transform.position.y += offset.y;
+    transform.position.z += offset.z;
+    return transform;
+}
+
+Transform committed_transform(const MountedStageNode& node, const TransformOverride& desired,
+                              const StageEvaluationSamples& samples)
+{
+    return committed_transform(node, desired, samples.inputs, samples.inherited_offset_source);
+}
+
 static Result<std::vector<EvaluatedStageNode>, Diagnostics> evaluate_stage_layers(
     const MountedStage& stage, const StageDesiredState& desired,
     const StageTransformSamples& motion_replace, const StageTransformSamples& finite_operations,
     const StageTransformSamples& motion_additive, const StageTransformSamples& disposable,
     const std::map<StageOccurrenceId, StageControllerSample>& controllers,
-    const std::map<StageOccurrenceId, StageInputValues>& inputs)
+    const std::map<StageOccurrenceId, StageInputValues>& inputs,
+    const std::map<StageOccurrenceId, Vec3>& offsets)
 {
     std::map<StageOccurrenceId, Mat4> world;
     std::vector<EvaluatedStageNode> evaluated;
@@ -6438,8 +6519,8 @@ static Result<std::vector<EvaluatedStageNode>, Diagnostics> evaluate_stage_layer
             parent = &p->second;
         }
         auto transform = evaluate_transform(
-            bound_transform(node, inputs), d == desired.end() ? empty : d->second,
-            r == motion_replace.end() ? empty : r->second,
+            committed_transform(node, d == desired.end() ? empty : d->second, inputs, offsets),
+            empty, r == motion_replace.end() ? empty : r->second,
             f == finite_operations.end() ? empty : f->second,
             a == motion_additive.end() ? empty : a->second,
             t == disposable.end() ? empty : t->second,
@@ -6447,17 +6528,6 @@ static Result<std::vector<EvaluatedStageNode>, Diagnostics> evaluate_stage_layer
         if (!transform)
             return fail<std::vector<EvaluatedStageNode>>("spatial.invalid_transform",
                                                          "Invalid evaluated Stage Node transform");
-        if (node.inherited_camera_offset != Vec3{}) {
-            auto& position = transform->local.position;
-            position.x += node.inherited_camera_offset.x;
-            position.y += node.inherited_camera_offset.y;
-            position.z += node.inherited_camera_offset.z;
-            const auto local = local_matrix(transform->local);
-            if (!local)
-                return fail<std::vector<EvaluatedStageNode>>("spatial.invalid_transform",
-                                                             "Invalid inherited Camera transform");
-            transform->world = multiply(*parent, *local);
-        }
         world.emplace(node.occurrence, transform->world);
         evaluated.push_back({node.occurrence, *transform});
     }
@@ -6470,16 +6540,16 @@ Result<std::vector<EvaluatedStageNode>, Diagnostics> evaluate_stage(
     const StageTransformSamples& motion_additive, const StageTransformSamples& disposable)
 {
     return evaluate_stage_layers(stage, desired, motion_replace, finite_operations, motion_additive,
-                                 disposable, {}, {});
+                                 disposable, {}, {}, {});
 }
 
 Result<std::vector<EvaluatedStageNode>, Diagnostics>
 evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
                const StageEvaluationSamples& samples)
 {
-    auto result = evaluate_stage_layers(stage, desired, samples.motion_replace, samples.finite,
-                                        samples.motion_additive, samples.disposable,
-                                        samples.controllers, samples.inputs);
+    auto result = evaluate_stage_layers(
+        stage, desired, samples.motion_replace, samples.finite, samples.motion_additive,
+        samples.disposable, samples.controllers, samples.inputs, samples.inherited_offset_source);
     if (!result)
         return result;
     for (std::size_t i = 0; i < stage.nodes.size(); ++i) {
@@ -7034,9 +7104,9 @@ Result<WorldStageOutputFrame, Diagnostics> evaluate_world_output(
     });
     std::vector<EvaluatedStageNode> target_nodes;
     if (needs_targets) {
-        auto settled =
-            evaluate_stage_layers(stage, desired, samples.motion_replace, samples.finite,
-                                  samples.motion_additive, samples.disposable, {}, samples.inputs);
+        auto settled = evaluate_stage_layers(stage, desired, samples.motion_replace, samples.finite,
+                                             samples.motion_additive, samples.disposable, {},
+                                             samples.inputs, samples.inherited_offset_source);
         if (!settled)
             return Result::failure(std::move(settled).error());
         target_nodes = std::move(settled).value();

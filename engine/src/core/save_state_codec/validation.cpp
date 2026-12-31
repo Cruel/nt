@@ -4,6 +4,7 @@
 #include "noveltea/core/rich_text.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 
+#include <cmath>
 #include <set>
 #include <unordered_map>
 
@@ -2513,6 +2514,20 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
             !valid_stage_transform_override(value) || value == TransformOverride{})
             error("save_codec.invalid_presentation_record",
                   "Stage Node override has a stale owner, invalid address, or invalid transform.");
+    }
+
+    for (const auto& [stage, inherited] : save.inherited_stage_cameras) {
+        const SavedStageNodeKey key{SavedContinuousStagePresentationOwner{stage},
+                                    continuous_stage_mount_key(stage).slot, inherited.camera};
+        const auto* spatial = project.spatial();
+        const auto& offset = inherited.position_offset;
+        if (!spatial || !valid_saved_stage_key(project, save, key) ||
+            !valid_inherited_stage_camera(*spatial, stage, inherited.camera) ||
+            (offset ? *offset == Vec3{} || !std::isfinite(offset->x) || !std::isfinite(offset->y) ||
+                          !std::isfinite(offset->z)
+                    : inherited.camera == *primary_stage_camera(spatial->stages.at(stage))))
+            error("save_codec.invalid_presentation_record",
+                  "Inherited Stage Camera has a stale Stage, invalid Camera, or invalid offset.");
     }
 
     for (const auto& [key, feature] : save.stage_features) {

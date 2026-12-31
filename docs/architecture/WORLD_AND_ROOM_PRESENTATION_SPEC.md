@@ -120,6 +120,8 @@ structural change, or a time change. It is not resolved every frame.
 - The transition comes from the request, then the Exit, then the project default. The Entrypoint cuts
   unless the request says otherwise.
 - Leaving with `resetContinuous` also resets continuous Stages that would otherwise stay.
+- A continuous Stage that stays keeps its Camera and that Camera's world position unless the new Room's
+  mount names one. See [Inherited Camera](SPATIAL_STAGE_CONTRACTS.md#inherited-camera).
 
 Transition kinds are described in
 [Presentation state and transitions](../rendering/PRESENTATION_STATE_AND_TRANSITION_SPEC.md#room-navigation-transitions).

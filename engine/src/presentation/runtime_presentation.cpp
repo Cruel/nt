@@ -2877,6 +2877,8 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
                     std::move(cast.error()));
             draft.stage_cast = std::move(cast).value();
         }
+        const auto current_room = state.current_room_presentation_owner();
+        const auto current_visit = current_room ? std::optional{current_room->visit} : std::nullopt;
         std::vector<RoomStageSource> sources;
         sources.reserve(stage_drafts.size());
         for (std::size_t index = 0; index < stage_drafts.size(); ++index) {
@@ -2900,7 +2902,9 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
                                draft.region_targets,
                                draft.stage_cast,
                                visible && background_override,
-                               visible && camera_override});
+                               visible && camera_override,
+                               &state.inherited_stage_cameras(),
+                               current_visit});
         }
         const SpatialDefinitions empty_spatial;
         const auto* authored = project.spatial();

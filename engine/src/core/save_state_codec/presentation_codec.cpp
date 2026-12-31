@@ -4060,7 +4060,7 @@ jsoncons::json encode_presentation_records(const CompiledProject& project, const
     for (const auto& cinematic : save.cinematics)
         cinematics.push_back(encode_cinematic(cinematic));
 
-    return jsoncons::json::object(
+    auto presentation = jsoncons::json::object(
         {{"stageNodes", encode_stage_nodes(save)},
          {"cinematics", std::move(cinematics)},
          {"motionSelections", std::move(motion_selections)},
@@ -4074,6 +4074,59 @@ jsoncons::json encode_presentation_records(const CompiledProject& project, const
          {"desiredAudioFilters", std::move(desired_audio_filters)},
          {"presentedText", encode_presented_text(project, save.presented_text)},
          {"activeChoice", encode_choice(project, save.active_choice)}});
+    if (!save.inherited_stage_cameras.empty()) {
+        auto cameras = jsoncons::json::array();
+        for (const auto& [stage, inherited] : save.inherited_stage_cameras) {
+            auto record = jsoncons::json::object(
+                {{"stage", stage.text()}, {"camera", encode_stage_address(inherited.camera)}});
+            if (const auto& offset = inherited.position_offset) {
+                auto encoded = jsoncons::json::array();
+                encoded.push_back(offset->x);
+                encoded.push_back(offset->y);
+                encoded.push_back(offset->z);
+                record.insert_or_assign("positionOffset", std::move(encoded));
+            }
+            cameras.push_back(std::move(record));
+        }
+        presentation.insert_or_assign("inheritedStageCameras", std::move(cameras));
+    }
+    return presentation;
+}
+
+std::optional<SavedInheritedStageCameras>
+decode_inherited_stage_cameras(Decoder& d, const jsoncons::json& value, const std::string& pointer)
+{
+    if (!value.is_array() || value.empty()) {
+        d.error(k_type, "Expected a nonempty array of inherited Stage Cameras.", pointer);
+        return std::nullopt;
+    }
+    SavedInheritedStageCameras result;
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        const auto path = child(pointer, std::to_string(i));
+        const auto& entry = *json_access::element(value, i);
+        if (!d.object(entry, path, {"stage", "camera", "positionOffset"}))
+            return std::nullopt;
+        const auto* stage_value = d.member(entry, "stage", path);
+        const auto* camera_value = d.member(entry, "camera", path);
+        if (!stage_value || !camera_value)
+            return std::nullopt;
+        auto stage = d.id<StageId>(*stage_value, child(path, "stage"));
+        auto camera = decode_stage_address(d, *camera_value, child(path, "camera"));
+        if (!stage || !camera)
+            return std::nullopt;
+        InheritedStageCamera inherited{std::move(*camera)};
+        if (const auto* offset = json_access::member(entry, "positionOffset")) {
+            const auto decoded = decode_stage_vector<3>(d, *offset, child(path, "positionOffset"));
+            if (!decoded)
+                return std::nullopt;
+            inherited.position_offset = Vec3{(*decoded)[0], (*decoded)[1], (*decoded)[2]};
+        }
+        if (!result.emplace(std::move(*stage), std::move(inherited)).second) {
+            d.error(k_value, "Duplicate inherited Stage Camera.", path);
+            return std::nullopt;
+        }
+    }
+    return result;
 }
 
 std::optional<SavedPresentationRecords>
@@ -4083,8 +4136,16 @@ decode_presentation_records(Decoder& d, const jsoncons::json& value, std::string
                   {"stageNodes", "cinematics", "motionSelections", "materialSelections",
                    "materialParameters", "postprocessEffects", "desiredMountedStages",
                    "mountedLayouts", "layoutStateSlots", "desiredAudio", "desiredAudioFilters",
-                   "presentedText", "activeChoice"}))
+                   "presentedText", "activeChoice", "inheritedStageCameras"}))
         return std::nullopt;
+    SavedInheritedStageCameras inherited_cameras;
+    if (const auto* cameras = json_access::member(value, "inheritedStageCameras")) {
+        auto decoded =
+            decode_inherited_stage_cameras(d, *cameras, child(pointer, "inheritedStageCameras"));
+        if (!decoded)
+            return std::nullopt;
+        inherited_cameras = std::move(*decoded);
+    }
     const auto* stage_nodes_value = d.member(value, "stageNodes", pointer);
     auto stage_records =
         stage_nodes_value ? decode_stage_nodes(d, *stage_nodes_value, child(pointer, "stageNodes"))
@@ -4752,7 +4813,8 @@ decode_presentation_records(Decoder& d, const jsoncons::json& value, std::string
                                     std::move(stage_records->audio),
                                     std::move(stage_records->particle_emitting),
                                     std::move(stage_records->controlled),
-                                    std::move(*cinematics)};
+                                    std::move(*cinematics),
+                                    std::move(inherited_cameras)};
 }
 
 } // namespace noveltea::core::save_state_codec

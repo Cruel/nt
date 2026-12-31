@@ -157,6 +157,7 @@ struct SavedPresentationRecords {
     SavedStageParticleEmittingState stage_particle_emitting;
     SavedControlledStagePlayback controlled_playback;
     std::vector<SavedCinematic> cinematics;
+    SavedInheritedStageCameras inherited_stage_cameras;
 };
 
 jsoncons::json encode_presentation_records(const CompiledProject& project, const SaveState& save);

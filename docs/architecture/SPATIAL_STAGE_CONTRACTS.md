@@ -109,19 +109,38 @@ Each layer changes only the channels it writes:
 
 1. Authored value, including Stage and Room `resolve` changes
 2. Desired override (saved)
-3. Motion Track, replace
-4. Finite operation
-5. Motion Track, additive
-6. Stage Controller and other disposable samples
-7. Parent transform
-8. Reactive Drivers, for drawing only
+3. Inherited Camera offset (saved), added to the position
+4. Motion Track, replace
+5. Finite operation
+6. Motion Track, additive
+7. Stage Controller and other disposable samples
+8. Parent transform
+9. Reactive Drivers, for drawing only
 
 Additive samples add positions, multiply rotations base-then-delta, and multiply scale. Pivot and
-visibility only replace. Layers 3 to 8 are never saved, except terminal values an operation commits
+visibility only replace. Layers 4 to 9 are never saved, except terminal values an operation commits
 and the exceptions in [Motion Track](../engine/MOTION_TRACK.md#live-realization-scene-cues-and-persistence).
 Models add their own [pose layers](../rendering/MODELS.md#pose-layers).
 
 Stage Controllers follow [ADR 0010](../adr/0010-stage-controllers-and-activities.md).
+
+### Inherited Camera
+
+Each continuous mount stores its baseline primary Camera (`InheritedStageCamera`), apart from desired
+overrides and Camera Selections. A Room mount that names a Camera replaces the baseline and drops the
+offset. A Room that uses `camera: inherit` keeps the baseline. A fresh mount uses the authored primary
+Camera. `resetContinuous` and unmounting discard the baseline.
+
+- The offset keeps the baseline Camera at its world position when the next Room places its parent
+  elsewhere. It is in the parent's local space and is computed once per handoff. Recomposition in the
+  same visit keeps it. An invalid or singular parent fails admission and leaves the source as it was.
+- Setting or clearing the position, resetting the transform, a committed replace position and Controller
+  `commit_transform()` consume the offset. A committed additive position adds it to its base first. Other
+  channels, transient motion and rejected writes keep it.
+- Controller reads and drawing share `committed_transform()`, so reading and committing never moves the
+  Camera.
+- A Save File stores `presentation.inheritedStageCameras` only for a mount whose baseline is not the
+  authored primary Camera or that has an offset.
 
 ## Tone mapping
 

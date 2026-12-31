@@ -624,6 +624,12 @@ void apply_commit_source_desired(const core::MountedStage& current_stage,
             current->second = std::move(pose);
             continue;
         }
+        const auto* previous =
+            source_frame ? core::mounted_stage_node(*source_frame->snapshot, current_node->key)
+                         : nullptr;
+        if (previous)
+            evaluation.inherited_offset_source.insert_or_assign(*occ,
+                                                                previous->inherited_camera_offset);
         if (source_frame) {
             if (const auto it = source_frame->snapshot->desired.find(current_node->key);
                 it != source_frame->snapshot->desired.end()) {

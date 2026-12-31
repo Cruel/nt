@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <variant>
 
@@ -67,6 +68,14 @@ struct MountedCompositionSignal {
 };
 
 using StageDesiredState = std::map<StageNodeKey, TransformOverride>;
+
+// The primary Camera a continuous mount carries into a `camera: inherit` Room. Camera Selections
+// never change it. The offset is in the Camera parent's local space and is absent when zero.
+struct InheritedStageCamera {
+    StageNodeAddress camera;
+    std::optional<Vec3> position_offset = std::nullopt;
+    bool operator==(const InheritedStageCamera&) const = default;
+};
 using StageLightState = std::map<StageNodeKey, LightOverride>;
 using StageParameterState = std::map<StageNodeKey, StageParameterOverride>;
 using StageAudioState = std::map<StageNodeKey, StageAudioOverride>;

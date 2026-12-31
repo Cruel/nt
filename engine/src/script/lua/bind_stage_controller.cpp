@@ -3052,12 +3052,12 @@ std::optional<core::Transform> StageControllerContext::transform(core::StageOccu
         controller = found->second.transform;
     if (const auto found = m_writes.find(id); found != m_writes.end())
         merge_transform(controller, found->second.transform);
-    // Local pose evaluation does not require rebuilding the Stage tree. The
-    // inherited Camera offset is projection-only, not a durable local field.
+    // Local pose evaluation does not require rebuilding the Stage tree.
     auto evaluated = core::evaluate_transform(
-        core::bound_transform(*target, *m_base_samples),
-        desired == m_snapshot->desired.end() ? empty : desired->second,
-        layer(m_base_samples->motion_replace), layer(m_base_samples->finite),
+        core::committed_transform(*target,
+                                  desired == m_snapshot->desired.end() ? empty : desired->second,
+                                  *m_base_samples),
+        empty, layer(m_base_samples->motion_replace), layer(m_base_samples->finite),
         layer(m_base_samples->motion_additive), layer(m_base_samples->disposable), controller,
         core::identity_matrix);
     return evaluated ? std::optional{evaluated->local} : std::nullopt;

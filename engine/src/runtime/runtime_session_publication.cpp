@@ -433,6 +433,9 @@ void RuntimeSession::Impl::project_publication(WorkResult& work,
             if (source_stages.candidate) {
                 source_snapshot->stages = std::make_shared<const core::StageSnapshot>(
                     source_stages.candidate->snapshot());
+                // The unpublished source baseline is the one this operation hands off.
+                for (const auto& stage : source_stages.candidate->snapshot().stages)
+                    m_kernel->state().seed_outgoing_inherited_camera(stage);
                 // A first-operation predecessor is not yet in the committed registry.
                 // Prepare its destination from that registry to preserve live node lineage.
                 core::StageProjectionTransaction destination_stages{*source_stages.candidate};
@@ -746,6 +749,9 @@ void RuntimeSession::Impl::project_publication(WorkResult& work,
             m_kernel->state().m_model_motion_phases = published_stages->model_motion_phases;
             record_structural_mutation();
         }
+        if (stages.candidate &&
+            m_kernel->state().adopt_inherited_stage_cameras(stages.candidate->snapshot()))
+            record_structural_mutation();
         m_kernel->commit_pending_presentation(awaiting_admission);
         if (!awaiting_admission)
             finish_controller_recording(true);
@@ -770,6 +776,9 @@ void RuntimeSession::Impl::project_publication(WorkResult& work,
         m_kernel->state().m_model_motion_phases = published_stages->model_motion_phases;
         record_structural_mutation();
     }
+    if (!pending && stages.candidate &&
+        m_kernel->state().adopt_inherited_stage_cameras(stages.candidate->snapshot()))
+        record_structural_mutation();
     if (!initial_model_playback.empty())
         record_structural_mutation();
 

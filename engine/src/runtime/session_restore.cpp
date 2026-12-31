@@ -608,6 +608,11 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
         if (!restored)
             return Result<SessionState, Diagnostics>::failure(restored.error());
     }
+    // After the transforms, whose restoration must not consume an offset.
+    state->m_inherited_stage_cameras.clear();
+    for (const auto& [stage, inherited] : save.inherited_stage_cameras)
+        state->m_inherited_stage_cameras.emplace(
+            stage, InheritedStageCameraRecord{inherited, state->m_room_visit_instance});
     state->m_stage_motion.clear();
     for (const auto& [key, value] : save.stage_motion) {
         auto owner = restore_presentation_owner(key.owner, frame_ids, *state);

@@ -7,6 +7,7 @@
 #include "noveltea/core/feature_state.hpp"
 #include "noveltea/core/flow.hpp"
 #include "noveltea/core/flow_handles.hpp"
+#include "noveltea/core/inherited_stage_camera.hpp"
 #include "noveltea/core/model_playback.hpp"
 #include "noveltea/core/property.hpp"
 #include "noveltea/core/presentation_operation_contracts.hpp"
@@ -89,6 +90,9 @@ struct ExecutionProvenance {
     auto operator<=>(const ExecutionProvenance&) const = default;
 };
 
+struct MountedStage;
+struct StageSnapshot;
+
 namespace session_state_detail {
 
 class FlowState {
@@ -148,6 +152,7 @@ protected:
     // Disposable: groups a running finite operation may blur. Never saved.
     std::set<StageNodeKey> m_stage_blur_reservations;
     std::set<StageId> m_continuous_stages;
+    InheritedStageCameraState m_inherited_stage_cameras;
     std::optional<RoomVisitInstanceId> m_continuous_reset;
     StageFeatureState m_stage_features;
     StageMotionState m_stage_motion;
@@ -387,6 +392,16 @@ public:
     {
         return m_stage_desired;
     }
+    [[nodiscard]] const InheritedStageCameraState& inherited_stage_cameras() const noexcept
+    {
+        return m_inherited_stage_cameras;
+    }
+    // Zero unless `key` is a baseline Camera with an unconsumed offset.
+    [[nodiscard]] Vec3 inherited_camera_offset(const StageNodeKey& key) const;
+    // Stores the baselines of an accepted Stage publication. Returns whether a Save File changes.
+    bool adopt_inherited_stage_cameras(const StageSnapshot& published);
+    // Supplies the outgoing baseline when the source of a first operation was never published.
+    void seed_outgoing_inherited_camera(const MountedStage& source);
     [[nodiscard]] const ControlledStagePlaybackState& controlled_playback() const noexcept
     {
         return m_controlled_playback;
@@ -482,9 +497,12 @@ public:
     std::uint64_t mark_stage_composition_input_writes(const StageNodeKey& key,
                                                       const std::set<std::string>& names,
                                                       bool all = false);
-    [[nodiscard]] Result<void, Diagnostics> set_stage_node_transform(const CompiledProject& project,
-                                                                     StageNodeKey key,
-                                                                     TransformOverride value);
+    // Replaces the whole override. Setting or clearing a position, or resetting the override,
+    // consumes an inherited Camera offset. A caller that merges other channels into an existing
+    // override passes `keep_inherited_offset`.
+    [[nodiscard]] Result<void, Diagnostics>
+    set_stage_node_transform(const CompiledProject& project, StageNodeKey key,
+                             TransformOverride value, bool keep_inherited_offset = false);
     // Without a value this clears the override. Without an entry it applies to every entry, which
     // only clearing and disabling can do.
     [[nodiscard]] Result<void, Diagnostics>

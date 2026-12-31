@@ -106,6 +106,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/stage_parameter.hpp
     engine/include/noveltea/core/stage_controller_input.hpp
     engine/include/noveltea/core/stage_motion.hpp
+    engine/include/noveltea/core/inherited_stage_camera.hpp
     engine/include/noveltea/core/stage_node_key.hpp
     engine/include/noveltea/core/stage_playback.hpp
     engine/include/noveltea/core/stage_light.hpp

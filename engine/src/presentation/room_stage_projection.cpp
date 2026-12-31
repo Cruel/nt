@@ -718,7 +718,12 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
     std::map<StageMountKey, std::vector<StageMountKey>> mount_aliases;
     std::map<StageNodeKey, std::vector<StageMaterialSelector>> selectors;
     std::map<StageNodeKey, StageSemanticBinding> bindings;
-    std::map<StageNodeKey, const StageDesiredState*> inherited_cameras;
+    struct InheritedCameraBinding {
+        InheritedStageCamera value;
+        // Set for a handoff that has to preserve the outgoing Camera position.
+        const StageDesiredState* handoff = nullptr;
+    };
+    std::map<StageMountKey, InheritedCameraBinding> inherited_cameras;
     struct RegionBinding {
         StageNodeKey node;
         InputRegionId region;
@@ -1469,48 +1474,39 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                         std::holds_alternative<ContinuousStagePresentationOwner>(key.owner);
                     const bool retained = continuous && prior != previous.snapshot().stages.end() &&
                                           prior->stage == stage.id && prior->reset == reset;
-                    // Restore can reconstruct a saved desired Camera pose without
-                    // serializing the previously realized output or occurrence.
-                    if (!camera && continuous && !retained && room.desired_transforms) {
-                        const auto primary = std::ranges::find_if(stage.outputs, [](const auto& o) {
-                            return std::holds_alternative<ViewportOutput>(o.target);
-                        });
-                        if (primary != stage.outputs.end() &&
-                            room.desired_transforms->contains({key, primary->camera}))
-                            camera = primary->camera;
-                        const auto find_saved = [&](const auto& self,
-                                                    const std::vector<StageNode>& nodes,
-                                                    StageNodePath path) -> void {
-                            for (const auto& node : nodes) {
-                                if (camera)
-                                    return;
-                                auto child_path = path;
-                                child_path.push_back(node.id);
-                                StageNodeAddress address{{}, child_path};
-                                if (std::ranges::any_of(node.attachments,
-                                                        [](const auto& a) {
-                                                            return std::holds_alternative<Camera>(
-                                                                a);
-                                                        }) &&
-                                    room.desired_transforms->contains({key, address}))
-                                    camera = std::move(address);
-                                self(self, node.children, std::move(child_path));
-                            }
-                        };
-                        if (!camera)
-                            find_saved(find_saved, stage.nodes, {});
-                    }
                     bool primary_viewport = true;
-                    for (std::size_t i = 0; i < stage.outputs.size(); ++i) {
-                        auto& output = stage.outputs[i];
+                    for (auto& output : stage.outputs) {
                         if (auto* viewport = std::get_if<ViewportOutput>(&output.target)) {
                             if (primary_viewport) {
                                 if (camera)
                                     output.camera = *camera;
-                                else if (retained && i < prior->outputs.size()) {
-                                    output.camera = prior->outputs[i].camera;
-                                    inherited_cameras.emplace(StageNodeKey{key, output.camera},
-                                                              room.desired_transforms);
+                                if (const auto* owner =
+                                        std::get_if<ContinuousStagePresentationOwner>(&key.owner)) {
+                                    InheritedCameraBinding inherited;
+                                    const InheritedStageCameraRecord* record = nullptr;
+                                    if (!camera && room.inherited_cameras)
+                                        if (const auto found =
+                                                room.inherited_cameras->find(owner->stage);
+                                            found != room.inherited_cameras->end())
+                                            record = &found->second;
+                                    if (record) {
+                                        inherited.value = record->value;
+                                        output.camera = record->value.camera;
+                                        if (record->visit != room.visit) {
+                                            if (retained)
+                                                inherited.handoff =
+                                                    room.desired_transforms
+                                                        ? room.desired_transforms
+                                                        : &previous.snapshot().desired;
+                                            else
+                                                // Without the outgoing pose the offset has no
+                                                // basis.
+                                                inherited.value.position_offset.reset();
+                                        }
+                                    } else {
+                                        inherited.value.camera = output.camera;
+                                    }
+                                    inherited_cameras.emplace(key, std::move(inherited));
                                 }
                                 primary_viewport = false;
                                 if (primary_mount && room.camera_override &&
@@ -1622,9 +1618,13 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                 return Result<StageOccurrences, Diagnostics>::failure({Diagnostic{
                     .code = "spatial.invalid_region_binding",
                     .message = "Room binding does not identify a mounted neutral Input Region"}});
-        for (const auto& [camera, desired] : inherited_cameras) {
-            auto preserved = candidate.value_if()->inherit_camera_position(
-                previous, camera, desired ? *desired : previous.snapshot().desired);
+        for (auto& [mount, inherited] : inherited_cameras) {
+            auto preserved =
+                inherited.handoff
+                    ? candidate.value_if()->inherit_camera_position(
+                          previous, mount, std::move(inherited.value), *inherited.handoff)
+                    : candidate.value_if()->bind_inherited_camera(mount,
+                                                                  std::move(inherited.value));
             if (!preserved)
                 return Result<StageOccurrences, Diagnostics>::failure(std::move(preserved).error());
         }

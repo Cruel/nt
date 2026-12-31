@@ -1,6 +1,9 @@
 #include "typed_runtime_session_fixture.hpp"
+#include "runtime_test_services.hpp"
 
 #include "noveltea/core/json_access.hpp"
+#include "noveltea/core/save_state.hpp"
+#include "noveltea/core/save_state_codec.hpp"
 #include "noveltea/core/save_state_text_codec.hpp"
 #include "noveltea/runtime/runtime_command_gateway.hpp"
 #include "noveltea/script/stage_controller_context.hpp"
@@ -501,6 +504,295 @@ TEST_CASE("Stage Controller callback property and transform batches commit atomi
     CHECK(fixture.session->recorded_controller_batches().size() == 1);
     CHECK(gateway.global_property(count).value() == core::RuntimeValue{std::int64_t{7}});
     CHECK_FALSE(invoke("return", batch()));
+}
+
+TEST_CASE("Inherited Camera offset survives Load and Rollback and one position write consumes it",
+          "[spatial][camera][rollback]")
+{
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
+        const auto parse = [](const char* text) {
+            return noveltea::core::json_access::parse(text).value();
+        };
+        document["stages"].push_back(parse(R"json({
+          "id":"shared","space":"world-3d","continuity":"continuous","nodes":[
+            {"id":"rig","transform":{"rotationDeg":[0,90,0],"scale":[2,2,2]},
+             "controller":{"script":{"kind":"script","id":"rig-controller"}},"children":[
+              {"id":"wide","camera":{"projection":"perspective-3d","fovDeg":60,"near":1,"far":20}},
+              {"id":"close","camera":{"projection":"perspective-3d","fovDeg":30,"near":1,"far":20}},
+              {"id":"far"}
+            ]}],
+          "outputs":[{"camera":{"compositionInstances":[],"terminal":["rig","wide"]},
+            "target":{"kind":"viewport"}}]})json"));
+        for (auto& mounts : document["roomStageMounts"].object_range())
+            mounts.value().push_back(
+                parse(R"json({"slotId":"shared","stage":{"kind":"stage","id":"shared"}})json"));
+        document["motionTracks"] = parse(R"json([
+          {"id":"nudge","durationMs":100,"loop":"once","blend":"additive",
+           "root":{"type":"keyframes","durationMs":100,"target":"self","property":"position",
+             "frames":[{"timeMs":0,"value":[0,0,0]},{"timeMs":100,"value":[0,3,0]}]}},
+          {"id":"turn","durationMs":100,"loop":"once","blend":"replace",
+           "root":{"type":"keyframes","durationMs":100,"target":"self","property":"rotationDeg",
+             "frames":[{"timeMs":0,"value":[0,0,0]},{"timeMs":100,"value":[0,45,0]}]}}])json");
+        for (const char* track : {"turn", "nudge"}) {
+            auto scene = document["definitions"]["scenes"][0];
+            scene["id"] = track;
+            scene["stage"] = parse(R"json({"kind":"inherited"})json");
+            auto motion = parse(R"json({
+              "id":"move","kind":"stage-motion","mode":"once","owner":"active-room",
+              "target":{"slotId":"shared",
+                "address":{"compositionInstances":[],"terminal":["rig","wide"]}},
+              "track":{"kind":"record","id":"nudge"},"persistence":"commit","await":false,
+              "skippable":true,"playbackRate":1,"clock":"gameplay"})json");
+            motion["track"]["id"] = track;
+            scene["program"]["events"] = scene_events(jsoncons::json::array({motion}));
+            scene["terminal"] = parse(R"json({"kind":"return","outcome":null})json");
+            document["definitions"]["scenes"].push_back(std::move(scene));
+        }
+        document["flowPrediction"] = nullptr;
+        document["resources"]["scripts"].push_back(parse(
+            R"json({"id":"rig-controller","source":{"kind":"inline-lua","source":"return {}"}})json"));
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
+            {{"id", "rig-hooks"},
+             {"source", jsoncons::json::object({{"kind", "inline-lua"}, {"source", R"lua(
+                hooks.register('room', 'resolve', 'start', 'rig-hooks', 'start')
+                hooks.register('room', 'resolve', 'hall', 'rig-hooks', 'hall')
+                hooks.register('room', 'resolve', 'tower', 'rig-hooks', 'tower')
+                local place = noveltea.stage_presentation.set_node_position
+                return {
+                    start = function() assert(place('shared', 'rig', 10, 0, 0)) end,
+                    hall = function() assert(place('shared', 'rig', 0, 4, 0)) end,
+                    -- Finite on its own, but it overflows in world space, so admission has to fail.
+                    tower = function() assert(place('shared', 'rig/far', 3e38, 3e38, 3e38)) end,
+                }
+             )lua"}})}}));
+        document["bootstrapModule"] = parse(R"json({"kind":"script","id":"rig-hooks"})json");
+    });
+    const auto check = [](const auto& result) {
+        for (const auto& diagnostic : result.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(result.diagnostics.empty());
+    };
+    const auto stage_id = make_id<core::StageIdTag>("shared");
+    const auto address = [](const char* camera) {
+        return core::StageNodeAddress{
+            {}, {make_id<core::StageNodeIdTag>("rig"), make_id<core::StageNodeIdTag>(camera)}};
+    };
+    const auto mount = core::continuous_stage_mount_key(stage_id);
+    const core::StageNodeKey wide{mount, address("wide")};
+    const core::StageNodeKey close{mount, address("close")};
+    std::shared_ptr<const core::StageSnapshot> published;
+    const auto send = [&](core::RuntimeInputMessage input) {
+        auto result = dispatch_settled(*fixture.session, std::move(input));
+        check(result);
+        if (result.publication)
+            published = result.publication->stages;
+    };
+    const auto pose = [](const core::StageSnapshot& stages, const core::StageNodeKey& key) {
+        const auto stage = std::ranges::find(stages.stages, key.mount, &core::MountedStage::key);
+        REQUIRE(stage != stages.stages.end());
+        const auto node = std::ranges::find(stage->nodes, key, &core::MountedStageNode::key);
+        REQUIRE(node != stage->nodes.end());
+        auto evaluated = core::evaluate_stage(*stage, stages.desired, {}, {});
+        REQUIRE(evaluated);
+        return std::ranges::find(evaluated.value(), node->occurrence,
+                                 &core::EvaluatedStageNode::occurrence)
+            ->transform;
+    };
+    const auto near = [](Vec3 actual, Vec3 expected) {
+        CHECK(std::abs(actual.x - expected.x) < 1e-3f);
+        CHECK(std::abs(actual.y - expected.y) < 1e-3f);
+        CHECK(std::abs(actual.z - expected.z) < 1e-3f);
+    };
+    const auto world = [&](const core::StageNodeKey& key) {
+        return core::transform_point(pose(*published, key).world, {});
+    };
+    const auto offset = [&] {
+        return fixture.session->presentation_state().inherited_camera_offset(wide);
+    };
+    const core::StageNodeKey rig{mount, {{}, {make_id<core::StageNodeIdTag>("rig")}}};
+    const auto occurrence = [&](const core::StageNodeKey& key) {
+        const auto stage =
+            std::ranges::find(published->stages, key.mount, &core::MountedStage::key);
+        return std::ranges::find(stage->nodes, key, &core::MountedStageNode::key)->occurrence;
+    };
+    const auto commit = [&](const core::StageNodeKey& key, core::TransformOverride value) {
+        send(core::ControllerCommandBatchInput{
+            occurrence(rig),
+            rig,
+            {core::ControllerTransformCommand{occurrence(key), key, std::move(value)}}});
+    };
+    const auto play = [&](const char* scene) {
+        send(core::ControllerCommandBatchInput{
+            occurrence(rig),
+            rig,
+            {core::ControllerTransition{
+                core::ControllerStartTransient{make_id<core::SceneIdTag>(scene)}}}});
+    };
+    const auto navigate = [](const char* exit) {
+        return core::NavigateRoomInput{make_id<core::RoomExitIdTag>(exit)};
+    };
+    const auto saved = [&](const TypedRuntimeSession& session) {
+        auto save = core::make_save_state(fixture.project, session.presentation_state());
+        REQUIRE(save);
+        return std::move(save).value();
+    };
+
+    send(core::StartRuntimeInput{});
+    send(core::BeginPlaybackInput{});
+    // An authored baseline without an offset leaves no trace in a Save File.
+    CHECK(saved(*fixture.session).inherited_stage_cameras.empty());
+    commit(wide, {.position = Vec3{1, 0, 0}});
+    commit(close, {.position = Vec3{0, 3, 0}});
+    const auto held = world(wide);
+    send(navigate("north-exit"));
+    near(world(wide), held);
+    const auto inherited = offset();
+    REQUIRE(inherited != Vec3{});
+
+    // Load and Rollback rebuild the same pose without a previous picture.
+    const auto save = saved(*fixture.session);
+    REQUIRE(save.inherited_stage_cameras.size() == 1);
+    CHECK(save.inherited_stage_cameras.at(stage_id) ==
+          core::InheritedStageCamera{wide.address, inherited});
+    const auto encoded = core::encode_save_state(fixture.project, save);
+    REQUIRE(encoded);
+    const auto decoded = core::decode_save_state(fixture.project, encoded.value(), "camera.json");
+    REQUIRE(decoded);
+    CHECK(decoded.value().inherited_stage_cameras == save.inherited_stage_cameras);
+    CHECK(decoded.value().stage_desired == save.stage_desired);
+    for (const char* patch :
+         {R"([{"stage":"shared","camera":{"compositionInstances":[],"terminal":["rig"]}}])",
+          R"([{"stage":"shared","camera":{"compositionInstances":[],"terminal":["rig","wide"]}}])",
+          R"([{"stage":"gone","camera":{"compositionInstances":[],"terminal":["rig","close"]}}])",
+          R"([{"stage":"shared","camera":{"compositionInstances":[],"terminal":["rig","wide"]},
+               "positionOffset":[0,0,0]}])",
+          "[]"}) {
+        CAPTURE(patch);
+        auto malformed = encoded.value();
+        malformed["presentation"]["inheritedStageCameras"] =
+            noveltea::core::json_access::parse(patch).value();
+        CHECK_FALSE(core::decode_save_state(fixture.project, malformed, "camera.json"));
+    }
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    send(core::SaveRuntimeInput{slot});
+    const auto reload = [&] {
+        auto replacement = runtime::RuntimeSession::restore(
+            fixture.project, fixture.script_port, test_support::presentation_model(),
+            fixture.presentation, fixture.saves, slot, "en", fixture.runtime_budget, {}, {}, {});
+        REQUIRE(replacement);
+        const auto initial = replacement.value()->publish_initial_state();
+        check(initial);
+        REQUIRE(initial.publication);
+        published = initial.publication->stages;
+        fixture.session = std::move(replacement).value();
+        near(world(wide), held);
+        CHECK(offset() == inherited);
+    };
+    const auto& history = fixture.session->checkpoint_service().rollback_history();
+    // The latest checkpoint is the one captured after the handoff.
+    std::uint64_t checkpoint = 1;
+    while (history.find(checkpoint + 1))
+        ++checkpoint;
+    REQUIRE(checkpoint > 1);
+    {
+        FakePresentationRuntime presentation;
+        ScriptRuntime scripts;
+        REQUIRE(scripts.initialize({&fixture.sources}));
+        REQUIRE(scripts.execute("function initialize_fixture() end\n"
+                                "function after_enter_start() end\n"
+                                "function before_leave_start() end\n"
+                                "function can_leave_start() return true end\n"
+                                "function can_unlock() return true end\n"
+                                "function combine_items() end\n"
+                                "function hall_description() return 'Hall' end\n"
+                                "function key_label() return 'Key' end\n"
+                                "function tower_open() return true end\n"
+                                "function show_hero() return true end\n"
+                                "function dynamic_line() return 'Dynamic line.' end\n"
+                                "function run_scene_effect() end\n"
+                                "function take_layout_branch() return false end\n"
+                                "function can_transition() return true end\n"
+                                "function prepare_transition() end\n"
+                                "function transition_label() return 'Transition' end\n",
+                                "room-globals"));
+        prepare_project_scripts(scripts, fixture.project);
+        RecordingScriptPort port{scripts};
+        auto restored = fixture.session->prepare_rollback_candidate(checkpoint, port, presentation,
+                                                                    fixture.saves);
+        REQUIRE(restored);
+        const auto initial = restored.value()->publish_initial_state();
+        check(initial);
+        near(core::transform_point(pose(*initial.publication->stages, wide).world, {}), held);
+    }
+    reload();
+
+    SECTION("a failed handoff leaves the source untouched")
+    {
+        const auto before = saved(*fixture.session);
+        const auto rejected = dispatch_settled(*fixture.session, navigate("east-exit"));
+        CHECK_FALSE(rejected.diagnostics.empty());
+        CHECK(saved(*fixture.session).inherited_stage_cameras == before.inherited_stage_cameras);
+        CHECK(saved(*fixture.session).stage_desired == before.stage_desired);
+    }
+    SECTION("returning to the first Room does not drift")
+    {
+        send(navigate("south-exit"));
+        near(world(wide), held);
+        near(offset(), {});
+    }
+    SECTION("other channels keep the offset")
+    {
+        commit(close, {.position = Vec3{0, 9, 0}});
+        CHECK(offset() == inherited);
+        play("turn");
+        send(core::AdvanceTimeInput{std::chrono::milliseconds{200}});
+        CHECK(fixture.session->presentation_state()
+                  .stage_desired_state()
+                  .at(wide)
+                  .rotation.has_value());
+        CHECK(offset() == inherited);
+        near(world(wide), held);
+    }
+    SECTION("an additive commit starts from the displayed pose once")
+    {
+        const auto local = pose(*published, wide).local.position;
+        play("nudge");
+        send(core::AdvanceTimeInput{std::chrono::milliseconds{200}});
+        CHECK(offset() == Vec3{});
+        near(*fixture.session->presentation_state().stage_desired_state().at(wide).position,
+             {local.x, local.y + 3, local.z});
+        near(pose(*published, wide).local.position, {local.x, local.y + 3, local.z});
+    }
+    SECTION("a Controller commit stores the pose it read")
+    {
+        const auto camera = occurrence(wide);
+        auto batch = std::make_shared<runtime::ControllerCommandBatch>(
+            core::ControllerCommandBatchInput{occurrence(rig), rig, {}});
+        StageControllerContext context(occurrence(rig), &fixture.project);
+        const core::StageEvaluationSamples samples;
+        context.begin(*published, samples, batch);
+        REQUIRE(context.transform(camera));
+        CHECK(context.transform(camera)->position == pose(*published, wide).local.position);
+        REQUIRE(context.commit_transform(camera));
+        context.end();
+        auto commands = batch->finish();
+        REQUIRE(commands);
+        send(*commands);
+        CHECK(offset() == Vec3{});
+        near(world(wide), held);
+    }
+    SECTION("an absolute position lands where it was written")
+    {
+        commit(wide, {.position = Vec3{2, 0, 0}});
+        CHECK(offset() == Vec3{});
+        near(pose(*published, wide).local.position, {2, 0, 0});
+    }
+    SECTION("a reset shows the authored position")
+    {
+        commit(wide, {});
+        CHECK(offset() == Vec3{});
+        near(pose(*published, wide).local.position, {});
+    }
 }
 
 TEST_CASE("Stage Controller state commands validate atomically and roll back on Stage admission")

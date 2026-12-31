@@ -1278,6 +1278,8 @@ void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) 
                   [&owner](const auto& mount) { return mount.key.owner == owner; });
     std::erase_if(m_stage_desired,
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
+    if (const auto* continuous = std::get_if<ContinuousStagePresentationOwner>(&owner))
+        m_inherited_stage_cameras.erase(continuous->stage);
     std::erase_if(m_stage_lights,
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_stage_parameters,
@@ -1468,9 +1470,44 @@ void SessionState::reconcile_continuous_stages(const CompiledProject& project, c
     m_continuous_stages = std::move(next);
 }
 
+Vec3 SessionState::inherited_camera_offset(const StageNodeKey& key) const
+{
+    const auto* continuous = std::get_if<ContinuousStagePresentationOwner>(&key.mount.owner);
+    const auto found = continuous ? m_inherited_stage_cameras.find(continuous->stage)
+                                  : m_inherited_stage_cameras.end();
+    return found != m_inherited_stage_cameras.end() && found->second.value.camera == key.address
+               ? found->second.value.position_offset.value_or(Vec3{})
+               : Vec3{};
+}
+
+bool SessionState::adopt_inherited_stage_cameras(const StageSnapshot& published)
+{
+    bool changed = false;
+    for (const auto& stage : published.stages) {
+        const auto* owner = std::get_if<ContinuousStagePresentationOwner>(&stage.key.owner);
+        if (!owner || !stage.inherited_camera || !m_continuous_stages.contains(owner->stage))
+            continue;
+        const auto [entry, fresh] = m_inherited_stage_cameras.try_emplace(owner->stage);
+        // A fresh baseline is re-derived on Load, so storing it is not a durable change.
+        changed |= !fresh && entry->second.value != *stage.inherited_camera;
+        entry->second = {*stage.inherited_camera, m_room_visit_instance};
+    }
+    return changed;
+}
+
+void SessionState::seed_outgoing_inherited_camera(const MountedStage& source)
+{
+    const auto* owner = std::get_if<ContinuousStagePresentationOwner>(&source.key.owner);
+    if (owner && source.inherited_camera && source.reset == m_continuous_reset &&
+        m_continuous_stages.contains(owner->stage))
+        m_inherited_stage_cameras.try_emplace(
+            owner->stage, InheritedStageCameraRecord{*source.inherited_camera, std::nullopt});
+}
+
 Result<void, Diagnostics> SessionState::set_stage_node_transform(const CompiledProject& project,
                                                                  StageNodeKey key,
-                                                                 TransformOverride value)
+                                                                 TransformOverride value,
+                                                                 bool keep_inherited_offset)
 {
     auto owner = validate_presentation_owner(project, key.mount.owner);
     if (!owner)
@@ -1479,6 +1516,19 @@ Result<void, Diagnostics> SessionState::set_stage_node_transform(const CompiledP
         (project.spatial() && !valid_continuous_stage_node(*project.spatial(), key)))
         return Result<void, Diagnostics>::failure(feature_error(
             "spatial.invalid_desired_transform", "Invalid Stage Node address or transform"));
+    const auto existing = m_stage_desired.find(key);
+    const bool writes_position = value.position || value == TransformOverride{} ||
+                                 (existing != m_stage_desired.end() && existing->second.position);
+    if (writes_position && !keep_inherited_offset)
+        if (const auto* continuous =
+                std::get_if<ContinuousStagePresentationOwner>(&key.mount.owner))
+            if (const auto found = m_inherited_stage_cameras.find(continuous->stage);
+                found != m_inherited_stage_cameras.end() &&
+                found->second.value.camera == key.address) {
+                found->second.value.position_offset.reset();
+                // The new position belongs to this visit, so a handoff must not move it.
+                found->second.visit = m_room_visit_instance;
+            }
     if (value == TransformOverride{})
         m_stage_desired.erase(key);
     else

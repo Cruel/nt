@@ -1031,6 +1031,20 @@ const core::Stage* find_mounted_stage_for_motion(const core::CompiledProject& pr
     return nullptr;
 }
 
+std::optional<Vec3>
+resolved_node_position(const std::optional<core::RoomPresentationResolution>& room,
+                       const core::StageMountSlotId& slot, const core::StageNodeAddress& address)
+{
+    if (!room || !address.composition_instances.empty())
+        return std::nullopt;
+    const auto& drafts = room->presentation.stage_drafts;
+    const auto draft = std::ranges::find(drafts, slot, &core::RoomStageResolveDraft::slot);
+    if (draft == drafts.end())
+        return std::nullopt;
+    const auto node = draft->nodes.find(address.terminal);
+    return node == draft->nodes.end() ? std::nullopt : node->second.position;
+}
+
 std::optional<core::MotionTrack> resolve_stage_motion_track(const core::SpatialDefinitions* spatial,
                                                             const core::Stage* stage,
                                                             const core::StageNodeAddress& address,
@@ -4177,8 +4191,31 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                                                             channel_address);
                                 const core::Transform authored_base =
                                     walked.leaf ? walked.leaf->transform : core::Transform{};
-                                const auto composed = core::evaluate_transform(
-                                    authored_base, committed, {}, {}, delta, {});
+                                auto base = committed;
+                                // An additive position starts from the displayed inherited pose
+                                // and stores it, which consumes the offset.
+                                const auto physical = resolve_model_playback_mount(
+                                    m_project, m_state, owner, value.target.slot);
+                                const core::StageNodeKey live{physical ? physical->key : mount,
+                                                              channel_address};
+                                const auto offset = m_state.inherited_camera_offset(live);
+                                // A Scene-owned position already covers the inherited pose.
+                                if (delta.position && offset != Vec3{} &&
+                                    (live == channel_key || !base.position)) {
+                                    const auto underneath =
+                                        m_state.stage_desired_state().find(live);
+                                    if (underneath != m_state.stage_desired_state().end())
+                                        base.position = underneath->second.position;
+                                    const auto position = base.position.value_or(
+                                        resolved_node_position(m_room_presentation,
+                                                               value.target.slot, channel_address)
+                                            .value_or(authored_base.position));
+                                    base.position =
+                                        Vec3{position.x + offset.x, position.y + offset.y,
+                                             position.z + offset.z};
+                                }
+                                const auto composed = core::evaluate_transform(authored_base, base,
+                                                                               {}, {}, delta, {});
                                 if (!composed) {
                                     m_state = source_state;
                                     return fault(execution_error(
@@ -4192,8 +4229,8 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                 if (delta.scale)
                                     committed.scale = composed->local.scale;
                             }
-                            auto applied = m_state.set_stage_node_transform(m_project, channel_key,
-                                                                            std::move(committed));
+                            auto applied = m_state.set_stage_node_transform(
+                                m_project, channel_key, std::move(committed), !delta.position);
                             if (!applied) {
                                 m_state = source_state;
                                 return fault(applied.error());

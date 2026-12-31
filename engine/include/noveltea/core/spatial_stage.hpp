@@ -1312,7 +1312,7 @@ struct MountedStageNode {
     std::optional<RoomAuthoringTarget> room_authoring_target = std::nullopt;
     std::optional<RoomPlacementId> room_authoring_placement = std::nullopt;
     bool operator==(const MountedStageNode&) const = default;
-    // Projection-only compensation when a Room resolve changes the inherited Camera's base.
+    // Copied from MountedStage::inherited_camera onto the baseline Camera, otherwise zero.
     Vec3 inherited_camera_offset{};
     // Presentation-local occurrence: its synthetic address is never a durable target.
     bool transient = false;
@@ -1376,6 +1376,8 @@ struct MountedStage {
     ToneMapping tone_mapping = default_stage_tone_mapping(space);
     Vec3 spring_wind = {};
     std::optional<StageNodeAddress> audio_listener = std::nullopt;
+    // Continuous mounts only. An accepted publication writes it back to SessionState.
+    std::optional<InheritedStageCamera> inherited_camera = std::nullopt;
     // Maps (mounted Composition occurrence, public export name) -> terminal Simulation Surface.
     std::map<std::pair<StageOccurrenceId, std::string>, StageOccurrenceId>
         composition_surface_exports = {};
@@ -1971,6 +1973,9 @@ struct StageEvaluationSamples {
     ModelMorphMotionSamples model_morph_motion_finite = {};
     ModelMorphMotionSamples model_morph_motion_additive = {};
     std::map<StageOccurrenceId, TransformOverride> motion_replace = {};
+    // Commit predecessors. They stand in for MountedStageNode::inherited_camera_offset, which an
+    // admitted position commit has already consumed.
+    std::map<StageOccurrenceId, Vec3> inherited_offset_source = {};
     std::map<StageOccurrenceId, TransformOverride> finite = {};
     std::map<StageOccurrenceId, TransformOverride> motion_additive = {};
     std::map<StageOccurrenceId, TransformOverride> disposable = {};
@@ -1994,6 +1999,11 @@ evaluate_stage_parameters(const MountedStageNode& node, const StageEvaluationSam
 // The authored transform, with the fields that animated Composition Inputs feed.
 [[nodiscard]] Transform bound_transform(const MountedStageNode& node,
                                         const StageEvaluationSamples& samples);
+// The bound transform with the desired override and then the inherited Camera offset. Every motion,
+// Controller and Reactive Driver layer applies over this basis.
+[[nodiscard]] Transform committed_transform(const MountedStageNode& node,
+                                            const TransformOverride& desired,
+                                            const StageEvaluationSamples& samples);
 // Evaluate the presentation channels without mutating the authored or desired Light.
 [[nodiscard]] Light evaluate_sampled_light(Light light, StageOccurrenceId occurrence,
                                            const StageEvaluationSamples& samples);
@@ -2283,6 +2293,12 @@ lower_inline_room_stage(SpatialDefinitions& spatial, const CurrentRoomPresentati
 [[nodiscard]] StageMountKey normalize_room_stage_mount(const SpatialDefinitions& spatial,
                                                        const PresentationOwner& owner,
                                                        const StageMountSlotId& slot);
+// The Camera of the first authored viewport, or null.
+[[nodiscard]] const StageNodeAddress* primary_stage_camera(const Stage& stage);
+// Whether `camera` can be the inherited baseline of a continuous Stage with a viewport.
+[[nodiscard]] bool valid_inherited_stage_camera(const SpatialDefinitions& spatial,
+                                                const StageId& stage,
+                                                const StageNodeAddress& camera);
 [[nodiscard]] bool valid_continuous_stage_node(const SpatialDefinitions& spatial,
                                                const StageNodeKey& key);
 
@@ -2371,9 +2387,13 @@ public:
                                     const std::vector<StageMount>& mounts,
                                     const std::map<StageMountKey, Stage>& resolved,
                                     const CompositionDesiredInputs& desired) const;
+    // Installs the baseline Camera of a mounted continuous Stage with its stored offset.
+    [[nodiscard]] Result<void, Diagnostics> bind_inherited_camera(const StageMountKey& mount,
+                                                                  InheritedStageCamera inherited);
+    // Binds `outgoing.camera` with a new offset that keeps the world origin it had in `previous`.
     [[nodiscard]] Result<void, Diagnostics>
-    inherit_camera_position(const StageOccurrences& previous, const StageNodeKey& camera,
-                            const StageDesiredState& desired);
+    inherit_camera_position(const StageOccurrences& previous, const StageMountKey& mount,
+                            InheritedStageCamera outgoing, const StageDesiredState& desired);
     // Borrowed nodes are invalidated by successful recomposition; retain IDs instead.
     [[nodiscard]] const MountedStageNode* resolve(StageOccurrenceId occurrence) const;
     [[nodiscard]] const MountedStageNode* resolve(const StageNodeKey& key) const;

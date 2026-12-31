@@ -2185,33 +2185,171 @@ TEST_CASE("Canonical Interactable visibility includes all committed logical Came
     CHECK_FALSE(visible());
 }
 
-TEST_CASE("Inherited Camera keeps its world position across resolved parent changes",
-          "[spatial][camera]")
+TEST_CASE("Continuous Camera inheritance hands one baseline from Room to Room", "[spatial][camera]")
 {
     SpatialDefinitions source;
     const auto stage_id = id<StageId>("world");
-    auto parent = node("parent");
-    parent.transform.position = {100, 0, 0};
+    auto rig = node("rig");
+    rig.transform.rotation = euler_yxz_degrees({0, 90, 0});
+    rig.transform.scale = {2, 2, 2};
+    auto wide = node("wide");
+    wide.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    auto close = wide;
+    close.id = id<StageNodeId>("close");
+    close.transform.position = {0, 1, 0};
+    rig.children = {wide, close};
+    Stage authored{
+        stage_id, StageSpace::World3D, {rig}, {{address({"rig", "wide"}), ViewportOutput{}}}};
+    authored.continuity = StageContinuity::Continuous;
+    source.stages.emplace(stage_id, authored);
+    const auto key = continuous_stage_mount_key(stage_id);
+    const StageNodeKey wide_key{key, address({"rig", "wide"})};
+    const StageNodeKey close_key{key, address({"rig", "close"})};
+    // Several moved Cameras must not affect which one is the baseline.
+    StageDesiredState desired{{wide_key, {.position = Vec3{1, 0, 0}}},
+                              {close_key, {.position = Vec3{0, 3, 0}}}};
+
+    StageOccurrences committed;
+    InheritedStageCameraState records;
+    const PresentationLoweringDraft draft;
+    const auto enter = [&](std::uint64_t visit, Vec3 rig_position,
+                           std::optional<StageNodeId> camera = std::nullopt, Vec3 scale = {2, 2, 2},
+                           std::optional<RoomVisitInstanceId> reset = std::nullopt) {
+        const CurrentRoomPresentationOwner owner{RoomVisitInstanceId::from_number(visit),
+                                                 id<RoomId>("room")};
+        compiled::RoomDefinition room{.identity = {.id = owner.room}};
+        RoomStageCatalog catalog{.reference_size = {100, 100}};
+        catalog.bind_inputs = [&](Stage& stage) {
+            stage.nodes.front().transform.position = rig_position;
+            stage.nodes.front().transform.scale = scale;
+        };
+        RoomStageSource input{.owner = owner,
+                              .room = owner.room,
+                              .definition = &room,
+                              .presentation = draft,
+                              .overlays = {},
+                              .mounts = {{id<StageMountSlotId>("view"), stage_id, {}, camera}},
+                              .continuous_reset = reset,
+                              .desired_transforms = &desired,
+                              .inherited_cameras = &records,
+                              .visit = owner.visit};
+        auto next = RoomStageProjection::prepare(committed, catalog, {input}, source);
+        if (!next)
+            return false;
+        committed = std::move(next).value();
+        records.insert_or_assign(
+            stage_id, InheritedStageCameraRecord{
+                          *committed.snapshot().stages.front().inherited_camera, owner.visit});
+        return true;
+    };
+    const auto origin = [&](const StageNodeKey& camera) {
+        const auto evaluated = evaluate_stage(committed.snapshot().stages.front(), desired, {}, {});
+        REQUIRE(evaluated);
+        const auto pose =
+            std::ranges::find(evaluated.value(), committed.resolve(camera)->occurrence,
+                              &EvaluatedStageNode::occurrence);
+        return transform_point(pose->transform.world, {});
+    };
+    const auto check = [](Vec3 actual, Vec3 expected) {
+        CHECK(actual.x == Approx(expected.x).margin(1e-4));
+        CHECK(actual.y == Approx(expected.y).margin(1e-4));
+        CHECK(actual.z == Approx(expected.z).margin(1e-4));
+    };
+    const auto offset = [&] { return records.at(stage_id).value.position_offset; };
+
+    REQUIRE(enter(1, {10, 0, 0}));
+    CHECK(records.at(stage_id).value == InheritedStageCamera{wide_key.address});
+    const auto held = origin(wide_key);
+
+    // A → B → C → A keeps the picture still and returns to no offset.
+    REQUIRE(enter(2, {0, 4, 0}));
+    check(origin(wide_key), held);
+    const auto first_offset = offset();
+    REQUIRE(first_offset);
+    // Ordinary recomposition in one visit keeps the offset and lets the parent move the Camera.
+    REQUIRE(enter(2, {1, 4, 0}));
+    CHECK(offset() == first_offset);
+    check(origin(wide_key), {held.x + 1, held.y, held.z});
+    REQUIRE(enter(2, {0, 4, 0}));
+    REQUIRE(enter(3, {-7, 0, 3}, std::nullopt, {1, 3, 1}));
+    check(origin(wide_key), held);
+
+    // A singular parent fails without touching the published source.
+    const auto before = committed.snapshot();
+    CHECK_FALSE(enter(4, {0, 0, 0}, std::nullopt, {0, 1, 1}));
+    CHECK(committed.snapshot() == before);
+    check(origin(wide_key), held);
+
+    REQUIRE(enter(4, {10, 0, 0}));
+    check(origin(wide_key), held);
+    if (offset())
+        check(*offset(), {});
+
+    // Naming a Camera replaces the baseline and drops the offset. The next Room inherits it.
+    REQUIRE(enter(5, {0, 4, 0}));
+    REQUIRE(offset());
+    REQUIRE(enter(6, {0, 4, 0}, id<StageNodeId>("close")));
+    CHECK(records.at(stage_id).value == InheritedStageCamera{close_key.address});
+    const auto named = origin(close_key);
+    REQUIRE(enter(7, {5, 5, 5}));
+    CHECK(records.at(stage_id).value.camera == close_key.address);
+    CHECK(committed.snapshot().outputs.front().camera == committed.resolve(close_key)->occurrence);
+    check(origin(close_key), named);
+
+    // A reconstructed mount has no predecessor and must restore from the record alone.
+    committed = {};
+    REQUIRE(enter(7, {5, 5, 5}));
+    CHECK(records.at(stage_id).value.camera == close_key.address);
+    check(origin(close_key), named);
+
+    // Reset removes the record, so the authored primary Camera is used again.
+    records.clear();
+    REQUIRE(enter(8, {0, 0, 0}, std::nullopt, {2, 2, 2}, RoomVisitInstanceId::from_number(8)));
+    CHECK(records.at(stage_id).value == InheritedStageCamera{wide_key.address});
+}
+
+TEST_CASE("Inherited Camera offset sits between the desired pose and motion", "[spatial][camera]")
+{
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("world");
     auto camera = node("camera");
     camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
-    parent.children.push_back(camera);
-    source.stages.emplace(stage_id, Stage{stage_id,
-                                          StageSpace::World3D,
-                                          {parent},
-                                          {{address({"parent", "camera"}), ViewportOutput{}}}});
-    StageOccurrences previous;
+    source.stages.emplace(
+        stage_id,
+        Stage{stage_id, StageSpace::World3D, {camera}, {{address({"camera"}), ViewportOutput{}}}});
     const auto mounted = mount(shell(), "main", "world");
-    REQUIRE(previous.recompose(source, {mounted}));
-    auto resolved = source.stages.at(stage_id);
-    resolved.nodes.front().transform.position = {0, 0, 0};
-    const StageNodeKey key{mounted.key, address({"parent", "camera"})};
-    auto next = previous.prepare(source, {mounted}, {{mounted.key, resolved}});
-    REQUIRE(next);
-    REQUIRE(next.value().inherit_camera_position(previous, key, {}));
-    const auto evaluated = evaluate_stage(next.value().snapshot().stages.front(), {}, {}, {});
-    REQUIRE(evaluated);
-    CHECK(transform_point(evaluated.value().back().transform.world, {}).x == Approx(100));
-    CHECK(transform_point(evaluated.value().front().transform.world, {}).x == Approx(0));
+    const StageNodeKey key{mounted.key, address({"camera"})};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mounted}));
+    REQUIRE(occurrences.bind_inherited_camera(mounted.key, {key.address, Vec3{100, 0, 0}}));
+    const auto occurrence = occurrences.resolve(key)->occurrence;
+    const StageDesiredState desired{{key, {.position = Vec3{1, 0, 0}}}};
+    const auto local_x = [&](const StageEvaluationSamples& samples) {
+        const auto evaluated =
+            evaluate_stage(occurrences.snapshot().stages.front(), desired, samples);
+        REQUIRE(evaluated);
+        return evaluated.value().front().transform.local.position.x;
+    };
+    CHECK(local_x({}) == 101);
+    const TransformOverride at_five{.position = Vec3{5, 0, 0}};
+    StageEvaluationSamples samples;
+    samples.motion_additive[occurrence] = at_five;
+    CHECK(local_x(samples) == 106);
+    samples.motion_replace[occurrence] = at_five;
+    CHECK(local_x(samples) == 10);
+    for (const auto layer :
+         {&StageEvaluationSamples::finite, &StageEvaluationSamples::disposable}) {
+        StageEvaluationSamples replaced;
+        (replaced.*layer)[occurrence] = at_five;
+        CHECK(local_x(replaced) == 5);
+    }
+    StageEvaluationSamples controlled;
+    controlled.controllers[occurrence].transform = at_five;
+    CHECK(local_x(controlled) == 5);
+    // An admitted commit consumed the offset; its operation still eases from the source pose.
+    StageEvaluationSamples committing;
+    committing.inherited_offset_source[occurrence] = {};
+    CHECK(local_x(committing) == 1);
 }
 
 TEST_CASE("Stage Text uses Canvas projection and World billboard depth order",
