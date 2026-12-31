@@ -2489,6 +2489,15 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     set: strict({
       position: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
       rotationDeg: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
+      lookAt: strict({
+        worldPoint: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
+        node: strict({
+          compositionInstances: z.array(z.array(id).min(1)).max(0),
+          terminal: z.array(id).min(1).max(128),
+        }).optional(),
+        offset: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
+        up: z.tuple([finiteNumber, finiteNumber, finiteNumber]),
+      }).optional(),
       scale: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
       lens: compiledCameraLensSchema.optional(),
     }),

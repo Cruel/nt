@@ -225,7 +225,11 @@ core::Result<void, core::Diagnostics> RoomCompositionDraftAccess::set_stage_node
                                       : "Stage resolve requires an admitted public node path"));
     if (auto valid = core::validate_stage_transform_change(change, stage->second.space); !valid)
         return valid;
-    const auto value = core::apply_stage_transform_change({}, change);
+    const auto solved =
+        core::solve_stage_look_at(stage->second, *target, *parse_draft_node_path(path), change);
+    if (!solved)
+        return Result::failure(solved.error());
+    const auto value = core::apply_stage_transform_change({}, *solved.value_if());
     auto& node = *resolve_draft_node(m_draft, target->slot, path);
     if (change.lens) {
         if (change.lens->kind != node.camera_lens->kind)
@@ -2310,6 +2314,20 @@ RuntimeCommandGateway::published_composition_inputs(const core::StageNodeKey& ke
                            ? core::mounted_stage_node(m_services->controller_stage_snapshot(), key)
                            : nullptr;
     return node ? &node->composition_inputs : nullptr;
+}
+
+core::Result<core::StageTransformChange, core::Diagnostics>
+RuntimeCommandGateway::solve_stage_look_at(const core::StageNodeKey& key,
+                                           core::StageTransformChange change) const
+{
+    using Result = core::Result<core::StageTransformChange, core::Diagnostics>;
+    if (!change.look_at)
+        return Result::success(std::move(change));
+    if (!m_services || !m_project.spatial())
+        return Result::failure(
+            gateway_error("spatial.look_at_unavailable", "lookAt requires a published Stage"));
+    return core::solve_stage_look_at(*m_project.spatial(), m_services->controller_stage_snapshot(),
+                                     key, std::move(change));
 }
 
 bool RuntimeCommandGateway::stage_transform_change_visible(

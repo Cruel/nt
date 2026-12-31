@@ -411,6 +411,135 @@ TEST_CASE("A refused lens change leaves the transform and every channel alone", 
     CHECK(state.stage_channel_writes().empty());
 }
 
+// A mirrored, nonuniform rig above the Camera, and a turned, scaled target with a pivot.
+static void aim_stage(jsoncons::json& document, jsoncons::json items)
+{
+    for (auto& item : items.array_range())
+        if (item["kind"] == "set-stage-transform" &&
+            item["target"]["address"]["terminal"].size() == 2)
+            item["target"]["address"]["terminal"] = parse(R"json(["rig","lens"])json");
+    stage(document, std::move(items));
+    document["stages"][0]["nodes"] = parse(R"json([
+        {"id":"rig","transform":{"position":[1,0,0],"rotationDeg":[0,30,0],"scale":[-2,1,3]},
+         "children":[{"id":"lens","transform":{"position":[0,1,4]},
+            "camera":{"projection":"perspective-3d","fovDeg":50,"near":0.1,"far":100}}]},
+        {"id":"judge","transform":{"position":[3,0,-2],"rotationDeg":[0,90,0],"scale":[2,2,2],
+            "pivot":[0,1,0]}},
+        {"id":"badge","composition":{"kind":"composition","id":"badge"}}])json");
+}
+
+static const core::MountedStage& world_stage(const Fixture& fixture)
+{
+    const auto& stages = fixture.presentation.reconciled_snapshots.back().stages->stages;
+    return *std::ranges::find(stages, make_id<core::StageIdTag>("world"),
+                              &core::MountedStage::stage);
+}
+
+static core::Mat4 committed_world(const Fixture& fixture, const char* name)
+{
+    const auto& stage = world_stage(fixture);
+    const auto evaluated = core::evaluate_stage(
+        stage, fixture.presentation.reconciled_snapshots.back().stages->desired, {}, {});
+    REQUIRE(evaluated);
+    for (std::size_t i = 0; i < stage.nodes.size(); ++i)
+        if (stage.nodes[i].key.address.terminal.back().text() == name)
+            return evaluated.value()[i].transform.world;
+    FAIL("missing Node");
+    return core::identity_matrix;
+}
+
+TEST_CASE("A Scene lookAt captures one rotation from the destination and the committed target",
+          "[spatial][camera]")
+{
+    Fixture fixture("minimal.json", {}, [](auto& document) {
+        const char* judge = R"json({"slotId":"main",
+            "address":{"compositionInstances":[],"terminal":["judge"]}})json";
+        auto move = cue("move", R"json({"set":{"position":[5,1,-2]}})json");
+        move["target"] = parse(judge);
+        auto leave = cue("leave", R"json({"set":{"position":[-9,1,-2]}})json");
+        leave["target"] = parse(judge);
+        aim_stage(document,
+                  steps({pause("ready"), move,
+                         cue("place", R"json({"set":{"position":[9,9,9],"scale":[4,4,4]}})json"),
+                         cue("aim", R"json({"resetAll":true,"set":{"position":[1,2,3],
+                             "lookAt":{"node":{"compositionInstances":[],"terminal":["judge"]},
+                                       "offset":[0,1.5,1],"up":[0,1,0]}},"durationMs":500})json"),
+                         pause("aimed"), leave, pause("left"),
+                         cue("same", R"json({"set":{"lookAt":{"worldPoint":[7,4,-2],
+                             "up":[0,1,0]}},"durationMs":500})json"),
+                         pause("held")}));
+    });
+    send(fixture, core::StartRuntimeInput{});
+    proceed(fixture);
+    for (int i = 0; i < 3; ++i)
+        send(fixture, core::AdvanceTimeInput{std::chrono::milliseconds{1}});
+
+    // The offset turns and scales with the target: [5,1,-2] + turn90([0,1.5,1] * 2).
+    const Vec3 face{7, 4, -2};
+    const auto check_aim = [&] {
+        const auto pose = core::camera_world_pose(committed_world(fixture, "lens"));
+        REQUIRE(pose);
+        const Vec3 to{face.x - pose->position.x, face.y - pose->position.y,
+                      face.z - pose->position.z};
+        const auto length = std::sqrt(to.x * to.x + to.y * to.y + to.z * to.z);
+        const auto turned = core::local_matrix({.rotation = pose->rotation});
+        REQUIRE(turned);
+        const auto forward = core::transform_vector(*turned, {0, 0, -1});
+        CHECK(std::abs(forward.x - to.x / length) < 1e-3f);
+        CHECK(std::abs(forward.y - to.y / length) < 1e-3f);
+        CHECK(std::abs(forward.z - to.z / length) < 1e-3f);
+        // The horizon stays level.
+        CHECK(std::abs(core::transform_vector(*turned, {1, 0, 0}).y) < 1e-3f);
+    };
+    check_aim();
+    REQUIRE(eases(fixture).size() == 1);
+    const auto& state = fixture.session->presentation_state();
+    const auto lens_transform = [](const core::SessionState& from) {
+        for (const auto& [key, value] : from.stage_desired_state())
+            if (key.address.terminal.back().text() == "lens")
+                return value;
+        return core::TransformOverride{};
+    };
+    const auto aimed = lens_transform(state);
+    CHECK(aimed.position == Vec3{1, 2, 3});
+    REQUIRE(aimed.rotation);
+    CHECK_FALSE(aimed.scale);
+
+    // Later target movement changes neither the live nor the restored shot.
+    proceed(fixture);
+    send(fixture, core::AdvanceTimeInput{std::chrono::milliseconds{600}});
+    CHECK(lens_transform(state) == aimed);
+    check_aim();
+    const auto encoded = core::make_save_state(fixture.project, state);
+    REQUIRE(encoded);
+    const auto restored = core::FlowExecutor::restore_session(fixture.project, encoded.value());
+    REQUIRE(restored);
+    CHECK(lens_transform(restored.value()) == aimed);
+}
+
+TEST_CASE("A lookAt that cannot be solved changes nothing", "[spatial][camera]")
+{
+    const auto [fields, code] = GENERATE(table<const char*, const char*>({
+        // The rig puts a Camera at the local origin on world [1, 0, 0].
+        {R"json({"set":{"position":[0,0,0],"lookAt":{"worldPoint":[1,0,0],"up":[0,1,0]}}})json",
+         "spatial.look_at_coincident"},
+        {R"json({"set":{"position":[0,0,0],"lookAt":{"worldPoint":[1,5,0],"up":[0,1,0]}}})json",
+         "spatial.look_at_collinear_up"},
+        {R"json({"set":{"lookAt":{"worldPoint":[1,5,0],"up":[0,1,0]}},
+            "target":{"slotId":"main","address":{"compositionInstances":[],"terminal":["judge"]}}})json",
+         "spatial.look_at_unsupported_pivot"},
+    }));
+    CAPTURE(fields);
+    Fixture fixture("minimal.json", {}, [&](auto& document) {
+        aim_stage(document, steps({pause("ready"), cue("bad", fields), pause("after")}));
+    });
+    send(fixture, core::StartRuntimeInput{});
+    const auto result = fixture.session->dispatch(core::ContinueInput{});
+    CHECK(std::ranges::any_of(result.diagnostics,
+                              [&](const auto& item) { return item.code == code; }));
+    CHECK(fixture.session->presentation_state().stage_desired_state().empty());
+}
+
 TEST_CASE("Loading rejects a transform cue that can never run", "[spatial][compiled-project]")
 {
     const auto [fields, code] = GENERATE(table<const char*, const char*>({
@@ -437,6 +566,31 @@ TEST_CASE("Loading rejects a transform cue that can never run", "[spatial][compi
         {R"json({"set":{"lens":{}}})json", ""},
         {R"json({"set":{"lens":{"fovDeg":40}},"clear":["lens"]})json",
          "spatial.conflicting_transform_change"},
+        {R"json({"set":{"lookAt":{"worldPoint":[0,0,0],"up":[0,1,0]}},"target":{"slotId":"paper",
+            "address":{"compositionInstances":[],"terminal":["card"]}}})json",
+         "spatial.look_at_requires_world"},
+        {R"json({"set":{"rotationDeg":[0,0,0],"lookAt":{"worldPoint":[0,0,0],"up":[0,1,0]}}})json",
+         "spatial.conflicting_rotation_source"},
+        {R"json({"set":{"lookAt":{"worldPoint":[0,0,0],"up":[0,1,0]}},"clear":["rotation"]})json",
+         "spatial.conflicting_transform_change"},
+        {R"json({"set":{"lookAt":{"up":[0,1,0]}}})json", "spatial.invalid_look_at_target"},
+        {R"json({"set":{"lookAt":{"worldPoint":[0,0,0]}}})json", ""},
+        {R"json({"set":{"lookAt":{"worldPoint":[0,0,0],"offset":[0,1,0],"up":[0,1,0]}}})json",
+         "spatial.invalid_look_at_offset"},
+        {R"json({"set":{"lookAt":{"worldPoint":[0,0,0],"up":[0,0,0]}}})json",
+         "spatial.invalid_look_at_up"},
+        {R"json({"set":{"lookAt":{"up":[0,1,0],
+            "node":{"compositionInstances":[],"terminal":["gone"]}}}})json",
+         "spatial.invalid_look_at_target"},
+        {R"json({"set":{"lookAt":{"up":[0,1,0],
+            "node":{"compositionInstances":[],"terminal":["card"]}}}})json",
+         "spatial.invalid_look_at_target"},
+        {R"json({"set":{"lookAt":{"up":[0,1,0],
+            "node":{"compositionInstances":[["badge"]],"terminal":["inner"]}}}})json",
+         ""},
+        {R"json({"set":{"lookAt":{"up":[0,1,0],
+            "node":{"compositionInstances":[],"terminal":["rig","arm"]}}}})json",
+         "spatial.invalid_look_at_target"},
         {R"json({"kind":"set-camera-lens","set":{"zoom":2},"clear":false,"target":{"slotId":"main",
             "address":{"compositionInstances":[],"terminal":["camera"]}}})json",
          "spatial.camera_lens_projection_mismatch"},

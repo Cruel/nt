@@ -1394,6 +1394,27 @@ class Validator {
                 set->at("lens").size() != 1)
                 issue(errors, path + "/set/lens", "semantic." + id,
                       "Set exactly one of zoom, fovDeg or verticalSize.");
+            const auto* aim = sets && set->contains("lookAt") && set->at("lookAt").is_object()
+                                  ? &set->at("lookAt")
+                                  : nullptr;
+            if (aim) {
+                const auto aim_path = path + "/set/lookAt";
+                if (set->contains("rotationDeg"))
+                    issue(errors, aim_path, "semantic." + id,
+                          "Set either rotationDeg or lookAt, not both.");
+                if (aim->contains("worldPoint") == aim->contains("node"))
+                    issue(errors, aim_path, "semantic." + id,
+                          "Set exactly one of worldPoint or node.");
+                if (aim->contains("offset") && !aim->contains("node"))
+                    issue(errors, aim_path + "/offset", "semantic." + id,
+                          "Only a lookAt node accepts an offset.");
+                if (aim->contains("up") && aim->at("up").is_array() &&
+                    std::ranges::all_of(aim->at("up").array_range(), [](const Json& axis) {
+                        return axis.is_number() && axis.as<double>() == 0;
+                    }))
+                    issue(errors, aim_path + "/up", "semantic." + id,
+                          "Up must be a nonzero direction.");
+            }
             if (!clears)
                 return;
             std::set<std::string> cleared;
@@ -1405,7 +1426,8 @@ class Validator {
                 if (!cleared.insert(channel).second)
                     issue(errors, at, "semantic." + id,
                           "Transform channel " + channel + " is cleared twice.");
-                if (sets && set->contains(channel == "rotation" ? "rotationDeg" : channel))
+                if (sets && (set->contains(channel == "rotation" ? "rotationDeg" : channel) ||
+                             (aim && channel == "rotation")))
                     issue(errors, at, "semantic." + id,
                           "Transform channel " + channel + " cannot be both set and cleared.");
             }

@@ -743,6 +743,24 @@ const cameraLensSchema = strict({
     .optional()
     .describe('Vertical size of an orthographic Camera, in meters.'),
 }).describe('Exactly one value, the one that the Camera projection uses.');
+const stageLookAtSchema = strict({
+  worldPoint: stageTransformVectorSchema.optional().describe('A fixed point in world space.'),
+  node: strict({
+    compositionInstances: z.array(z.array(entityIdSchema).min(1)).max(0),
+    terminal: z.array(entityIdSchema).min(1).max(128),
+  })
+    .optional()
+    .describe('A public Node of the same mounted Stage. The aim starts at its pivot.'),
+  offset: stageTransformVectorSchema
+    .optional()
+    .describe('Moves the aim point in the local space of the target Node. Requires node.'),
+  up: stageTransformVectorSchema
+    .default([0, 1, 0])
+    .describe('World direction that stays up. It cannot be zero or parallel to the aim.'),
+}).describe(
+  'Aims local -Z once at a point or Node of a World Stage. Only the resulting rotation is saved.',
+);
+export type StageLookAt = z.output<typeof stageLookAtSchema>;
 const setStageTransformStepSchema = nativeOperation(
   'scene.stage-transform-change',
   strict({
@@ -761,6 +779,7 @@ const setStageTransformStepSchema = nativeOperation(
       rotationDeg: stageTransformVectorSchema
         .describe('YXZ degrees. A Canvas Node requires [0, 0, z].')
         .optional(),
+      lookAt: stageLookAtSchema.optional(),
       scale: stageTransformVectorSchema.optional(),
       lens: cameraLensSchema.optional(),
     })
@@ -795,6 +814,33 @@ const setStageTransformStepSchema = nativeOperation(
         path: ['set', 'lens'],
         message: 'Set exactly one of zoom, fovDeg or verticalSize.',
       });
+    const aim = value.set.lookAt;
+    if (aim) {
+      if (value.set.rotationDeg)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['set', 'lookAt'],
+          message: 'Set either rotationDeg or lookAt, not both.',
+        });
+      if (Boolean(aim.worldPoint) === Boolean(aim.node))
+        ctx.addIssue({
+          code: 'custom',
+          path: ['set', 'lookAt'],
+          message: 'Set exactly one of worldPoint or node.',
+        });
+      if (aim.offset && !aim.node)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['set', 'lookAt', 'offset'],
+          message: 'Only a lookAt node accepts an offset.',
+        });
+      if (aim.up.every((axis) => axis === 0))
+        ctx.addIssue({
+          code: 'custom',
+          path: ['set', 'lookAt', 'up'],
+          message: 'Up must be a nonzero direction.',
+        });
+    }
     value.clear.forEach((channel, index) => {
       if (value.clear.indexOf(channel) !== index)
         ctx.addIssue({
@@ -802,7 +848,10 @@ const setStageTransformStepSchema = nativeOperation(
           path: ['clear', index],
           message: `Transform channel ${channel} is cleared twice.`,
         });
-      if (value.set[channel === 'rotation' ? 'rotationDeg' : channel])
+      if (
+        value.set[channel === 'rotation' ? 'rotationDeg' : channel] ||
+        (channel === 'rotation' && aim)
+      )
         ctx.addIssue({
           code: 'custom',
           path: ['clear', index],

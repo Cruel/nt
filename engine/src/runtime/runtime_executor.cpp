@@ -3274,13 +3274,16 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                             "execution.scene_continuous_stage_isolated",
                             "An isolated Scene cannot mutate the Current Room's continuous Stage"));
                     const core::StageNodeKey key{mount->key, value.target.address};
-                    const bool eases = value.duration_ms != 0 &&
-                                       !(fast_forward && value.skippable) &&
-                                       m_gateway.stage_transform_change_visible(key, value.change);
+                    const auto change = m_gateway.solve_stage_look_at(key, value.change);
+                    if (!change)
+                        return fault(change.error());
+                    const bool eases =
+                        value.duration_ms != 0 && !(fast_forward && value.skippable) &&
+                        m_gateway.stage_transform_change_visible(key, *change.value_if());
                     const core::SessionState source_state = m_state;
                     const auto source_room = m_room_presentation;
                     auto written =
-                        m_state.change_stage_node_transform(m_project, key, value.change);
+                        m_state.change_stage_node_transform(m_project, key, *change.value_if());
                     if (!written)
                         return fault(written.error());
                     if (auto uncovered = uncover_scene_transform_layers(m_project, m_state, key,

@@ -596,6 +596,8 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
     } else if (type == "set-stage-transform") {
         result.merge_or_update(static_cast<const Json&>(fields(step, {"owner", "target"})));
         result["set"] = step.contains("set") ? step.at("set") : Json::object();
+        if (result["set"].contains("lookAt") && !result["set"]["lookAt"].contains("up"))
+            result["set"]["lookAt"]["up"] = Json(jsoncons::json_array_arg, {0, 1, 0});
         result["clear"] = step.contains("clear") ? step.at("clear") : Json::array();
         result["resetAll"] = step.contains("resetAll") ? step.at("resetAll") : Json(false);
         lower_stage_ease_timing(result, step);

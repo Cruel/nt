@@ -1172,6 +1172,19 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
                     assert(draft:set_node_transform('object',
                         {scale={x=2,y=2,z=2}, rotation_deg={x=0,y=90,z=0}}))
                     assert(draft.set_node_transform(ctx.slot, 'camera', {position={x=0,y=0,z=7}}))
+                    -- The aim reads this draft, including the Node that the line above moved.
+                    assert(draft:set_node_transform('camera',
+                        {position={x=10,y=0,z=7}, look_at={node='object', offset={x=0,y=0,z=1}}}))
+                    for _, aim in ipairs({{}, 2, {world_point={x=1,y=2,z=3}, node='object'},
+                            {world_point={x=1,y=2,z=3}, offset={x=0,y=1,z=0}}, {node='missing'},
+                            {node='camera'}, {node=''}, {node='object/'}, {world_point={x=10,y=0,z=7}},
+                            {world_point={x=1,y=2}}, {world_point={x=10,y=9,z=7}}, {node='object', roll=1},
+                            {node='object', up={x=0,y=0,z=0}}}) do
+                        local ok, err = draft:set_node_transform('camera', {look_at=aim})
+                        assert(ok == false and type(err) == 'string')
+                    end
+                    assert(not draft:set_node_transform('camera',
+                        {rotation_deg={x=0,y=0,z=0}, look_at={node='object'}}))
                     assert(not draft.set_node_transform('not-admitted', 'object', {scale={x=1,y=1,z=1}}))
                     for _, patch in ipairs({{}, {position={x=1,y=2}}, {position={1,2,3}},
                             {scale={x=1,y=1,z=1,w=1}}, {scale={x=0/0,y=1,z=1}}, {rotation={x=0,y=0,z=0}},
@@ -1320,6 +1333,16 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
             .value;
     };
     CHECK(fov(lens_key) == 25);
+    // The Stage hook aimed at [10,0,0] + turn90([0,0,2]) from [10,0,7]. The Room hook moved the
+    // object later, which leaves the aim alone.
+    const auto& aimed = occurrences.resolve(lens_key)->authored_transform;
+    CHECK(aimed.position == Vec3{10, 0, 7});
+    const auto aimed_axes = core::local_matrix({.rotation = aimed.rotation});
+    REQUIRE(aimed_axes);
+    const auto aimed_forward = core::transform_vector(*aimed_axes, {0, 0, -1});
+    CHECK(std::abs(aimed_forward.x - 2 / std::sqrt(53.f)) < 1e-4f);
+    CHECK(std::abs(aimed_forward.z + 7 / std::sqrt(53.f)) < 1e-4f);
+    CHECK(kernel->state().stage_desired_state().empty());
     CHECK(kernel->state().stage_camera_lens_state().empty());
     REQUIRE(kernel->state().set_stage_camera_lens(
         project, lens_key, core::CameraLens{core::CameraLensKind::FovDeg, 70}));

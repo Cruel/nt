@@ -576,6 +576,10 @@
       "onValue": 10,
       "onValueChange": 6
     },
+    "scenes/StageAimFields.tsx": {
+      "onChange": 1,
+      "onValueChange": 3
+    },
     "scenes/StageAudioFields.tsx": {
       "onChange": 2,
       "onValueChange": 1

@@ -4946,6 +4946,35 @@ Result<void, Diagnostics> validate_stage_transform_change(const StageTransformCh
         (change.rotation_deg->x != 0 || change.rotation_deg->y != 0))
         return fail<void>("spatial.invalid_canvas_rotation",
                           "A Canvas Node rotates around Z only. Use [0, 0, z].");
+    if (change.look_at) {
+        const auto& aim = *change.look_at;
+        const auto finite_vector = [](const Vec3& v) {
+            return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+        };
+        if (space == StageSpace::Canvas2D)
+            return fail<void>("spatial.look_at_requires_world",
+                              "lookAt works on a World3D Stage only. Set rotationDeg instead.");
+        if (change.rotation_deg)
+            return fail<void>("spatial.conflicting_rotation_source",
+                              "Set either rotationDeg or lookAt, not both.");
+        if (aim.world_point.has_value() == aim.node.has_value())
+            return fail<void>("spatial.invalid_look_at_target",
+                              "lookAt requires exactly one of worldPoint or node.");
+        if (aim.offset && !aim.node)
+            return fail<void>("spatial.invalid_look_at_offset",
+                              "Only a lookAt node accepts an offset. Move worldPoint instead.");
+        if (aim.node &&
+            (!valid_stage_node_address(*aim.node) || !aim.node->composition_instances.empty()))
+            return fail<void>("spatial.invalid_look_at_target",
+                              "lookAt can target public Stage Nodes only.");
+        if ((aim.world_point && !finite_vector(*aim.world_point)) ||
+            (aim.offset && !finite_vector(*aim.offset)))
+            return fail<void>("spatial.invalid_look_at_target",
+                              "The lookAt target requires finite numbers.");
+        if (!finite_vector(aim.up) || aim.up == Vec3{})
+            return fail<void>("spatial.invalid_look_at_up",
+                              "lookAt up must be a finite, nonzero world direction.");
+    }
     if (change.lens && !valid_camera_lens(*change.lens))
         return fail<void>("spatial.invalid_camera_lens",
                           change.lens->kind == CameraLensKind::FovDeg
@@ -4996,9 +5025,221 @@ TransformOverride apply_stage_transform_change(TransformOverride current,
         current.position = change.position;
     if (change.rotation_deg)
         current.rotation = euler_yxz_degrees(*change.rotation_deg);
+    if (change.aimed_rotation)
+        current.rotation = change.aimed_rotation;
     if (change.scale)
         current.scale = change.scale;
     return current;
+}
+
+namespace {
+Result<StageTransformChange, Diagnostics>
+solve_look_at_change(StageTransformChange change, const Transform& destination,
+                     const std::optional<Mat4>& parent, const std::optional<Mat4>& target_world,
+                     const Vec3& target_pivot)
+{
+    using Aimed = StageTransformChange;
+    const auto& aim = *change.look_at;
+    if (!parent)
+        return fail<Aimed>("spatial.look_at_singular_parent",
+                           "lookAt cannot invert the transform of the parent Node. Give every "
+                           "ancestor a nonzero scale.");
+    Vec3 point{};
+    if (aim.world_point) {
+        point = *aim.world_point;
+    } else {
+        if (!target_world)
+            return fail<Aimed>("spatial.invalid_look_at_target",
+                               "The lookAt target Node has no valid transform.");
+        const auto offset = aim.offset.value_or(Vec3{});
+        point =
+            transform_point(*target_world, {target_pivot.x + offset.x, target_pivot.y + offset.y,
+                                            target_pivot.z + offset.z});
+    }
+    const auto solution = solve_aim(destination, *parent, point, aim.up);
+    if (solution.failure) {
+        switch (*solution.failure) {
+        case AimFailure::InvalidInput:
+            return fail<Aimed>("spatial.invalid_look_at_target",
+                               "The lookAt origin and target must be finite.");
+        case AimFailure::UnsupportedPivot:
+            return fail<Aimed>("spatial.look_at_unsupported_pivot",
+                               "lookAt cannot turn a Node with a nonzero pivot. Aim a parent Node "
+                               "without a pivot, or set rotationDeg.");
+        case AimFailure::SingularParent:
+            return fail<Aimed>("spatial.look_at_singular_parent",
+                               "lookAt cannot invert the transform of the parent Node. Give every "
+                               "ancestor a nonzero scale.");
+        case AimFailure::CoincidentTarget:
+            return fail<Aimed>("spatial.look_at_coincident",
+                               "The Node is already at the lookAt target. Move either one, or add "
+                               "an offset to a target Node.");
+        case AimFailure::InvalidUp:
+            return fail<Aimed>("spatial.invalid_look_at_up",
+                               "lookAt up must be a finite, nonzero world direction.");
+        case AimFailure::CollinearUp:
+            return fail<Aimed>("spatial.look_at_collinear_up",
+                               "lookAt up is parallel to the aim. Choose another up direction.");
+        case AimFailure::Unsatisfied:
+            return fail<Aimed>("spatial.look_at_unsatisfied",
+                               "No rotation satisfies this lookAt under the scaled or mirrored "
+                               "parent. Reduce the parent's nonuniform scale.");
+        }
+    }
+    change.look_at.reset();
+    change.aimed_rotation = solution.rotation;
+    return Result<Aimed, Diagnostics>::success(std::move(change));
+}
+
+// Turning a Node also moves its own subtree, so an aim inside it would miss.
+Result<void, Diagnostics> validate_outside_subtree(const StageLookAt& aim,
+                                                   const StageNodePath& path)
+{
+    if (aim.node && aim.node->terminal.size() >= path.size() &&
+        std::equal(path.begin(), path.end(), aim.node->terminal.begin()))
+        return fail<void>("spatial.invalid_look_at_target",
+                          "A Node cannot aim at itself or at its own children.");
+    return Result<void, Diagnostics>::success();
+}
+
+template<class T> Result<T, Diagnostics> missing_look_at_target()
+{
+    return fail<T>("spatial.invalid_look_at_target",
+                   "The lookAt target must be a public Node of the same mounted Stage.");
+}
+} // namespace
+
+Result<void, Diagnostics> validate_stage_look_at_target(const SpatialDefinitions& spatial,
+                                                        const RoomStageMount& mount,
+                                                        const StageNodeAddress& turned,
+                                                        const StageTransformChange& change)
+{
+    if (!change.look_at || !change.look_at->node)
+        return Result<void, Diagnostics>::success();
+    if (auto valid = validate_outside_subtree(*change.look_at, turned.terminal); !valid)
+        return valid;
+    // Generated Nodes also have public-looking paths, so the authored Stage decides.
+    return change.look_at->node->composition_instances.empty() &&
+                   find_mounted_stage_node(spatial, mount, *change.look_at->node)
+               ? Result<void, Diagnostics>::success()
+               : missing_look_at_target<void>();
+}
+
+Result<StageTransformChange, Diagnostics> solve_stage_look_at(const SpatialDefinitions& spatial,
+                                                              const StageSnapshot& snapshot,
+                                                              const StageNodeKey& key,
+                                                              StageTransformChange change)
+{
+    if (!change.look_at)
+        return Result<StageTransformChange, Diagnostics>::success(std::move(change));
+    const auto stage = std::ranges::find(snapshot.stages, key.mount, &MountedStage::key);
+    if (stage == snapshot.stages.end())
+        return fail<StageTransformChange>("spatial.invalid_transform_target",
+                                          "lookAt requires a mounted Stage.");
+    if (auto valid = validate_stage_transform_change(change, stage->space); !valid)
+        return Result<StageTransformChange, Diagnostics>::failure(std::move(valid).error());
+    if (auto valid = validate_stage_look_at_target(
+            spatial, RoomStageMount{key.mount.slot, stage->stage}, key.address, change);
+        !valid)
+        return Result<StageTransformChange, Diagnostics>::failure(std::move(valid).error());
+    const auto node_at = [&](const StageNodeAddress& address) {
+        const auto found = std::ranges::find(stage->nodes, StageNodeKey{key.mount, address},
+                                             &MountedStageNode::key);
+        return found == stage->nodes.end() ? nullptr : &*found;
+    };
+    const auto committed = [&](const MountedStageNode& node) {
+        const auto desired = snapshot.desired.find(node.key);
+        return committed_transform(
+            node, desired == snapshot.desired.end() ? TransformOverride{} : desired->second, {});
+    };
+    const auto world_of = [&](const auto& self,
+                              const std::optional<StageOccurrenceId>& id) -> std::optional<Mat4> {
+        if (!id)
+            return identity_matrix;
+        const auto node = std::ranges::find(stage->nodes, *id, &MountedStageNode::occurrence);
+        if (node == stage->nodes.end())
+            return std::nullopt;
+        const auto parent = self(self, node->parent);
+        const auto local = local_matrix(committed(*node));
+        return parent && local ? std::optional{multiply(*parent, *local)} : std::nullopt;
+    };
+    const auto* node = node_at(key.address);
+    if (!node)
+        return fail<StageTransformChange>("spatial.invalid_transform_target",
+                                          "lookAt requires a public Node of a mounted Stage.");
+    const auto saved = snapshot.desired.find(node->key);
+    const auto landing = apply_stage_transform_change(
+        saved == snapshot.desired.end() ? TransformOverride{} : saved->second, change);
+    auto placed = *node;
+    if (change.names(StageNodeChannel::Position))
+        placed.inherited_camera_offset = {};
+    std::optional<Mat4> target_world;
+    Vec3 target_pivot{};
+    if (change.look_at->node) {
+        const auto* target = node_at(*change.look_at->node);
+        if (!target)
+            return missing_look_at_target<StageTransformChange>();
+        target_world = world_of(world_of, target->occurrence);
+        target_pivot = committed(*target).pivot;
+    }
+    const auto destination = committed_transform(placed, landing, {});
+    return solve_look_at_change(std::move(change), destination, world_of(world_of, node->parent),
+                                target_world, target_pivot);
+}
+
+Result<StageTransformChange, Diagnostics> solve_stage_look_at(const Stage& stage,
+                                                              const RoomStageResolveDraft& draft,
+                                                              const StageNodePath& path,
+                                                              StageTransformChange change)
+{
+    if (!change.look_at)
+        return Result<StageTransformChange, Diagnostics>::success(std::move(change));
+    if (auto valid = validate_stage_transform_change(change, stage.space); !valid)
+        return Result<StageTransformChange, Diagnostics>::failure(std::move(valid).error());
+    if (auto valid = validate_outside_subtree(*change.look_at, path); !valid)
+        return Result<StageTransformChange, Diagnostics>::failure(std::move(valid).error());
+    const auto drafted = [&](const StageNodePath& at) -> std::optional<Transform> {
+        const auto* node = find_node_at_path(stage.nodes, at);
+        if (!node)
+            return std::nullopt;
+        auto transform = node->transform;
+        if (const auto fields = draft.nodes.find(at); fields != draft.nodes.end()) {
+            transform.position = fields->second.position.value_or(transform.position);
+            transform.rotation = fields->second.rotation.value_or(transform.rotation);
+            transform.scale = fields->second.scale.value_or(transform.scale);
+        }
+        return transform;
+    };
+    const auto world_of = [&](const StageNodePath& at) -> std::optional<Mat4> {
+        Mat4 world = identity_matrix;
+        for (std::size_t depth = 1; depth <= at.size(); ++depth) {
+            const auto transform = drafted({at.begin(), at.begin() + static_cast<long>(depth)});
+            const auto local = transform ? local_matrix(*transform) : std::nullopt;
+            if (!local)
+                return std::nullopt;
+            world = multiply(world, *local);
+        }
+        return world;
+    };
+    auto destination = drafted(path);
+    if (!destination)
+        return fail<StageTransformChange>("spatial.invalid_transform_target",
+                                          "lookAt requires a public Stage Node.");
+    destination->position = change.position.value_or(destination->position);
+    destination->scale = change.scale.value_or(destination->scale);
+    std::optional<Mat4> target_world;
+    Vec3 target_pivot{};
+    if (change.look_at->node) {
+        const auto& at = change.look_at->node->terminal;
+        const auto target = drafted(at);
+        if (!target || !draft.nodes.contains(at))
+            return missing_look_at_target<StageTransformChange>();
+        target_world = world_of(at);
+        target_pivot = target->pivot;
+    }
+    return solve_look_at_change(std::move(change), *destination,
+                                world_of({path.begin(), path.end() - 1}), target_world,
+                                target_pivot);
 }
 
 const StageNode* find_public_composition_mount(const SpatialDefinitions& spatial,

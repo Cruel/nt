@@ -578,6 +578,57 @@ static bool admit_stage_transform_change(Decoder& decoder, const StageTransformC
     return static_cast<bool>(valid);
 }
 
+static std::optional<Vec3> decode_transform_vector(Decoder& decoder, const jsoncons::json& value,
+                                                   const std::string& path)
+{
+    const auto numbers =
+        decoder.array<double>(value, path, [&](const auto& number, const auto& number_path) {
+            return decoder.finite_number(number, number_path);
+        });
+    if (!numbers || numbers->size() != 3) {
+        decoder.error(k_code_type, "A transform channel requires a complete [x, y, z] vector.",
+                      path);
+        return std::nullopt;
+    }
+    return Vec3{static_cast<float>(numbers->at(0)), static_cast<float>(numbers->at(1)),
+                static_cast<float>(numbers->at(2))};
+}
+
+static std::optional<StageLookAt>
+decode_stage_look_at(Decoder& decoder, const jsoncons::json& value, const std::string& pointer)
+{
+    if (!value.is_object()) {
+        decoder.error(k_code_type, "Expected a lookAt object.", pointer);
+        return std::nullopt;
+    }
+    StageLookAt aim;
+    const auto* up = decoder.member(value, "up", pointer);
+    if (!up)
+        return std::nullopt;
+    for (const auto& entry : value.object_range()) {
+        const auto name = std::string(entry.key());
+        const auto path = pointer_child(pointer, name);
+        if (name == "node") {
+            aim.node = decode_public_node_address(decoder, entry.value(), path);
+            if (!aim.node)
+                return std::nullopt;
+            continue;
+        }
+        if (name != "worldPoint" && name != "offset" && name != "up") {
+            decoder.error(k_code_type, "Unknown lookAt field.", path);
+            return std::nullopt;
+        }
+        const auto vector = decode_transform_vector(decoder, entry.value(), path);
+        if (!vector)
+            return std::nullopt;
+        if (name == "up")
+            aim.up = *vector;
+        else
+            (name == "offset" ? aim.offset : aim.world_point) = vector;
+    }
+    return aim;
+}
+
 static std::optional<StageTransformChange>
 decode_stage_transform_change(Decoder& decoder, const jsoncons::json& value,
                               std::string_view pointer)
@@ -602,6 +653,12 @@ decode_stage_transform_change(Decoder& decoder, const jsoncons::json& value,
                 return std::nullopt;
             continue;
         }
+        if (name == "lookAt") {
+            change.look_at = decode_stage_look_at(decoder, entry.value(), path);
+            if (!change.look_at)
+                return std::nullopt;
+            continue;
+        }
         auto* channel = name == "position"      ? &change.position
                         : name == "rotationDeg" ? &change.rotation_deg
                         : name == "scale"       ? &change.scale
@@ -610,17 +667,9 @@ decode_stage_transform_change(Decoder& decoder, const jsoncons::json& value,
             decoder.error(k_code_type, "Unknown transform channel.", path);
             return std::nullopt;
         }
-        const auto numbers = decoder.array<double>(
-            entry.value(), path, [&](const auto& number, const auto& number_path) {
-                return decoder.finite_number(number, number_path);
-            });
-        if (!numbers || numbers->size() != 3) {
-            decoder.error(k_code_type, "A transform channel requires a complete [x, y, z] vector.",
-                          path);
+        *channel = decode_transform_vector(decoder, entry.value(), path);
+        if (!*channel)
             return std::nullopt;
-        }
-        *channel = Vec3{static_cast<float>(numbers->at(0)), static_cast<float>(numbers->at(1)),
-                        static_cast<float>(numbers->at(2))};
     }
     const auto clear_path = pointer_child(pointer, "clear");
     const auto clear = decoder.array<StageNodeChannel>(

@@ -1264,9 +1264,40 @@
           "description": "Complete YXZ rotation in degrees. A Canvas Node requires zero x and y.",
           "optional": true
         },
+        "look_at": {
+          "type": "StageLookAt",
+          "description": "Aims local -Z once, instead of rotation_deg. World3D Stages only.",
+          "optional": true
+        },
         "scale": {
           "type": "{x: number, y: number, z: number}",
           "description": "Complete scale.",
+          "optional": true
+        }
+      },
+      "methods": []
+    },
+    "StageLookAt": {
+      "description": "One-time aim that reads the current draft and stores only a rotation. Set exactly one of world_point or node. Example: {node=\"judge\", offset={x=0, y=1.6, z=0}}.",
+      "fields": {
+        "world_point": {
+          "type": "{x: number, y: number, z: number}",
+          "description": "World position to aim at.",
+          "optional": true
+        },
+        "node": {
+          "type": "string",
+          "description": "Slash-separated path of a public Node on the same Stage. The aim starts at its pivot.",
+          "optional": true
+        },
+        "offset": {
+          "type": "{x: number, y: number, z: number}",
+          "description": "Offset from the pivot in the local space of node. Requires node.",
+          "optional": true
+        },
+        "up": {
+          "type": "{x: number, y: number, z: number}",
+          "description": "World direction that stays up. Defaults to +Y. It cannot be zero or parallel to the aim.",
           "optional": true
         }
       },

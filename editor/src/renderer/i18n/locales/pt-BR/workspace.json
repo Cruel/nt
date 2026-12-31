@@ -207,10 +207,28 @@
     "preview": "Tempo da prévia (ms)",
     "previewUnavailable": "Sem prévia: o destino não é um único Node conhecido.",
     "returnsToAmbient": "A Ambient Motion Entry \"{{entry}}\" substitui este canal, então a imagem volta à sua faixa quando a suavização termina.",
+    "rotationSource": "Origem da rotação",
+    "rotationAngles": "Ângulos",
+    "rotationLookAt": "Olhar para",
+    "aimTarget": "Alvo do olhar",
+    "aimWorldPoint": "Ponto no mundo",
+    "aimNode": "Node a olhar",
+    "aimNodeKind": "Node do Stage",
+    "aimOffset": "Deslocamento no Node alvo",
+    "aimUp": "Cima no mundo",
+    "aimNote": "Mira uma vez quando a etapa começa. Mover o alvo depois não muda o enquadramento.",
     "issues": {
       "canvasAxis": "Um Node de Canvas gira apenas em torno de Z. Defina X e Y como 0.",
       "scaleCrossesZero": "Uma escala suavizada não pode chegar a zero nem cruzá-lo. Use duração 0 para trocar o sinal.",
-      "clipNeedsIsolation": "Isto gira um recorte filho para fora dos eixos. Ative Flatten no Node dono do recorte e defina seus limites."
+      "clipNeedsIsolation": "Isto gira um recorte filho para fora dos eixos. Ative Flatten no Node dono do recorte e defina seus limites.",
+      "aimCanvas": "Olhar para funciona apenas em um Stage World. Use ângulos.",
+      "aimMissingTarget": "Escolha um Node público do mesmo Stage ou um ponto no mundo.",
+      "aimOwnSubtree": "Um Node não pode mirar em si mesmo nem nos próprios filhos.",
+      "aimPivot": "Um Node com pivô não pode mirar. Mire um Node pai ou use ângulos.",
+      "aimSingularParent": "Um Node pai tem escala zero, então a mira não tem resposta.",
+      "aimCoincident": "O Node já está no alvo. Mova um deles ou adicione um deslocamento.",
+      "aimZeroUp": "A direção para cima não pode ser zero.",
+      "aimCollinearUp": "A direção para cima é paralela à mira. Escolha outra direção."
     }
   },
   "cameraLens": {

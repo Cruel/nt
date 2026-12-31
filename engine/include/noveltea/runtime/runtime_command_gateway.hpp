@@ -174,6 +174,9 @@ public:
 
     [[nodiscard]] const core::CompositionInputs*
     published_composition_inputs(const core::StageNodeKey& key) const;
+    // Replaces `look_at` with a rotation solved from the published committed Stage.
+    [[nodiscard]] core::Result<core::StageTransformChange, core::Diagnostics>
+    solve_stage_look_at(const core::StageNodeKey& key, core::StageTransformChange change) const;
     // Whether easing this change would show anything: the picture still moves on a named channel,
     // or lands somewhere else. Call before the change is saved.
     [[nodiscard]] bool

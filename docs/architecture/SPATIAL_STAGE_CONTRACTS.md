@@ -121,6 +121,11 @@ A Camera lens (`CameraLens`) has fewer layers: the authored or resolved value, t
 a finite operation, then the Stage Controller. `bind_desired_camera_lenses()` writes the override into the
 mounted Camera, so readers see one committed value, and keeps the value under it in `underlying_lens`.
 
+`solve_stage_look_at()` turns a `lookAt` into one parent-local rotation before the write. It reads layers 1 to
+3 of the Node, its parents and its target from the published `StageSnapshot`, or the current draft in a
+resolve hook. `solve_aim()` does the math. It corrects for scaled and mirrored parents and checks the result with
+`camera_world_pose()`. Saves hold only the rotation.
+
 Additive samples add positions, multiply rotations base-then-delta, and multiply scale. Pivot and
 visibility only replace. Layers 4 to 9 are never saved, except terminal values an operation commits
 and the exceptions in [Motion Track](../engine/MOTION_TRACK.md#live-realization-scene-cues-and-persistence).

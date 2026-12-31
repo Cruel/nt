@@ -140,6 +140,12 @@ draft:set_node_transform('rig/witness', {
 - A Stage hook leaves out `slot`. A Room hook names it. Without it, the path must match one Node in the
   draft.
 - Each vector needs `x`, `y` and `z`. A Canvas Node needs zero `x` and `y` in `rotation_deg`.
+- On a World Stage, `look_at` replaces `rotation_deg`. It takes `world_point`, or `node` as a path on the
+  same Stage with an optional `offset`, and an optional `up`. For example:
+  `look_at = {node = 'judge', offset = {x = 0, y = 1.6, z = 0}}`.
+- An aim reads the draft at that call, so later draft changes do not turn it. A draft does not know saved
+  overrides or the inherited Camera offset. The other rules match
+  [Scene aims](../engine/SCENE.md#aiming-with-lookat).
 - The Room layer applies over the Stage layer, one channel at a time. A saved override wins over both.
 - Any other field or argument is rejected, including timing, waiting and ownership. A rejected call
   changes nothing. `set_node_position` sets only the position and always takes the slot.

@@ -1655,6 +1655,22 @@ validate_stage_lens_change(const StageTransformChange& change,
 // The new transform override, without the lens. Pivot and billboard stay untouched.
 [[nodiscard]] TransformOverride apply_stage_transform_change(TransformOverride current,
                                                              const StageTransformChange& change);
+// Whether a `lookAt` Node is public, on the same Stage and outside the subtree that turns.
+[[nodiscard]] Result<void, Diagnostics>
+validate_stage_look_at_target(const SpatialDefinitions& spatial, const RoomStageMount& mount,
+                              const StageNodeAddress& turned, const StageTransformChange& change);
+struct RoomStageResolveDraft;
+// Each overload solves `look_at` once and returns the change with `aimed_rotation` in its place. A
+// change without `look_at` returns as is.
+//
+// Reads the committed picture. Motion, Controller, Model and Reactive offsets stay out.
+[[nodiscard]] Result<StageTransformChange, Diagnostics>
+solve_stage_look_at(const SpatialDefinitions& spatial, const StageSnapshot& snapshot,
+                    const StageNodeKey& key, StageTransformChange change);
+// Reads a Stage draft in a resolve hook.
+[[nodiscard]] Result<StageTransformChange, Diagnostics>
+solve_stage_look_at(const Stage& stage, const RoomStageResolveDraft& draft,
+                    const StageNodePath& path, StageTransformChange change);
 
 struct StageSemanticCounts {
     std::size_t characters = 0;

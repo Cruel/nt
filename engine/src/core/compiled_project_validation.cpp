@@ -5784,6 +5784,10 @@ private:
             if (valid)
                 valid = validate_stage_lens_change(cue.change, node->attachments);
             if (valid)
+                valid = validate_stage_look_at_target(*m_input.spatial,
+                                                      RoomStageMount{cue.target.slot, id},
+                                                      cue.target.address, cue.change);
+            if (valid)
                 return;
             rejected = std::move(valid).error();
         }

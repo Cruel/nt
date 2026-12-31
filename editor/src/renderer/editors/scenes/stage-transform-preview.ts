@@ -1,6 +1,10 @@
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import type { MotionSegmentData } from '../../../shared/project-schema/authoring-motion-tracks';
-import type { SceneData, SceneStepData } from '../../../shared/project-schema/authoring-scenes';
+import type {
+  SceneData,
+  SceneStepData,
+  StageLookAt,
+} from '../../../shared/project-schema/authoring-scenes';
 import type {
   CompositionData,
   StageData,
@@ -14,10 +18,15 @@ export type StageTransformChannel = 'position' | 'rotationDeg' | 'scale';
 type Vector = [number, number, number];
 export type StageTransformValue = Record<StageTransformChannel, Vector>;
 type Rotation = [number, number, number, number];
+type Address = StageTransformStep['target']['address'];
 
 export const stageTransformChannels = ['position', 'rotationDeg', 'scale'] as const;
 export const clearName = (channel: StageTransformChannel) =>
   channel === 'rotationDeg' ? 'rotation' : channel;
+
+/** An aim and explicit degrees both set the rotation. */
+export const setsChannel = (step: StageTransformStep, channel: StageTransformChannel) =>
+  step.set[channel] !== undefined || (channel === 'rotationDeg' && step.set.lookAt !== undefined);
 
 /** Public Nodes that a direct transform can name. */
 export function stageTransformTargets(
@@ -52,19 +61,13 @@ export function stageTransformContext(
   });
   const [record] = records;
   if (!record || records.size !== 1) return null;
-  const chain: StageNodeData[] = [];
-  let nodes: readonly StageNodeData[] = record.nodes;
-  for (const id of step.target.address.terminal) {
-    const node = nodes.find((candidate) => candidate.id === id);
-    if (!node) return null;
-    chain.push(node);
-    nodes = node.children ?? [];
-  }
+  const chain = nodeChain(record, step.target.address.terminal);
+  if (!chain) return null;
   return { canvas: 'space' in record && record.space === 'canvas-2d', record, chain };
 }
 
-function authored(context: StageTransformContext): StageTransformValue {
-  const transform = context.chain.at(-1)?.transform;
+function authored(node: StageNodeData | undefined): StageTransformValue {
+  const transform = node?.transform;
   return {
     position: transform?.position ?? [0, 0, 0],
     rotationDeg: transform?.rotationDeg ?? [0, 0, 0],
@@ -72,18 +75,165 @@ function authored(context: StageTransformContext): StageTransformValue {
   };
 }
 
+function nodeChain(record: StageData | CompositionData, path: readonly string[]) {
+  const chain: StageNodeData[] = [];
+  let nodes: readonly StageNodeData[] = record.nodes;
+  for (const id of path) {
+    const node = nodes.find((candidate) => candidate.id === id);
+    if (!node) return null;
+    chain.push(node);
+    nodes = node.children ?? [];
+  }
+  return chain;
+}
+
+export type StageAimProblem =
+  | 'aimMissingTarget'
+  | 'aimOwnSubtree'
+  | 'aimPivot'
+  | 'aimSingularParent'
+  | 'aimCoincident'
+  | 'aimZeroUp'
+  | 'aimCollinearUp';
+
+/** The settled transform of every Node that the walk needs, keyed by its path. */
+type Settled = ReadonlyMap<string, StageTransformValue>;
+
+function settledTransform(node: StageNodeData, path: string, settled: Settled) {
+  return { ...(settled.get(path) ?? authored(node)), pivot: node.transform?.pivot ?? [0, 0, 0] };
+}
+
+type Affine = { x: Vector; y: Vector; z: Vector; origin: Vector };
+const identityAffine: Affine = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1], origin: [0, 0, 0] };
+const add = (a: Vector, b: Vector): Vector => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const scaleBy = (a: Vector, s: number): Vector => [a[0] * s, a[1] * s, a[2] * s];
+const dot = (a: Vector, b: Vector) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a: Vector, b: Vector): Vector => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+const length = (a: Vector) => Math.hypot(...a);
+const unit = (a: Vector): Vector => scaleBy(a, 1 / length(a));
+const direction = (m: Affine, v: Vector): Vector =>
+  add(add(scaleBy(m.x, v[0]), scaleBy(m.y, v[1])), scaleBy(m.z, v[2]));
+
+/** The world transform of the last Node, or null when a scale collapses an axis. */
+function worldOf(chain: readonly StageNodeData[], settled: Settled): Affine | null {
+  let world = identityAffine;
+  const path: string[] = [];
+  for (const node of chain) {
+    path.push(node.id);
+    const local = settledTransform(node, path.join('/'), settled);
+    if (local.scale.some((value) => Math.abs(value) < 1e-6)) return null;
+    const axes = axesOf(toRotation(local.rotationDeg));
+    const linear: Affine = {
+      x: scaleBy(axes.x, local.scale[0]),
+      y: scaleBy(axes.y, local.scale[1]),
+      z: scaleBy(axes.z, local.scale[2]),
+      origin: [0, 0, 0],
+    };
+    const origin = add(local.position, scaleBy(direction(linear, local.pivot as Vector), -1));
+    world = {
+      x: direction(world, linear.x),
+      y: direction(world, linear.y),
+      z: direction(world, linear.z),
+      origin: add(direction(world, origin), world.origin),
+    };
+  }
+  return world;
+}
+
+/**
+ * The parent-local rotation that the runtime solves for an aim. `destination` is the Node after the
+ * other changes of the step. It mirrors `solve_aim` in the engine.
+ */
+export function solveStageAim(
+  context: StageTransformContext,
+  aim: StageLookAt,
+  path: readonly string[],
+  destination: StageTransformValue,
+  settled: Settled,
+): { rotationDeg: Vector } | { problem: StageAimProblem } {
+  let point = aim.worldPoint;
+  if (aim.node) {
+    const targetPath = aim.node.terminal;
+    if (path.every((id, index) => id === targetPath[index])) return { problem: 'aimOwnSubtree' };
+    const chain = nodeChain(context.record, targetPath);
+    const world = chain && worldOf(chain, settled);
+    if (!world) return { problem: 'aimMissingTarget' };
+    const pivot = chain.at(-1)!.transform?.pivot ?? [0, 0, 0];
+    point = add(direction(world, add(pivot as Vector, aim.offset ?? [0, 0, 0])), world.origin);
+  }
+  if (!point) return { problem: 'aimMissingTarget' };
+  if ((context.chain.at(-1)?.transform?.pivot ?? []).some((value) => value !== 0))
+    return { problem: 'aimPivot' };
+  if (aim.up.every((value) => value === 0)) return { problem: 'aimZeroUp' };
+  const parent = worldOf(context.chain.slice(0, -1), settled);
+  const rows = parent && [
+    cross(parent.y, parent.z),
+    cross(parent.z, parent.x),
+    cross(parent.x, parent.y),
+  ];
+  const determinant = parent && rows ? dot(parent.x, rows[0]!) : 0;
+  if (
+    !parent ||
+    !rows ||
+    Math.abs(determinant) <= 1e-6 * length(parent.x) * length(parent.y) * length(parent.z)
+  )
+    return { problem: 'aimSingularParent' };
+  const inverse = (v: Vector): Vector => [
+    dot(rows[0]!, v) / determinant,
+    dot(rows[1]!, v) / determinant,
+    dot(rows[2]!, v) / determinant,
+  ];
+  const origin = add(direction(parent, destination.position), parent.origin);
+  const toward = add(point, scaleBy(origin, -1));
+  const extent = Math.max(1, ...origin.map(Math.abs), ...point.map(Math.abs));
+  if (length(toward) <= 1e-6 * extent) return { problem: 'aimCoincident' };
+  const forward = unit(toward);
+  const right = cross(forward, unit(scaleBy(aim.up, 1 / Math.max(...aim.up.map(Math.abs)))));
+  if (length(right) < 1e-4) return { problem: 'aimCollinearUp' };
+  const levelUp = cross(unit(right), forward);
+  // A negative scale flips the axis that the rotation has to supply.
+  const z = unit(inverse(scaleBy(forward, destination.scale[2] < 0 ? 1 : -1)));
+  const raised = unit(inverse(scaleBy(levelUp, destination.scale[1] < 0 ? -1 : 1)));
+  const y = unit(add(raised, scaleBy(z, -dot(raised, z))));
+  return { rotationDeg: axesToDegrees({ x: cross(y, z), y, z }) };
+}
+
+/** Applies a step. A problem leaves the rotation where it was. */
 function apply(
+  context: StageTransformContext,
+  settled: Settled,
   value: StageTransformValue,
   base: StageTransformValue,
   step: StageTransformStep,
-): StageTransformValue {
+): { value: StageTransformValue; problem?: StageAimProblem } {
   const next = { ...value };
   for (const channel of stageTransformChannels) {
     if (step.resetAll || step.clear.includes(clearName(channel))) next[channel] = base[channel];
     const set = step.set[channel];
     if (set) next[channel] = set;
   }
-  return next;
+  if (!step.set.lookAt || context.canvas) return { value: next };
+  const solved = solveStageAim(
+    context,
+    step.set.lookAt,
+    step.target.address.terminal,
+    next,
+    settled,
+  );
+  return 'problem' in solved
+    ? { value: next, problem: solved.problem }
+    : { value: { ...next, rotationDeg: solved.rotationDeg } };
+}
+
+export interface StageTransformEndpoints {
+  from: StageTransformValue;
+  to: StageTransformValue;
+  /** Why the aim of the step has no answer. */
+  problem?: StageAimProblem;
 }
 
 /** The settled transforms before and after a step, from the Stage and the earlier transform steps. */
@@ -91,21 +241,58 @@ export function stageTransformEndpoints(
   scene: SceneData,
   step: StageTransformStep,
   context: StageTransformContext,
-): { from: StageTransformValue; to: StageTransformValue } {
-  const base = authored(context);
-  let from = base;
+): StageTransformEndpoints {
+  // An aim depends on ancestors and on its target, so earlier steps on every Node count.
+  const settled = new Map<string, StageTransformValue>();
+  const run = (event: StageTransformStep) => {
+    const path = event.target.address.terminal;
+    const chain = nodeChain(context.record, path);
+    if (!chain) return null;
+    const base = authored(chain.at(-1));
+    const from = settled.get(path.join('/')) ?? base;
+    return { from, ...apply({ ...context, chain }, settled, from, base, event) };
+  };
   for (const event of scene.events) {
     if (event.id === step.id) break;
     if (
-      event.type === 'set-stage-transform' &&
-      event.enabled &&
-      event.owner === step.owner &&
-      event.target.slotId === step.target.slotId &&
-      addressLabel(event.target.address) === addressLabel(step.target.address)
+      event.type !== 'set-stage-transform' ||
+      !event.enabled ||
+      event.owner !== step.owner ||
+      event.target.slotId !== step.target.slotId
     )
-      from = apply(from, base, event);
+      continue;
+    const result = run(event);
+    // The runtime rejects a step whose aim has no answer, so none of it applies.
+    if (result && !result.problem)
+      settled.set(event.target.address.terminal.join('/'), result.value);
   }
-  return { from, to: apply(from, base, step) };
+  const result = run(step);
+  if (!result) {
+    const base = authored(context.chain.at(-1));
+    return { from: base, to: base };
+  }
+  return {
+    from: result.from,
+    to: result.value,
+    ...(result.problem ? { problem: result.problem } : {}),
+  };
+}
+
+/** Public Nodes that a step can aim at: the same Stage, outside the subtree that turns. */
+export function stageAimTargets(context: StageTransformContext, step: StageTransformStep) {
+  const own = step.target.address.terminal;
+  const targets = new Map<string, Address>();
+  const visit = (nodes: readonly StageNodeData[], parent: readonly string[]) => {
+    for (const node of nodes) {
+      const terminal = [...parent, node.id];
+      if (terminal.length === own.length && terminal.every((id, index) => id === own[index]))
+        continue;
+      targets.set(terminal.join('/'), { compositionInstances: [], terminal });
+      visit(node.children ?? [], terminal);
+    }
+  };
+  visit(context.record.nodes, []);
+  return targets;
 }
 
 const multiply = (a: Rotation, b: Rotation): Rotation => [
@@ -126,6 +313,27 @@ function toRotation([x, y, z]: Vector): Rotation {
   );
 }
 
+function axesOf([x, y, z, w]: Rotation) {
+  return {
+    x: [1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)] as Vector,
+    y: [2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)] as Vector,
+    z: [2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)] as Vector,
+  };
+}
+
+function axesToDegrees({ x, y, z }: { x: Vector; y: Vector; z: Vector }): Vector {
+  const degrees = (radians: number) => (radians * 180) / Math.PI;
+  const pitch = Math.max(-1, Math.min(1, -z[1]));
+  // Straight up or down, yaw and roll turn around one axis. Yaw takes all of it.
+  if (Math.abs(pitch) > 0.999999)
+    return [degrees(Math.asin(pitch)), degrees(Math.atan2(-x[2], x[0])), 0];
+  return [
+    degrees(Math.asin(pitch)),
+    degrees(Math.atan2(z[0], z[2])),
+    degrees(Math.atan2(x[1], y[1])),
+  ];
+}
+
 function toDegrees([x, y, z, w]: Rotation): Vector {
   const degrees = (radians: number) => (radians * 180) / Math.PI;
   const pitch = Math.max(-1, Math.min(1, 2 * (w * x - y * z)));
@@ -140,10 +348,9 @@ function toDegrees([x, y, z, w]: Rotation): Vector {
 }
 
 function turn(from: Rotation, to: Rotation, fraction: number): Rotation {
-  let dot = from.reduce((sum, value, index) => sum + value * to[index]!, 0);
-  const sign = dot < 0 ? -1 : 1;
-  dot = Math.min(1, Math.abs(dot));
-  const angle = Math.acos(dot);
+  const cosine = from.reduce((sum, value, index) => sum + value * to[index]!, 0);
+  const sign = cosine < 0 ? -1 : 1;
+  const angle = Math.acos(Math.min(1, Math.abs(cosine)));
   const near = angle < 1e-4;
   const a = near ? 1 - fraction : Math.sin((1 - fraction) * angle) / Math.sin(angle);
   const b = (near ? fraction : Math.sin(fraction * angle) / Math.sin(angle)) * sign;
@@ -185,7 +392,9 @@ export function stageTransformPreview(
 ) {
   const context = stageTransformContext(project, scene, step);
   if (!context) return null;
-  const endpoints = stageTransformEndpoints(scene, step, context);
+  const { problem, ...endpoints } = stageTransformEndpoints(scene, step, context);
+  // The runtime rejects the whole step, so there is nothing to show.
+  if (problem) return null;
   const times = step.durationMs ? [0, 0.25, 0.5, 0.75, 1].map((t) => t * step.durationMs) : [0];
   return {
     ...endpoints,
@@ -245,7 +454,12 @@ export function coveringAmbientEntries(
                 ? lane.target
                 : [...path, ...lane.target];
           const channel = stageTransformChannels.find((name) => name === lane.property);
-          if (channel && step.set[channel] && target.join('/') === address && !covered.has(channel))
+          if (
+            channel &&
+            setsChannel(step, channel) &&
+            target.join('/') === address &&
+            !covered.has(channel)
+          )
             covered.set(channel, entry.id);
         }
       }
@@ -262,14 +476,17 @@ export type StageTransformIssue = { channel: StageTransformChannel; code: string
 export function stageTransformIssues(
   context: StageTransformContext,
   step: StageTransformStep,
-  { from, to }: { from: StageTransformValue; to: StageTransformValue },
+  { from, to, problem }: StageTransformEndpoints,
 ): StageTransformIssue[] {
   const issues: StageTransformIssue[] = [];
+  if (step.set.lookAt && context.canvas) issues.push({ channel: 'rotationDeg', code: 'aimCanvas' });
+  if (problem) issues.push({ channel: 'rotationDeg', code: problem });
   const turned = step.set.rotationDeg;
   if (context.canvas && turned && (turned[0] !== 0 || turned[1] !== 0))
     issues.push({ channel: 'rotationDeg', code: 'canvasAxis' });
+  const sets = (channel: StageTransformChannel) => setsChannel(step, channel);
   const names = (channel: StageTransformChannel) =>
-    step.resetAll || step.clear.includes(clearName(channel)) || step.set[channel] !== undefined;
+    step.resetAll || step.clear.includes(clearName(channel)) || sets(channel);
   if (
     step.durationMs > 0 &&
     names('scale') &&

@@ -207,10 +207,28 @@
     "preview": "⟦Preview time (ms)⟧",
     "previewUnavailable": "⟦No preview: the target is not one known Node.⟧",
     "returnsToAmbient": "⟦Ambient Motion Entry \"{{entry}}\" replaces this channel, so the picture returns to its track when the easing ends.⟧",
+    "rotationSource": "⟦Rotation source⟧",
+    "rotationAngles": "⟦Angles⟧",
+    "rotationLookAt": "⟦Look at⟧",
+    "aimTarget": "⟦Look at target⟧",
+    "aimWorldPoint": "⟦World point⟧",
+    "aimNode": "⟦Look at Node⟧",
+    "aimNodeKind": "⟦Stage Node⟧",
+    "aimOffset": "⟦Offset in the target Node⟧",
+    "aimUp": "⟦World up⟧",
+    "aimNote": "⟦Aims once when the step starts. Later target movement does not change the shot.⟧",
     "issues": {
       "canvasAxis": "⟦A Canvas Node rotates around Z only. Set X and Y to 0.⟧",
       "scaleCrossesZero": "⟦An eased scale cannot reach or cross zero. Use a duration of 0 to change its sign.⟧",
-      "clipNeedsIsolation": "⟦This turns a child clip away from the axes. Flatten the Node that owns the clip and give it bounds.⟧"
+      "clipNeedsIsolation": "⟦This turns a child clip away from the axes. Flatten the Node that owns the clip and give it bounds.⟧",
+      "aimCanvas": "⟦Look at works on a World Stage only. Use angles.⟧",
+      "aimMissingTarget": "⟦Choose a public Node of the same Stage, or a world point.⟧",
+      "aimOwnSubtree": "⟦A Node cannot aim at itself or at its own children.⟧",
+      "aimPivot": "⟦A Node with a pivot cannot aim. Aim a parent Node, or use angles.⟧",
+      "aimSingularParent": "⟦A parent Node has a zero scale, so the aim has no answer.⟧",
+      "aimCoincident": "⟦The Node is already at the target. Move either one or add an offset.⟧",
+      "aimZeroUp": "⟦World up cannot be zero.⟧",
+      "aimCollinearUp": "⟦World up is parallel to the aim. Choose another direction.⟧"
     }
   },
   "cameraLens": {

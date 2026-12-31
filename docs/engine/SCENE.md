@@ -95,7 +95,7 @@ described in [Lua binding behavior](../runtime/LUA_BINDING_REFERENCE.md#composit
 ```
 
 - **Order:** `resetAll`, then `clear` (`position`, `rotation`, `scale`, `lens`), then `set` (`position`,
-  `rotationDeg`, `scale`, `lens`). `resetAll` clears the first three only, never the lens, pivot or
+  `rotationDeg` or `lookAt`, `scale`, `lens`). `resetAll` clears the first three only, never the lens, pivot or
   billboard. A step needs at least one change, and it cannot both `clear` and `set` a channel.
 - **Lens:** a Camera Node also accepts `set: { lens: { fovDeg: 35 } }`, with the values of
   [Camera lenses](#setting-a-camera-lens). The move and the lens start and end together.
@@ -114,8 +114,33 @@ described in [Lua binding behavior](../runtime/LUA_BINDING_REFERENCE.md#composit
 - **Refused when easing:** a scale that reaches or crosses zero, and a turn that takes an unisolated
   child clip off the axes (`spatial.clip_requires_isolation`). A refused step changes nothing.
 
+#### Aiming with `lookAt`
+
+On a World Stage, `lookAt` sets the rotation from a target instead of `rotationDeg`:
+
+```yaml
+set:
+  position: [0, 1.5, 3]
+  lookAt:
+    node: { compositionInstances: [], terminal: [judge] }
+    offset: [0, 1.6, 0]
+```
+
+- **Target:** exactly one of `worldPoint` or `node`, a public Node of the same mounted Stage. A Node cannot
+  aim at itself or its own children. The aim starts at the pivot of the target. Only `node` accepts an
+  `offset`, in the target's local space, so its scale and rotation carry the point.
+- **Up:** `up` is a world direction, `[0, 1, 0]` by default. It keeps the view level.
+- **Once:** the step points local -Z from where the Node lands after `resetAll`, `clear` and `set`, with the
+  inherited Camera offset if `position` is not named. It reads the committed target, without motion in
+  progress, ambient tracks, Controllers, Models or Reactive Drivers. Only the solved rotation is saved, so
+  later movement of the target or a parent does not turn the Node.
+- **Refused:** a target at the Node's own position (`spatial.look_at_coincident`), an `up` along the aim
+  (`spatial.look_at_collinear_up`), a Node with a pivot (`spatial.look_at_unsupported_pivot`), a parent
+  that cannot be inverted (`spatial.look_at_singular_parent`), and an aim that a check of the finished
+  world transform does not confirm (`spatial.look_at_unsatisfied`). Nothing changes.
+
 The derived preview samples the step from the authored Node and the earlier `set-stage-transform` steps
-of the Scene. It leaves out resolve hooks, saved overrides and Motion Tracks, and it needs one known
+of the Scene. An aim also reads the earlier steps of its target and parents. It leaves out resolve hooks, saved overrides and Motion Tracks, and it needs one known
 target.
 
 ### Setting a Camera lens

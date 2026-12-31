@@ -280,6 +280,73 @@ std::optional<Mat4> local_matrix(const Transform& t)
     return inverse_affine(m) ? std::optional{m} : std::nullopt;
 }
 
+AimSolution solve_aim(const Transform& local, const Mat4& parent, Vec3 world_target, Vec3 world_up)
+{
+    const auto fail = [](AimFailure failure) { return AimSolution{{}, failure}; };
+    if (!finite(world_target) || !finite(local.position))
+        return fail(AimFailure::InvalidInput);
+    // A pivot moves the origin as the Node turns, so no single origin exists to aim from.
+    if (local.pivot != Vec3{})
+        return fail(AimFailure::UnsupportedPivot);
+    const auto up_scale =
+        std::max({std::abs(world_up.x), std::abs(world_up.y), std::abs(world_up.z)});
+    if (!finite(world_up) || up_scale == 0)
+        return fail(AimFailure::InvalidUp);
+    // Normalized by the largest component first, so a tiny or huge up keeps its direction.
+    const auto up = unit(Vec3{world_up.x / up_scale, world_up.y / up_scale, world_up.z / up_scale});
+    if (!up)
+        return fail(AimFailure::InvalidUp);
+    const auto inverse = inverse_affine(parent);
+    if (!inverse)
+        return fail(AimFailure::SingularParent);
+    const auto origin = transform_point(parent, local.position);
+    const auto toward = subtract(world_target, origin);
+    const auto extent =
+        std::max({1.0f, std::abs(origin.x), std::abs(origin.y), std::abs(origin.z),
+                  std::abs(world_target.x), std::abs(world_target.y), std::abs(world_target.z)});
+    const auto distance = std::sqrt(dot(toward, toward));
+    if (!std::isfinite(distance))
+        return fail(AimFailure::InvalidInput);
+    if (distance <= epsilon * extent)
+        return fail(AimFailure::CoincidentTarget);
+    const auto forward = scaled(toward, 1 / distance);
+    constexpr float minimum_up_angle = 1e-4f;
+    const auto right = cross(forward, *up);
+    const auto sine = std::sqrt(dot(right, right));
+    if (sine < minimum_up_angle)
+        return fail(AimFailure::CollinearUp);
+    const auto level_up = cross(scaled(right, 1 / sine), forward);
+
+    // The parent may shear these, so level them again in its space. Up can shift along the aim
+    // without rolling the view. A negative scale flips the axis that the rotation has to supply.
+    const auto back = unit(transform_vector(*inverse, scaled(forward, local.scale.z < 0 ? 1 : -1)));
+    const auto raised =
+        unit(transform_vector(*inverse, scaled(level_up, local.scale.y < 0 ? -1 : 1)));
+    if (!back || !raised)
+        return fail(AimFailure::Unsatisfied);
+    const auto local_up = unit(subtract(*raised, scaled(*back, dot(*raised, *back))));
+    if (!local_up)
+        return fail(AimFailure::Unsatisfied);
+    const auto pose = camera_world_pose(basis(cross(*local_up, *back), *local_up, *back, {}));
+    if (!pose)
+        return fail(AimFailure::Unsatisfied);
+
+    auto aimed = local;
+    aimed.rotation = pose->rotation;
+    aimed.billboard = Billboard::None;
+    const auto matrix = local_matrix(aimed);
+    const auto view = matrix ? camera_pose(multiply(parent, *matrix)) : std::nullopt;
+    constexpr float tolerance = 1e-3f;
+    const auto off = [](Vec3 a, Vec3 b) {
+        const auto difference = subtract(a, b);
+        return std::sqrt(dot(difference, difference));
+    };
+    if (!view || !(off(scaled(column(*view, 2), -1), forward) <= tolerance) ||
+        !(off(column(*view, 1), level_up) <= tolerance))
+        return fail(AimFailure::Unsatisfied);
+    return {pose->rotation};
+}
+
 std::optional<EvaluatedTransform> evaluate_transform(const Transform& authored,
                                                      const TransformOverride& desired,
                                                      const TransformOverride& finite_operation,

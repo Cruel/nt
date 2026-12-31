@@ -993,6 +993,67 @@ core::Result<core::LightOverride, core::Diagnostics> parse_light_patch(const sol
 }
 
 // Every vector is complete: `{ x = ..., y = ..., z = ... }`.
+std::optional<Vec3> parse_transform_vector(const sol::object& value)
+{
+    if (value.get_type() != sol::type::table)
+        return std::nullopt;
+    std::array<std::optional<float>, 3> axes;
+    for (const auto& [axis, number] : value.as<sol::table>()) {
+        const auto name =
+            axis.get_type() == sol::type::string ? axis.as<std::string>() : std::string{};
+        const auto index = name == "x" ? 0 : name == "y" ? 1 : 2;
+        if ((index == 2 && name != "z") || number.get_type() != sol::type::number ||
+            !std::isfinite(number.as<double>()) ||
+            std::abs(number.as<double>()) > std::numeric_limits<float>::max())
+            return std::nullopt;
+        axes[static_cast<std::size_t>(index)] = static_cast<float>(number.as<double>());
+    }
+    if (!axes[0] || !axes[1] || !axes[2])
+        return std::nullopt;
+    return Vec3{*axes[0], *axes[1], *axes[2]};
+}
+
+core::Result<core::StageLookAt, core::Diagnostics> parse_stage_look_at(const sol::object& value)
+{
+    using Result = core::Result<core::StageLookAt, core::Diagnostics>;
+    const auto bad = [](std::string message) {
+        return Result::failure(invalid("spatial.invalid_transform_patch", std::move(message)));
+    };
+    if (value.get_type() != sol::type::table)
+        return bad("look_at requires a table with world_point or node");
+    core::StageLookAt result;
+    for (const auto& [key, field] : value.as<sol::table>()) {
+        const auto name =
+            key.get_type() == sol::type::string ? key.as<std::string>() : std::string{};
+        if (name == "node") {
+            if (field.get_type() != sol::type::string)
+                return bad("look_at.node requires a public Node path");
+            const auto text = field.as<std::string>();
+            core::StageNodePath path;
+            for (std::size_t start = 0; start <= text.size();) {
+                const auto end = std::min(text.find('/', start), text.size());
+                auto id = core::StageNodeId::create(text.substr(start, end - start));
+                if (!id)
+                    return bad("look_at.node requires a public Node path");
+                path.push_back(std::move(id).value());
+                start = end + 1;
+            }
+            result.node = core::StageNodeAddress{{}, std::move(path)};
+            continue;
+        }
+        if (name != "world_point" && name != "offset" && name != "up")
+            return bad("look_at accepts world_point, node, offset and up");
+        const auto vector = parse_transform_vector(field);
+        if (!vector)
+            return bad("look_at." + name + " requires finite x, y and z");
+        if (name == "up")
+            result.up = *vector;
+        else
+            (name == "offset" ? result.offset : result.world_point) = vector;
+    }
+    return Result::success(std::move(result));
+}
+
 core::Result<core::StageTransformChange, core::Diagnostics>
 parse_stage_transform_patch(const sol::table& table)
 {
@@ -1004,32 +1065,24 @@ parse_stage_transform_patch(const sol::table& table)
     for (const auto& [key, value] : table) {
         const auto name =
             key.get_type() == sol::type::string ? key.as<std::string>() : std::string{};
+        if (name == "look_at") {
+            auto aim = parse_stage_look_at(value);
+            if (!aim)
+                return Result::failure(aim.error());
+            result.look_at = std::move(aim).value();
+            continue;
+        }
         auto* channel = name == "position"       ? &result.position
                         : name == "rotation_deg" ? &result.rotation_deg
                         : name == "scale"        ? &result.scale
                                                  : nullptr;
         if (!channel)
-            return bad("A transform patch accepts position, rotation_deg and scale");
-        std::array<std::optional<float>, 3> axes;
-        bool valid = value.get_type() == sol::type::table;
-        if (valid)
-            for (const auto& [axis, number] : value.as<sol::table>()) {
-                const auto axis_name =
-                    axis.get_type() == sol::type::string ? axis.as<std::string>() : std::string{};
-                const auto index = axis_name == "x" ? 0 : axis_name == "y" ? 1 : 2;
-                if ((index == 2 && axis_name != "z") || number.get_type() != sol::type::number ||
-                    !std::isfinite(number.as<double>()) ||
-                    std::abs(number.as<double>()) > std::numeric_limits<float>::max()) {
-                    valid = false;
-                    break;
-                }
-                axes[static_cast<std::size_t>(index)] = static_cast<float>(number.as<double>());
-            }
-        if (!valid || !axes[0] || !axes[1] || !axes[2])
+            return bad("A transform patch accepts position, rotation_deg, look_at and scale");
+        *channel = parse_transform_vector(value);
+        if (!*channel)
             return bad("Transform field " + name + " requires finite x, y and z");
-        *channel = Vec3{*axes[0], *axes[1], *axes[2]};
     }
-    return Result::success(result);
+    return Result::success(std::move(result));
 }
 
 // Exactly one native lens value: `{ zoom = ... }`, `{ fov_deg = ... }` or `{ vertical_size = ...

@@ -2137,6 +2137,9 @@ SessionState::change_stage_node_transform(const CompiledProject& project, const 
         return Result::failure(std::move(valid).error());
     if (auto valid = validate_stage_lens_change(change, node->attachments); !valid)
         return Result::failure(std::move(valid).error());
+    if (change.look_at)
+        return Result::failure(feature_error("spatial.unsolved_look_at",
+                                             "Solve lookAt before the transform is committed"));
     const auto existing = m_stage_desired.find(key);
     auto value = apply_stage_transform_change(
         existing == m_stage_desired.end() ? TransformOverride{} : existing->second, change);

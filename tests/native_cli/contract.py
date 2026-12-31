@@ -809,12 +809,21 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     formatted = composition_scene.read_text()
     for name in ('resetAll', 'clear', 'durationMs', 'easing', 'clock', 'skippable', 'await'):
         assert name not in formatted, formatted
+    composition_scene.write_text(
+        transform_scene.replace('position: [1, 2, 3]', 'lookAt: {worldPoint: [1, 2, 3]}'))
+    envelope('--project', str(spatial), 'validate')
+    envelope('--project', str(spatial), 'fmt')
+    assert 'up:' not in composition_scene.read_text(), composition_scene.read_text()
     for old, new in [
         ('set: {position: [1, 2, 3]}', 'set: {}'),
         ('set: {position: [1, 2, 3]}', 'set: {position: [1, 2, 3]}\n      clear: [position]'),
         ('set: {position: [1, 2, 3]}', 'set: {}\n      clear: [scale, scale]'),
         ('[1, 2, 3]', '[1, 2]'),
         ('terminal: [prop]', 'terminal: [missing]'),
+        ('position: [1, 2, 3]', 'lookAt: {}'),
+        ('position: [1, 2, 3]', 'lookAt: {worldPoint: [1, 2, 3], offset: [0, 1, 0]}'),
+        ('position: [1, 2, 3]', 'lookAt: {worldPoint: [1, 2, 3], up: [0, 0, 0]}'),
+        ('position: [1, 2, 3]', 'rotationDeg: [0, 0, 0], lookAt: {worldPoint: [1, 2, 3]}'),
         ('compositionInstances: []', 'compositionInstances: [[prop]]'),
     ]:
         assert old in transform_scene

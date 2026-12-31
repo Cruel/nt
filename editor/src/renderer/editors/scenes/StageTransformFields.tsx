@@ -8,12 +8,14 @@ import { Switch } from '@/components/ui/switch';
 import { SemanticNumberInput } from '../scene-dialogue-fields';
 import { SceneInputEasingFields } from './SceneInputEasingFields';
 import { StageLensControls } from './StageLensFields';
+import { StageAimFields } from './StageAimFields';
 import { StageTargetSelect } from './StagePlaybackFields';
 import { sampleStageLens, stageLensEndpoints } from './stage-lens-preview';
 import {
   clearName,
   coveringAmbientEntries,
   sampleStageTransform,
+  setsChannel,
   stageTransformChannels,
   stageTransformContext,
   stageTransformEndpoints,
@@ -54,7 +56,9 @@ export function StageTransformFields({
   const sample = endpoints && sampleStageTransform(endpoints, step, time);
 
   const change = (channel: StageTransformChannel, action: string | null) => {
-    const { [channel]: current, ...set } = step.set;
+    const { [channel]: current, ...rest } = step.set;
+    const { lookAt: _aim, ...unaimed } = rest;
+    const set = channel === 'rotationDeg' ? unaimed : rest;
     const clear = step.clear.filter((name) => name !== clearName(channel));
     if (action === 'clear') replace({ ...step, set, clear: [...clear, clearName(channel)] });
     else if (action === 'set') {
@@ -90,7 +94,11 @@ export function StageTransformFields({
         const name = t(`stageTransform.${channel}`);
         const value = step.set[channel];
         const entry = covered?.get(channel);
-        const action = value ? 'set' : step.clear.includes(clearName(channel)) ? 'clear' : 'keep';
+        const action = setsChannel(step, channel)
+          ? 'set'
+          : step.clear.includes(clearName(channel))
+            ? 'clear'
+            : 'keep';
         return (
           <div key={channel} className="space-y-1">
             <Label>
@@ -107,6 +115,16 @@ export function StageTransformFields({
                 <SelectItem value="clear">{t('stageTransform.clear')}</SelectItem>
               </Select>
             </Label>
+            {channel === 'rotationDeg' && action === 'set' && (
+              <StageAimFields
+                context={context}
+                sceneId={sceneId}
+                step={step}
+                // Solved degrees keep the picture when the author leaves the aim.
+                angles={endpoints?.to.rotationDeg ?? identity.rotationDeg}
+                replace={replace}
+              />
+            )}
             {value && (
               <div className="grid grid-cols-3 gap-2">
                 {axes.map((axis, index) => (

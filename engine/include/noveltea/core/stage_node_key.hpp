@@ -172,6 +172,15 @@ struct StageChannelWrites {
 };
 using StageNodeChannelWrites = std::map<StageNodeKey, StageChannelWrites>;
 
+// One-time World aim. Exactly one of `world_point` and `node` is set. The Node is a public Node on
+// the mount of the change, and only it accepts `offset`, in its local space from its pivot.
+struct StageLookAt {
+    std::optional<Vec3> world_point = std::nullopt;
+    std::optional<StageNodeAddress> node = std::nullopt;
+    std::optional<Vec3> offset = std::nullopt;
+    Vec3 up{0, 1, 0};
+    bool operator==(const StageLookAt&) const = default;
+};
 // One authored direct change of a public Stage Node. It applies `reset_all`, then `clear`, then the
 // set values. Rotation stays in degrees until admission, which knows the Stage space. `reset_all`
 // covers position, rotation and scale, never the lens.
@@ -182,10 +191,13 @@ struct StageTransformChange {
     std::optional<CameraLens> lens = std::nullopt;
     std::set<StageNodeChannel> clear = {};
     bool reset_all = false;
+    std::optional<StageLookAt> look_at = std::nullopt;
+    // Admission solves `look_at` once and stores the parent-local result here instead.
+    std::optional<Quaternion> aimed_rotation = std::nullopt;
     [[nodiscard]] bool sets(StageNodeChannel channel) const noexcept
     {
         return channel == StageNodeChannel::Position   ? position.has_value()
-               : channel == StageNodeChannel::Rotation ? rotation_deg.has_value()
+               : channel == StageNodeChannel::Rotation ? rotation_deg || look_at || aimed_rotation
                : channel == StageNodeChannel::Scale    ? scale.has_value()
                                                        : lens.has_value();
     }

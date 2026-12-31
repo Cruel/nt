@@ -421,6 +421,84 @@ describe('SceneEditor', () => {
     expect(current()).toMatchObject({ clear: ['rotation'] });
   });
 
+  it('authors a one-time aim with diagnostics and Undo', async () => {
+    const project = createAuthoringProject();
+    const stage = defaultStageData();
+    stage.space = 'world-3d';
+    stage.nodes = [
+      { id: 'shot', transform: { position: [0, 1, 0] } },
+      { id: 'judge', transform: { position: [0, 0, -4] } },
+    ];
+    project.stages.court = { id: 'court', label: 'Court', data: stage };
+    project.sessionStages = [
+      { slotId: 'main', stage: { $ref: { collection: 'stages', id: 'court' } } },
+    ];
+    project.scenes.opening = { id: 'opening', label: 'Opening', data: defaultSceneData('Opening') };
+    admitNativeRendererCommandFixture(project);
+    render(<SceneEditor tab={tab} />);
+    const current = () =>
+      useProjectStore
+        .getState()
+        .admittedProject?.scenes.opening?.data.events.find(
+          (step) => step.type === 'set-stage-transform',
+        );
+    const choose = async (box: string, option: string) => {
+      (await screen.findByRole('combobox', { name: box })).focus();
+      await userEvent.keyboard('{ArrowDown}');
+      await userEvent.click(await screen.findByRole('option', { name: option }));
+    };
+    const enter = (field: HTMLElement, value: string) => {
+      fireEvent.change(field, { target: { value } });
+      fireEvent.blur(field);
+    };
+
+    await userEvent.click(screen.getByRole('button', { name: 'Add step' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Add Stage transform' }));
+    enter(await screen.findByLabelText('Position Y'), '1');
+    await choose('Rotation (degrees)', 'Set');
+    await choose('Rotation source', 'Look at');
+    await waitFor(() =>
+      expect(current()).toMatchObject({
+        set: { lookAt: { worldPoint: [0, 0, 0], up: [0, 1, 0] } },
+      }),
+    );
+    expect(current()).not.toMatchObject({ set: { rotationDeg: expect.anything() } });
+    // The world origin is straight below the Node.
+    expect(await screen.findByText(/parallel to the aim/)).toBeInTheDocument();
+
+    await choose('Look at target', 'Stage Node');
+    await waitFor(() =>
+      expect(current()).toMatchObject({
+        set: { lookAt: { node: { compositionInstances: [], terminal: ['judge'] } } },
+      }),
+    );
+    expect(screen.queryByText(/parallel to the aim/)).toBeNull();
+    enter(await screen.findByLabelText('Offset in the target Node Y'), '5');
+    await waitFor(() =>
+      expect(current()).toMatchObject({ set: { lookAt: { offset: [0, 5, 0] } } }),
+    );
+    expect(screen.getByTestId('stage-transform-sample')).toHaveTextContent('45, 0, 0');
+    enter(screen.getByLabelText('World up Y'), '0');
+    expect(await screen.findByText('World up cannot be zero.')).toBeInTheDocument();
+    expect(current()).toMatchObject({ set: { lookAt: { up: [0, 1, 0] } } });
+    enter(screen.getByLabelText('World up Z'), '1');
+    await waitFor(() => expect(current()).toMatchObject({ set: { lookAt: { up: [0, 1, 1] } } }));
+    expect(screen.queryByText('World up cannot be zero.')).toBeNull();
+
+    await choose('Rotation source', 'Angles');
+    await waitFor(() =>
+      expect(current()).not.toMatchObject({ set: { lookAt: expect.anything() } }),
+    );
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(current()).toMatchObject({ set: { lookAt: { offset: [0, 5, 0] } } });
+    await act(async () => {
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    });
+    expect(current()).toMatchObject({ set: { rotationDeg: expect.anything() } });
+  });
+
   const renderLensEditor = () => {
     const project = createAuthoringProject();
     const stage = defaultStageData();

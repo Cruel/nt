@@ -51,6 +51,24 @@ struct EvaluatedTransform {
 
 [[nodiscard]] Quaternion euler_yxz_degrees(Vec3 degrees);
 [[nodiscard]] Quaternion slerp(Quaternion a, Quaternion b, float fraction);
+enum class AimFailure {
+    InvalidInput,
+    UnsupportedPivot,
+    SingularParent,
+    CoincidentTarget,
+    InvalidUp,
+    CollinearUp,
+    Unsatisfied
+};
+struct AimSolution {
+    Quaternion rotation{};
+    std::optional<AimFailure> failure = std::nullopt;
+};
+// The parent-local rotation that points local -Z of `local` at a world point, with local +Y as
+// close as possible to world `up`. `local` supplies the position and scale. Its rotation is
+// ignored.
+[[nodiscard]] AimSolution solve_aim(const Transform& local, const Mat4& parent, Vec3 world_target,
+                                    Vec3 world_up);
 [[nodiscard]] Mat4 multiply(const Mat4& a, const Mat4& b);
 [[nodiscard]] Vec3 transform_point(const Mat4& matrix, Vec3 point);
 [[nodiscard]] Vec3 transform_vector(const Mat4& matrix, Vec3 vector);

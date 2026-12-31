@@ -40,6 +40,25 @@ describe('set-stage-transform', () => {
     ['a duplicate clear', { clear: ['scale', 'scale'] }],
     ['a set and cleared channel', { set: { rotationDeg: [0, 0, 1] }, clear: ['rotation'] }],
     ['a partial vector', { set: { position: [1, 2] } }],
+    [
+      'two rotation sources',
+      { set: { rotationDeg: [0, 0, 1], lookAt: { worldPoint: [0, 0, 0] } } },
+    ],
+    [
+      'an aim with a cleared rotation',
+      { set: { lookAt: { worldPoint: [0, 0, 0] } }, clear: ['rotation'] },
+    ],
+    ['an aim without a target', { set: { lookAt: {} } }],
+    [
+      'an aim with two targets',
+      {
+        set: {
+          lookAt: { worldPoint: [0, 0, 0], node: { compositionInstances: [], terminal: ['a'] } },
+        },
+      },
+    ],
+    ['an offset from a point', { set: { lookAt: { worldPoint: [0, 0, 0], offset: [0, 1, 0] } } }],
+    ['a zero up', { set: { lookAt: { worldPoint: [0, 0, 0], up: [0, 0, 0] } } }],
     ['an unknown channel', { set: { pivot: [0, 0, 0] } }],
     [
       'a private Node',
@@ -114,5 +133,85 @@ describe('set-stage-transform', () => {
     });
     const { project, scene } = fixture([lost]);
     expect(stageTransformPreview(project, scene, lost)).toBeNull();
+  });
+
+  const node = (...terminal: string[]) => ({ compositionInstances: [], terminal });
+  const aimFixture = (events: StageTransformStep[]) => {
+    const made = fixture(events);
+    made.project.stages.wall!.data.space = 'world-3d';
+    made.project.stages.wall!.data.nodes = [
+      {
+        id: 'rig',
+        transform: { position: [1, 0, 0], rotationDeg: [0, 30, 0], scale: [-2, 1, 3] },
+        children: [{ id: 'lens', transform: { position: [0, 1, 4] } }],
+      },
+      {
+        id: 'judge',
+        transform: {
+          position: [3, 0, -2],
+          rotationDeg: [0, 90, 0],
+          scale: [2, 2, 2],
+          pivot: [0, 1, 0],
+        },
+      },
+    ];
+    return made;
+  };
+  const endpointsOf = (events: StageTransformStep[]) => {
+    const { project, scene } = aimFixture(events);
+    const last = events.at(-1)!;
+    const context = stageTransformContext(project, scene, last)!;
+    const endpoints = stageTransformEndpoints(scene, last, context);
+    return { endpoints, issues: stageTransformIssues(context, last, endpoints) };
+  };
+  const lens = { slotId: 'main', address: node('rig', 'lens') };
+  const judge = { slotId: 'main', address: node('judge') };
+
+  it('aims at the settled target from the destination', () => {
+    const leave = step({ id: 'leave', target: judge, set: { position: [5, 1, -2] } });
+    const face = { node: node('judge'), offset: [0, 1.5, 1], up: [0, 1, 0] } as const;
+    const at = (lookAt: object) =>
+      endpointsOf([
+        leave,
+        step({ id: 'aim', target: lens, set: { position: [1, 2, 3], lookAt: lookAt as never } }),
+      ]).endpoints;
+    const byNode = at(face);
+    expect(byNode.problem).toBeUndefined();
+    // The offset turns and scales with the target, so both name the same world point.
+    at({ worldPoint: [7, 4, -2], up: [0, 1, 0] }).to.rotationDeg.forEach((value, index) =>
+      expect(byNode.to.rotationDeg[index]).toBeCloseTo(value, 5),
+    );
+    // Without a parent the angles are easy to check: straight along +X from the origin.
+    const plain = endpointsOf([
+      step({
+        target: { slotId: 'main', address: node('rig') },
+        set: {
+          position: [0, 0, 0],
+          lookAt: { worldPoint: [5, 0, 0], up: [0, 1, 0] },
+        },
+        clear: ['scale'],
+      }),
+    ]).endpoints;
+    // The rig keeps its mirrored X scale, which does not change where -Z points.
+    [0, -90, 0].forEach((value, index) => expect(plain.to.rotationDeg[index]).toBeCloseTo(value));
+  });
+
+  it.each([
+    ['aimCoincident', lens, { position: [0, 0, 0], lookAt: { worldPoint: [1, 0, 0] } }],
+    ['aimCollinearUp', lens, { position: [0, 0, 0], lookAt: { worldPoint: [1, 5, 0] } }],
+    ['aimPivot', judge, { lookAt: { worldPoint: [0, 0, 0] } }],
+    [
+      'aimOwnSubtree',
+      { slotId: 'main', address: node('rig') },
+      { lookAt: { node: node('rig', 'lens') } },
+    ],
+    ['aimMissingTarget', lens, { lookAt: { node: node('gone') } }],
+  ])('reports %s next to the rotation', (code, target, set) => {
+    const { lookAt, ...rest } = set as { lookAt: object };
+    const { endpoints, issues } = endpointsOf([
+      step({ target, set: { ...rest, lookAt: { up: [0, 1, 0], ...lookAt } as never } }),
+    ]);
+    expect(endpoints.problem).toBe(code);
+    expect(issues).toContainEqual({ channel: 'rotationDeg', code });
   });
 });

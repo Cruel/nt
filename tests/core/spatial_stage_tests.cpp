@@ -13,6 +13,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <noveltea/core/json_access.hpp>
 
 #include <algorithm>
@@ -7366,4 +7367,65 @@ TEST_CASE("Desired motion addresses one Ambient Motion Entry or every entry",
     CHECK(limited.error().front().code == "motion.entry_limit");
     REQUIRE(state.set_stage_node_motion(project, key, std::nullopt, std::nullopt));
     CHECK_FALSE(state.stage_motion_state().contains(key));
+}
+
+TEST_CASE("Aiming finds a proper rotation under scaled and mirrored parents", "[spatial][math]")
+{
+    const auto unit = [](Vec3 v) {
+        const auto length = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+        return Vec3{v.x / length, v.y / length, v.z / length};
+    };
+    const auto near = [](Vec3 a, Vec3 b) {
+        CHECK(std::abs(a.x - b.x) < 1e-3f);
+        CHECK(std::abs(a.y - b.y) < 1e-3f);
+        CHECK(std::abs(a.z - b.z) < 1e-3f);
+    };
+    const auto parent_scale = GENERATE(Vec3{1, 1, 1}, Vec3{-1, 1, 1}, Vec3{3, 0.5f, 2},
+                                       Vec3{-3, 0.5f, 2}, Vec3{2, -1, -4});
+    const auto scale = GENERATE(Vec3{1, 1, 1}, Vec3{2, 3, 4}, Vec3{1, -1, 1}, Vec3{1, 1, -1});
+    const auto up = GENERATE(Vec3{0, 1, 0}, Vec3{1, 0, 0}, Vec3{0, 2e-20f, 1e-20f});
+    CAPTURE(parent_scale.x, parent_scale.y, parent_scale.z, scale.y, scale.z, up.x, up.y);
+    const auto parent = local_matrix({.position = {4, -2, 7},
+                                      .rotation = euler_yxz_degrees({20, 50, -35}),
+                                      .scale = parent_scale});
+    REQUIRE(parent);
+    Transform local{.position = {1, 2, 3}, .scale = scale};
+    const Vec3 target{-6, 5, 11};
+    const auto solved = solve_aim(local, *parent, target, up);
+    REQUIRE_FALSE(solved.failure);
+    local.rotation = solved.rotation;
+    const auto matrix = local_matrix(local);
+    REQUIRE(matrix);
+    const auto pose = camera_world_pose(multiply(*parent, *matrix));
+    REQUIRE(pose);
+    const auto axes = local_matrix({.rotation = pose->rotation});
+    REQUIRE(axes);
+    const auto forward = transform_vector(*axes, {0, 0, -1});
+    near(forward, unit({target.x - pose->position.x, target.y - pose->position.y,
+                        target.z - pose->position.z}));
+    const auto right = transform_vector(*axes, {1, 0, 0});
+    const auto wanted = unit({up.x * 1e10f, up.y * 1e10f, up.z * 1e10f});
+    CHECK(std::abs(right.x * wanted.x + right.y * wanted.y + right.z * wanted.z) < 1e-3f);
+    const auto raised = transform_vector(*axes, {0, 1, 0});
+    CHECK(raised.x * wanted.x + raised.y * wanted.y + raised.z * wanted.z > 0);
+}
+
+TEST_CASE("Aiming refuses input without one answer", "[spatial][math]")
+{
+    constexpr auto nan = std::numeric_limits<float>::quiet_NaN();
+    const auto failure = [](Transform local, const Mat4& parent, Vec3 target, Vec3 up) {
+        return solve_aim(local, parent, target, up).failure;
+    };
+    const Vec3 y{0, 1, 0};
+    Mat4 flat = identity_matrix;
+    flat[10] = 0;
+    CHECK(failure({}, identity_matrix, {}, y) == AimFailure::CoincidentTarget);
+    CHECK(failure({}, identity_matrix, {0, 0, nan}, y) == AimFailure::InvalidInput);
+    CHECK(failure({}, identity_matrix, {0, 0, -1}, {}) == AimFailure::InvalidUp);
+    CHECK(failure({}, identity_matrix, {0, 0, -1}, {0, nan, 0}) == AimFailure::InvalidUp);
+    CHECK(failure({}, identity_matrix, {0, -4, 0}, y) == AimFailure::CollinearUp);
+    CHECK(failure({}, identity_matrix, {1e-6f, 4, 0}, y) == AimFailure::CollinearUp);
+    CHECK(failure({}, flat, {0, 0, -1}, y) == AimFailure::SingularParent);
+    CHECK(failure({.pivot = {0, 1, 0}}, identity_matrix, {0, 0, -1}, y) ==
+          AimFailure::UnsupportedPivot);
 }

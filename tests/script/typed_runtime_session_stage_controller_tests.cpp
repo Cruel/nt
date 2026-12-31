@@ -676,6 +676,8 @@ TEST_CASE("Inherited Camera offset survives Load and Rollback and one position w
         };
         cue_scene("aim", R"json([{"id":"a","kind":"set-stage-transform","owner":"active-room",
             "set":{"rotationDeg":[0,10,0]}}])json");
+        cue_scene("look", R"json([{"id":"a","kind":"set-stage-transform","owner":"active-room",
+            "set":{"lookAt":{"worldPoint":[50,1,-30],"up":[0,1,0]}}}])json");
         cue_scene("land", R"json([{"id":"a","kind":"set-stage-transform","owner":"active-room",
             "set":{"position":[2,0,0]}}])json");
         cue_scene("release", R"json([{"id":"a","kind":"set-stage-transform","owner":"active-room",
@@ -938,6 +940,16 @@ TEST_CASE("Inherited Camera offset survives Load and Rollback and one position w
         play_out("aim");
         CHECK(offset() == inherited);
         near(world(wide), held);
+        // An aim starts from the compensated position.
+        play_out("look");
+        CHECK(offset() == inherited);
+        near(world(wide), held);
+        const auto forward = core::transform_vector(pose(*published, wide).world, {0, 0, -1});
+        const Vec3 to{50 - held.x, 1 - held.y, -30 - held.z};
+        const auto length = [](Vec3 v) { return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z); };
+        near(
+            {forward.x / length(forward), forward.y / length(forward), forward.z / length(forward)},
+            {to.x / length(to), to.y / length(to), to.z / length(to)});
         // Clearing a position that no override holds still consumes the offset.
         const auto* consumer = GENERATE("land", "release", "reset");
         CAPTURE(consumer);
