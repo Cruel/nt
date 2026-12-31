@@ -3123,6 +3123,135 @@ TEST_CASE("miniaudio follows the resolved host bootstrap capability")
     bootstrap.executor->begin_shutdown();
 }
 
+TEST_CASE("Headless miniaudio Voice Playhead reports absolute recording milliseconds with "
+          "startMs, seeks, pause, and EOF",
+          "[voice-playhead][speech-signal]")
+{
+    auto source = std::make_shared<assets::MemoryAssetSource>();
+    source->add("project:/assets/voice-en.wav", pcm_wav(48000, 48000, Signal::Tone));
+    assets::AssetManager assets;
+    assets.mount("project", source);
+    auto backend = make_miniaudio_backend({.enable_device = false});
+    auto* mixer = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(
+        audio.initialize(assets, {.mode = jobs::JobExecutionMode::Cooperative, .worker_count = 0}));
+    assets.bind_audio_loader(&audio);
+    jobs::InlineJobExecutor executor;
+    auto residency = std::make_shared<assets::AssetResidencyManager>(
+        assets::ResidencyBudget{.source_bytes = 16 * 1024 * 1024,
+                                .prepared_cpu_bytes = 16 * 1024 * 1024,
+                                .gpu_bytes = 16 * 1024 * 1024,
+                                .audio_bytes = 16 * 1024 * 1024,
+                                .temporary_bytes = 16 * 1024 * 1024});
+    REQUIRE(assets.configure_async_requests(executor, residency));
+    assets::MandatoryPublicationScope leases(assets, assets::AssetLeaseLookupScope::Runtime);
+    const assets::AudioAssetRequest request{.path = "project:/assets/voice-en.wav",
+                                            .mode = AudioLoadMode::Auto,
+                                            .kind = AudioClipKind::Voice};
+    assets::MandatoryAssetRequestGroup group(
+        assets, {assets::StructuredAssetRequestDescriptor{
+                    .request = request,
+                    .cache_key = assets::make_audio_cache_key(
+                        request, assets.source_generation_on_owner())}});
+    REQUIRE(executor.run_until_idle(128));
+    group.poll_on_owner();
+    auto ready = group.take_ready_leases_on_owner();
+    REQUIRE(ready);
+    auto tx =
+        leases.begin_transaction_on_owner(std::move(*ready), assets.source_generation_on_owner());
+    REQUIRE(tx.commit_on_owner(false));
+
+    const auto logical = core::AssetId::create("voice-logical").value();
+    const auto physical = core::AssetId::create("voice-en").value();
+    struct Resolver final : RuntimeAudioAssetResolver {
+        Resolver(core::AssetId logical_in, core::AssetId physical_in)
+            : logical_id(std::move(logical_in)), physical_id(std::move(physical_in))
+        {
+        }
+        core::AssetId logical_id;
+        core::AssetId physical_id;
+        [[nodiscard]] std::optional<std::string>
+        resolve(const core::AssetId& asset, core::compiled::AudioPurpose) const override
+        {
+            return asset == logical_id ? std::optional<std::string>{"project:/assets/voice-en.wav"}
+                                       : std::nullopt;
+        }
+        [[nodiscard]] std::optional<core::AssetId>
+        physical_asset(const core::AssetId& asset, core::compiled::AudioPurpose) const override
+        {
+            return asset == logical_id ? std::optional{physical_id} : std::nullopt;
+        }
+    } resolver{logical, physical};
+
+    RuntimeAudioAdapter adapter(audio, resolver, assets);
+    const auto owner = core::PresentationOwner{
+        core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)}};
+    const auto hero = core::CharacterId::create("hero").value();
+    const auto op = core::AudioOperationId::from_number(77);
+    REQUIRE(adapter.apply(
+        core::AudioOperation{.id = op,
+                             .action = core::compiled::AudioAction::Play,
+                             .purpose = core::compiled::AudioPurpose::Voice,
+                             .pause_policy = core::compiled::AudioPausePolicy::Gameplay,
+                             .audio_owner = owner,
+                             .asset = logical,
+                             .start_ms = 200,
+                             .speaker = hero,
+                             .speech_sync = true}));
+
+    const auto render_ms = [&](std::size_t ms) {
+        std::vector<float> pcm(ms * 48 * 2, 0.0F);
+        REQUIRE(mixer->read_headless_pcm(pcm));
+        audio.update(static_cast<float>(ms) / 1000.0F);
+    };
+
+    const auto initial = adapter.voice_playhead(op);
+    REQUIRE(initial.available());
+    CHECK(initial.physical_asset == physical);
+    CHECK(initial.active);
+    CHECK(initial.playing);
+    CHECK(*initial.position_ms == Catch::Approx(200.0).margin(1.0));
+
+    // Miniaudio pulls in 512-frame (~10.67 ms) engine blocks, so reading 100 ms
+    // advances the source cursor by ceil(4800 / 512) * 512 = 5120 frames (~106.67 ms).
+    render_ms(100);
+    const auto advanced = adapter.voice_playhead(op);
+    REQUIRE(advanced.available());
+    CHECK(*advanced.position_ms >= 300.0);
+    CHECK(*advanced.position_ms <= 315.0);
+    CHECK(adapter.take_speech_frame().sample(hero).voice_active);
+
+    adapter.set_gameplay_paused(true);
+    render_ms(50);
+    const auto paused = adapter.voice_playhead(op);
+    REQUIRE(paused.available());
+    CHECK(paused.active);
+    CHECK_FALSE(paused.playing);
+    CHECK(*paused.position_ms == Catch::Approx(*advanced.position_ms).margin(0.5));
+    adapter.set_gameplay_paused(false);
+
+    REQUIRE(adapter.seek(core::AudioSeekOperation{
+        .generation = 1,
+        .target = core::AudioPurposeOperationTarget{core::compiled::AudioPurpose::Voice, owner},
+        .time_ms = 600}));
+    CHECK_FALSE(adapter.voice_playhead(op).available());
+    render_ms(20);
+    adapter.poll_preparations();
+    const auto after_seek = adapter.voice_playhead(op);
+    REQUIRE(after_seek.available());
+    CHECK(*after_seek.position_ms >= 600.0);
+    CHECK(*after_seek.position_ms <= 640.0);
+
+    // Advance past 1000 ms recording end -> playhead becomes unavailable.
+    render_ms(500);
+    CHECK_FALSE(adapter.voice_playhead(op).available());
+    leases.clear_on_owner();
+    executor.begin_shutdown();
+    (void)executor.dispatch_owner_completions(std::numeric_limits<std::size_t>::max());
+    assets.bind_audio_loader(nullptr);
+}
+
 TEST_CASE("miniaudio rejects inconsistent execution configuration with typed diagnostics")
 {
     auto assets = audio_assets();

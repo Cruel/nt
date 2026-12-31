@@ -87,6 +87,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/spatial_stage.hpp
     engine/include/noveltea/core/spatial_stage_persistence.hpp
     engine/include/noveltea/core/speech_sync_mode.hpp
+    engine/include/noveltea/core/voice_playhead.hpp
     engine/include/noveltea/core/stage_acoustics.hpp
     engine/include/noveltea/core/stage_audio.hpp
     engine/include/noveltea/core/audio_spatial_source.hpp

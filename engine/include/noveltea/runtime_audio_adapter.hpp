@@ -5,6 +5,7 @@
 #include "noveltea/audio/audio_system.hpp"
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/core/runtime_messages.hpp"
+#include "noveltea/core/voice_playhead.hpp"
 #include "noveltea/presentation/runtime_presentation.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/stage_acoustics.hpp"
@@ -46,6 +47,13 @@ public:
 
     [[nodiscard]] virtual std::optional<std::string>
     resolve(const core::AssetId& asset, core::compiled::AudioPurpose purpose) const = 0;
+    // Resolved concrete physical recording Asset behind a logical Audio Asset for this purpose.
+    [[nodiscard]] virtual std::optional<core::AssetId>
+    physical_asset(const core::AssetId& asset, core::compiled::AudioPurpose purpose) const
+    {
+        return resolve(asset, purpose).has_value() ? std::optional<core::AssetId>{asset}
+                                                   : std::nullopt;
+    }
     // Default markers belong to the resolved physical Asset, never its logical alias.
     [[nodiscard]] virtual std::optional<core::compiled::AudioLoopRange>
     physical_loop_range(const core::AssetId& asset, core::compiled::AudioPurpose purpose) const
@@ -118,6 +126,12 @@ public:
     [[nodiscard]] float cinematic_duck_gain(core::compiled::AudioPurpose purpose) const noexcept;
     // Owner-thread aggregation once per presentation frame.
     [[nodiscard]] core::SpeechSignalFrame take_speech_frame();
+    // Occurrence-scoped Voice Playhead sample for one live Voice operation, guarded against
+    // candidate replacement, locale switches, pending seeks, ended voices and stale generations.
+    [[nodiscard]] core::VoicePlayheadSample
+    voice_playhead(core::AudioOperationId operation,
+                   std::optional<std::uint64_t> expected_generation = std::nullopt) const noexcept;
+    [[nodiscard]] std::vector<core::VoicePlayheadSample> voice_playheads() const;
     // A detached preview pause freezes even unscaled Controller voices.
     void set_controller_paused(bool paused) noexcept;
     // Presentation-only playback: never requests assets or creates runtime operations.
@@ -248,7 +262,9 @@ private:
         double gain = 1.0;
         double pan = 0.0;
         AudioTrackId track;
+        core::AssetId physical_asset;
         std::string physical_path;
+        std::uint64_t playhead_generation = 0;
         std::optional<core::AudioOperationId> termination;
         bool locale_suspended = false;
         bool stopping = false;
@@ -435,6 +451,7 @@ private:
         std::uint64_t generation = 0;
         AudioTrackId track;
         core::AssetId asset;
+        std::optional<core::AssetId> physical_asset = std::nullopt;
         std::optional<core::AudioOperationId> operation;
         std::optional<double> normalized_progress;
         assets::AudioAssetRequest request;
@@ -544,6 +561,7 @@ private:
     std::uint64_t m_locale_transition_generation = 0;
     std::uint64_t m_next_desired_track = 1;
     std::uint64_t m_track_generation = 0;
+    std::uint64_t m_next_playhead_generation = 1;
     std::uint64_t m_next_source_seed = 1;
     std::uint64_t m_source_admission = 0;
     bool m_detached = false;

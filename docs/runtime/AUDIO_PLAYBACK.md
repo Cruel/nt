@@ -263,6 +263,34 @@ A **Skip** settles directly on the final soundscape.
   not restart the attack. A cue can opt out with `duck: false`.
 - Ducking uses rendered audio time, not gameplay time. It resets only after a new session is accepted.
 
+## Voice Playhead and Dialogue Voice serialization
+
+`RuntimeAudioAdapter::voice_playhead()` exposes a backend-neutral `core::VoicePlayheadSample`
+(`engine/include/noveltea/core/voice_playhead.hpp`) keyed by exact `core::AudioOperationId`, returning the
+resolved physical recording `core::AssetId`, `active`/`playing` status, monotonic playback generation, and
+current position in absolute recording milliseconds (including `startMs`).
+
+- Simultaneous recordings by the same speaker keep distinct Voice Playheads. Speaker-level RMS
+  `SpeechSignalFrame` continues operating unchanged for speech-reactive presentation.
+- Playhead reads return `Unavailable` across candidate replacement, active locale replacement, in-flight
+  seeks, missing or non-finite backend positions, stopping/ended voices, and stale playback generations.
+- Mixer handles, decoder positions, and raw audio timestamps never enter `SessionState` or Save File V1.
+
+Within a Dialogue Line (`RuntimeSession`), speech-synchronized (`speechSync: true`) Voice cues serialize in
+order under the Line's causal lifetime:
+
+- A single eligible speech-synchronized line-start Voice cue (`offset: 0`) covers the Line automatically.
+- Voice cues start when reveal crosses their start boundary (including offset `0`) before any playhead wait.
+- Revealing rapidly across multiple synchronized Voice cues queues subsequent recordings in order so they
+  never overlap; each queued Voice starts when the preceding one finishes.
+- On a synchronized Voice cue, `waitForCompletion: true` gates Line completion (`can_continue` / `Continue`)
+  without blocking subsequent mid-line cues during that Voice's span. Unsynchronized (`speechSync: false`)
+  awaited Voice and SFX cues keep their blocking cue-traversal behavior.
+- Manual `Continue` stops the active synchronized recording and discards remaining queued recordings when
+  none requires completion. `autoWaitForVoice` waits across active and queued Line recordings; Skip honors
+  each cue's `skipBehavior` (`stop`, `suppress`, `play`); Replay settles serialized Voice boundaries from
+  recorded audio outcomes rather than live mixer timing.
+
 ## Filters
 
 - A declaration is identified by declaring owner, target and filter kind.
@@ -318,7 +346,8 @@ are not repeated on the backend.
 - Stage video audio: `[stage-video-audio]`. Rendered PCM against the picture in
   `tests/host/miniaudio_build_mode_tests.cpp`, cursors in `tests/render/world_transition_tests.cpp`
 - `noveltea_host_tests`: `tests/script/runtime_audio_adapter_tests.cpp`,
-  `tests/host/miniaudio_build_mode_tests.cpp`
+  `tests/host/miniaudio_build_mode_tests.cpp` (including `[voice-playhead]`)
+- Dialogue Voice serialization: `[voice-playhead]` in `tests/script/typed_runtime_session_audio_tests.cpp`
 - Preview audio and the backend: `tests/host/audio_preview_adapter_tests.cpp`,
   `apps/sandbox/tests/audio_dsp_smoke.cpp`
 

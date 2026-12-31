@@ -407,10 +407,9 @@ std::optional<double> AudioSystem::track_position_ms(const AudioTrackId& track_i
     if (found == m_tracks.end())
         return std::nullopt;
     for (auto voice = found->second.rbegin(); voice != found->second.rend(); ++voice) {
-        if (!m_backend->voice_active(voice->voice))
+        if (voice->stop_after_fade || !m_backend->voice_active(voice->voice))
             continue;
-        if (auto position = m_backend->voice_position_ms(voice->voice))
-            return *position;
+        return m_backend->voice_position_ms(voice->voice);
     }
     return std::nullopt;
 }

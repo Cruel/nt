@@ -891,11 +891,45 @@ TEST_CASE("Dialogue reveal crosses audio cues exactly once and resumes after can
     auto voice = session->dispatch(core::RuntimeInputMessage{
         core::AdvanceDialogueRevealInput{frame, dialogue, segment, 1.0, false}});
     REQUIRE(voice.diagnostics.empty());
+    if (speech_sync) {
+        // A synchronized Voice cue's waitForCompletion gates Line completion without
+        // blocking subsequent mid-line cues during that Voice's span.
+        REQUIRE(presentation.audio_operations.size() == 3);
+        const auto awaited = presentation.audio_operations[1];
+        CHECK(awaited.purpose == core::compiled::AudioPurpose::Voice);
+        CHECK(awaited.speaker == make_id<core::CharacterIdTag>("hero"));
+        CHECK(awaited.speech_sync);
+        CHECK(presentation.audio_operations[2].purpose ==
+              core::compiled::AudioPurpose::SoundEffect);
+        CHECK(presentation.audio_operations[2].causality == core::compiled::AudioCausality::Causal);
+        REQUIRE(session->current_line_voice_operations().size() == 1);
+        CHECK(session->current_line_voice_operations().front() == awaited.id);
+        CHECK(awaited.gain == Catch::Approx(0.75));
+        CHECK(awaited.pan == Catch::Approx(-0.25));
+        REQUIRE(awaited.completion_owner);
+        REQUIRE(awaited.completion);
+        REQUIRE(std::holds_alternative<core::AudioFlowBlockerHandle>(*awaited.completion));
+        CHECK_FALSE(published_view(voice).can_continue);
+        CHECK(session->dispatch(core::ContinueInput{}).disposition ==
+              runtime::RuntimeInputDisposition::Unhandled);
+
+        auto cancelled = session->dispatch(core::RuntimeInputMessage{
+            core::CancelAudioInput{awaited.id, *awaited.completion_owner, *awaited.completion}});
+        REQUIRE(cancelled.diagnostics.empty());
+        CHECK(presentation.audio_operations.size() == 3);
+        CHECK(published_view(cancelled).can_continue);
+        REQUIRE(session->current_line_voice_operations().size() == 1);
+        CHECK(session->current_line_voice_operations().front() == awaited.id);
+        REQUIRE(session->dispatch(core::ContinueInput{}).diagnostics.empty());
+        CHECK(session->current_line_voice_operations().empty());
+        return;
+    }
+
     REQUIRE(presentation.audio_operations.size() == 2);
     const auto awaited = presentation.audio_operations.back();
     CHECK(awaited.purpose == core::compiled::AudioPurpose::Voice);
     CHECK(awaited.speaker == make_id<core::CharacterIdTag>("hero"));
-    CHECK(awaited.speech_sync == speech_sync);
+    CHECK_FALSE(awaited.speech_sync);
     REQUIRE(session->current_line_voice_operations().size() == 1);
     CHECK(session->current_line_voice_operations().front() == awaited.id);
     CHECK(awaited.gain == Catch::Approx(0.75));
@@ -1049,6 +1083,314 @@ TEST_CASE("A Session loop follows one Room across visits, Save, Load and Rollbac
     commit_load_candidate(fixture, near);
     CHECK(origin(fixture.presentation, water));
     CHECK_FALSE(origin(fixture.presentation, bell));
+}
+
+TEST_CASE("Synchronized Dialogue Voice cues start at offset 0, auto-cover single line-start, "
+          "serialize without overlap, and obey Continue, Skip, teardown, and Replay",
+          "[voice-playhead][speech-signal]")
+{
+    const auto make_voice = [](const char* id, std::uint64_t offset, bool wait_for_completion,
+                               const char* skip_behavior = "stop", bool speech_sync = true) {
+        return jsoncons::json::object(
+            {{"id", id},
+             {"kind", "voice"},
+             {"position", jsoncons::json::object({{"offset", offset}, {"order", 0}})},
+             {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-voice"}})},
+             {"pausePolicy", "gameplay"},
+             {"gain", 1.0},
+             {"pan", 0.0},
+             {"waitForCompletion", wait_for_completion},
+             {"speechSync", speech_sync},
+             {"skipBehavior", skip_behavior}});
+    };
+    const auto make_sfx = [](const char* id, std::uint64_t offset) {
+        return jsoncons::json::object(
+            {{"id", id},
+             {"kind", "sound-effect"},
+             {"position", jsoncons::json::object({{"offset", offset}, {"order", 0}})},
+             {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-voice"}})},
+             {"pausePolicy", "gameplay"},
+             {"gain", 0.5},
+             {"pan", 0.0},
+             {"waitForCompletion", false},
+             {"causality", "causal"},
+             {"synchronized", false},
+             {"skipBehavior", "suppress"}});
+    };
+
+    SECTION("Single line-start synchronized Voice starts at offset 0, auto-covers Line, and gates "
+            "only Line completion")
+    {
+        auto project = make_dialogue_cue_project(
+            jsoncons::json::array({make_voice("v0", 0, true), make_sfx("mid-sfx", 2)}),
+            "dialogue-voice-offset0.json", {}, "hero");
+        test_support::MemoryScriptSource sources;
+        ScriptRuntime runtime;
+        REQUIRE(runtime.initialize({&sources}));
+        prepare_project_scripts(runtime, project);
+        FakePresentationRuntime presentation;
+        core::TypedMemorySaveSlotStore saves;
+        auto created =
+            test_support::create_runtime_session(project, runtime, presentation, saves, "en");
+        REQUIRE(created);
+        auto session = std::move(created).value();
+
+        auto started = session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
+        REQUIRE(started.diagnostics.empty());
+        const auto& start_view = published_view(started);
+        REQUIRE(start_view.dialogue);
+        REQUIRE(start_view.dialogue->segment);
+        const auto frame = start_view.dialogue->frame;
+        const auto dialogue = start_view.dialogue->dialogue;
+        const auto segment = *start_view.dialogue->segment;
+
+        // Crossing offset 0 starts the Voice immediately before any reveal progress > 0.
+        auto at_zero = session->dispatch(core::RuntimeInputMessage{
+            core::AdvanceDialogueRevealInput{frame, dialogue, segment, 0.0, false}});
+        REQUIRE(at_zero.diagnostics.empty());
+        REQUIRE(presentation.audio_operations.size() == 1);
+        const auto v0 = presentation.audio_operations.front();
+        CHECK(v0.purpose == core::compiled::AudioPurpose::Voice);
+        CHECK(v0.synchronized);
+        REQUIRE(v0.completion_owner);
+        REQUIRE(v0.completion);
+        const auto active_voice = session->active_synchronized_line_voice();
+        REQUIRE(active_voice);
+        CHECK(active_voice->cue_id == make_id<core::DialogueCueIdTag>("v0"));
+        CHECK(active_voice->operation == v0.id);
+        CHECK(active_voice->covers_line);
+        CHECK(active_voice->wait_for_completion);
+        CHECK(active_voice->queued_count == 0);
+        CHECK_FALSE(session->has_queued_line_voice_operations());
+
+        // Mid-line SFX still crosses during v0's span while Continue stays gated.
+        auto revealed = session->dispatch(core::RuntimeInputMessage{
+            core::AdvanceDialogueRevealInput{frame, dialogue, segment, 1.0, false}});
+        REQUIRE(revealed.diagnostics.empty());
+        REQUIRE(presentation.audio_operations.size() == 2);
+        CHECK(presentation.audio_operations.back().purpose ==
+              core::compiled::AudioPurpose::SoundEffect);
+        CHECK_FALSE(published_view(revealed).can_continue);
+        CHECK(session->dispatch(core::ContinueInput{}).disposition ==
+              runtime::RuntimeInputDisposition::Unhandled);
+
+        // Save File V1 stays clean of live audio handles/timestamps.
+        const auto save_state = core::make_save_state(project, session->presentation_state());
+        REQUIRE(save_state);
+        CHECK(save_state.value().flow_stack.size() == 1);
+
+        // Completing v0 unblocks Continue.
+        auto done = session->dispatch(core::RuntimeInputMessage{
+            core::CompleteAudioInput{v0.id, *v0.completion_owner, *v0.completion}});
+        REQUIRE(done.diagnostics.empty());
+        CHECK_FALSE(session->active_synchronized_line_voice().has_value());
+        CHECK(published_view(done).can_continue);
+        REQUIRE(session->dispatch(core::ContinueInput{}).diagnostics.empty());
+    }
+
+    SECTION("Multiple synchronized Voices serialize without overlap and Manual Continue stops "
+            "remaining recordings when none requires completion")
+    {
+        auto project = make_dialogue_cue_project(
+            jsoncons::json::array({make_voice("v1", 0, false), make_voice("v2", 2, false),
+                                   make_sfx("mid-sfx", 3), make_voice("v3", 4, false)}),
+            "dialogue-voice-serialize.json", {}, "hero");
+        test_support::MemoryScriptSource sources;
+        ScriptRuntime runtime;
+        REQUIRE(runtime.initialize({&sources}));
+        prepare_project_scripts(runtime, project);
+        FakePresentationRuntime presentation;
+        core::TypedMemorySaveSlotStore saves;
+        auto created =
+            test_support::create_runtime_session(project, runtime, presentation, saves, "en");
+        REQUIRE(created);
+        auto session = std::move(created).value();
+
+        auto started = session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
+        REQUIRE(started.diagnostics.empty());
+        const auto& view = published_view(started);
+        const auto frame = view.dialogue->frame;
+        const auto dialogue = view.dialogue->dialogue;
+        const auto segment = *view.dialogue->segment;
+
+        // Instant reveal to 1.0 starts ONLY v1 (plus mid-sfx) and queues v2 and v3.
+        auto fast = session->dispatch(core::RuntimeInputMessage{
+            core::AdvanceDialogueRevealInput{frame, dialogue, segment, 1.0, false}});
+        REQUIRE(fast.diagnostics.empty());
+        REQUIRE(presentation.audio_operations.size() == 2);
+        const auto v1 = presentation.audio_operations[0];
+        CHECK(v1.purpose == core::compiled::AudioPurpose::Voice);
+        CHECK(presentation.audio_operations[1].purpose ==
+              core::compiled::AudioPurpose::SoundEffect);
+        const auto active1 = session->active_synchronized_line_voice();
+        REQUIRE(active1);
+        CHECK(active1->cue_id == make_id<core::DialogueCueIdTag>("v1"));
+        CHECK_FALSE(active1->covers_line);
+        CHECK(active1->queued_count == 2);
+        CHECK(session->has_queued_line_voice_operations());
+
+        // Ending v1 starts v2; stale v1 termination does not advance again.
+        REQUIRE(
+            session->dispatch(core::AcknowledgeAudioTerminationInput{v1.id}).diagnostics.empty());
+        REQUIRE(presentation.audio_operations.size() == 3);
+        const auto v2 = presentation.audio_operations[2];
+        CHECK(v2.purpose == core::compiled::AudioPurpose::Voice);
+        const auto active2 = session->active_synchronized_line_voice();
+        REQUIRE(active2);
+        CHECK(active2->cue_id == make_id<core::DialogueCueIdTag>("v2"));
+        CHECK(active2->operation == v2.id);
+        CHECK(active2->queued_count == 1);
+        REQUIRE(
+            session->dispatch(core::AcknowledgeAudioTerminationInput{v1.id}).diagnostics.empty());
+        CHECK(presentation.audio_operations.size() == 3);
+
+        // Manual Continue stops v2 and discards queued v3.
+        auto continued = session->dispatch(core::ContinueInput{});
+        REQUIRE(continued.diagnostics.empty());
+        REQUIRE(presentation.audio_operations.size() == 4);
+        const auto stop_op = presentation.audio_operations.back();
+        CHECK(stop_op.action == core::compiled::AudioAction::Stop);
+        CHECK(stop_op.purpose == core::compiled::AudioPurpose::Voice);
+        REQUIRE(std::holds_alternative<core::AudioPlaybackOperationTarget>(stop_op.target));
+        CHECK(std::get<core::AudioPlaybackOperationTarget>(stop_op.target).operation == v2.id);
+        CHECK_FALSE(session->active_synchronized_line_voice().has_value());
+        CHECK_FALSE(session->has_queued_line_voice_operations());
+    }
+
+    SECTION("Queued waitForCompletion blocks Manual Continue; Skip honors stop/suppress/play; "
+            "StopRuntimeInput tears down queue")
+    {
+        auto project = make_dialogue_cue_project(
+            jsoncons::json::array({make_voice("v1", 0, false, "stop"),
+                                   make_voice("v2", 2, true, "play"),
+                                   make_voice("v3", 4, false, "suppress")}),
+            "dialogue-voice-skip.json", {}, "hero");
+        test_support::MemoryScriptSource sources;
+        ScriptRuntime runtime;
+        REQUIRE(runtime.initialize({&sources}));
+        prepare_project_scripts(runtime, project);
+        FakePresentationRuntime presentation;
+        core::TypedMemorySaveSlotStore saves;
+        auto created =
+            test_support::create_runtime_session(project, runtime, presentation, saves, "en");
+        REQUIRE(created);
+        auto session = std::move(created).value();
+
+        auto started = session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
+        REQUIRE(started.diagnostics.empty());
+        const auto& view = published_view(started);
+        const auto frame = view.dialogue->frame;
+        const auto dialogue = view.dialogue->dialogue;
+        const auto segment = *view.dialogue->segment;
+
+        REQUIRE(
+            session
+                ->dispatch(core::AdvanceDialogueRevealInput{frame, dialogue, segment, 1.0, false})
+                .diagnostics.empty());
+        REQUIRE(presentation.audio_operations.size() == 1);
+        // Queued v2 requires completion -> Manual Continue is rejected.
+        CHECK(session->dispatch(core::ContinueInput{}).disposition ==
+              runtime::RuntimeInputDisposition::Unhandled);
+
+        // FastForward stops skippable v1, drops queued suppress v3, starts play v2, and stays gated
+        // because v2 is skipBehavior=play + waitForCompletion=true.
+        auto skipped = session->dispatch(core::FastForwardInput{});
+        REQUIRE(skipped.diagnostics.empty());
+        REQUIRE(presentation.audio_operations.size() == 3);
+        CHECK(presentation.audio_operations[1].action == core::compiled::AudioAction::Stop);
+        const auto v2 = presentation.audio_operations[2];
+        CHECK(v2.action == core::compiled::AudioAction::Play);
+        REQUIRE(v2.completion_owner);
+        REQUIRE(v2.completion);
+        const auto active = session->active_synchronized_line_voice();
+        REQUIRE(active);
+        CHECK(active->cue_id == make_id<core::DialogueCueIdTag>("v2"));
+        CHECK(active->queued_count == 0);
+        CHECK_FALSE(published_view(skipped).can_continue);
+
+        // Completing v2 unlocks the Line; StopRuntimeInput tears down cleanly.
+        auto done = session->dispatch(
+            core::CompleteAudioInput{v2.id, *v2.completion_owner, *v2.completion});
+        REQUIRE(done.diagnostics.empty());
+        CHECK(published_view(done).can_continue);
+        REQUIRE(session->dispatch(core::StopRuntimeInput{}).diagnostics.empty());
+        CHECK_FALSE(session->active_synchronized_line_voice().has_value());
+    }
+
+    SECTION("Replay matches serialized synchronized Voice boundaries deterministically")
+    {
+        auto project = make_dialogue_cue_project(
+            jsoncons::json::array({make_voice("v1", 0, false), make_voice("v2", 2, true)}),
+            "dialogue-voice-replay.json", {}, "hero");
+        struct ReplayHarness {
+            std::unique_ptr<test_support::MemoryScriptSource> sources;
+            std::unique_ptr<ScriptRuntime> runtime;
+            std::unique_ptr<FakePresentationRuntime> presentation;
+            std::unique_ptr<core::TypedMemorySaveSlotStore> saves;
+            std::unique_ptr<runtime::RuntimeSession> session;
+        };
+        const auto run_session = [&] {
+            ReplayHarness h{std::make_unique<test_support::MemoryScriptSource>(),
+                            std::make_unique<ScriptRuntime>(),
+                            std::make_unique<FakePresentationRuntime>(),
+                            std::make_unique<core::TypedMemorySaveSlotStore>(), nullptr};
+            REQUIRE(h.runtime->initialize({h.sources.get()}));
+            prepare_project_scripts(*h.runtime, project);
+            auto created = test_support::create_runtime_session(project, *h.runtime,
+                                                                *h.presentation, *h.saves, "en");
+            REQUIRE(created);
+            h.session = std::move(created).value();
+            return h;
+        };
+
+        auto live_h = run_session();
+        auto& live = live_h.session;
+        auto& live_pres = live_h.presentation;
+        REQUIRE(live->dispatch(core::BeginPlaybackInput{}).diagnostics.empty());
+        auto live_start = live->dispatch(core::StartRuntimeInput{});
+        REQUIRE(live_start.diagnostics.empty());
+        const auto live_dlg = *published_view(live_start).dialogue;
+        REQUIRE(live->dispatch(core::AdvanceDialogueRevealInput{live_dlg.frame, live_dlg.dialogue,
+                                                                *live_dlg.segment, 1.0, false})
+                    .diagnostics.empty());
+        REQUIRE(live_pres->audio_operations.size() == 1);
+        const auto live_v1 = live_pres->audio_operations.front();
+        REQUIRE(
+            live->dispatch(core::AcknowledgeAudioTerminationInput{live_v1.id}).diagnostics.empty());
+        REQUIRE(live_pres->audio_operations.size() == 2);
+        const auto live_v2 = live_pres->audio_operations.back();
+        REQUIRE(live_v2.completion_owner);
+        REQUIRE(live_v2.completion);
+        REQUIRE(live->dispatch(core::CompleteAudioInput{live_v2.id, *live_v2.completion_owner,
+                                                        *live_v2.completion})
+                    .diagnostics.empty());
+        REQUIRE(live->dispatch(core::ContinueInput{}).diagnostics.empty());
+        REQUIRE(live->recorded_audio_boundaries().size() == 2);
+
+        auto rep_h = run_session();
+        auto& replay = rep_h.session;
+        auto& rep_pres = rep_h.presentation;
+        REQUIRE(replay->dispatch(core::ReplayPlaybackInput{live->recorded_audio_seek_receipts()})
+                    .diagnostics.empty());
+        auto rep_start = replay->dispatch(core::StartRuntimeInput{});
+        REQUIRE(rep_start.diagnostics.empty());
+        const auto rep_dlg = *published_view(rep_start).dialogue;
+        REQUIRE(replay
+                    ->dispatch(core::AdvanceDialogueRevealInput{rep_dlg.frame, rep_dlg.dialogue,
+                                                                *rep_dlg.segment, 1.0, false})
+                    .diagnostics.empty());
+        REQUIRE(rep_pres->audio_operations.size() == 1);
+        // Replay boundary 0 (Terminated v1) starts v2 deterministically.
+        REQUIRE(replay->dispatch(live->recorded_audio_boundaries()[0].input).diagnostics.empty());
+        REQUIRE(rep_pres->audio_operations.size() == 2);
+        CHECK(replay->dispatch(core::ContinueInput{}).disposition ==
+              runtime::RuntimeInputDisposition::Unhandled);
+        // Replay boundary 1 (Completed v2) unlocks Continue.
+        auto rep_done = replay->dispatch(live->recorded_audio_boundaries()[1].input);
+        REQUIRE(rep_done.diagnostics.empty());
+        CHECK(published_view(rep_done).can_continue);
+        REQUIRE(replay->dispatch(core::ContinueInput{}).diagnostics.empty());
+    }
 }
 
 } // namespace noveltea::script::test

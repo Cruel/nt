@@ -234,6 +234,12 @@ public:
         m_dependencies.runtime_ui.append_speech_signal(frame, gameplay_paused);
         return frame;
     }
+    [[nodiscard]] core::VoicePlayheadSample
+    voice_playhead(core::AudioOperationId operation,
+                   std::optional<std::uint64_t> expected_generation = std::nullopt) const noexcept
+    {
+        return m_runtime_audio_adapter.voice_playhead(operation, expected_generation);
+    }
     [[nodiscard]] bool accepts(GameSessionGeneration generation) const noexcept
     {
         return generation == m_session_generation;

@@ -18,6 +18,7 @@
 #include <cassert>
 #include <chrono>
 #include <cmath>
+#include <deque>
 #include <limits>
 #include <map>
 #include <memory>
@@ -265,6 +266,25 @@ struct RuntimeSession::Impl final : RuntimeCommandGatewayServices {
     struct DialogueAudioWait : DialogueCueWait {
         core::AudioFlowBlockerHandle completion;
     };
+    struct SynchronizedDialogueVoiceEntry {
+        core::DialogueCueId cue_id;
+        core::AudioOperation operation;
+        bool wait_for_completion = false;
+        bool covers_line = false;
+    };
+    struct ActiveDialogueVoiceState {
+        core::FlowFrameId frame;
+        core::DialogueId dialogue;
+        core::DialogueSegmentId segment;
+        std::optional<core::InputFlowBlockerHandle> wait;
+        std::optional<SynchronizedDialogueVoiceEntry> active;
+        std::deque<SynchronizedDialogueVoiceEntry> queued;
+    };
+    struct StoppedSynchronizedVoiceCompletion {
+        core::AudioOperationId operation;
+        core::FlowFrameId owner;
+        core::AudioCompletionHandle completion;
+    };
     struct DialoguePresentationWait : DialogueCueWait {
         core::PresentationFlowBlockerHandle completion;
     };
@@ -342,6 +362,20 @@ struct RuntimeSession::Impl final : RuntimeCommandGatewayServices {
     [[nodiscard]] const core::SessionState& presentation_state() const noexcept;
     [[nodiscard]] std::optional<core::SeenContentId> current_text_identity() const;
     [[nodiscard]] std::span<const core::AudioOperationId> current_line_voice_operations() const;
+    [[nodiscard]] std::optional<RuntimeSession::ActiveSynchronizedLineVoice>
+    active_synchronized_line_voice() const;
+    [[nodiscard]] bool has_queued_line_voice_operations() const noexcept;
+    [[nodiscard]] bool dialogue_voice_state_matches_current_line() const noexcept;
+    [[nodiscard]] bool synchronized_dialogue_voice_requires_completion() const noexcept;
+    [[nodiscard]] core::Diagnostics
+    enqueue_synchronized_dialogue_voice(const core::DialogueFrame& frame,
+                                        SynchronizedDialogueVoiceEntry entry);
+    [[nodiscard]] core::Diagnostics stop_active_synchronized_dialogue_voice();
+    [[nodiscard]] core::Diagnostics advance_synchronized_dialogue_voice_queue();
+    [[nodiscard]] core::Diagnostics
+    handle_synchronized_dialogue_voice_termination(core::AudioOperationId operation);
+    void sync_dialogue_voice_state(bool stop_active_if_departed);
+    void clear_dialogue_voice_state() noexcept;
     [[nodiscard]] std::size_t pending_command_count() const noexcept;
     [[nodiscard]] RuntimeCommandGateway& gateway() noexcept;
     [[nodiscard]] const RuntimeCommandGateway& gateway() const noexcept;
@@ -647,6 +681,8 @@ struct RuntimeSession::Impl final : RuntimeCommandGatewayServices {
     std::vector<SceneEventAudioOperation> m_scene_event_audio_operations;
     std::optional<core::AudioOperation> m_pending_audio;
     std::optional<DialogueAudioWait> m_dialogue_audio_wait;
+    std::optional<ActiveDialogueVoiceState> m_dialogue_voice_state;
+    std::vector<StoppedSynchronizedVoiceCompletion> m_stopped_dialogue_voice_completions;
     std::optional<core::InputFlowBlockerHandle> m_line_voice_wait;
     std::vector<core::AudioOperationId> m_line_voice_operations;
     std::optional<DialoguePresentationWait> m_dialogue_presentation_wait;

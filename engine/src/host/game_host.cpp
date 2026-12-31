@@ -2800,6 +2800,7 @@ VnPlaybackFrame GameHost::vn_playback_frame() const
     if (const auto identity = session.current_text_identity())
         frame.seen = session.profile_state().seen().contains(*identity);
     frame.voice_pending =
+        session.has_queued_line_voice_operations() ||
         std::ranges::any_of(session.current_line_voice_operations(), [this](auto operation) {
             return m_runtime_audio_adapter.voice_operation_pending(operation);
         });

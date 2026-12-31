@@ -42,6 +42,9 @@ public:
     [[nodiscard]] std::optional<std::string>
     resolve(const core::AssetId& asset, core::compiled::AudioPurpose purpose) const override;
 
+    [[nodiscard]] std::optional<core::AssetId>
+    physical_asset(const core::AssetId& asset, core::compiled::AudioPurpose purpose) const override;
+
     [[nodiscard]] std::optional<core::compiled::AudioLoopRange>
     physical_loop_range(const core::AssetId& asset,
                         core::compiled::AudioPurpose purpose) const override;
@@ -50,6 +53,7 @@ public:
 
 private:
     struct PhysicalAudio {
+        core::AssetId physical_id;
         std::string path;
         std::optional<core::compiled::AudioLoopRange> loop_range;
     };
