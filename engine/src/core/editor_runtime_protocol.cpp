@@ -1422,6 +1422,43 @@ decode_input_object(const jsoncons::json& document, const EditorRuntimeProtocolL
         auto id = id_field<DialogueEdgeId>(*input, "edge", diagnostics, path, limits);
         if (id)
             return success(SelectDialogueChoiceInput{std::move(*id)});
+    } else if (*type == "line-interrupt") {
+        exact_fields(*input, {"type", "interrupt", "payload"}, diagnostics, path);
+        auto id = id_field<DialogueInterruptId>(*input, "interrupt", diagnostics, path, limits);
+        std::vector<InterruptPayloadInput> payload;
+        if (const auto* fields = json_access::member(*input, "payload")) {
+            const auto payload_path = std::string(path) + "/payload";
+            if (!fields->is_object()) {
+                diagnostics.push_back(error("editor_protocol.wrong_type",
+                                            "Line Interrupt payload must be an object.",
+                                            payload_path));
+            } else {
+                for (const auto& entry : fields->object_range()) {
+                    const auto field_path = payload_path + "/" + std::string(entry.key());
+                    auto field = DialogueInterruptFieldId::create(std::string(entry.key()));
+                    auto value = runtime_value(entry.value(), diagnostics, field_path, limits);
+                    if (!field || !value || entry.value().is_null())
+                        diagnostics.push_back(error("editor_protocol.invalid_value",
+                                                    "Line Interrupt payload field is invalid.",
+                                                    field_path));
+                    else
+                        payload.push_back({std::move(*field.value_if()), std::move(*value)});
+                }
+            }
+        }
+        if (id && diagnostics.empty())
+            return success(DialogueInterruptInput{std::move(*id), std::move(payload)});
+    } else if (*type == "statement-navigation") {
+        exact_fields(*input, {"type", "direction"}, diagnostics, path);
+        const auto direction = string_field(*input, "direction", diagnostics, path, limits);
+        if (direction && *direction != "previous" && *direction != "next")
+            diagnostics.push_back(error("editor_protocol.invalid_value",
+                                        "Statement direction must be previous or next.",
+                                        std::string(path) + "/direction"));
+        if (diagnostics.empty())
+            return success(StatementNavigationInput{*direction == "previous"
+                                                        ? StatementNavigationDirection::Previous
+                                                        : StatementNavigationDirection::Next});
     } else if (*type == "scene-choice") {
         exact_fields(*input, {"type", "option"}, diagnostics, path);
         auto id = id_field<SceneChoiceOptionId>(*input, "option", diagnostics, path, limits);

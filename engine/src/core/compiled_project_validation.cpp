@@ -807,6 +807,97 @@ private:
         }
     }
 
+    const DialogueInterruptPayloadField* interrupt_field(const DialogueInterruptFieldId& id,
+                                                         const std::string& path)
+    {
+        if (m_interrupt_payload != nullptr) {
+            const auto found =
+                std::ranges::find(*m_interrupt_payload, id, &DialogueInterruptPayloadField::id);
+            if (found != m_interrupt_payload->end())
+                return &*found;
+        }
+        error("compiled_project.interrupt_payload_out_of_scope",
+              "Line Interrupt payload field '" + id.text() +
+                  "' is not declared by an enclosing Line Interrupt.",
+              path + "/fieldId");
+        return nullptr;
+    }
+
+    void validate_interrupt_instance(const InterruptPayloadOperand& operand,
+                                     const std::string& path)
+    {
+        const auto* field = interrupt_field(operand.field, path);
+        if (field && field->type != DialogueInterruptValueType::InteractableInstance)
+            error("compiled_project.interrupt_payload_type_mismatch",
+                  "This operand requires an Interactable Instance payload field.",
+                  path + "/fieldId");
+    }
+
+    void validate_interrupt_value(const InterruptPayloadOperand& operand,
+                                  const PropertyDefinition* declaration, const std::string& path)
+    {
+        const auto* field = interrupt_field(operand.field, path);
+        if (field == nullptr || declaration == nullptr)
+            return;
+        const auto& type = declaration->value_type();
+        const bool compatible = [&] {
+            switch (field->type) {
+            case DialogueInterruptValueType::Boolean:
+                return std::holds_alternative<BooleanPropertyType>(type);
+            case DialogueInterruptValueType::Integer:
+                return std::holds_alternative<IntegerPropertyType>(type) ||
+                       std::holds_alternative<NumberPropertyType>(type);
+            case DialogueInterruptValueType::Number:
+                return std::holds_alternative<NumberPropertyType>(type);
+            // The value of an Enum is checked when the command runs.
+            case DialogueInterruptValueType::String:
+                return std::holds_alternative<StringPropertyType>(type) ||
+                       std::holds_alternative<EnumPropertyType>(type);
+            case DialogueInterruptValueType::InteractableInstance:
+                return std::holds_alternative<StringPropertyType>(type);
+            }
+            return false;
+        }();
+        if (!compatible)
+            error("compiled_project.interrupt_payload_type_mismatch",
+                  "Line Interrupt payload field does not match the Property type.",
+                  path + "/fieldId");
+    }
+
+    void validate_interrupt_comparison(const InterruptPayloadComparison& comparison,
+                                       const std::string& path)
+    {
+        std::visit(
+            [&](const auto& value) {
+                using T = std::decay_t<decltype(value)>;
+                const auto* field = interrupt_field(value.field, path);
+                if (field == nullptr)
+                    return;
+                if constexpr (std::is_same_v<T, InterruptPayloadTruthiness>) {
+                    if (field->type != DialogueInterruptValueType::Boolean)
+                        error("compiled_project.interrupt_payload_type_mismatch",
+                              "Truthy/Falsy requires a Boolean payload field.", path + "/operator");
+                } else {
+                    if (const auto* instance = std::get_if<InteractableInstanceId>(&value.value))
+                        require(m_interactable_instances, *instance, "interactable instance",
+                                path + "/value/interactable");
+                    if (!interrupt_payload_matches(field->type, value.value))
+                        error("compiled_project.interrupt_payload_type_mismatch",
+                              "Comparison value does not match the payload field type.",
+                              path + "/value");
+                    const bool ordered = value.operation != ValueComparisonOperator::Equal &&
+                                         value.operation != ValueComparisonOperator::NotEqual;
+                    if (ordered &&
+                        (field->type == DialogueInterruptValueType::Boolean ||
+                         field->type == DialogueInterruptValueType::InteractableInstance))
+                        error("compiled_project.interrupt_payload_type_mismatch",
+                              "Ordered comparison requires a number or string payload field.",
+                              path + "/operator");
+                }
+            },
+            comparison);
+    }
+
     void validate_condition(const Condition& condition, const std::string& path,
                             const std::unordered_set<VerbSlotId>* interaction_slots = nullptr,
                             const CommandResultKinds* command_results = nullptr)
@@ -865,6 +956,8 @@ private:
                                   operand_path);
                     } else if constexpr (std::is_same_v<T, InteractionSlotOperand>)
                         validate_slot(exact, operand_path);
+                    else if constexpr (std::is_same_v<T, InterruptPayloadOperand>)
+                        validate_interrupt_instance(exact, operand_path);
                     else if constexpr (std::is_same_v<T, CommandResultOperand>)
                         validate_result(exact,
                                         {CommandResultKind::Room, CommandResultKind::Character,
@@ -883,6 +976,8 @@ private:
                                 operand_path + "/interactable");
                     else if constexpr (std::is_same_v<T, InteractionSlotOperand>)
                         validate_slot(exact, operand_path);
+                    else if constexpr (std::is_same_v<T, InterruptPayloadOperand>)
+                        validate_interrupt_instance(exact, operand_path);
                     else
                         validate_result(exact, {CommandResultKind::Interactable}, operand_path);
                 },
@@ -911,6 +1006,8 @@ private:
                                   operand_path);
                     } else if constexpr (std::is_same_v<T, InteractionSlotOperand>)
                         validate_slot(exact, operand_path);
+                    else if constexpr (std::is_same_v<T, InterruptPayloadOperand>)
+                        validate_interrupt_instance(exact, operand_path);
                     else if constexpr (std::is_same_v<T, CommandResultOperand>)
                         validate_result(
                             exact, {CommandResultKind::Character, CommandResultKind::Interactable},
@@ -1061,7 +1158,8 @@ private:
                                 },
                                 comparison.owner);
                             if (!declaration &&
-                                std::holds_alternative<InteractionSlotOperand>(comparison.owner))
+                                (std::holds_alternative<InteractionSlotOperand>(comparison.owner) ||
+                                 std::holds_alternative<InterruptPayloadOperand>(comparison.owner)))
                                 declaration = property(comparison.property_id);
                             using C = std::decay_t<decltype(comparison)>;
                             if constexpr (std::is_same_v<C, IdentityPropertyValueComparison>)
@@ -1074,6 +1172,8 @@ private:
                                       path + "/operator");
                         },
                         value);
+                } else if constexpr (std::is_same_v<T, InterruptPayloadComparison>) {
+                    validate_interrupt_comparison(value, path);
                 } else if constexpr (std::is_same_v<T, TraitPresenceCondition>) {
                     validate_identity(value.owner, path + "/owner");
                     require(m_traits, value.trait, "trait", path + "/trait");
@@ -1089,6 +1189,8 @@ private:
                                         path + "/subject/interactable");
                             else if constexpr (std::is_same_v<S, InteractionSlotOperand>)
                                 validate_slot(subject, path + "/subject");
+                            else if constexpr (std::is_same_v<S, InterruptPayloadOperand>)
+                                validate_interrupt_instance(subject, path + "/subject");
                             else
                                 validate_result(
                                     subject,
@@ -2207,6 +2309,8 @@ private:
                                       operand_path);
                         } else if constexpr (std::is_same_v<T, InteractionSlotOperand>)
                             validate_slot(exact, operand_path);
+                        else if constexpr (std::is_same_v<T, InterruptPayloadOperand>)
+                            validate_interrupt_instance(exact, operand_path);
                         else if constexpr (std::is_same_v<T, CommandResultOperand>)
                             validate_result(exact,
                                             {CommandResultKind::Room, CommandResultKind::Character,
@@ -2225,6 +2329,8 @@ private:
                                     operand_path + "/interactable");
                         else if constexpr (std::is_same_v<T, InteractionSlotOperand>)
                             validate_slot(exact, operand_path);
+                        else if constexpr (std::is_same_v<T, InterruptPayloadOperand>)
+                            validate_interrupt_instance(exact, operand_path);
                         else
                             validate_result(exact, {CommandResultKind::Interactable}, operand_path);
                     },
@@ -2242,6 +2348,8 @@ private:
                                     operand_path + "/interactable");
                         else if constexpr (std::is_same_v<T, InteractionSlotOperand>)
                             validate_slot(exact, operand_path);
+                        else if constexpr (std::is_same_v<T, InterruptPayloadOperand>)
+                            validate_interrupt_instance(exact, operand_path);
                         else
                             validate_result(
                                 exact,
@@ -2274,6 +2382,8 @@ private:
                                       owner_path);
                         } else if constexpr (std::is_same_v<T, InteractionSlotOperand>)
                             validate_slot(exact, owner_path);
+                        else if constexpr (std::is_same_v<T, InterruptPayloadOperand>)
+                            validate_interrupt_instance(exact, owner_path);
                         else if constexpr (std::is_same_v<T, CommandResultOperand>)
                             validate_result(
                                 exact,
@@ -2395,6 +2505,12 @@ private:
                             using T = std::decay_t<decltype(exact)>;
                             if constexpr (std::is_same_v<T, CommandResultOperand>) {
                                 validate_result(exact, {expected_kind}, source_path + "/instance");
+                            } else if constexpr (std::is_same_v<T, InterruptPayloadOperand>) {
+                                if (expected_kind != CommandResultKind::Interactable)
+                                    error("compiled_project.command_operand_type_mismatch",
+                                          "Line Interrupt payload is not a compatible "
+                                          "configuration source.",
+                                          source_path + "/instance");
                             } else if constexpr (std::is_same_v<T, InteractionSlotOperand>) {
                                 // A slot's live subject family is checked when the command
                                 // executes.
@@ -2440,10 +2556,21 @@ private:
                 std::visit(
                     [&](const auto& value) {
                         using T = std::decay_t<decltype(value)>;
-                        if constexpr (std::is_same_v<T, SetGlobalPropertyCommand>)
-                            validate_effect(Effect{SetGlobalProperty{value.property, value.value}},
-                                            command_path);
-                        else if constexpr (std::is_same_v<T, UnlockProfileEntryCommand>) {
+                        if constexpr (std::is_same_v<T, SetGlobalPropertyCommand>) {
+                            if (const auto* scalar = std::get_if<RuntimeValue>(&value.value)) {
+                                validate_effect(Effect{SetGlobalProperty{value.property, *scalar}},
+                                                command_path);
+                            } else {
+                                const auto* declaration = property(value.property);
+                                if (!declaration || !declaration->is_global())
+                                    error("compiled_project.property_scope_mismatch",
+                                          "Gameplay Command requires a Global Property.",
+                                          command_path + "/property");
+                                validate_interrupt_value(
+                                    std::get<InterruptPayloadOperand>(value.value), declaration,
+                                    command_path + "/value");
+                            }
+                        } else if constexpr (std::is_same_v<T, UnlockProfileEntryCommand>) {
                             if (!m_input.profile_declarations.unlocks.contains(value.unlock_id))
                                 error("compiled_project.unknown_unlock", "Unknown Profile Unlock.",
                                       command_path + "/unlockId");
@@ -2489,14 +2616,20 @@ private:
                             if (declaration == nullptr &&
                                 !std::holds_alternative<CurrentRoomOperand>(value.owner) &&
                                 !std::holds_alternative<InteractionSlotOperand>(value.owner) &&
-                                !std::holds_alternative<CommandResultOperand>(value.owner))
+                                !std::holds_alternative<CommandResultOperand>(value.owner) &&
+                                !std::holds_alternative<InterruptPayloadOperand>(value.owner))
                                 error("compiled_project.unresolved_reference",
                                       "Unresolved property reference '" + value.property.text() +
                                           "'.",
                                       command_path + "/property");
                             else if constexpr (std::is_same_v<T, SetPropertyCommand>) {
-                                if (declaration != nullptr &&
-                                    !property_value_matches(*declaration, value.value))
+                                const auto* scalar = std::get_if<RuntimeValue>(&value.value);
+                                if (scalar == nullptr)
+                                    validate_interrupt_value(
+                                        std::get<InterruptPayloadOperand>(value.value), declaration,
+                                        command_path + "/value");
+                                else if (declaration != nullptr &&
+                                         !property_value_matches(*declaration, *scalar))
                                     error("compiled_project.property_type_mismatch",
                                           "Gameplay Command assignment does not match the owner's "
                                           "Property.",
@@ -7403,6 +7536,245 @@ private:
                           "A Sequence block may have at most one Next edge.",
                           path + "/program/blocks/" + block.text());
             validate_flow_target(value.completion, path + "/completion");
+            validate_dialogue_interrupts(value, path);
+        }
+    }
+
+    void validate_interrupt_source(const DialogueInterruptDefinition& interrupt,
+                                   const DialogueInterruptSource& source, const std::string& path)
+    {
+        if (const auto* action = std::get_if<DialogueInterruptInputActionSource>(&source)) {
+            if (!m_input.input_actions.contains(action->action))
+                error("compiled_project.unresolved_reference",
+                      "Line Interrupt names an undeclared Input Action '" + action->action + "'.",
+                      path + "/action");
+        }
+        const auto* connected = std::get_if<DialogueInterruptLayoutSignalSource>(&source);
+        if (connected == nullptr) {
+            if (!interrupt.payload.empty())
+                error("compiled_project.interrupt_source_payload_unavailable",
+                      "Only a Layout Signal can supply a Line Interrupt payload.", path);
+            return;
+        }
+        require(m_layouts, connected->layout, "layout", path + "/layout");
+        const auto layout = std::ranges::find_if(m_input.layouts, [&](const auto& candidate) {
+            return candidate.id == connected->layout;
+        });
+        if (layout == m_input.layouts.end())
+            return;
+        const auto signal = std::ranges::find(layout->contract.signals, connected->signal,
+                                              &LayoutSignalDefinition::id);
+        if (signal == layout->contract.signals.end()) {
+            error("compiled_project.unresolved_nested_reference",
+                  "Line Interrupt names an undeclared Layout Signal.", path + "/signalId");
+            return;
+        }
+        for (const auto& field : interrupt.payload) {
+            const auto declared =
+                std::ranges::find_if(signal->fields, [&](const LayoutSignalFieldDefinition& item) {
+                    return item.id.text() == field.id.text();
+                });
+            const bool compatible =
+                declared != signal->fields.end() && declared->required &&
+                !declared->shape.nullable && [&] {
+                    switch (field.type) {
+                    case DialogueInterruptValueType::Boolean:
+                        return declared->shape.type == LayoutContractValueType::Boolean;
+                    case DialogueInterruptValueType::Integer:
+                        return declared->shape.type == LayoutContractValueType::Integer;
+                    case DialogueInterruptValueType::Number:
+                        return declared->shape.type == LayoutContractValueType::Integer ||
+                               declared->shape.type == LayoutContractValueType::Number;
+                    case DialogueInterruptValueType::String:
+                    case DialogueInterruptValueType::InteractableInstance:
+                        return declared->shape.type == LayoutContractValueType::String;
+                    }
+                    return false;
+                }();
+            if (!compatible)
+                error("compiled_project.interrupt_source_payload_mismatch",
+                      "Layout Signal does not supply required payload field '" + field.id.text() +
+                          "' with a compatible type.",
+                      path + "/signalId");
+        }
+    }
+
+    void validate_dialogue_interrupts(const DialogueDefinition& dialogue, const std::string& path)
+    {
+        std::unordered_set<DialogueBlockId> blocks;
+        for (const auto& block : dialogue.program.blocks)
+            std::visit([&](const auto& value) { blocks.insert(value.id); }, block);
+
+        std::unordered_set<DialogueInterruptRouteId> route_ids;
+        const auto validate_routes = [&](const DialogueInterruptDefinition& interrupt,
+                                         const std::vector<DialogueInterruptRoute>& routes,
+                                         const std::string& routes_path) {
+            m_interrupt_payload = &interrupt.payload;
+            for (std::size_t index = 0; index < routes.size(); ++index) {
+                const auto& route = routes[index];
+                const auto route_path = routes_path + "/" + std::to_string(index);
+                if (!route_ids.insert(route.id).second)
+                    error("compiled_project.duplicate_nested_id",
+                          "Duplicate Line Interrupt route ID in this Dialogue.",
+                          route_path + "/id");
+                if (route.condition)
+                    validate_condition(*route.condition, route_path + "/condition");
+                validate_gameplay_commands(route.effects, route_path + "/effects");
+                const auto* handoff = std::get_if<DialogueInterruptHandoffTarget>(&route.target);
+                const auto& target =
+                    handoff ? handoff->resume_block
+                            : std::get<DialogueInterruptBlockTarget>(route.target).block;
+                if (!blocks.contains(target))
+                    error("compiled_project.unresolved_nested_reference",
+                          "Line Interrupt target block is missing.",
+                          route_path + (handoff ? "/target/resumeBlockId" : "/target/blockId"));
+                if (handoff && handoff->payload)
+                    if (const auto* operand =
+                            std::get_if<InterruptPayloadOperand>(&*handoff->payload))
+                        interrupt_field(operand->field, route_path + "/target/payload");
+            }
+            m_interrupt_payload = nullptr;
+        };
+
+        std::unordered_set<DialogueInterruptId> interrupt_ids;
+        for (std::size_t index = 0; index < dialogue.interrupts.size(); ++index) {
+            const auto& interrupt = dialogue.interrupts[index];
+            const auto item_path = path + "/interrupts/" + std::to_string(index);
+            if (!interrupt_ids.insert(interrupt.id).second)
+                error("compiled_project.duplicate_nested_id", "Duplicate Line Interrupt ID.",
+                      item_path + "/id");
+            std::unordered_set<DialogueInterruptFieldId> fields;
+            for (std::size_t field = 0; field < interrupt.payload.size(); ++field)
+                if (!fields.insert(interrupt.payload[field].id).second)
+                    error("compiled_project.duplicate_nested_id",
+                          "Duplicate Line Interrupt payload field.",
+                          item_path + "/payload/" + std::to_string(field) + "/id");
+            for (std::size_t source = 0; source < interrupt.sources.size(); ++source)
+                validate_interrupt_source(interrupt, interrupt.sources[source],
+                                          item_path + "/sources/" + std::to_string(source));
+            validate_routes(interrupt, interrupt.routes, item_path + "/routes");
+        }
+
+        const auto validate_overrides = [&](const std::vector<DialogueInterruptOverride>& overrides,
+                                            const std::string& overrides_path) {
+            std::unordered_set<DialogueInterruptId> seen;
+            for (std::size_t index = 0; index < overrides.size(); ++index) {
+                const auto& item = overrides[index];
+                const auto item_path = overrides_path + "/" + std::to_string(index);
+                if (!seen.insert(item.interrupt).second)
+                    error("compiled_project.duplicate_nested_id",
+                          "Duplicate Line Interrupt override.", item_path + "/interruptId");
+                if (item.disabled && !item.routes.empty())
+                    error("compiled_project.invalid_interrupt_override",
+                          "A disabled Line Interrupt cannot declare routes.",
+                          item_path + "/routes");
+                if (const auto* interrupt = find_dialogue_interrupt(dialogue, item.interrupt))
+                    validate_routes(*interrupt, item.routes, item_path + "/routes");
+                else
+                    error("compiled_project.unresolved_nested_reference",
+                          "Line Interrupt override names an undeclared interrupt.",
+                          item_path + "/interruptId");
+            }
+        };
+        for (std::size_t index = 0; index < dialogue.program.blocks.size(); ++index) {
+            const auto* sequence =
+                std::get_if<DialogueSequenceBlock>(&dialogue.program.blocks[index]);
+            if (sequence == nullptr)
+                continue;
+            const auto block_path = path + "/program/blocks/" + std::to_string(index);
+            validate_overrides(sequence->interrupts, block_path + "/interrupts");
+            for (std::size_t segment = 0; segment < sequence->segments.size(); ++segment) {
+                const auto segment_path = block_path + "/segments/" + std::to_string(segment);
+                const auto* line = std::get_if<DialogueLineSegment>(&sequence->segments[segment]);
+                if (line)
+                    validate_overrides(line->interrupts, segment_path + "/interrupts");
+                else if (sequence->statement_navigation)
+                    error("compiled_project.invalid_statement_navigation",
+                          "A Sequence with Statement Navigation may contain only Lines.",
+                          segment_path);
+            }
+        }
+        validate_interrupt_returns(dialogue, path);
+    }
+
+    // Reports a return that no path can reach with an Interrupt Continuation. Every block is a
+    // possible entry because a Scene may start a Dialogue at any block.
+    void validate_interrupt_returns(const DialogueDefinition& dialogue, const std::string& path)
+    {
+        std::unordered_map<DialogueBlockId, std::size_t> indices;
+        for (std::size_t index = 0; index < dialogue.program.blocks.size(); ++index)
+            std::visit([&](const auto& block) { indices.emplace(block.id, index); },
+                       dialogue.program.blocks[index]);
+        // Bit N means that the block can start with N continuations.
+        using Depths = std::uint32_t;
+        std::vector<Depths> depths(dialogue.program.blocks.size(), 1);
+        bool changed = true;
+        const auto reach = [&](const DialogueBlockId& target, Depths incoming) {
+            const auto found = indices.find(target);
+            if (found == indices.end() ||
+                (depths[found->second] | incoming) == depths[found->second])
+                return;
+            depths[found->second] |= incoming;
+            changed = true;
+        };
+        const auto discard = [](Depths incoming, InterruptContinuationPolicy policy) -> Depths {
+            if (policy == InterruptContinuationPolicy::DiscardAll)
+                return incoming ? 1 : 0;
+            if (policy == InterruptContinuationPolicy::DiscardCurrent)
+                return (incoming >> 1) | (incoming & 1);
+            return incoming;
+        };
+        while (changed) {
+            changed = false;
+            for (std::size_t index = 0; index < dialogue.program.blocks.size(); ++index) {
+                const auto incoming = depths[index];
+                const auto& block = dialogue.program.blocks[index];
+                if (const auto* redirect = std::get_if<DialogueRedirectBlock>(&block))
+                    reach(redirect->target_block_id,
+                          discard(incoming, redirect->interrupt_continuations));
+                const auto* sequence = std::get_if<DialogueSequenceBlock>(&block);
+                if (sequence == nullptr)
+                    continue;
+                for (const auto& segment : sequence->segments) {
+                    const auto* line = std::get_if<DialogueLineSegment>(&segment);
+                    if (line == nullptr)
+                        continue;
+                    for (const auto& interrupt : dialogue.interrupts)
+                        for (const auto* route :
+                             effective_interrupt_routes(interrupt, *sequence, *line)) {
+                            const auto* handoff =
+                                std::get_if<DialogueInterruptHandoffTarget>(&route->target);
+                            constexpr Depths mask =
+                                (Depths{1} << (max_interrupt_continuations + 1)) - 1;
+                            reach(handoff
+                                      ? handoff->resume_block
+                                      : std::get<DialogueInterruptBlockTarget>(route->target).block,
+                                  route->returnable ? (incoming << 1) & mask : incoming);
+                        }
+                }
+            }
+            for (const auto& edge : dialogue.program.edges)
+                std::visit(
+                    [&](const auto& value) {
+                        const auto source = indices.find(value.from_block_id);
+                        if (source != indices.end())
+                            reach(value.to_block_id,
+                                  discard(depths[source->second], value.interrupt_continuations));
+                    },
+                    edge);
+        }
+        for (std::size_t index = 0; index < dialogue.program.blocks.size(); ++index) {
+            const auto* sequence =
+                std::get_if<DialogueSequenceBlock>(&dialogue.program.blocks[index]);
+            if (sequence == nullptr || (depths[index] & ~Depths{1}) != 0)
+                continue;
+            for (std::size_t segment = 0; segment < sequence->segments.size(); ++segment)
+                if (std::holds_alternative<DialogueReturnFromInterruptSegment>(
+                        sequence->segments[segment]))
+                    error("compiled_project.interrupt_return_unreachable",
+                          "No Line Interrupt route can reach this return with a continuation.",
+                          path + "/program/blocks/" + std::to_string(index) + "/segments/" +
+                              std::to_string(segment));
         }
     }
 
@@ -7540,6 +7912,8 @@ private:
 
     const CompiledProjectInput& m_input;
     Diagnostics m_diagnostics;
+    // Payload declaration in scope while a Line Interrupt route is validated.
+    const std::vector<DialogueInterruptPayloadField>* m_interrupt_payload = nullptr;
     std::unordered_set<MessageId> m_message_ids;
     std::unordered_set<MessageId> m_validated_active_text_messages;
     std::unordered_set<MessageId> m_validated_static_text_messages;

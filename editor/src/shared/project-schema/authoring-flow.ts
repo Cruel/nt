@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { withSchemaDocumentation } from './schema-documentation';
-import { entityIdSchema } from './authoring-common';
+import { entityIdSchema, layoutContractIdSchema } from './authoring-common';
 import {
   defaultedLuaExplicitDependenciesSchema,
   luaExplicitDependenciesSchema,
@@ -160,6 +160,19 @@ const commandResultOperandSchema = withSchemaDocumentation(
   }),
   { name: 'CommandResultOperand' },
 );
+export const interruptPayloadOperandSchema = withSchemaDocumentation(
+  strict({
+    kind: z.literal('interrupt-payload'),
+    fieldId: layoutContractIdSchema,
+  }),
+  { name: 'InterruptPayloadOperand' },
+);
+export type InterruptPayloadOperand = z.infer<typeof interruptPayloadOperandSchema>;
+export const gameplayValueSchema = z.union([runtimeScalarSchema, interruptPayloadOperandSchema]);
+export const interruptPayloadComparisonValueSchema = z.union([
+  runtimeScalarSchema,
+  strict({ interactable: interactableInstanceRefSchema }),
+]);
 
 export const gameplayIdentityOperandSchema = withSchemaDocumentation(
   z.discriminatedUnion('kind', [
@@ -175,6 +188,7 @@ export const gameplayIdentityOperandSchema = withSchemaDocumentation(
     strict({ kind: z.literal('current-room') }),
     interactionSlotOperandSchema,
     commandResultOperandSchema,
+    interruptPayloadOperandSchema,
   ]),
   { name: 'GameplayIdentityOperand' },
 );
@@ -184,6 +198,7 @@ export const interactableOperandSchema = withSchemaDocumentation(
     strict({ kind: z.literal('interactable'), interactable: interactableInstanceRefSchema }),
     interactionSlotOperandSchema,
     commandResultOperandSchema,
+    interruptPayloadOperandSchema,
   ]),
   { name: 'InteractableOperand' },
 );
@@ -194,6 +209,7 @@ export const locationSubjectOperandSchema = withSchemaDocumentation(
     strict({ kind: z.literal('interactable'), interactable: interactableInstanceRefSchema }),
     interactionSlotOperandSchema,
     commandResultOperandSchema,
+    interruptPayloadOperandSchema,
   ]),
   { name: 'LocationSubjectOperand' },
 );
@@ -220,6 +236,7 @@ export const inventoryOwnerOperandSchema = withSchemaDocumentation(
     }),
     interactionSlotOperandSchema,
     commandResultOperandSchema,
+    interruptPayloadOperandSchema,
   ]),
   { name: 'InventoryOwnerOperand' },
 );
@@ -290,6 +307,12 @@ export type Condition =
       value?: z.infer<typeof runtimeScalarSchema>;
     }
   | {
+      kind: 'interrupt-payload-comparison';
+      fieldId: string;
+      operator: z.infer<typeof propertyComparisonOperatorSchema>;
+      value?: z.infer<typeof interruptPayloadComparisonValueSchema>;
+    }
+  | {
       kind: 'trait-presence';
       owner: z.infer<typeof gameplayIdentityOperandSchema>;
       trait: z.infer<typeof traitRefSchema>;
@@ -346,6 +369,12 @@ export const conditionSchema: z.ZodType<Condition> = z
         value: runtimeScalarSchema.optional(),
       }),
       strict({
+        kind: z.literal('interrupt-payload-comparison'),
+        fieldId: layoutContractIdSchema,
+        operator: propertyComparisonOperatorSchema,
+        value: interruptPayloadComparisonValueSchema.optional(),
+      }),
+      strict({
         kind: z.literal('trait-presence'),
         owner: gameplayIdentityOperandSchema,
         trait: traitRefSchema,
@@ -396,7 +425,7 @@ export type GameplayCommand =
       id: string;
       kind: 'set-global-property';
       variable: z.infer<typeof variableRefSchema>;
-      value: z.infer<typeof runtimeScalarSchema>;
+      value: z.infer<typeof gameplayValueSchema>;
     }
   | { id: string; kind: 'unset-global-property'; variable: z.infer<typeof variableRefSchema> }
   | { id: string; kind: 'unlock-profile-entry'; unlockId: string }
@@ -407,7 +436,7 @@ export type GameplayCommand =
       kind: 'set-property';
       owner: z.infer<typeof gameplayIdentityOperandSchema>;
       propertyId: string;
-      value: z.infer<typeof runtimeScalarSchema>;
+      value: z.infer<typeof gameplayValueSchema>;
     }
   | {
       id: string;
@@ -583,7 +612,7 @@ export const gameplayCommandSchema: z.ZodType<GameplayCommand> = z
         id: entityIdSchema,
         kind: z.literal('set-global-property'),
         variable: variableRefSchema,
-        value: runtimeScalarSchema,
+        value: gameplayValueSchema,
       }),
       strict({
         id: entityIdSchema,
@@ -595,7 +624,7 @@ export const gameplayCommandSchema: z.ZodType<GameplayCommand> = z
         kind: z.literal('set-property'),
         owner: gameplayIdentityOperandSchema,
         propertyId: entityIdSchema,
-        value: runtimeScalarSchema,
+        value: gameplayValueSchema,
       }),
       strict({
         id: entityIdSchema,

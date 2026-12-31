@@ -37,6 +37,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/flow_handles.hpp
     engine/include/noveltea/core/gameplay_pause.hpp
     engine/include/noveltea/core/gameplay_references.hpp
+    engine/include/noveltea/core/dialogue_interrupts.hpp
     engine/include/noveltea/core/input_actions.hpp
     engine/include/noveltea/core/input_region_mask.hpp
     engine/include/noveltea/core/layout_contracts.hpp
@@ -122,6 +123,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/src/core/domain_contract_helpers.cpp
     engine/src/core/gameplay_pause.cpp
     engine/src/core/feature_contract_graph.cpp
+    engine/src/core/dialogue_interrupts.cpp
     engine/src/core/message_realization.cpp
     engine/src/core/motion_track.cpp
     engine/src/core/model_binding.cpp

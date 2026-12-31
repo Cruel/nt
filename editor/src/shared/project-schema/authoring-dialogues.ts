@@ -5,7 +5,11 @@ import {
   modelAuthoritativeGazeSchema,
   modelIkCommandIntentSchema,
 } from './authoring-spatial';
-import { entityIdSchema } from './authoring-common';
+import {
+  isInterruptPayloadOperand,
+  validateDialogueInterrupts,
+} from './authoring-dialogue-interrupts';
+import { entityIdSchema, layoutContractIdSchema } from './authoring-common';
 import { narrativeRefsField } from './authoring-narrative-references';
 import {
   assetRefSchema,
@@ -13,6 +17,7 @@ import {
   conditionSchema,
   flowTargetSchema,
   gameplayCommandSchema,
+  gameplayValueSchema,
   inlineTextContent,
   layoutRefSchema,
   runtimeScalarSchema,
@@ -60,6 +65,7 @@ export const dialogueSegmentTypeValues = [
   'call-scene',
   'handoff',
   'clear-window',
+  'return-from-interrupt',
   'comment',
 ] as const;
 export type DialogueSegmentType = (typeof dialogueSegmentTypeValues)[number];
@@ -364,7 +370,68 @@ const dialogueSeenFields = {
   seenKey: z.string().min(1).optional(),
 };
 
+export const dialogueInterruptPayloadTypeValues = [
+  'boolean',
+  'integer',
+  'number',
+  'string',
+  'interactable-instance',
+] as const;
+export const dialogueInterruptContinuationsValues = [
+  'preserve',
+  'discard-current',
+  'discard-all',
+] as const;
+const interruptContinuationsSchema = z
+  .enum(dialogueInterruptContinuationsValues)
+  .default('preserve')
+  .optional();
+
+export const dialogueInterruptRouteSchema = strict({
+  id: entityIdSchema,
+  condition: dialogueConditionDataSchema.optional(),
+  effects: z.array(dialogueEffectDataSchema),
+  dismissSource: z.boolean().default(false).optional(),
+  canReturn: z.boolean().default(false).optional(),
+  target: z.discriminatedUnion('kind', [
+    strict({ kind: z.literal('block'), blockId: entityIdSchema }),
+    strict({
+      kind: z.literal('handoff'),
+      resumeBlockId: entityIdSchema,
+      payload: gameplayValueSchema.optional(),
+    }),
+  ]),
+});
+export const dialogueInterruptSchema = strict({
+  id: entityIdSchema,
+  payload: z.array(
+    strict({ id: layoutContractIdSchema, type: z.enum(dialogueInterruptPayloadTypeValues) }),
+  ),
+  sources: z.array(
+    z.discriminatedUnion('kind', [
+      strict({ kind: z.literal('input-action'), action: layoutContractIdSchema }),
+      strict({ kind: z.literal('dialogue-control') }),
+      strict({
+        kind: z.literal('layout-signal'),
+        layout: layoutRefSchema,
+        signalId: layoutContractIdSchema,
+      }),
+    ]),
+  ),
+  routes: z.array(dialogueInterruptRouteSchema),
+});
+const dialogueInterruptOverridesSchema = z
+  .array(
+    strict({
+      interruptId: entityIdSchema,
+      disabled: z.boolean().default(false).optional(),
+      routes: z.array(dialogueInterruptRouteSchema).optional(),
+    }),
+  )
+  .optional();
+
 const lineSegmentSchema = strict({
+  interrupts: dialogueInterruptOverridesSchema,
   blockRollback: z.boolean().default(false).optional(),
   ...dialogueWindowFields,
   ...dialogueSeenFields,
@@ -427,6 +494,13 @@ const clearWindowSegmentSchema = strict({
   type: z.literal('clear-window'),
   condition: dialogueConditionDataSchema.optional(),
 });
+const returnFromInterruptSegmentSchema = strict({
+  ...narrativeRefsField,
+  id: entityIdSchema,
+  type: z.literal('return-from-interrupt'),
+  condition: dialogueConditionDataSchema.optional(),
+  position: z.enum(['current-line', 'next-line']),
+});
 
 export const dialogueSegmentDataSchema = z.discriminatedUnion('type', [
   lineSegmentSchema,
@@ -434,6 +508,7 @@ export const dialogueSegmentDataSchema = z.discriminatedUnion('type', [
   callSceneSegmentSchema,
   handoffSegmentSchema,
   clearWindowSegmentSchema,
+  returnFromInterruptSegmentSchema,
   commentSegmentSchema,
 ]);
 
@@ -445,6 +520,9 @@ const sequenceBlockSchema = strict({
   label: z.string().min(1, 'Block label is required.'),
   defaultSpeaker: dialogueCharacterRefSchema.nullable(),
   segments: z.array(dialogueSegmentDataSchema),
+  interrupts: dialogueInterruptOverridesSchema,
+  statementNavigation: strict({ wrap: z.boolean().default(false).optional() }).optional(),
+  manualAdvance: z.boolean().optional(),
 });
 
 const choiceBlockSchema = strict({
@@ -461,6 +539,7 @@ const redirectBlockSchema = strict({
   type: z.literal('redirect'),
   label: z.string().min(1, 'Block label is required.'),
   targetBlockId: entityIdSchema,
+  interruptContinuations: interruptContinuationsSchema,
 });
 
 const commentBlockSchema = strict({
@@ -484,6 +563,7 @@ const nextEdgeSchema = strict({
   kind: z.literal('next'),
   fromBlockId: entityIdSchema,
   toBlockId: entityIdSchema,
+  interruptContinuations: interruptContinuationsSchema,
 });
 
 const choiceEdgeSchema = strict({
@@ -493,6 +573,7 @@ const choiceEdgeSchema = strict({
   kind: z.literal('choice'),
   fromBlockId: entityIdSchema,
   toBlockId: entityIdSchema,
+  interruptContinuations: interruptContinuationsSchema,
   label: dialogueTextDataSchema,
   condition: dialogueConditionDataSchema.optional(),
   effects: z.array(dialogueEffectDataSchema),
@@ -527,6 +608,8 @@ export const dialogueDataSchema = withSchemaDocumentation(
     entryBlockId: entityIdSchema,
     blocks: z.array(dialogueBlockDataSchema).min(1),
     edges: z.array(dialogueEdgeDataSchema),
+    interrupts: z.array(dialogueInterruptSchema).optional(),
+    manualAdvance: z.boolean().default(false).optional(),
     completion: dialogueCompletionTargetSchema,
   }),
   {
@@ -534,6 +617,9 @@ export const dialogueDataSchema = withSchemaDocumentation(
       'Dialogue cue position.offset counts Unicode code points in the inline source text, not UTF-8 bytes or UTF-16 code units.',
       'Positioned Dialogue cues currently require an inline text source, and each (offset, order) pair must be unique within one line segment.',
       'Sequence blocks admit at most one outgoing next edge and no choice edges; Choice blocks require at least one outgoing choice edge and admit no next edges; Redirect and Comment blocks cannot own outgoing edges.',
+      'Interrupt route IDs are unique across the Dialogue. The first matching route wins, searching Line, Sequence, then Dialogue scope; a disabled scope hides its own and broader routes.',
+      'Only a Layout Signal source can supply a payload. Its payload fields match the interrupt fields by name and must be required and non-nullable.',
+      'A navigable Sequence contains only Lines and editorial comments.',
       'Edges cannot target Comment blocks, and Redirect blocks cannot target Comment blocks.',
     ],
   },
@@ -559,6 +645,8 @@ export type DialogueStageMutation = z.infer<typeof dialogueStageMutationSchema>;
 export type DialogueMediaContent = z.infer<typeof dialogueMediaContentSchema>;
 export type DialogueMediaSlotData = z.infer<typeof dialogueMediaSlotSchema>;
 export type DialogueMediaMutation = z.infer<typeof dialogueMediaMutationSchema>;
+export type DialogueInterruptData = z.infer<typeof dialogueInterruptSchema>;
+export type DialogueInterruptRouteData = z.infer<typeof dialogueInterruptRouteSchema>;
 export type DialogueLineCue = z.infer<typeof dialogueLineCueSchema>;
 
 export interface DialogueSchemaDiagnostic {
@@ -611,7 +699,9 @@ export function defaultDialogueSegment<T extends DialogueSegmentType = 'line'>(
             }
           : type === 'handoff' || type === 'clear-window'
             ? { id, type }
-            : { id, type, text: '' };
+            : type === 'return-from-interrupt'
+              ? { id, type, position: 'current-line' }
+              : { id, type, text: '' };
   return segment as Extract<DialogueSegmentData, { type: T }>;
 }
 
@@ -626,7 +716,7 @@ export function defaultDialogueBlock<T extends DialogueBlockType = 'sequence'>(
       : type === 'choice'
         ? { id, type, label }
         : type === 'redirect'
-          ? { id, type, label, targetBlockId: 'start' }
+          ? { id, type, label, targetBlockId: 'start', interruptContinuations: 'preserve' }
           : { id, type, label, text: '' };
   return block as Extract<DialogueBlockData, { type: T }>;
 }
@@ -639,6 +729,7 @@ export function defaultDialogueData(label = 'Dialogue'): DialogueData {
     windowPolicy: 'replace',
     includeChoicesInWindow: false,
     maxWindowEntries: 100,
+    manualAdvance: false,
     defaultSpeaker: null,
     stageSlots: [],
     mediaSlots: [],
@@ -678,10 +769,27 @@ function inlineTextIsEmpty(text: DialogueTextData): boolean {
   return text.source.kind === 'inline' && !text.source.text.trim();
 }
 
+function interruptTargets(data: DialogueData, block: DialogueSequenceBlockData): string[] {
+  const lines = block.segments.filter((segment) => segment.type === 'line');
+  if (lines.length === 0) return [];
+  const routes = [
+    ...(data.interrupts ?? []).map((interrupt) => interrupt.routes),
+    ...[block, ...lines].flatMap((scope) => (scope.interrupts ?? []).map((item) => item.routes)),
+  ];
+  return routes
+    .flatMap((items) => items ?? [])
+    .map((route) =>
+      route.target.kind === 'block' ? route.target.blockId : route.target.resumeBlockId,
+    );
+}
+
 function graphTargets(data: DialogueData, blockId: string): string[] {
   const block = data.blocks.find((candidate) => candidate.id === blockId);
   if (block?.type === 'redirect') return [block.targetBlockId];
-  return data.edges.filter((edge) => edge.fromBlockId === blockId).map((edge) => edge.toBlockId);
+  return [
+    ...data.edges.filter((edge) => edge.fromBlockId === blockId).map((edge) => edge.toBlockId),
+    ...(block?.type === 'sequence' ? interruptTargets(data, block) : []),
+  ];
 }
 
 function reachableBlockIds(data: DialogueData): Set<string> {
@@ -854,7 +962,7 @@ export function validateDialogueData(
   };
   const validateEffects = (effects: readonly GameplayCommand[], path: string) => {
     effects.forEach((effect, index) => {
-      if (effect.kind === 'set-global-property') {
+      if (effect.kind === 'set-global-property' && !isInterruptPayloadOperand(effect.value)) {
         validateVariableValue(effect.variable.$ref.id, effect.value, `${path}/${index}/value`);
       }
       if (effect.kind === 'if') {
@@ -1160,7 +1268,11 @@ export function validateDialogueData(
         } else if (segment.type === 'call-scene') {
           validateCondition(segment.condition, `${segmentPath}/condition`);
           validateSceneCall(segment, segmentPath);
-        } else if (segment.type === 'handoff' || segment.type === 'clear-window') {
+        } else if (
+          segment.type === 'handoff' ||
+          segment.type === 'clear-window' ||
+          segment.type === 'return-from-interrupt'
+        ) {
           validateCondition(segment.condition, `${segmentPath}/condition`);
         }
       });
@@ -1219,6 +1331,9 @@ export function validateDialogueData(
         diagnostics.push(diagnostic(`${path}/label`, `Choice edge '${edge.id}' requires a label.`));
     }
   });
+
+  for (const issue of validateDialogueInterrupts(project, data))
+    diagnostics.push(diagnostic(`${base}/${issue.path}`, issue.message, issue.severity));
 
   for (const cycle of redirectCycles(data)) {
     diagnostics.push(

@@ -15,6 +15,8 @@ bool is_gameplay_advancement(const core::RuntimeInputMessage& input) noexcept
                std::is_same_v<T, core::AdvanceDialogueRevealInput> ||
                std::is_same_v<T, core::SelectSceneChoiceInput> ||
                std::is_same_v<T, core::SelectDialogueChoiceInput> ||
+               std::is_same_v<T, core::DialogueInterruptInput> ||
+               std::is_same_v<T, core::StatementNavigationInput> ||
                std::is_same_v<T, core::NavigateRoomInput> ||
                std::is_same_v<T, core::BlendWorldCameraInput> ||
                std::is_same_v<T, core::PrimaryActivateInput> ||
@@ -363,6 +365,7 @@ RuntimeSession::Impl::apply_input(const core::RuntimeInputMessage& input, bool s
                         if (dialogue && dialogue->position.segment &&
                             dialogue->position.stage ==
                                 core::DialogueFramePosition::Stage::ApplySegmentEffects) {
+                            const auto before = dialogue->position;
                             result.diagnostics =
                                 advance_dialogue_reveal(core::AdvanceDialogueRevealInput{
                                     dialogue->frame_id, dialogue->dialogue,
@@ -380,6 +383,14 @@ RuntimeSession::Impl::apply_input(const core::RuntimeInputMessage& input, bool s
                             if (!input) {
                                 result.diagnostics =
                                     run_kernel(result.events, result.observations, true);
+                                return;
+                            }
+                            const auto* definition = m_project.find_dialogue(dialogue->dialogue);
+                            if (definition && core::compiled::dialogue_manual_advance(
+                                                  *definition, dialogue->position.block)) {
+                                if (dialogue->position == before)
+                                    result.disposition =
+                                        runtime::RuntimeInputDisposition::Unhandled;
                                 return;
                             }
                         }
@@ -424,6 +435,9 @@ RuntimeSession::Impl::apply_input(const core::RuntimeInputMessage& input, bool s
                     result.diagnostics = advance_dialogue_reveal(value);
                     if (result.diagnostics.empty())
                         m_transaction_snap_audio_filters |= value.skipping;
+                } else if constexpr (std::is_same_v<T, core::DialogueInterruptInput> ||
+                                     std::is_same_v<T, core::StatementNavigationInput>) {
+                    leave_dialogue_line(value, result);
                 } else if constexpr (std::is_same_v<T, core::SelectSceneChoiceInput> ||
                                      std::is_same_v<T, core::SelectDialogueChoiceInput>) {
                     const auto* blocker = active_blocker<core::InputFlowBlocker>(*m_kernel);
@@ -1682,6 +1696,8 @@ RuntimeSession::Impl::apply_input(const core::RuntimeInputMessage& input, bool s
                                        "Live audio completion cannot settle a replay invocation")};
                         return;
                     }
+                    if (std::erase(m_abandoned_audio, value.operation) != 0)
+                        return;
                     result.diagnostics =
                         complete_audio(value.operation, value.owner, value.completion,
                                        std::is_same_v<T, core::CancelAudioInput>);

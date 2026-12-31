@@ -645,10 +645,13 @@ bool valid_nested_effect_cursor(const std::vector<GameplayCommand>& effects,
 }
 
 bool valid_dialogue_position(const compiled::DialogueDefinition& dialogue,
-                             const DialogueFramePosition& position)
+                             const DialogueFramePosition& position,
+                             const std::optional<ActiveDialogueInterrupt>& interrupt)
 {
     const auto* block = dialogue_block(dialogue, position.block);
-    if (!block || position.stage > DialogueFramePosition::Stage::Complete)
+    if (!block || position.stage > DialogueFramePosition::Stage::ApplyInterruptEffects ||
+        (position.stage == DialogueFramePosition::Stage::ApplyInterruptEffects) !=
+            interrupt.has_value())
         return false;
     const auto* segment = position.segment ? dialogue_segment(*block, *position.segment) : nullptr;
     const auto* edge = position.edge ? dialogue_edge(dialogue, *position.edge) : nullptr;
@@ -681,6 +684,15 @@ bool valid_dialogue_position(const compiled::DialogueDefinition& dialogue,
             !valid_nested_effect_cursor(line->effects, position))
             return false;
         return true;
+    }
+    case DialogueFramePosition::Stage::ApplyInterruptEffects: {
+        const auto* route = segment ? compiled::find_interrupt_route(dialogue, position.block,
+                                                                     *position.segment, *interrupt)
+                                    : nullptr;
+        return route && !position.edge && position.next_effect <= route->effects.size() &&
+               (!position.awaiting_completion || position.next_effect < route->effects.size()) &&
+               position.next_cue == 0 && position.reveal_progress == 0 &&
+               valid_nested_effect_cursor(route->effects, position);
     }
     case DialogueFramePosition::Stage::PresentChoices:
         return std::holds_alternative<compiled::DialogueChoiceBlock>(*block) && !position.segment &&
@@ -751,6 +763,30 @@ bool valid_dialogue_media_content(const CompiledProject& project, const SaveStat
         content);
 }
 
+bool valid_dialogue_interrupts(const compiled::DialogueDefinition& dialogue,
+                               const SavedDialogueFrame& frame) noexcept
+{
+    if (frame.interrupt_continuations.size() > max_interrupt_continuations)
+        return false;
+    for (const auto& continuation : frame.interrupt_continuations) {
+        const auto* block = dialogue_block(dialogue, continuation.block);
+        const auto* segment = block ? dialogue_segment(*block, continuation.segment) : nullptr;
+        if (!segment || !std::holds_alternative<compiled::DialogueLineSegment>(*segment))
+            return false;
+    }
+    if (!frame.active_interrupt)
+        return true;
+    const auto* definition =
+        compiled::find_dialogue_interrupt(dialogue, frame.active_interrupt->interrupt);
+    // An earlier effect may have destroyed a payload Instance, so only its type is checked here.
+    return definition &&
+           std::ranges::equal(definition->payload, frame.active_interrupt->payload,
+                              [](const auto& field, const auto& binding) {
+                                  return field.id == binding.field &&
+                                         interrupt_payload_matches(field.type, binding.value);
+                              });
+}
+
 bool valid_dialogue_presentation_state(const CompiledProject& project, const SaveState& save,
                                        const compiled::DialogueDefinition& dialogue,
                                        const SavedDialogueFrame& frame) noexcept
@@ -758,7 +794,8 @@ bool valid_dialogue_presentation_state(const CompiledProject& project, const Sav
     if (frame.window.next_sequence == 0 || frame.window.previous_line ||
         frame.window.entries.size() > dialogue.max_window_entries ||
         frame.stage_slots.size() != dialogue.stage_slots.size() ||
-        frame.media_slots.size() != dialogue.media_slots.size())
+        frame.media_slots.size() != dialogue.media_slots.size() ||
+        !valid_dialogue_interrupts(dialogue, frame))
         return false;
 
     std::uint64_t last_sequence = 0;
@@ -955,7 +992,7 @@ bool valid_detached_frame(const CompiledProject& project, const SaveState& save,
     if (!valid_destination(project, save, frame.destination))
         return false;
     const auto* dialogue = project.find_dialogue(frame.dialogue);
-    return dialogue && valid_dialogue_position(*dialogue, frame.position) &&
+    return dialogue && valid_dialogue_position(*dialogue, frame.position, frame.active_interrupt) &&
            valid_dialogue_presentation_state(project, save, *dialogue, frame);
 }
 
@@ -2165,7 +2202,9 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
                            valid_scene_inputs(*scene, item.inputs);
                 } else if constexpr (std::is_same_v<T, SavedDialogueFrame>) {
                     const auto* dialogue = project.find_dialogue(item.dialogue);
-                    return dialogue && valid_dialogue_position(*dialogue, item.position) &&
+                    return dialogue &&
+                           valid_dialogue_position(*dialogue, item.position,
+                                                   item.active_interrupt) &&
                            valid_dialogue_presentation_state(project, save, *dialogue, item);
                 } else if constexpr (std::is_same_v<T, SavedInteractionFrame>) {
                     const auto* program = interaction_program(project, item.program);

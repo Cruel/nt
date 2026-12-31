@@ -156,6 +156,22 @@ std::optional<Json> input(const Json& step)
     if (kind == "dialogue-choice")
         return Json(Json::object(
             {{"type", kind}, {"edge", field(object(step, "dialogueChoice"), "edgeId")}}));
+    if (kind == "line-interrupt") {
+        const auto& interrupt = object(step, "lineInterrupt");
+        const auto id = field(interrupt, "interruptId");
+        if (id.empty())
+            return std::nullopt;
+        Json result = Json::object({{"type", kind}, {"interrupt", id}});
+        if (interrupt.contains("payload"))
+            result["payload"] = interrupt.at("payload");
+        return result;
+    }
+    if (kind == "statement-navigation") {
+        const auto direction = field(object(step, "statementNavigation"), "direction");
+        if (direction.empty())
+            return std::nullopt;
+        return Json(Json::object({{"type", kind}, {"direction", direction}}));
+    }
     if (kind == "scene-choice")
         return Json(Json::object(
             {{"type", kind}, {"option", field(object(step, "sceneChoice"), "optionId")}}));

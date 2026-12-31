@@ -208,6 +208,8 @@ function defaultCondition(
         propertyId: 'property',
         operator: 'truthy',
       };
+    case 'interrupt-payload-comparison':
+      return { kind, fieldId: 'field', operator: 'truthy' };
     case 'trait-presence':
       return {
         kind,

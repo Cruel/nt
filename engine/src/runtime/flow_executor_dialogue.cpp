@@ -449,4 +449,75 @@ Result<void, Diagnostics> FlowExecutor::choose_dialogue_option(const FlowFrameId
     return Result<void, Diagnostics>::success();
 }
 
+bool FlowExecutor::dialogue_line_waiting(const SessionState& state, const FlowFrameId& owner,
+                                         const InputFlowBlockerHandle& handle) noexcept
+{
+    const auto* blocker =
+        state.m_blocker ? std::get_if<InputFlowBlocker>(&*state.m_blocker) : nullptr;
+    const auto* frame = !state.m_flow_stack.empty()
+                            ? std::get_if<DialogueFrame>(&state.m_flow_stack.back())
+                            : nullptr;
+    return blocker && frame && blocker->owner == owner && blocker->handle == handle &&
+           frame->frame_id == owner &&
+           frame->position.stage == DialogueFramePosition::Stage::ApplySegmentEffects &&
+           frame->position.segment && frame->position.next_effect == 0 &&
+           !frame->position.awaiting_completion && !frame->position.effect_command;
+}
+
+Result<void, Diagnostics>
+FlowExecutor::abandon_dialogue_line(const FlowFrameId& owner, const InputFlowBlockerHandle& handle,
+                                    DialogueFramePosition position,
+                                    std::optional<ActiveDialogueInterrupt> interrupt)
+{
+    if (m_state.m_execution_fault)
+        return Result<void, Diagnostics>::failure(*m_state.m_execution_fault);
+    if (!dialogue_line_waiting(m_state, owner, handle))
+        return Result<void, Diagnostics>::failure(
+            execution_error("execution.stale_dialogue_line",
+                            "Dialogue Line input does not match the waiting Line"));
+    auto& frame = std::get<DialogueFrame>(m_state.m_flow_stack.back());
+    auto previous = std::exchange(frame.active_interrupt, std::move(interrupt));
+    auto valid = validate_position(frame, FlowFramePosition{position});
+    if (!valid) {
+        frame.active_interrupt = std::move(previous);
+        return Result<void, Diagnostics>::failure(valid.error());
+    }
+    set_execution_state(owner, ExecutionState::Running);
+    m_state.m_blocker.reset();
+    frame.command_results.clear();
+    frame.position = std::move(position);
+    return Result<void, Diagnostics>::success();
+}
+
+Result<void, Diagnostics>
+FlowExecutor::interrupt_dialogue_line(const FlowFrameId& owner,
+                                      const InputFlowBlockerHandle& handle,
+                                      ActiveDialogueInterrupt interrupt)
+{
+    const auto* frame = m_state.m_flow_stack.empty()
+                            ? nullptr
+                            : std::get_if<DialogueFrame>(&m_state.m_flow_stack.back());
+    if (frame == nullptr)
+        return Result<void, Diagnostics>::failure(execution_error(
+            "execution.stale_dialogue_line", "Line Interrupt requires an active Dialogue"));
+    DialogueFramePosition position{frame->position.block, frame->position.segment, std::nullopt,
+                                   DialogueFramePosition::Stage::ApplyInterruptEffects};
+    return abandon_dialogue_line(owner, handle, std::move(position), std::move(interrupt));
+}
+
+Result<void, Diagnostics> FlowExecutor::navigate_dialogue_line(const FlowFrameId& owner,
+                                                               const InputFlowBlockerHandle& handle,
+                                                               const DialogueSegmentId& destination)
+{
+    const auto* frame = m_state.m_flow_stack.empty()
+                            ? nullptr
+                            : std::get_if<DialogueFrame>(&m_state.m_flow_stack.back());
+    if (frame == nullptr)
+        return Result<void, Diagnostics>::failure(execution_error(
+            "execution.stale_dialogue_line", "Statement Navigation requires an active Dialogue"));
+    DialogueFramePosition position{frame->position.block, destination, std::nullopt,
+                                   DialogueFramePosition::Stage::PresentSegment};
+    return abandon_dialogue_line(owner, handle, std::move(position), std::nullopt);
+}
+
 } // namespace noveltea::core

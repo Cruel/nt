@@ -1097,6 +1097,22 @@ TEST_CASE("VN auto advance waits for the current occurrence's reveal and voice",
         CHECK_FALSE(controller.should_continue(frame, preferences, true, 1s));
         CHECK(controller.should_continue(frame, preferences, true, 500ms));
     }
+    SECTION("manual advance stops Auto and Skip")
+    {
+        frame.manual_advance = true;
+        controller.observe(frame, preferences);
+        CHECK_FALSE(controller.auto_active());
+        controller.toggle_skip();
+        controller.observe(frame, preferences);
+        CHECK_FALSE(controller.skip_active());
+        controller.hold_skip(true);
+        controller.observe(frame, preferences);
+        CHECK_FALSE(controller.skip_active());
+        CHECK_FALSE(controller.should_continue(frame, preferences, true, 1s));
+        frame.manual_advance = false;
+        controller.observe(frame, preferences);
+        CHECK(controller.skip_active());
+    }
     SECTION("manual continue and inactive contexts cancel Auto")
     {
         controller.manual_continue();

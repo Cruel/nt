@@ -128,6 +128,25 @@ void certify()
             "Stage activity input map projection changed.");
     require(activity_steps.at(1).at("input").at("expectInputs") == Json::object(),
             "Empty Stage activity input map changed.");
+
+    const auto dialogue_entry = lower(json_access::parse(R"json([
+      {"enabled":true,"input":"line-interrupt","lineInterrupt":{
+        "interruptId":"present","payload":{"item":"key"}}},
+      {"enabled":true,"input":"statement-navigation","statementNavigation":{
+        "direction":"previous"}}
+    ])json")
+                                          .value());
+    require(dialogue_entry.at("status") == "runnable", "Dialogue navigation Test blocked.");
+    const auto& dialogue_steps = dialogue_entry.at("spec").at("steps");
+    require(dialogue_steps.at(0).at("input") ==
+                    json_access::parse(R"json({"type":"line-interrupt","interrupt":"present",
+                      "payload":{"item":"key"}})json")
+                        .value() &&
+                dialogue_steps.at(1).at("input") ==
+                    json_access::parse(
+                        R"json({"type":"statement-navigation","direction":"previous"})json")
+                        .value(),
+            "Dialogue navigation input projection changed.");
 }
 } // namespace
 

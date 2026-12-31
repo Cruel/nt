@@ -254,9 +254,21 @@ RuntimeExecutor::run_dialogue_unit(std::string_view runtime_locale)
             m_flow.mark_dialogue_wait(frame.dialogue, frame.position, std::move(position));
         return marked ? std::nullopt : fault(marked.error());
     };
-    auto apply_immediate_effects = [this](const std::vector<core::GameplayCommand>& effects,
-                                          core::DialogueFramePosition position,
-                                          std::vector<core::CommandResultBinding>& command_results)
+    // The payload stays bound to the frame, so it survives a suspended route effect.
+    const auto effect_context = [](const core::DialogueFrame& active_frame) {
+        return core::ConditionEvaluationContext{
+            .interaction_bindings = {},
+            .command_results = active_frame.command_results,
+            .interrupt_payload =
+                active_frame.active_interrupt
+                    ? std::span<const core::InterruptPayloadBinding>{active_frame.active_interrupt
+                                                                         ->payload}
+                    : std::span<const core::InterruptPayloadBinding>{}};
+    };
+    auto apply_immediate_effects =
+        [this, &frame, &effect_context](const std::vector<core::GameplayCommand>& effects,
+                                        core::DialogueFramePosition position,
+                                        std::vector<core::CommandResultBinding>& command_results)
         -> core::Result<core::DialogueFramePosition, core::Diagnostics> {
         std::vector<const core::GameplayCommand*> batch;
         auto cursor = position;
@@ -278,16 +290,17 @@ RuntimeExecutor::run_dialogue_unit(std::string_view runtime_locale)
         staged_world.bind_drop_move_source(m_world.drop_move_source());
         auto staged_results = command_results;
         for (const auto* command : batch) {
-            auto applied =
-                apply_immediate_gameplay_command(*command, staged_state, staged_world, staged_flow,
-                                                 staged_primitives, {}, staged_results);
+            auto applied = apply_immediate_gameplay_command(
+                *command, staged_state, staged_world, staged_flow, staged_primitives, {},
+                staged_results, effect_context(frame).interrupt_payload);
             if (!applied)
                 return core::Result<core::DialogueFramePosition, core::Diagnostics>::failure(
                     applied.error());
         }
         for (const auto* command : batch) {
-            auto applied = apply_immediate_gameplay_command(*command, m_state, m_world, m_flow,
-                                                            m_primitives, {}, command_results);
+            auto applied = apply_immediate_gameplay_command(
+                *command, m_state, m_world, m_flow, m_primitives, {}, command_results,
+                effect_context(frame).interrupt_payload);
             if (!applied)
                 return core::Result<core::DialogueFramePosition, core::Diagnostics>::failure(
                     applied.error());
@@ -296,7 +309,7 @@ RuntimeExecutor::run_dialogue_unit(std::string_view runtime_locale)
             std::move(cursor));
     };
     auto execute_boundary =
-        [this, &frame, &fault, &mark_wait,
+        [this, &frame, &fault, &mark_wait, &effect_context,
          runtime_locale](const core::GameplayCommand& command,
                          core::DialogueFramePosition next) -> std::optional<core::FlowRunOutcome> {
         return std::visit(
@@ -312,8 +325,7 @@ RuntimeExecutor::run_dialogue_unit(std::string_view runtime_locale)
                     auto advanced = m_flow.advance_dialogue(frame.dialogue, frame.position, next);
                     return advanced ? std::nullopt : fault(advanced.error());
                 } else if constexpr (std::is_same_v<T, core::PresentInventoryCommand>) {
-                    const core::ConditionEvaluationContext context{
-                        .interaction_bindings = {}, .command_results = frame.command_results};
+                    const auto context = effect_context(frame);
                     auto inventory = m_primitives.resolve_inventory(value.inventory, context);
                     if (!inventory)
                         return fault(inventory.error());
@@ -331,8 +343,7 @@ RuntimeExecutor::run_dialogue_unit(std::string_view runtime_locale)
                     auto called = call_navigation_command(value, core::FlowFramePosition{next});
                     return called ? std::nullopt : fault(called.error());
                 } else if constexpr (std::is_same_v<T, core::ChangeRoomCommand>) {
-                    const core::ConditionEvaluationContext context{
-                        .interaction_bindings = {}, .command_results = frame.command_results};
+                    const auto context = effect_context(frame);
                     auto called =
                         call_change_room_command(value, context, core::FlowFramePosition{next});
                     return called ? std::nullopt : fault(called.error());
@@ -369,6 +380,65 @@ RuntimeExecutor::run_dialogue_unit(std::string_view runtime_locale)
             command.value);
     };
 
+    const auto step_effects = [&](const std::vector<core::GameplayCommand>& effects)
+        -> std::optional<core::FlowRunOutcome> {
+        auto* live = std::get_if<core::DialogueFrame>(&m_state.m_flow_stack.back());
+        if (live == nullptr)
+            return fault(execution_error("execution.invalid_dialogue_frame",
+                                         "Dialogue frame disappeared during effect execution"));
+        const auto* command = current_dialogue_effect(effects, frame.position);
+        if (command == nullptr)
+            return fault(execution_error("execution.invalid_dialogue_gameplay_command",
+                                         "Dialogue effect command cursor is invalid"));
+        if (gameplay_command_is_immediate(*command)) {
+            auto applied = apply_immediate_effects(effects, frame.position, live->command_results);
+            if (!applied)
+                return fault(applied.error());
+            return commit(std::move(*applied.value_if()));
+        }
+        if (const auto* branch = std::get_if<core::IfGameplayCommand>(&command->value)) {
+            auto condition = m_primitives.evaluate(branch->condition, effect_context(*live));
+            if (!condition)
+                return fault(condition.error());
+            const auto& selected =
+                *condition.value_if() ? branch->then_commands : branch->else_commands;
+            return commit(dialogue_position_enter_branch(effects, frame.position, selected));
+        }
+        return execute_boundary(*command, dialogue_position_after_effect(effects, frame.position));
+    };
+    const auto finish_handoff =
+        [&](core::DialogueFramePosition next,
+            std::optional<core::RuntimeValue> payload) -> std::optional<core::FlowRunOutcome> {
+        auto handed_off = m_flow.handoff_dialogue(std::move(next), std::move(payload));
+        if (!handed_off)
+            return fault(handed_off.error());
+        if (!*handed_off.value_if()) {
+            m_flow_diagnostics.push_back(core::Diagnostic{
+                .code = "execution.dialogue_handoff_without_awaiting_scene",
+                .message = "Dialogue Handoff has no direct awaiting Scene; Dialogue continues.",
+                .severity = core::ErrorSeverity::Warning});
+            return std::nullopt;
+        }
+        m_gateway.request_autosave_safe_point();
+        return core::FlowPresentationBoundaryOutcome{};
+    };
+    // A transfer and its continuation discard commit together.
+    const auto transfer = [&](const core::DialogueBlockId& target,
+                              core::compiled::InterruptContinuationPolicy policy)
+        -> std::optional<core::FlowRunOutcome> {
+        if (auto failed = commit({target, std::nullopt, std::nullopt,
+                                  core::DialogueFramePosition::Stage::EnterBlock, 0, false}))
+            return failed;
+        auto& continuations =
+            std::get<core::DialogueFrame>(m_state.m_flow_stack.back()).interrupt_continuations;
+        if (policy == core::compiled::InterruptContinuationPolicy::DiscardAll)
+            continuations.clear();
+        else if (policy == core::compiled::InterruptContinuationPolicy::DiscardCurrent &&
+                 !continuations.empty())
+            continuations.pop_back();
+        return std::nullopt;
+    };
+
     switch (frame.position.stage) {
     case core::DialogueFramePosition::Stage::EnterBlock: {
         if (const auto* sequence = std::get_if<core::compiled::DialogueSequenceBlock>(block))
@@ -380,8 +450,7 @@ RuntimeExecutor::run_dialogue_unit(std::string_view runtime_locale)
         if (redirect == nullptr || find_block(*dialogue, redirect->target_block_id) == nullptr)
             return fault(execution_error("execution.invalid_dialogue_redirect",
                                          "Dialogue redirect target is missing"));
-        return commit({redirect->target_block_id, std::nullopt, std::nullopt,
-                       core::DialogueFramePosition::Stage::EnterBlock, 0, false});
+        return transfer(redirect->target_block_id, redirect->interrupt_continuations);
     }
     case core::DialogueFramePosition::Stage::PresentSegment: {
         const auto* sequence = std::get_if<core::compiled::DialogueSequenceBlock>(block);
@@ -529,18 +598,42 @@ RuntimeExecutor::run_dialogue_unit(std::string_view runtime_locale)
                 if (!*value)
                     return commit(next);
             }
-            auto handed_off = m_flow.handoff_dialogue(next, handoff->payload);
-            if (!handed_off)
-                return fault(handed_off.error());
-            if (!*handed_off.value_if()) {
-                m_flow_diagnostics.push_back(core::Diagnostic{
-                    .code = "execution.dialogue_handoff_without_awaiting_scene",
-                    .message = "Dialogue Handoff has no direct awaiting Scene; Dialogue continues.",
-                    .severity = core::ErrorSeverity::Warning});
-                return std::nullopt;
+            return finish_handoff(next, handoff->payload);
+        }
+
+        if (const auto* returning =
+                std::get_if<core::compiled::DialogueReturnFromInterruptSegment>(segment)) {
+            if (returning->condition) {
+                auto condition = evaluate(*returning->condition);
+                if (!condition)
+                    return fault(execution_diagnostics(condition.error()));
+                if (!*condition.value_if())
+                    return commit(next);
             }
-            m_gateway.request_autosave_safe_point();
-            return core::FlowPresentationBoundaryOutcome{};
+            if (frame.interrupt_continuations.empty())
+                return fault(
+                    execution_error("execution.interrupt_return_unavailable",
+                                    "Return From Interrupt requires an Interrupt Continuation"));
+            const auto& continuation = frame.interrupt_continuations.back();
+            const auto* origin_block = find_block(*dialogue, continuation.block);
+            const auto* origin =
+                origin_block == nullptr
+                    ? nullptr
+                    : std::get_if<core::compiled::DialogueSequenceBlock>(origin_block);
+            if (origin == nullptr || find_segment(*origin, continuation.segment) == nullptr)
+                return fault(execution_error("execution.invalid_interrupt_continuation",
+                                             "Interrupt Continuation position is missing"));
+            // PresentSegment checks eligibility and moves on, so the destination can be skipped.
+            auto position = returning->position == core::compiled::InterruptReturnPosition::NextLine
+                                ? sequence_position_after(*dialogue, *origin, continuation.segment)
+                                : core::DialogueFramePosition{
+                                      origin->id, continuation.segment, std::nullopt,
+                                      core::DialogueFramePosition::Stage::PresentSegment};
+            if (auto failed = commit(std::move(position)))
+                return failed;
+            std::get<core::DialogueFrame>(m_state.m_flow_stack.back())
+                .interrupt_continuations.pop_back();
+            return std::nullopt;
         }
 
         if (const auto* clear = std::get_if<core::compiled::DialogueClearWindowSegment>(segment)) {
@@ -612,33 +705,7 @@ RuntimeExecutor::run_dialogue_unit(std::string_view runtime_locale)
                 m_gateway.request_autosave_safe_point();
             return commit(sequence_position_after(*dialogue, *sequence, line->id));
         }
-        auto* live = std::get_if<core::DialogueFrame>(&m_state.m_flow_stack.back());
-        if (live == nullptr)
-            return fault(execution_error("execution.invalid_dialogue_frame",
-                                         "Dialogue frame disappeared during effect execution"));
-        const auto* command = current_dialogue_effect(line->effects, frame.position);
-        if (command == nullptr)
-            return fault(execution_error("execution.invalid_dialogue_gameplay_command",
-                                         "Dialogue effect command cursor is invalid"));
-        if (gameplay_command_is_immediate(*command)) {
-            auto applied =
-                apply_immediate_effects(line->effects, frame.position, live->command_results);
-            if (!applied)
-                return fault(applied.error());
-            return commit(std::move(*applied.value_if()));
-        }
-        if (const auto* branch = std::get_if<core::IfGameplayCommand>(&command->value)) {
-            const core::ConditionEvaluationContext context{
-                .interaction_bindings = {}, .command_results = live->command_results};
-            auto condition = m_primitives.evaluate(branch->condition, context);
-            if (!condition)
-                return fault(condition.error());
-            const auto& selected =
-                *condition.value_if() ? branch->then_commands : branch->else_commands;
-            return commit(dialogue_position_enter_branch(line->effects, frame.position, selected));
-        }
-        return execute_boundary(*command,
-                                dialogue_position_after_effect(line->effects, frame.position));
+        return step_effects(line->effects);
     }
     case core::DialogueFramePosition::Stage::PresentChoices: {
         if (frame.position.awaiting_completion)
@@ -713,34 +780,46 @@ RuntimeExecutor::run_dialogue_unit(std::string_view runtime_locale)
             return commit({frame.position.block, std::nullopt, choice->id,
                            core::DialogueFramePosition::Stage::FollowEdge, 0, false});
         }
-        auto* live = std::get_if<core::DialogueFrame>(&m_state.m_flow_stack.back());
-        if (live == nullptr)
-            return fault(execution_error("execution.invalid_dialogue_frame",
-                                         "Dialogue frame disappeared during effect execution"));
-        const auto* command = current_dialogue_effect(choice->effects, frame.position);
-        if (command == nullptr)
-            return fault(execution_error("execution.invalid_dialogue_gameplay_command",
-                                         "Dialogue choice effect command cursor is invalid"));
-        if (gameplay_command_is_immediate(*command)) {
-            auto applied =
-                apply_immediate_effects(choice->effects, frame.position, live->command_results);
-            if (!applied)
-                return fault(applied.error());
-            return commit(std::move(*applied.value_if()));
+        return step_effects(choice->effects);
+    }
+    case core::DialogueFramePosition::Stage::ApplyInterruptEffects: {
+        const auto* route = frame.active_interrupt && frame.position.segment
+                                ? core::compiled::find_interrupt_route(
+                                      *dialogue, frame.position.block, *frame.position.segment,
+                                      *frame.active_interrupt)
+                                : nullptr;
+        if (route == nullptr)
+            return fault(execution_error("execution.invalid_interrupt_route",
+                                         "Active Line Interrupt route is missing"));
+        if (frame.position.awaiting_completion)
+            return commit(dialogue_position_after_effect(route->effects, frame.position));
+        if (frame.position.next_effect < route->effects.size())
+            return step_effects(route->effects);
+
+        const auto* handoff =
+            std::get_if<core::compiled::DialogueInterruptHandoffTarget>(&route->target);
+        std::optional<core::RuntimeValue> payload;
+        if (handoff && handoff->payload) {
+            auto resolved = m_primitives.resolve_value(*handoff->payload, effect_context(frame));
+            if (!resolved)
+                return fault(resolved.error());
+            payload = *resolved.value_if();
         }
-        if (const auto* branch = std::get_if<core::IfGameplayCommand>(&command->value)) {
-            const core::ConditionEvaluationContext context{
-                .interaction_bindings = {}, .command_results = live->command_results};
-            auto condition = m_primitives.evaluate(branch->condition, context);
-            if (!condition)
-                return fault(condition.error());
-            const auto& selected =
-                *condition.value_if() ? branch->then_commands : branch->else_commands;
-            return commit(
-                dialogue_position_enter_branch(choice->effects, frame.position, selected));
+        auto& live = std::get<core::DialogueFrame>(m_state.m_flow_stack.back());
+        if (route->returnable) {
+            if (live.interrupt_continuations.size() >= core::max_interrupt_continuations)
+                return fault(execution_error("execution.interrupt_continuation_overflow",
+                                             "Interrupt Continuation stack is full"));
+            live.interrupt_continuations.push_back({frame.position.block, *frame.position.segment});
         }
-        return execute_boundary(*command,
-                                dialogue_position_after_effect(choice->effects, frame.position));
+        live.active_interrupt.reset();
+        live.command_results.clear();
+        const auto& target =
+            handoff ? handoff->resume_block
+                    : std::get<core::compiled::DialogueInterruptBlockTarget>(route->target).block;
+        core::DialogueFramePosition next{target};
+        return handoff ? finish_handoff(std::move(next), std::move(payload))
+                       : commit(std::move(next));
     }
     case core::DialogueFramePosition::Stage::FollowEdge: {
         const auto* edge =
@@ -753,8 +832,9 @@ RuntimeExecutor::run_dialogue_unit(std::string_view runtime_locale)
         if (from != frame.position.block || find_block(*dialogue, target) == nullptr)
             return fault(execution_error("execution.invalid_dialogue_edge",
                                          "Dialogue edge target is missing or mismatched"));
-        return commit({target, std::nullopt, std::nullopt,
-                       core::DialogueFramePosition::Stage::EnterBlock, 0, false});
+        return transfer(
+            target,
+            std::visit([](const auto& value) { return value.interrupt_continuations; }, *edge));
     }
     case core::DialogueFramePosition::Stage::Complete: {
         auto completed = m_flow.apply_target(dialogue->completion);
@@ -771,6 +851,124 @@ RuntimeExecutor::choose_dialogue_option(const core::FlowFrameId& owner,
                                         const core::DialogueEdgeId& edge)
 {
     return m_flow.choose_dialogue_option(owner, handle, edge);
+}
+
+core::Result<std::optional<DialogueInterruptAdmission>, core::Diagnostics>
+RuntimeExecutor::select_dialogue_interrupt(const core::DialogueInterruptId& interrupt,
+                                           std::span<const core::InterruptPayloadInput> submitted)
+{
+    using Result = core::Result<std::optional<DialogueInterruptAdmission>, core::Diagnostics>;
+    const auto* frame = m_state.flow_stack().empty()
+                            ? nullptr
+                            : std::get_if<core::DialogueFrame>(&m_state.flow_stack().back());
+    const auto* dialogue = frame ? m_project.find_dialogue(frame->dialogue) : nullptr;
+    const auto* definition =
+        dialogue ? core::compiled::find_dialogue_interrupt(*dialogue, interrupt) : nullptr;
+    const auto* block = dialogue ? find_block(*dialogue, frame->position.block) : nullptr;
+    const auto* sequence =
+        block ? std::get_if<core::compiled::DialogueSequenceBlock>(block) : nullptr;
+    const auto* segment = sequence && frame->position.segment
+                              ? find_segment(*sequence, *frame->position.segment)
+                              : nullptr;
+    const auto* line =
+        segment ? std::get_if<core::compiled::DialogueLineSegment>(segment) : nullptr;
+    if (definition == nullptr || line == nullptr)
+        return Result::failure(execution_error("runtime.unknown_line_interrupt",
+                                               "Line Interrupt is not declared by the Dialogue"));
+
+    const auto malformed = [](std::string message) {
+        return Result::failure(
+            execution_error("runtime.invalid_interrupt_payload", std::move(message)));
+    };
+    if (submitted.size() != definition->payload.size())
+        return malformed("Line Interrupt payload does not match its declared fields");
+    std::vector<core::InterruptPayloadBinding> payload;
+    payload.reserve(definition->payload.size());
+    for (const auto& field : definition->payload) {
+        const auto found =
+            std::ranges::find(submitted, field.id, &core::InterruptPayloadInput::field);
+        if (found == submitted.end())
+            return malformed("Line Interrupt payload field '" + field.id.text() + "' is missing");
+        core::InterruptPayloadValue value = found->value;
+        if (field.type == core::DialogueInterruptValueType::InteractableInstance) {
+            const auto* text = std::get_if<std::string>(&found->value);
+            auto instance = core::InteractableInstanceId::create(text ? *text : std::string{});
+            if (!instance ||
+                !interaction_subject_exists(
+                    core::compiled::InteractableInteractionSubject{*instance.value_if()}))
+                return malformed("Line Interrupt payload field '" + field.id.text() +
+                                 "' does not name a live Interactable Instance");
+            value = *instance.value_if();
+        }
+        if (!core::interrupt_payload_matches(field.type, value))
+            return malformed("Line Interrupt payload field '" + field.id.text() +
+                             "' has the wrong type");
+        payload.push_back({field.id, std::move(value)});
+    }
+
+    const core::ConditionEvaluationContext context{
+        .interaction_bindings = {}, .command_results = {}, .interrupt_payload = payload};
+    for (const auto* route :
+         core::compiled::effective_interrupt_routes(*definition, *sequence, *line)) {
+        if (route->condition) {
+            auto condition = evaluate(*route->condition, context);
+            if (!condition)
+                return Result::failure(execution_diagnostics(condition.error()));
+            if (!*condition.value_if())
+                continue;
+        }
+        if (route->returnable &&
+            frame->interrupt_continuations.size() >= core::max_interrupt_continuations)
+            return Result::failure(
+                execution_error("runtime.interrupt_continuation_overflow",
+                                "Line Interrupt would exceed the Interrupt Continuation limit"));
+        return Result::success(DialogueInterruptAdmission{
+            {interrupt, route->id, std::move(payload)}, route->dismiss_source});
+    }
+    return Result::success(std::nullopt);
+}
+
+core::Result<std::optional<core::DialogueSegmentId>, core::Diagnostics>
+RuntimeExecutor::select_statement(core::StatementNavigationDirection direction)
+{
+    using Result = core::Result<std::optional<core::DialogueSegmentId>, core::Diagnostics>;
+    const auto* frame = m_state.flow_stack().empty()
+                            ? nullptr
+                            : std::get_if<core::DialogueFrame>(&m_state.flow_stack().back());
+    const auto* dialogue = frame ? m_project.find_dialogue(frame->dialogue) : nullptr;
+    const auto* block = dialogue ? find_block(*dialogue, frame->position.block) : nullptr;
+    const auto* sequence =
+        block ? std::get_if<core::compiled::DialogueSequenceBlock>(block) : nullptr;
+    if (sequence == nullptr || !sequence->statement_navigation || !frame->position.segment)
+        return Result::success(std::nullopt);
+    const auto count = sequence->segments.size();
+    std::size_t current = 0;
+    while (current < count && std::visit([](const auto& value) { return value.id; },
+                                         sequence->segments[current]) != *frame->position.segment)
+        ++current;
+    const auto step =
+        direction == core::StatementNavigationDirection::Next ? std::size_t{1} : count - 1;
+    for (std::size_t index = current, visited = 1; current < count && visited < count; ++visited) {
+        const bool wraps =
+            direction == core::StatementNavigationDirection::Next ? index + 1 == count : index == 0;
+        if (wraps && !sequence->statement_navigation->wrap)
+            break;
+        index = (index + step) % count;
+        const auto* line =
+            std::get_if<core::compiled::DialogueLineSegment>(&sequence->segments[index]);
+        if (line == nullptr ||
+            (line->show_once && m_state.dialogue_line_visits({frame->dialogue, line->id}) != 0))
+            continue;
+        if (line->condition) {
+            auto condition = evaluate(*line->condition);
+            if (!condition)
+                return Result::failure(execution_diagnostics(condition.error()));
+            if (!*condition.value_if())
+                continue;
+        }
+        return Result::success(line->id);
+    }
+    return Result::success(std::nullopt);
 }
 
 core::Result<core::DialogueView, core::Diagnostics>
@@ -804,6 +1002,8 @@ RuntimeExecutor::dialogue_view(const core::DialogueFrame& frame,
     if (definition == nullptr)
         return core::Result<core::DialogueView, core::Diagnostics>::failure(execution_error(
             "execution.dialogue_view_unavailable", "Active Dialogue definition is missing"));
+    view.manual_advance =
+        core::compiled::dialogue_manual_advance(*definition, frame.position.block);
     const bool foreground = !m_state.flow_stack().empty() &&
                             core::flow_frame_id(m_state.flow_stack().back()) == frame.frame_id;
     const auto* blocker =

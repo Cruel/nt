@@ -5,6 +5,246 @@ namespace noveltea::core::compiled::wire::detail {
 
 namespace {
 
+template<class T, class Decode>
+bool decode_optional_array(Decoder& decoder, const jsoncons::json& value, std::string_view pointer,
+                           std::string_view name, std::vector<T>& result, Decode&& decode)
+{
+    const auto* member = json_access::member(value, name);
+    if (member == nullptr)
+        return true;
+    auto decoded =
+        decoder.array<T>(*member, pointer_child(pointer, name), std::forward<Decode>(decode));
+    if (!decoded)
+        return false;
+    result = std::move(*decoded);
+    return true;
+}
+
+bool decode_optional_boolean(Decoder& decoder, const jsoncons::json& value,
+                             std::string_view pointer, std::string_view name,
+                             std::optional<bool>& result)
+{
+    const auto* member = json_access::member(value, name);
+    if (member == nullptr)
+        return true;
+    result = decoder.boolean(*member, pointer_child(pointer, name));
+    return result.has_value();
+}
+
+bool decode_continuation_policy(Decoder& decoder, const jsoncons::json& value,
+                                std::string_view pointer, InterruptContinuationPolicy& result)
+{
+    const auto* member = json_access::member(value, "interruptContinuations");
+    if (member == nullptr)
+        return true;
+    auto policy = decoder.enumeration<InterruptContinuationPolicy>(
+        *member, pointer_child(pointer, "interruptContinuations"),
+        {{"preserve", InterruptContinuationPolicy::Preserve},
+         {"discard-current", InterruptContinuationPolicy::DiscardCurrent},
+         {"discard-all", InterruptContinuationPolicy::DiscardAll}});
+    if (!policy)
+        return false;
+    result = *policy;
+    return true;
+}
+
+template<class Id>
+std::optional<Id> decode_member_id(Decoder& decoder, const jsoncons::json& value,
+                                   std::string_view pointer, std::string_view name)
+{
+    const auto* member = decoder.member(value, name, pointer);
+    return member ? decoder.id<Id>(*member, pointer_child(pointer, name)) : std::nullopt;
+}
+
+std::optional<DialogueInterruptTarget>
+decode_interrupt_target(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
+{
+    if (!value.is_object()) {
+        decoder.error(k_code_type, "Expected a Line Interrupt target object.",
+                      std::string(pointer));
+        return std::nullopt;
+    }
+    const auto* kind_value = decoder.member(value, "kind", pointer);
+    auto kind =
+        kind_value ? decoder.string(*kind_value, pointer_child(pointer, "kind")) : std::nullopt;
+    if (!kind)
+        return std::nullopt;
+    if (*kind == "block") {
+        decoder.object(value, pointer, {"blockId", "kind"});
+        auto block = decode_member_id<DialogueBlockId>(decoder, value, pointer, "blockId");
+        return block ? std::optional<DialogueInterruptTarget>(
+                           DialogueInterruptBlockTarget{std::move(*block)})
+                     : std::nullopt;
+    }
+    if (*kind == "handoff") {
+        decoder.object(value, pointer, {"kind", "payload", "resumeBlockId"});
+        auto block = decode_member_id<DialogueBlockId>(decoder, value, pointer, "resumeBlockId");
+        std::optional<GameplayValueOperand> payload;
+        if (const auto* member = json_access::member(value, "payload")) {
+            payload =
+                decode_gameplay_value_operand(decoder, *member, pointer_child(pointer, "payload"));
+            if (!payload)
+                return std::nullopt;
+        }
+        return block ? std::optional<DialogueInterruptTarget>(
+                           DialogueInterruptHandoffTarget{std::move(*block), std::move(payload)})
+                     : std::nullopt;
+    }
+    decoder.error(k_code_variant, "Unknown Line Interrupt target variant '" + *kind + "'.",
+                  pointer_child(pointer, "kind"));
+    return std::nullopt;
+}
+
+std::optional<DialogueInterruptRoute>
+decode_interrupt_route(Decoder& decoder, const jsoncons::json& value, const std::string& pointer)
+{
+    if (!decoder.object(value, pointer,
+                        {"canReturn", "condition", "dismissSource", "effects", "id", "target"}))
+        return std::nullopt;
+    auto id = decode_member_id<DialogueInterruptRouteId>(decoder, value, pointer, "id");
+    bool condition_ok = false;
+    auto condition = decode_optional_condition(decoder, value, pointer, condition_ok);
+    const auto* effects_value = decoder.member(value, "effects", pointer);
+    auto effects = effects_value ? decode_gameplay_commands(decoder, *effects_value,
+                                                            pointer_child(pointer, "effects"))
+                                 : std::nullopt;
+    const auto* target_value = decoder.member(value, "target", pointer);
+    auto target = target_value ? decode_interrupt_target(decoder, *target_value,
+                                                         pointer_child(pointer, "target"))
+                               : std::nullopt;
+    std::optional<bool> dismiss = false;
+    std::optional<bool> returnable = false;
+    if (!decode_optional_boolean(decoder, value, pointer, "dismissSource", dismiss) ||
+        !decode_optional_boolean(decoder, value, pointer, "canReturn", returnable) || !id ||
+        !condition_ok || !effects || !target)
+        return std::nullopt;
+    return DialogueInterruptRoute{std::move(*id), std::move(condition), std::move(*effects),
+                                  *dismiss,       *returnable,          std::move(*target)};
+}
+
+bool decode_interrupt_routes(Decoder& decoder, const jsoncons::json& value,
+                             std::string_view pointer, std::vector<DialogueInterruptRoute>& result)
+{
+    return decode_optional_array(
+        decoder, value, pointer, "routes", result,
+        [&](const jsoncons::json& route, const std::string& route_pointer) {
+            return decode_interrupt_route(decoder, route, route_pointer);
+        });
+}
+
+bool decode_interrupt_overrides(Decoder& decoder, const jsoncons::json& value,
+                                std::string_view pointer,
+                                std::vector<DialogueInterruptOverride>& result)
+{
+    return decode_optional_array(
+        decoder, value, pointer, "interrupts", result,
+        [&](const jsoncons::json& item,
+            const std::string& item_pointer) -> std::optional<DialogueInterruptOverride> {
+            if (!decoder.object(item, item_pointer, {"disabled", "interruptId", "routes"}))
+                return std::nullopt;
+            auto id =
+                decode_member_id<DialogueInterruptId>(decoder, item, item_pointer, "interruptId");
+            std::optional<bool> disabled = false;
+            std::vector<DialogueInterruptRoute> routes;
+            if (!decode_optional_boolean(decoder, item, item_pointer, "disabled", disabled) ||
+                !decode_interrupt_routes(decoder, item, item_pointer, routes) || !id)
+                return std::nullopt;
+            return DialogueInterruptOverride{std::move(*id), *disabled, std::move(routes)};
+        });
+}
+
+std::optional<DialogueInterruptSource>
+decode_interrupt_source(Decoder& decoder, const jsoncons::json& value, const std::string& pointer)
+{
+    if (!value.is_object()) {
+        decoder.error(k_code_type, "Expected a Line Interrupt source object.", pointer);
+        return std::nullopt;
+    }
+    const auto* kind_value = decoder.member(value, "kind", pointer);
+    auto kind =
+        kind_value ? decoder.string(*kind_value, pointer_child(pointer, "kind")) : std::nullopt;
+    if (!kind)
+        return std::nullopt;
+    if (*kind == "input-action") {
+        decoder.object(value, pointer, {"action", "kind"});
+        const auto* member = decoder.member(value, "action", pointer);
+        auto action =
+            member ? decoder.string(*member, pointer_child(pointer, "action"), true) : std::nullopt;
+        return action ? std::optional<DialogueInterruptSource>(
+                            DialogueInterruptInputActionSource{std::move(*action)})
+                      : std::nullopt;
+    }
+    if (*kind == "dialogue-control") {
+        decoder.object(value, pointer, {"kind"});
+        return DialogueInterruptSource{DialogueInterruptControlSource{}};
+    }
+    if (*kind == "layout-signal") {
+        decoder.object(value, pointer, {"kind", "layout", "signalId"});
+        const auto* member = decoder.member(value, "layout", pointer);
+        auto layout = member ? decode_reference<LayoutId>(
+                                   decoder, *member, pointer_child(pointer, "layout"), "layout")
+                             : std::nullopt;
+        auto signal = decode_member_id<LayoutSignalId>(decoder, value, pointer, "signalId");
+        return layout && signal
+                   ? std::optional<DialogueInterruptSource>(DialogueInterruptLayoutSignalSource{
+                         std::move(*layout), std::move(*signal)})
+                   : std::nullopt;
+    }
+    decoder.error(k_code_variant, "Unknown Line Interrupt source variant '" + *kind + "'.",
+                  pointer_child(pointer, "kind"));
+    return std::nullopt;
+}
+
+bool decode_interrupt_definitions(Decoder& decoder, const jsoncons::json& value,
+                                  std::string_view pointer,
+                                  std::vector<DialogueInterruptDefinition>& result)
+{
+    return decode_optional_array(
+        decoder, value, pointer, "interrupts", result,
+        [&](const jsoncons::json& item,
+            const std::string& item_pointer) -> std::optional<DialogueInterruptDefinition> {
+            if (!decoder.object(item, item_pointer, {"id", "payload", "routes", "sources"}))
+                return std::nullopt;
+            auto id = decode_member_id<DialogueInterruptId>(decoder, item, item_pointer, "id");
+            std::vector<DialogueInterruptPayloadField> payload;
+            std::vector<DialogueInterruptSource> sources;
+            std::vector<DialogueInterruptRoute> routes;
+            const bool payload_ok = decode_optional_array(
+                decoder, item, item_pointer, "payload", payload,
+                [&](const jsoncons::json& field, const std::string& field_pointer)
+                    -> std::optional<DialogueInterruptPayloadField> {
+                    if (!decoder.object(field, field_pointer, {"id", "type"}))
+                        return std::nullopt;
+                    auto field_id = decode_member_id<DialogueInterruptFieldId>(decoder, field,
+                                                                               field_pointer, "id");
+                    const auto* type_value = decoder.member(field, "type", field_pointer);
+                    auto type = type_value
+                                    ? decoder.enumeration<DialogueInterruptValueType>(
+                                          *type_value, pointer_child(field_pointer, "type"),
+                                          {{"boolean", DialogueInterruptValueType::Boolean},
+                                           {"integer", DialogueInterruptValueType::Integer},
+                                           {"number", DialogueInterruptValueType::Number},
+                                           {"string", DialogueInterruptValueType::String},
+                                           {"interactable-instance",
+                                            DialogueInterruptValueType::InteractableInstance}})
+                                    : std::nullopt;
+                    if (!field_id || !type)
+                        return std::nullopt;
+                    return DialogueInterruptPayloadField{std::move(*field_id), *type};
+                });
+            const bool sources_ok = decode_optional_array(
+                decoder, item, item_pointer, "sources", sources,
+                [&](const jsoncons::json& source, const std::string& source_pointer) {
+                    return decode_interrupt_source(decoder, source, source_pointer);
+                });
+            if (!payload_ok || !sources_ok ||
+                !decode_interrupt_routes(decoder, item, item_pointer, routes) || !id)
+                return std::nullopt;
+            return DialogueInterruptDefinition{std::move(*id), std::move(payload),
+                                               std::move(sources), std::move(routes)};
+        });
+}
+
 std::optional<std::vector<SceneInputBinding>>
 decode_dialogue_scene_input_bindings(Decoder& decoder, const jsoncons::json& value,
                                      std::string_view pointer)
@@ -779,7 +1019,7 @@ decode_dialogue_segment(Decoder& decoder, const jsoncons::json& value, std::stri
         decoder.object(value, pointer,
                        {"autosaveSafePoint", "condition", "cues", "effects", "id", "kind", "logged",
                         "showOnce", "speaker", "text", "presentationMode", "windowPolicy", "meta",
-                        "clearWindow", "seenTracking", "seenKey", "blockRollback"});
+                        "clearWindow", "seenTracking", "seenKey", "blockRollback", "interrupts"});
         const auto* safe_value = decoder.member(value, "autosaveSafePoint", pointer);
         const auto* cues_value = decoder.member(value, "cues", pointer);
         const auto* effects_value = decoder.member(value, "effects", pointer);
@@ -840,6 +1080,8 @@ decode_dialogue_segment(Decoder& decoder, const jsoncons::json& value, std::stri
                     return std::nullopt;
                 line.block_rollback = *block;
             }
+            if (!decode_interrupt_overrides(decoder, value, pointer, line.interrupts))
+                return std::nullopt;
             return line;
         }
         return std::nullopt;
@@ -898,6 +1140,18 @@ decode_dialogue_segment(Decoder& decoder, const jsoncons::json& value, std::stri
                                 std::move(*id), std::move(condition), std::move(payload)})
                           : std::nullopt;
     }
+    if (*kind == "return-from-interrupt") {
+        decoder.object(value, pointer, {"condition", "id", "kind", "position"});
+        const auto* member = decoder.member(value, "position", pointer);
+        auto position = member ? decoder.enumeration<InterruptReturnPosition>(
+                                     *member, pointer_child(pointer, "position"),
+                                     {{"current-line", InterruptReturnPosition::CurrentLine},
+                                      {"next-line", InterruptReturnPosition::NextLine}})
+                               : std::nullopt;
+        return position ? std::optional<DialogueSegment>(DialogueReturnFromInterruptSegment{
+                              std::move(*id), std::move(condition), *position})
+                        : std::nullopt;
+    }
     if (*kind == "clear-window") {
         if (!decoder.object(value, pointer, {"condition", "id", "kind"}))
             return std::nullopt;
@@ -949,7 +1203,8 @@ decode_dialogue_program(Decoder& decoder, const jsoncons::json& value, std::stri
                                         : std::nullopt;
                       }
                       if (*kind == "redirect") {
-                          decoder.object(block, block_pointer, {"id", "kind", "targetBlockId"});
+                          decoder.object(block, block_pointer,
+                                         {"id", "interruptContinuations", "kind", "targetBlockId"});
                           const auto* target_value =
                               decoder.member(block, "targetBlockId", block_pointer);
                           auto target = target_value
@@ -957,14 +1212,19 @@ decode_dialogue_program(Decoder& decoder, const jsoncons::json& value, std::stri
                                                   *target_value,
                                                   pointer_child(block_pointer, "targetBlockId"))
                                             : std::nullopt;
-                          return target ? std::optional<DialogueBlock>(DialogueRedirectBlock{
-                                              std::move(*id), std::move(*target)})
-                                        : std::nullopt;
+                          auto policy = InterruptContinuationPolicy::Preserve;
+                          return decode_continuation_policy(decoder, block, block_pointer,
+                                                            policy) &&
+                                         target
+                                     ? std::optional<DialogueBlock>(DialogueRedirectBlock{
+                                           std::move(*id), std::move(*target), policy})
+                                     : std::nullopt;
                       }
                       if (*kind == "sequence") {
                           decoder.object(block, block_pointer,
                                          {"defaultSpeaker", "id", "kind", "segments",
-                                          "presentationMode", "windowPolicy", "meta"});
+                                          "presentationMode", "windowPolicy", "meta", "interrupts",
+                                          "statementNavigation", "manualAdvance"});
                           const auto* speaker_value =
                               decoder.member(block, "defaultSpeaker", block_pointer);
                           const auto* segments_value =
@@ -999,11 +1259,26 @@ decode_dialogue_program(Decoder& decoder, const jsoncons::json& value, std::stri
                                   });
                           auto window =
                               decode_dialogue_window_presentation(decoder, block, block_pointer);
-                          return speaker_ok && segments && window
-                                     ? std::optional<DialogueBlock>(DialogueSequenceBlock{
-                                           std::move(*id), std::move(speaker), std::move(*segments),
-                                           std::move(*window)})
-                                     : std::nullopt;
+                          if (!speaker_ok || !segments || !window)
+                              return std::nullopt;
+                          DialogueSequenceBlock sequence{std::move(*id), std::move(speaker),
+                                                         std::move(*segments), std::move(*window)};
+                          if (!decode_interrupt_overrides(decoder, block, block_pointer,
+                                                          sequence.interrupts) ||
+                              !decode_optional_boolean(decoder, block, block_pointer,
+                                                       "manualAdvance", sequence.manual_advance))
+                              return std::nullopt;
+                          if (const auto* navigation =
+                                  json_access::member(block, "statementNavigation")) {
+                              const auto path = pointer_child(block_pointer, "statementNavigation");
+                              std::optional<bool> wrap = false;
+                              if (!decoder.object(*navigation, path, {"wrap"}) ||
+                                  !decode_optional_boolean(decoder, *navigation, path, "wrap",
+                                                           wrap))
+                                  return std::nullopt;
+                              sequence.statement_navigation = DialogueStatementNavigation{*wrap};
+                          }
+                          return DialogueBlock{std::move(sequence)};
                       }
                       decoder.object(block, block_pointer, {"id", "kind"});
                       decoder.error(k_code_variant,
@@ -1043,16 +1318,21 @@ decode_dialogue_program(Decoder& decoder, const jsoncons::json& value, std::stri
                       if (!kind || !id || !from || !to)
                           return std::nullopt;
                       if (*kind == "next") {
-                          decoder.object(edge, edge_pointer,
-                                         {"fromBlockId", "id", "kind", "toBlockId"});
-                          return DialogueEdge{
-                              DialogueNextEdge{std::move(*id), std::move(*from), std::move(*to)}};
+                          decoder.object(
+                              edge, edge_pointer,
+                              {"fromBlockId", "id", "interruptContinuations", "kind", "toBlockId"});
+                          auto policy = InterruptContinuationPolicy::Preserve;
+                          if (!decode_continuation_policy(decoder, edge, edge_pointer, policy))
+                              return std::nullopt;
+                          return DialogueEdge{DialogueNextEdge{std::move(*id), std::move(*from),
+                                                               std::move(*to), policy}};
                       }
                       if (*kind == "choice") {
                           decoder.object(edge, edge_pointer,
                                          {"autosaveSafePoint", "condition", "effects",
                                           "fromBlockId", "id", "kind", "label", "logged",
-                                          "toBlockId", "seenTracking", "seenKey"});
+                                          "toBlockId", "seenTracking", "seenKey",
+                                          "interruptContinuations"});
                           const auto* safe_value =
                               decoder.member(edge, "autosaveSafePoint", edge_pointer);
                           const auto* effects_value = decoder.member(edge, "effects", edge_pointer);
@@ -1088,7 +1368,9 @@ decode_dialogue_program(Decoder& decoder, const jsoncons::json& value, std::stri
                                                         std::move(*label),
                                                         *logged,
                                                         std::move(*to)};
-                              if (decode_seen_fields(decoder, edge, edge_pointer, result))
+                              if (decode_seen_fields(decoder, edge, edge_pointer, result) &&
+                                  decode_continuation_policy(decoder, edge, edge_pointer,
+                                                             result.interrupt_continuations))
                                   return result;
                           }
                           return std::nullopt;
@@ -1129,7 +1411,8 @@ std::optional<DialogueDefinition> decode_dialogue(Decoder& decoder, const jsonco
     if (!decoder.object(value, pointer,
                         {"completion", "defaultSpeaker", "displayName", "id", "mediaSlots",
                          "program", "settings", "stageSlots", "layout", "presentationMode",
-                         "windowPolicy", "meta", "includeChoicesInWindow", "maxWindowEntries"}))
+                         "windowPolicy", "meta", "includeChoicesInWindow", "maxWindowEntries",
+                         "interrupts", "manualAdvance"}))
         return std::nullopt;
     auto identity = decode_definition_identity<DialogueId>(decoder, value, pointer);
     const auto* display_value = decoder.member(value, "displayName", pointer);
@@ -1285,6 +1568,11 @@ std::optional<DialogueDefinition> decode_dialogue(Decoder& decoder, const jsonco
         }
         result.max_window_entries = *max;
     }
+    std::optional<bool> manual_advance = false;
+    if (!decode_interrupt_definitions(decoder, value, pointer, result.interrupts) ||
+        !decode_optional_boolean(decoder, value, pointer, "manualAdvance", manual_advance))
+        return std::nullopt;
+    result.manual_advance = *manual_advance;
     return result;
 }
 

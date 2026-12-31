@@ -424,7 +424,9 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
                                          frame.media_slots,
                                          frame.destination,
                                          frame.command_results,
-                                         frame.window};
+                                         frame.window,
+                                         frame.interrupt_continuations,
+                                         frame.active_interrupt};
                 else if constexpr (std::is_same_v<T, SavedInteractionFrame>)
                     return InteractionFrame{id,
                                             frame.invocation,

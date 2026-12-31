@@ -337,6 +337,23 @@ function createCommand(
   }
 }
 
+function PropertyValueInput({
+  value,
+  onChange,
+}: {
+  value: Extract<GameplayCommand, { kind: 'set-property' }>['value'];
+  onChange: (value: string) => void;
+}) {
+  if (typeof value === 'object' && value !== null) return <code>{value.fieldId}</code>;
+  return (
+    <Input
+      value={String(value ?? '')}
+      onChange={(event) => onChange(event.currentTarget.value)}
+      placeholder="Value"
+    />
+  );
+}
+
 function InteractableOperandEditor({
   value,
   project,
@@ -402,7 +419,7 @@ function InteractableOperandEditor({
             </SelectItem>
           ))}
         </Select>
-      ) : (
+      ) : value.kind === 'command-result' ? (
         <Select
           value={value.bindingId}
           onValueChange={(bindingId) =>
@@ -415,6 +432,8 @@ function InteractableOperandEditor({
             </SelectItem>
           ))}
         </Select>
+      ) : (
+        <code>{value.fieldId}</code>
       )}
     </div>
   );
@@ -690,10 +709,9 @@ function CommandFields({
           ))}
         </Select>
         {command.kind === 'set-global-property' ? (
-          <Input
-            value={String(command.value ?? '')}
-            onChange={(event) => onChange({ ...command, value: event.currentTarget.value })}
-            placeholder="Value"
+          <PropertyValueInput
+            value={command.value}
+            onChange={(value) => onChange({ ...command, value })}
           />
         ) : null}
       </div>
@@ -713,10 +731,9 @@ function CommandFields({
           placeholder="Property ID"
         />
         {command.kind === 'set-property' ? (
-          <Input
-            value={String(command.value ?? '')}
-            onChange={(event) => onChange({ ...command, value: event.currentTarget.value })}
-            placeholder="Value"
+          <PropertyValueInput
+            value={command.value}
+            onChange={(value) => onChange({ ...command, value })}
           />
         ) : null}
       </div>

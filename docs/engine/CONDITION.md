@@ -31,7 +31,8 @@ without applying mutation compatibility-class restrictions.
 Conditions consume the shared gameplay operand vocabulary used by Gameplay Commands. Depending on
 the host, operands may name an exact authored/runtime identity, an Interaction slot binding, an
 earlier command-result binding, Current Room, an exact Inventory, an owner-local Inventory, Player
-Inventory when configured, or an exact/unplaced/dynamic Location operand.
+Inventory when configured, an exact/unplaced/dynamic Location operand, or a
+[Line Interrupt payload field](DIALOGUE.md#line-interrupts).
 
 Interaction Guards receive all bound rule slots. An Offer Condition receives only its offered
 starting slot. Command-program Conditions may receive earlier result bindings once that program has

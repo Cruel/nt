@@ -59,8 +59,45 @@ bool has(const std::vector<Diagnostic>& values, std::string_view path, std::stri
     return false;
 }
 
+void certify_interrupts()
+{
+    const auto source = Json::parse(R"json({"id":"trial","data":{"entryBlockId":"start",
+      "interrupts":[{"id":"press","payload":[],"sources":[],"routes":[
+        {"id":"press-any","canReturn":true,"effects":[],"target":{"kind":"block","blockId":"aside"}}]}],
+      "blocks":[
+        {"id":"start","type":"sequence","statementNavigation":{"wrap":true},"segments":[
+          {"id":"one","type":"line","showOnce":false,"effects":[]}]},
+        {"id":"aside","type":"sequence","segments":[
+          {"id":"back","type":"return-from-interrupt","position":"next-line"}]}],
+      "edges":[]}})json");
+    const auto validate = [](const Json& record) {
+        return validate_dialogue_scene_local("dialogues", record.to_string());
+    };
+    const auto clean = validate(source);
+    require(clean.accepted && clean.diagnostics.empty(), "Valid Line Interrupts must admit");
+    const auto rejects = [&](std::string_view path, std::string_view code, auto&& edit) {
+        auto record = source;
+        edit(record["data"]);
+        require(has(validate(record).diagnostics, path, code),
+                "Line Interrupt diagnostic is missing: " + std::string(code));
+    };
+    rejects("/data/blocks/1/segments/0", "dialogue.interrupt.return-unreachable",
+            [](Json& data) { data["interrupts"][0]["routes"][0]["canReturn"] = false; });
+    rejects("/data/interrupts/0/routes/0/target", "dialogue.interrupt.target-missing",
+            [](Json& data) { data["interrupts"][0]["routes"][0]["target"]["blockId"] = "gone"; });
+    rejects("/data/blocks/0/segments/0/effects/0/subject/fieldId",
+            "dialogue.interrupt.payload-out-of-scope", [](Json& data) {
+                data["blocks"][0]["segments"][0]["effects"] = Json::parse(
+                    R"([{"id":"a","kind":"set-visible","visible":true,
+                         "subject":{"kind":"interrupt-payload","fieldId":"item"}}])");
+            });
+    rejects("/data/blocks/0/segments/0/showOnce", "dialogue.navigation.show-once",
+            [](Json& data) { data["blocks"][0]["segments"][0]["showOnce"] = true; });
+}
+
 void certify(const std::filesystem::path& original)
 {
+    certify_interrupts();
     Fixture fixture(original);
     std::string error;
     const auto witness_path = fixture.path / "records/scenes/sparse-default-witness.yaml";

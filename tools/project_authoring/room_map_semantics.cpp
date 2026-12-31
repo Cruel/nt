@@ -643,6 +643,9 @@ private:
         else if (kind == "command-result")
             report(path + "/bindingId", "authoring.condition.result-out-of-scope",
                    "Command result is not in scope here.");
+        else if (kind == "interrupt-payload")
+            report(path + "/fieldId", "authoring.condition.interrupt-payload-out-of-scope",
+                   "Line Interrupt payload is not in scope here.");
     }
 
     void material_application(const Json* application, const std::string& path,

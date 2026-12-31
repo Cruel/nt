@@ -202,6 +202,59 @@ Json semantic_cue(const Json& cue)
     return result;
 }
 
+// Copies optional fields that differ from their default, so omitted and default spellings compile
+// to the same definition and Save Contract.
+void copy_changed(const Json& source, Json& target,
+                  std::initializer_list<std::pair<const char*, Json>> defaults)
+{
+    for (const auto& [name, value] : defaults)
+        if (source.contains(name) && source.at(name) != value)
+            target[name] = source.at(name);
+}
+
+Json interrupt_routes(const Json& project, const NativeMessageProjection& messages,
+                      const Json& routes, const std::string& path)
+{
+    Json output = Json::array();
+    for (const auto& route : routes.array_range()) {
+        const auto at = path + "/@" + escape(str(route, "id"));
+        try {
+            Json result = Json::object({{"id", route.at("id")}, {"target", route.at("target")}});
+            if (route.contains("condition"))
+                result["condition"] = lower_gameplay_condition(route.at("condition"));
+            result["effects"] =
+                commands(project, messages, array(route, "effects"), at + "/effects");
+            copy_changed(route, result, {{"dismissSource", false}, {"canReturn", false}});
+            output.push_back(std::move(result));
+        } catch (const std::exception& error) {
+            if (std::string_view(error.what()).starts_with("at /"))
+                throw;
+            throw std::runtime_error("at " + at + ": " + error.what());
+        }
+    }
+    return output;
+}
+
+void interrupt_overrides(const Json& project, const NativeMessageProjection& messages,
+                         const Json& source, Json& target, const std::string& path)
+{
+    const auto& overrides = array(source, "interrupts");
+    if (overrides.empty())
+        return;
+    Json output = Json::array();
+    for (std::size_t index = 0; index < overrides.size(); ++index) {
+        const auto& item = overrides.at(index);
+        Json result = Json::object({{"interruptId", item.at("interruptId")}});
+        copy_changed(item, result, {{"disabled", false}});
+        if (!array(item, "routes").empty())
+            result["routes"] =
+                interrupt_routes(project, messages, array(item, "routes"),
+                                 path + "/interrupts/" + std::to_string(index) + "/routes");
+        output.push_back(std::move(result));
+    }
+    target["interrupts"] = std::move(output);
+}
+
 Json sequence_segments(const Json& project, const NativeMessageProjection& messages,
                        const Json& block, const std::string& block_path)
 {
@@ -233,8 +286,12 @@ Json sequence_segments(const Json& project, const NativeMessageProjection& messa
                     result["payload"] = segment.at("payload");
             } else if (kind == "clear-window") {
                 result["kind"] = "clear-window";
+            } else if (kind == "return-from-interrupt") {
+                result["kind"] = "return-from-interrupt";
+                result["position"] = segment.at("position");
             } else if (kind == "line") {
                 result["kind"] = "line";
+                interrupt_overrides(project, messages, segment, result, path);
                 for (const auto* field : {"presentationMode", "windowPolicy", "meta", "clearWindow",
                                           "seenTracking", "seenKey", "blockRollback"})
                     if (segment.contains(field))
@@ -291,11 +348,22 @@ void dialogue(const Json& project, const NativeMessageProjection& messages, cons
         } else if (kind == "redirect") {
             item["kind"] = "redirect";
             item["targetBlockId"] = block.at("targetBlockId");
+            copy_changed(block, item, {{"interruptContinuations", "preserve"}});
         } else if (kind == "sequence") {
             item["kind"] = "sequence";
             item["defaultSpeaker"] = reference(optional(block, "defaultSpeaker"), "character");
             item["segments"] = sequence_segments(project, messages, block,
                                                  path + "/blocks/@" + escape(str(block, "id")));
+            interrupt_overrides(project, messages, block, item,
+                                path + "/blocks/@" + escape(str(block, "id")));
+            // An explicit false overrides an inherited true, so it is not a default spelling.
+            if (block.contains("manualAdvance"))
+                item["manualAdvance"] = block.at("manualAdvance");
+            if (block.contains("statementNavigation")) {
+                Json navigation = Json::object();
+                copy_changed(block.at("statementNavigation"), navigation, {{"wrap", false}});
+                item["statementNavigation"] = std::move(navigation);
+            }
         } else {
             throw std::runtime_error("at " + path + "/blocks/@" + escape(str(block, "id")) +
                                      ": Unsupported Dialogue block '" + kind + "'.");
@@ -309,6 +377,7 @@ void dialogue(const Json& project, const NativeMessageProjection& messages, cons
     for (const auto& edge : array(data, "edges").array_range()) {
         const auto kind = str(edge, "kind");
         Json result = fields(edge, {"id", "kind", "fromBlockId", "toBlockId"});
+        copy_changed(edge, result, {{"interruptContinuations", "preserve"}});
         if (kind == "choice") {
             const auto at = path + "/edges/@" + escape(str(edge, "id"));
             result["label"] =
@@ -351,6 +420,26 @@ void dialogue(const Json& project, const NativeMessageProjection& messages, cons
          {"presentationMode", "windowPolicy", "meta", "includeChoicesInWindow", "maxWindowEntries"})
         if (data.contains(field))
             target[field] = data.at(field);
+    copy_changed(data, target, {{"manualAdvance", false}});
+    Json interrupts = Json::array();
+    for (const auto& interrupt : array(data, "interrupts").array_range()) {
+        Json sources = Json::array();
+        for (const auto& source : array(interrupt, "sources").array_range()) {
+            Json item = source;
+            if (str(source, "kind") == "layout-signal")
+                item["layout"] = reference(source.at("layout"), "layout");
+            sources.push_back(std::move(item));
+        }
+        interrupts.push_back(Json::object(
+            {{"id", interrupt.at("id")},
+             {"payload", array(interrupt, "payload")},
+             {"sources", std::move(sources)},
+             {"routes", interrupt_routes(project, messages, array(interrupt, "routes"),
+                                         path + "/interrupts/@" + escape(str(interrupt, "id")) +
+                                             "/routes")}}));
+    }
+    if (!interrupts.empty())
+        target["interrupts"] = std::move(interrupts);
     if (data.contains("layout") && !data.at("layout").is_null())
         target["layout"] = reference(data.at("layout"), "layout");
 }

@@ -73,6 +73,7 @@ struct DialogueView {
     std::vector<WindowEntry> window_entries = {};
     std::optional<WindowEntry> previous_line = std::nullopt;
     std::string presentation_mode = "adv";
+    bool manual_advance = false;
 };
 
 struct RoomPlacementView {

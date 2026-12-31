@@ -2797,6 +2797,7 @@ VnPlaybackFrame GameHost::vn_playback_frame() const
     frame.context = VnPlaybackContext::Text;
     frame.line = VnLineOccurrence{frame.generation, wait->handle.number(),
                                   std::string(session.runtime_locale())};
+    frame.manual_advance = view.dialogue && view.dialogue->manual_advance;
     if (const auto identity = session.current_text_identity())
         frame.seen = session.profile_state().seen().contains(*identity);
     frame.voice_pending =

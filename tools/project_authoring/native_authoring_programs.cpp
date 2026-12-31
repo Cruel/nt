@@ -147,6 +147,8 @@ Json condition(const Json& source)
     }
     if (kind == "property-comparison")
         return fields(source, {"kind", "owner", "propertyId", "operator", "value"});
+    if (kind == "interrupt-payload-comparison")
+        return fields(source, {"kind", "fieldId", "operator", "value"});
     if (kind == "trait-presence")
         return fields(source, {"kind", "owner", "trait", "present"});
     if (kind == "location-comparison") {

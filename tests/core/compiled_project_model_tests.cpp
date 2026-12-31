@@ -628,7 +628,7 @@ TEST_CASE("compiled project vocabulary exposes every closed wire family")
                                   compiled::InjectStageImpulseInstruction>);
     STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<43, compiled::SceneInstruction>,
                                   compiled::PlayVideoInstruction>);
-    STATIC_REQUIRE(std::variant_size_v<compiled::DialogueSegment> == 5);
+    STATIC_REQUIRE(std::variant_size_v<compiled::DialogueSegment> == 6);
     STATIC_REQUIRE(std::variant_size_v<compiled::DialogueBlock> == 3);
     STATIC_REQUIRE(std::variant_size_v<compiled::DialogueEdge> == 2);
     STATIC_REQUIRE(std::is_same_v<decltype(compiled::MapLocation::regions),

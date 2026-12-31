@@ -429,6 +429,8 @@ resolve_projected_identity(const core::GameplayIdentityOperand& owner,
                 return found == properties.command_results.end()
                            ? std::nullopt
                            : identity_from_command_result(found->value);
+            } else if constexpr (std::is_same_v<T, core::InterruptPayloadOperand>) {
+                return std::nullopt;
             } else {
                 return core::GameplayIdentityOperand{value};
             }
@@ -443,7 +445,9 @@ resolve_projected_location_subject(const core::LocationSubjectOperand& subject,
     return std::visit(
         [&](const auto& value) -> std::optional<core::LocationSubjectOperand> {
             using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, core::InteractionSlotOperand>) {
+            if constexpr (std::is_same_v<T, core::InterruptPayloadOperand>) {
+                return std::nullopt;
+            } else if constexpr (std::is_same_v<T, core::InteractionSlotOperand>) {
                 const auto found =
                     std::ranges::find_if(properties.interaction_bindings, [&](const auto& binding) {
                         return binding.slot_id == value.slot_id;
@@ -559,6 +563,7 @@ resolve_projected_location(const core::LocationOperand& location,
                                 [](const auto& owner) {
                                     using O = std::decay_t<decltype(owner)>;
                                     return !std::is_same_v<O, core::InteractionSlotOperand> &&
+                                           !std::is_same_v<O, core::InterruptPayloadOperand> &&
                                            !std::is_same_v<O, core::CommandResultOperand>;
                                 },
                                 operand.owner);
@@ -2220,6 +2225,9 @@ FlowPredictionProjection FlowPredictor::predict(const ActiveDialoguePredictionRo
     result.diagnostics = index.diagnostics;
     if (index.slices.empty())
         return result;
+    // The index has no point inside a route. Its target is predicted once the Dialogue enters it.
+    if (root.position.stage == core::DialogueFramePosition::Stage::ApplyInterruptEffects)
+        return result;
     PredictionTraversal traversal(*m_project, index, result, context, m_traversal_limit);
 
     core::compiled::FlowPredictionPoint point =
@@ -2251,6 +2259,7 @@ FlowPredictionProjection FlowPredictor::predict(const ActiveDialoguePredictionRo
             stage = core::compiled::DialoguePredictionStage::FollowEdge;
             break;
         case core::DialogueFramePosition::Stage::Complete:
+        case core::DialogueFramePosition::Stage::ApplyInterruptEffects:
             break;
         }
         point = core::compiled::DialoguePositionPredictionPoint{
