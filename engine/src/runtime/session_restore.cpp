@@ -676,6 +676,7 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
 
     state->m_stage_composition_inputs.clear();
     state->m_stage_composition_input_writes.clear();
+    state->m_stage_channel_writes.clear();
     for (const auto& [key, inputs] : save.stage_composition_inputs) {
         auto owner = restore_presentation_owner(key.owner, frame_ids, *state);
         if (!owner)

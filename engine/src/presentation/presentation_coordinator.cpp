@@ -153,12 +153,30 @@ Result<PresentationOperationMetadata, Diagnostics> normalize(const CameraPanOper
 }
 
 Result<PresentationOperationMetadata, Diagnostics>
-normalize(const WorldCameraPoseOperation& operation)
+normalize(const DirectTransformOperation& operation)
 {
-    return normalize_camera_common(operation.common, operation.completion,
-                                   operation.target.mount.has_value() &&
-                                       valid_stage_node_address(operation.target.address),
-                                   "World Camera pose requires an exact mounted Stage Node");
+    auto valid = validate_finite_common(operation.common.id, operation.common.duration,
+                                        operation.common.clock, operation.common.revisions,
+                                        operation.common.easing, true);
+    const auto& write = operation.write;
+    // Nothing samples an eased lens yet.
+    if (!valid || !operation.target.mount || !valid_stage_node_address(operation.target.address) ||
+        (write.set.empty() && write.clear.empty()) || write.names(StageNodeChannel::Lens) ||
+        std::ranges::any_of(write.set,
+                            [&](const auto channel) { return write.clear.contains(channel); }))
+        return Result<PresentationOperationMetadata, Diagnostics>::failure(
+            valid ? Diagnostics{diagnostic(
+                        "presentation.invalid_direct_transform_operation",
+                        "A direct transform ease requires an exact mounted Stage Node and at least "
+                        "one channel that is either set or cleared")}
+                  : valid.error());
+    return Result<PresentationOperationMetadata, Diagnostics>::success(
+        {.operation = operation.common.id,
+         .sequence = PresentationOperationSequence::from_number(1),
+         .owner = PresentationOperationOwner::GameplayRuntime,
+         .checkpoint_class =
+             operation.completion ? CheckpointClass::CausalBarrier : CheckpointClass::Disposable,
+         .completion = completion_target(operation.completion)});
 }
 
 Result<PresentationOperationMetadata, Diagnostics> normalize(const StageMotionOperation& operation)
@@ -761,6 +779,8 @@ PresentationCoordinator::acknowledge(const BackendOperationAcknowledgement& ackn
     }
     if (std::holds_alternative<BackendOperationCompleted>(acknowledgement.fact))
         return transition_terminal(*record, PresentationOperationCompleted{});
+    if (std::holds_alternative<BackendOperationReplaced>(acknowledgement.fact))
+        return transition_terminal(*record, PresentationOperationReplaced{});
     const auto& failure = std::get<BackendOperationFailed>(acknowledgement.fact);
     return transition_terminal(*record,
                                PresentationOperationFailed{failure.domain, failure.diagnostic});

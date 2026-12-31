@@ -69,10 +69,11 @@ struct CinematicVideoOperationTarget {
     PresentationOperationId id;
     auto operator<=>(const CinematicVideoOperationTarget&) const = default;
 };
-// Easings on one mount take over single inputs, so none replaces another as a whole.
-struct CompositionInputOperationTarget {
+// Eases of Composition Inputs and direct transforms take over single channels, so none replaces
+// another operation as a whole.
+struct StageChannelOperationTarget {
     PresentationOperationId id;
-    auto operator<=>(const CompositionInputOperationTarget&) const = default;
+    auto operator<=>(const StageChannelOperationTarget&) const = default;
 };
 struct EnvironmentMotionOperationTarget {
     PresentationEnvironmentInstanceId environment;
@@ -102,7 +103,7 @@ using MotionOperationTarget =
 using FinitePresentationOperationTarget =
     std::variant<WholeStageOperationTarget, StageNodeOperationTarget, CameraOperationTarget,
                  LayoutOperationTarget, MaterialParameterOperationTarget,
-                 CinematicVideoOperationTarget, CompositionInputOperationTarget>;
+                 CinematicVideoOperationTarget, StageChannelOperationTarget>;
 
 using PresentationEasing = compiled::TransitionEasing;
 
@@ -292,13 +293,14 @@ struct MaterialParameterTransitionOperation {
     bool operator==(const MaterialParameterTransitionOperation&) const = default;
 };
 
-// Unlike legacy Canvas CameraView operations, the endpoints are the
-// owning World Stage Node transforms in the bound snapshot revisions.
-struct WorldCameraPoseOperation {
+// Eases the picture of a Stage Node toward the transform that its target revision already holds. It
+// starts at the finite layer on screen at admission.
+struct DirectTransformOperation {
     FinitePresentationOperationCommon common;
     StageNodeOperationTarget target;
+    StageDirectWrite write;
     std::optional<PresentationFlowCompletion> completion;
-    bool operator==(const WorldCameraPoseOperation&) const = default;
+    bool operator==(const DirectTransformOperation&) const = default;
 };
 
 struct StageMotionOperation {
@@ -308,6 +310,8 @@ struct StageMotionOperation {
     MotionTrackRefKind track_kind = MotionTrackRefKind::Record;
     compiled::StageMotionPersistence persistence = compiled::StageMotionPersistence::Transient;
     std::optional<PresentationFlowCompletion> completion;
+    // The channel write serial of this admission.
+    std::uint64_t serial = 0;
     bool operator==(const StageMotionOperation&) const = default;
 };
 
@@ -387,7 +391,7 @@ using AuthoredPresentationOperationVariant =
                  CameraPunchOperation, CameraFlashOperation, ActorPresentationOperation,
                  CharacterGestureOperation, PlayMotionOperation, TransitionMotionOperation,
                  LayoutFinitePresentationOperation, MaterialParameterTransitionOperation,
-                 WorldCameraPoseOperation, StageMotionOperation, CompositionInputOperation,
+                 DirectTransformOperation, StageMotionOperation, CompositionInputOperation,
                  PlayVideoOperation>;
 
 struct AuthoredPresentationOperation {
@@ -463,20 +467,17 @@ struct RasterMotionPlayback {
     std::optional<AnimationMotionId> target_motion = std::nullopt;
     bool operator==(const RasterMotionPlayback&) const = default;
 };
-// Both endpoints come from the owning Camera Stage Node in the named revisions.
-struct WorldCameraPoseBlend {
-    bool operator==(const WorldCameraPoseBlend&) const = default;
-};
 struct StageMotionTrackPlayback {
     MotionTrack track;
     MotionTrackRefKind track_kind = MotionTrackRefKind::Record;
     compiled::StageMotionPersistence persistence = compiled::StageMotionPersistence::Transient;
+    std::uint64_t serial = 0;
     bool operator==(const StageMotionTrackPlayback&) const = default;
 };
 struct StageNodeFiniteEffect {
     StageNodeOperationTarget target;
-    std::variant<StageNodeBlendKind, SpriteTrackPlayback, RasterMotionPlayback,
-                 WorldCameraPoseBlend, StageMotionTrackPlayback, CompositionInputEasing>
+    std::variant<StageNodeBlendKind, SpriteTrackPlayback, RasterMotionPlayback, StageDirectWrite,
+                 StageMotionTrackPlayback, CompositionInputEasing>
         effect;
     bool operator==(const StageNodeFiniteEffect&) const = default;
 };

@@ -713,10 +713,38 @@ StageOccurrences::bind_model_motion_phases(const ModelMotionPhaseState& phases)
     return R::success();
 }
 
+std::optional<StageNodeChannel> stage_node_channel(const MotionChannel& channel) noexcept
+{
+    if (channel.model_node)
+        return std::nullopt;
+    switch (channel.property) {
+    case MotionProperty::Position:
+        return StageNodeChannel::Position;
+    case MotionProperty::Rotation:
+        return StageNodeChannel::Rotation;
+    case MotionProperty::Scale:
+        return StageNodeChannel::Scale;
+    default:
+        return std::nullopt;
+    }
+}
+
+bool motion_channel_superseded(const MountedStage& stage, StageOccurrenceId target,
+                               const MotionChannel& channel, std::uint64_t serial) noexcept
+{
+    const auto written =
+        serial == unowned_motion_serial ? std::nullopt : stage_node_channel(channel);
+    if (!written)
+        return false;
+    const auto node = std::ranges::find(stage.nodes, target, &MountedStageNode::occurrence);
+    return node != stage.nodes.end() &&
+           node->channel_writes.superseded(*written, serial, StageChannelWriter::Motion);
+}
+
 void accumulate_motion_track_sample(const MountedStage& stage, StageOccurrenceId binding_node,
                                     MotionTrackRefKind track_kind,
                                     const MotionTrackSampleView& sample, bool as_finite,
-                                    StageMotionNodeSamples& out)
+                                    StageMotionNodeSamples& out, std::uint64_t serial)
 {
     for (const auto& [channel_ptr, ch_sample] : sample.channels) {
         const auto& channel = *channel_ptr;
@@ -725,6 +753,8 @@ void accumulate_motion_track_sample(const MountedStage& stage, StageOccurrenceId
         if (!resolved)
             continue;
         const auto occ = *resolved;
+        if (motion_channel_superseded(stage, occ, channel, serial))
+            continue;
         if (channel.model_node) {
             const auto model = resolve_model_channel(stage, binding_node, track_kind, channel);
             if (!model)

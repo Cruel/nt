@@ -505,8 +505,8 @@ RuntimeSession::Impl::execute_deferred_command(const DeferredRuntimeCommand& com
                                                      "Stage Node occurrence is no longer mounted"));
                     return;
                 }
-                auto changed = m_kernel->state().set_stage_node_transform(m_project, payload.key,
-                                                                          payload.transform);
+                auto changed = m_kernel->state().write_stage_node_transform(m_project, payload.key,
+                                                                            payload.transform);
                 if (!changed)
                     diagnostics = std::move(changed).error();
             } else {

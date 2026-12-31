@@ -624,7 +624,8 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::drain_backend_facts
             m_held_audio_replay_facts.push_back(fact);
             continue;
         }
-        const bool completed = std::holds_alternative<core::BackendOperationCompleted>(fact.fact);
+        const bool completed = std::holds_alternative<core::BackendOperationCompleted>(fact.fact) ||
+                               std::holds_alternative<core::BackendOperationReplaced>(fact.fact);
         const bool failed = std::holds_alternative<core::BackendOperationFailed>(fact.fact);
         auto acknowledged = m_coordinator.acknowledge(fact);
         if (!acknowledged) {

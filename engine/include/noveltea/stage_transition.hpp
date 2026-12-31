@@ -64,7 +64,7 @@ public:
     [[nodiscard]] std::vector<core::PresentationOperationRef> active_targeted_operations() const;
     [[nodiscard]] core::Result<std::vector<RealizedStageOutput>, core::Diagnostics>
     compose(core::PresentationSnapshotRevision revision) const;
-    // The first submitted image of a World Camera blend or World Stage
+    // The first submitted image of a direct transform ease or World Stage
     // Motion uses the initial sample, before the operation is installed.
     [[nodiscard]] core::Result<std::vector<RealizedStageOutput>, core::Diagnostics>
     initial_candidate_outputs(const RealizedStageFrame& candidate,
@@ -88,10 +88,12 @@ private:
         core::compiled::CameraView source;
         core::compiled::CameraView target;
     };
-    struct WorldCameraBlend {
-        core::StageNodeKey camera;
-        core::Transform source;
-        core::Transform target;
+    struct DirectTransformEase {
+        core::StageNodeOperationTarget target;
+        core::StageDirectWrite write;
+        // Absent when no predecessor picture shows the Node.
+        std::optional<core::Transform> from = std::nullopt;
+        core::Transform to = {};
     };
     struct RoomCameraEffect {
         core::RetainedRoomCamera selection;
@@ -148,6 +150,8 @@ private:
         std::set<std::size_t> emitted_markers = {};
         std::map<std::size_t, core::MountedCompositionSignal> composition_signals = {};
         core::PreparedMotionTrack prepared;
+        std::uint64_t serial = 0;
+        std::set<core::MotionChannel> channels = {};
     };
     struct CompositionInputEase {
         struct Input {
@@ -159,10 +163,11 @@ private:
         core::StageNodeOperationTarget target;
         std::map<std::string, Input> inputs = {};
     };
-    using Effect = std::variant<WholeStage, NodeBlend, CameraBlend, WorldCameraBlend, CameraFocus,
-                                CameraShake, CameraPunch, CameraFlash, core::LayoutOperationTarget,
-                                PreparedStageMotion, SpriteTrackEffect, MaterialBlend,
-                                StageMotionEffect, CompositionInputEase, RoomCameraEffect>;
+    using Effect =
+        std::variant<WholeStage, NodeBlend, CameraBlend, DirectTransformEase, CameraFocus,
+                     CameraShake, CameraPunch, CameraFlash, core::LayoutOperationTarget,
+                     PreparedStageMotion, SpriteTrackEffect, MaterialBlend, StageMotionEffect,
+                     CompositionInputEase, RoomCameraEffect>;
     struct Active {
         core::PresentationOperationMetadata metadata;
         core::FinitePresentationOperationCommon common;
@@ -193,8 +198,28 @@ private:
     prepare_input_ease(const RealizedStageFrame& source, const RealizedStageFrame& target,
                        const core::StageNodeOperationTarget& node,
                        const core::CompositionInputEasing& easing) const;
-    // Later changes took every input over.
-    [[nodiscard]] bool input_ease_replaced(const CompositionInputEase& ease) const;
+    [[nodiscard]] core::Result<DirectTransformEase, core::Diagnostics>
+    prepare_transform_ease(const RealizedStageFrame& source, const RealizedStageFrame& target,
+                           const core::StageNodeOperationTarget& node,
+                           const core::StageDirectWrite& write) const;
+    // Later writes took every channel over.
+    [[nodiscard]] bool replaced(const Active& active) const;
+    // Ends those operations, before they can emit another marker.
+    void retire_replaced();
+    // Adds one operation to the finite layer of a Stage. Returns false when it changes nothing.
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    accumulate_finite(const RealizedStageFrame& frame, const core::MountedStage& stage,
+                      const Active& active, core::StageMotionNodeSamples& samples,
+                      core::StageDesiredState& desired) const;
+    [[nodiscard]] core::Result<bool, core::Diagnostics> accumulate_stage_motion(
+        const RealizedStageFrame& frame, const core::MountedStage& stage,
+        const StageMotionEffect& motion, core::PresentationSnapshotRevision source, double progress,
+        core::StageMotionNodeSamples& samples, core::StageDesiredState& desired) const;
+    [[nodiscard]] static core::Result<bool, core::Diagnostics>
+    accumulate_transform_ease(const RealizedStageFrame& frame, const core::MountedStage& stage,
+                              const DirectTransformEase& ease, float progress,
+                              core::StageMotionNodeSamples& samples,
+                              const core::StageDesiredState& desired);
     // Returns false when it changes nothing on this Stage.
     static bool accumulate_input_ease(const RealizedStageFrame& frame,
                                       const core::MountedStage& stage,

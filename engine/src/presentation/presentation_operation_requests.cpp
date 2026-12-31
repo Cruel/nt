@@ -61,13 +61,13 @@ FinitePresentationOperation lower_finite_operation(const AuthoredPresentationOpe
                     StageNodeFiniteEffect{
                         StageNodeOperationTarget{stage_motion_address(value.target)},
                         RasterMotionPlayback{value.motion, value.playback, value.target_motion}}};
-            else if constexpr (std::is_same_v<T, WorldCameraPoseOperation>)
-                return {value.common, StageNodeFiniteEffect{value.target, WorldCameraPoseBlend{}}};
+            else if constexpr (std::is_same_v<T, DirectTransformOperation>)
+                return {value.common, StageNodeFiniteEffect{value.target, value.write}};
             else if constexpr (std::is_same_v<T, StageMotionOperation>)
                 return {value.common,
-                        StageNodeFiniteEffect{
-                            value.target, StageMotionTrackPlayback{value.track, value.track_kind,
-                                                                   value.persistence}}};
+                        StageNodeFiniteEffect{value.target, StageMotionTrackPlayback{
+                                                                value.track, value.track_kind,
+                                                                value.persistence, value.serial}}};
             else if constexpr (std::is_same_v<T, CompositionInputOperation>)
                 return {value.common, StageNodeFiniteEffect{value.target, value.easing}};
             else if constexpr (std::is_same_v<T, CameraPanOperation> ||
@@ -115,8 +115,9 @@ FinitePresentationOperationTarget operation_target(const FinitePresentationOpera
             else if constexpr (std::is_same_v<T, CinematicVideoFiniteEffect>)
                 return CinematicVideoOperationTarget{value.id};
             else if constexpr (std::is_same_v<T, StageNodeFiniteEffect>)
-                return std::holds_alternative<CompositionInputEasing>(value.effect)
-                           ? FinitePresentationOperationTarget{CompositionInputOperationTarget{
+                return std::holds_alternative<CompositionInputEasing>(value.effect) ||
+                               std::holds_alternative<StageDirectWrite>(value.effect)
+                           ? FinitePresentationOperationTarget{StageChannelOperationTarget{
                                  operation.common.id}}
                            : FinitePresentationOperationTarget{value.target};
             else

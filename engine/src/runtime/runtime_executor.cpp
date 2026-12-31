@@ -4088,6 +4088,17 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                             }
                         }
                     }
+                    const auto channel_address = [&](const core::MotionChannel& channel) {
+                        auto address = value.target.address;
+                        if (channel.target.empty())
+                            return address;
+                        if (value.track->kind == core::MotionTrackRefKind::Inline)
+                            address.terminal = channel.target;
+                        else
+                            address.terminal.insert(address.terminal.end(), channel.target.begin(),
+                                                    channel.target.end());
+                        return address;
+                    };
                     if (value.persistence == core::compiled::StageMotionPersistence::Commit) {
                         const double end_time = static_cast<double>(resolved_track->duration_ms) /
                                                 resolved_track->playback_rate;
@@ -4100,19 +4111,10 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         for (const auto& [channel, sample] : terminal.value().channels) {
                             if (channel.model_node)
                                 continue;
-                            core::StageNodeAddress channel_address = value.target.address;
-                            if (!channel.target.empty()) {
-                                if (value.track->kind == core::MotionTrackRefKind::Inline) {
-                                    channel_address.terminal = channel.target;
-                                } else {
-                                    channel_address.terminal.insert(channel_address.terminal.end(),
-                                                                    channel.target.begin(),
-                                                                    channel.target.end());
-                                }
-                            }
+                            const auto address = channel_address(channel);
                             if (channel.property == core::MotionProperty::MaterialParameter) {
-                                const auto walked = walk_stage_node_address(spatial, mounted_stage,
-                                                                            channel_address);
+                                const auto walked =
+                                    walk_stage_node_address(spatial, mounted_stage, address);
                                 std::optional<core::MaterialId> material_id;
                                 if (walked.leaf) {
                                     if (walked.leaf->flatten_material)
@@ -4142,7 +4144,7 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                         m_project, core::DesiredMaterialParameter{
                                                        owner,
                                                        core::StageNodeMaterialOccurrence{
-                                                           value.target.slot, channel_address},
+                                                           value.target.slot, address},
                                                        *material_id, channel.parameter,
                                                        *param_value, std::nullopt, mat_clock});
                                     if (!committed_param) {
@@ -4159,7 +4161,7 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                 channel.property != core::MotionProperty::Scale &&
                                 channel.property != core::MotionProperty::Pivot)
                                 continue;
-                            auto& delta = updates[channel_address];
+                            auto& delta = updates[address];
                             if (channel.property == core::MotionProperty::Position)
                                 delta.position = std::get<Vec3>(sample.value);
                             else if (channel.property == core::MotionProperty::Rotation)
@@ -4169,8 +4171,8 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                             else if (channel.property == core::MotionProperty::Pivot)
                                 delta.pivot = std::get<Vec3>(sample.value);
                         }
-                        for (const auto& [channel_address, delta] : updates) {
-                            const core::StageNodeKey channel_key{mount, channel_address};
+                        for (const auto& [address, delta] : updates) {
+                            const core::StageNodeKey channel_key{mount, address};
                             const auto existing_it =
                                 m_state.stage_desired_state().find(channel_key);
                             core::TransformOverride committed =
@@ -4187,8 +4189,8 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                 if (delta.pivot)
                                     committed.pivot = delta.pivot;
                             } else {
-                                const auto walked = walk_stage_node_address(spatial, mounted_stage,
-                                                                            channel_address);
+                                const auto walked =
+                                    walk_stage_node_address(spatial, mounted_stage, address);
                                 const core::Transform authored_base =
                                     walked.leaf ? walked.leaf->transform : core::Transform{};
                                 auto base = committed;
@@ -4197,7 +4199,7 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                 const auto physical = resolve_model_playback_mount(
                                     m_project, m_state, owner, value.target.slot);
                                 const core::StageNodeKey live{physical ? physical->key : mount,
-                                                              channel_address};
+                                                              address};
                                 const auto offset = m_state.inherited_camera_offset(live);
                                 // A Scene-owned position already covers the inherited pose.
                                 if (delta.position && offset != Vec3{} &&
@@ -4208,7 +4210,7 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                         base.position = underneath->second.position;
                                     const auto position = base.position.value_or(
                                         resolved_node_position(m_room_presentation,
-                                                               value.target.slot, channel_address)
+                                                               value.target.slot, address)
                                             .value_or(authored_base.position));
                                     base.position =
                                         Vec3{position.x + offset.x, position.y + offset.y,
@@ -4237,8 +4239,20 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                             }
                         }
                     }
-                    if ((resolved_track->duration_ms == 0 || (fast_forward && value.skippable)) &&
-                        !core::motion_track_has_routable_markers(*resolved_track))
+                    const bool settled =
+                        (resolved_track->duration_ms == 0 || (fast_forward && value.skippable)) &&
+                        !core::motion_track_has_routable_markers(*resolved_track);
+                    std::uint64_t serial = 0;
+                    if (!settled ||
+                        value.persistence == core::compiled::StageMotionPersistence::Commit) {
+                        std::map<core::StageNodeKey, std::set<core::StageNodeChannel>> written;
+                        for (const auto& channel : channels.value())
+                            if (const auto node_channel = core::stage_node_channel(channel))
+                                written[{mount, channel_address(channel)}].insert(*node_channel);
+                        serial = m_state.mark_stage_channel_writes(
+                            written, core::StageChannelWriter::Motion);
+                    }
+                    if (settled)
                         return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
                     auto completion =
                         advance_scene_for_presentation(frame->scene, step, sequential, value.wait);
@@ -4255,7 +4269,7 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                             core::StageNodeOperationTarget{value.target.address, mount},
                             std::move(*resolved_track), value.track->kind, value.persistence,
                             std::chrono::milliseconds{effective_ms}, value.skippable, value.clock,
-                            *completion.value_if()},
+                            *completion.value_if(), serial},
                         source_state, source_room);
                     return completion.value_if()->has_value()
                                ? std::optional<core::FlowRunOutcome>{core::FlowBlockedOutcome{

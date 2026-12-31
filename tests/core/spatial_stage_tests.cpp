@@ -5641,6 +5641,54 @@ TEST_CASE("A turned child clip needs an isolated group and never widens", "[spat
     CHECK(fixture.move("camera", {.rotation = euler_yxz_degrees({0, 0, 10})}).empty());
 }
 
+TEST_CASE("Transform eases refuse unsafe poses between two valid endpoints",
+          "[spatial][compositing]")
+{
+    using enum StageNodeChannel;
+    const std::vector leaf{drawn("leaf", {0, 0, 100, 100})};
+    const auto parent = [&](bool isolated) {
+        auto result = node("parent");
+        result.flatten = isolated;
+        if (isolated)
+            result.flatten_bounds = Rect{0, 0, 100, 100};
+        result.children = {clipped("clip", {0, 0, 40, 20}, leaf)};
+        return result;
+    };
+    CanvasFixture fixture;
+    const auto check = [&](const char* name, Transform from, Transform to,
+                           StageNodeChannel channel) {
+        const auto& stage = fixture.occurrences.snapshot().stages.front();
+        const auto found = std::ranges::find_if(stage.nodes, [&](const auto& item) {
+            return item.key.address.terminal.back().text() == name;
+        });
+        REQUIRE(found != stage.nodes.end());
+        const auto result =
+            validate_stage_transform_ease(stage, found->occurrence, from, to, {1, {channel}});
+        return result ? std::string{} : result.error().front().code;
+    };
+    REQUIRE(fixture.admit({parent(false)}).empty());
+    // Both ends of a quarter turn keep the clip aligned. The angles between them do not.
+    for (const char* name : {"clip", "parent", "camera"})
+        CHECK(check(name, {}, turned(90), Rotation) == "spatial.clip_requires_isolation");
+    CHECK(check("leaf", {}, turned(90), Rotation).empty());
+    CHECK(check("clip", {}, turned(90), Position).empty());
+    auto same = turned(90);
+    same.rotation = {-same.rotation.x, -same.rotation.y, -same.rotation.z, -same.rotation.w};
+    CHECK(check("clip", turned(90), same, Rotation).empty());
+
+    const auto scaled = [](float x) { return Transform{.scale = {x, 1, 1}}; };
+    for (const char* name : {"clip", "parent", "camera"})
+        CHECK(check(name, scaled(1), scaled(-1), Scale) == "spatial.scale_crosses_zero");
+    CHECK(check("clip", scaled(-1), scaled(-2), Scale).empty());
+    CHECK(check("clip", scaled(1), scaled(-1), Position).empty());
+
+    REQUIRE(fixture.admit({parent(true)}).empty());
+    for (const char* name : {"parent", "camera"})
+        CHECK(check(name, {}, turned(90), Rotation).empty());
+    // The clip still turns against the group that holds it.
+    CHECK(check("clip", {}, turned(90), Rotation) == "spatial.clip_requires_isolation");
+}
+
 TEST_CASE("Explicit group bounds keep one local frame under camera and node motion",
           "[spatial][compositing]")
 {

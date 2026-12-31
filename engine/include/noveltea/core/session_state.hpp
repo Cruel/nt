@@ -162,6 +162,7 @@ protected:
     ModelPlaybackState m_model_playback;
     CompositionDesiredInputs m_stage_composition_inputs;
     StageCompositionInputWrites m_stage_composition_input_writes;
+    StageNodeChannelWrites m_stage_channel_writes;
     std::vector<DesiredMotionSelection> m_motion_selections;
     std::vector<DesiredMaterialSelection> m_material_selections;
     std::vector<DesiredMaterialParameter> m_material_parameters;
@@ -488,6 +489,19 @@ public:
     [[nodiscard]] Result<void, Diagnostics>
     set_stage_composition_inputs(const CompiledProject& project, StageNodeKey key,
                                  CompositionInputs inputs);
+    [[nodiscard]] const StageNodeChannelWrites& stage_channel_writes() const noexcept
+    {
+        return m_stage_channel_writes;
+    }
+    // Returns the serial of this write.
+    std::uint64_t
+    mark_stage_channel_writes(const std::map<StageNodeKey, std::set<StageNodeChannel>>& channels,
+                              StageChannelWriter writer);
+    // An instant or eased direct change: replaces the whole override and takes over the channels
+    // that it sets or clears.
+    [[nodiscard]] Result<StageDirectWrite, Diagnostics>
+    write_stage_node_transform(const CompiledProject& project, const StageNodeKey& key,
+                               const TransformOverride& value);
     [[nodiscard]] const StageCompositionInputWrites& stage_composition_input_writes() const noexcept
     {
         return m_stage_composition_input_writes;

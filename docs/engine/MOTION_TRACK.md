@@ -220,6 +220,10 @@ replaces. A `number` input also accepts `oscillate` with `kind: compositionInput
     on start) in `(timeMs, authoredOrder)` order; `Skip` dispatches remaining uncrossed
     markers before settle, whereas `PresentationOperationReplaced` cancels remaining
     uncrossed markers without dispatching them.
+  - A later direct change of a target or descendant Node takes only the `position`, `rotation` or
+    `scale` that it names out of a running track. The other channels, the markers and the wait
+    continue. Losing the last channel replaces the operation. See
+    [Channel ownership](../rendering/PRESENTATION_STATE_AND_TRANSITION_SPEC.md#channel-ownership).
   - Standalone `records/motion-tracks/` records referenced exclusively by Scene
     `stage-motion` cues are wired as `FeatureContractGraph` roots so packaging
     preserves them.

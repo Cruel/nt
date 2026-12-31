@@ -111,10 +111,30 @@ operations nobody waits for, so that steps in a Scene do not merge.
 - Desired state always holds the final value, even while the animation runs.
 - If source and target are the same, finish at once without an operation.
 - A new operation replaces only one on the same target. Two actors can animate together.
+- Eases of Composition Inputs and of a Stage Node transform take over single channels instead. See
+  [Channel ownership](#channel-ownership).
 - **Skip** jumps to the target and reports completed. A non-skippable operation stops fast-forward.
 - **Cancel** is for ended owners, resets, loads and aborts. It never pretends to be completion.
 - Gameplay operations use the gameplay clock and freeze when the game pauses.
 - Progress comes from clock time, never from a frame count.
+
+### Channel ownership
+
+`position`, `rotation` and `scale` of a mounted Stage Node each belong to their latest writer. `lens` is
+reserved. `SessionState` holds the serial of each write. It rolls back with a failed admission and is
+never saved.
+
+- A direct change takes over the channels that it sets or clears. It can be instant or a
+  `DirectTransformOperation`, which eases from the finite layer on screen to the committed value.
+- A finite `stage-motion` takes the channels of its track, also on descendant Nodes, from direct eases.
+  Two `stage-motion` operations on the same target still replace each other whole.
+- A channel that was taken over leaves the running operation. A committed track also stops hiding the new
+  value behind its source pose. Its other channels, clock, markers, wait and barrier continue.
+- When an operation loses its last channel, `StageTransitionBackend` reports it as replaced. The
+  coordinator ends it once and releases its wait and barrier. Its later markers are dropped. A track that
+  animates none of these channels always plays to its end.
+- `validate_stage_transform_ease()` refuses a scale that reaches or crosses zero, and a turn that leaves a
+  clip unaligned between two aligned ends. The refused operation changes nothing.
 
 ### Checkpoints
 

@@ -5,6 +5,7 @@
 #include "noveltea/core/json_access.hpp"
 #include "noveltea/core/save_state.hpp"
 #include "noveltea/core/session_state.hpp"
+#include "noveltea/runtime/runtime_command_gateway.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -273,6 +274,68 @@ TEST_CASE("Skip makes a skippable Lua easing instant", "[composition][runtime][l
     CHECK(easings(fixture).size() == (skippable ? 0u : 1u));
     CHECK(saved_inputs(fixture, "a") == core::CompositionInputs{{"rain", .8}});
     CHECK(fixture.session->presentation_state().blocker().has_value() == !skippable);
+}
+
+TEST_CASE("Tracks and direct changes write per-channel serials that no Save File keeps",
+          "[motion-track][runtime]")
+{
+    jsoncons::json steps = jsoncons::json::array();
+    wait_step(steps, "ready");
+    steps.push_back(core::json_access::parse(R"({
+        "id":"cue","kind":"stage-motion","mode":"once","owner":"invocation",
+        "target":{"slotId":"main","address":{"compositionInstances":[],"terminal":["a"]}},
+        "track":{"kind":"record","id":"cue-track"},"persistence":"commit",
+        "await":false,"skippable":true,"playbackRate":1,"clock":"gameplay"
+    })")
+                        .value());
+    wait_step(steps, "last");
+    Fixture fixture("minimal.json", {}, [&](auto& document) {
+        mount_badges(document, steps);
+        document["motionTracks"] = core::json_access::parse(R"([{
+          "id":"cue-track","durationMs":100,"loop":"once","blend":"replace",
+          "root":{"type":"keyframes","durationMs":100,"target":"self","property":"position",
+            "frames":[{"timeMs":0,"value":[0,0,0]},{"timeMs":100,"value":[1,0,0]}]}
+        }])")
+                                       .value();
+    });
+    send(fixture, core::StartRuntimeInput{});
+    send(fixture, core::ContinueInput{});
+    const auto& operations = fixture.presentation.presentation_operations;
+    const auto motion = std::ranges::find_if(operations, [](const auto& operation) {
+        return operation.template get_if<core::StageMotionOperation>() != nullptr;
+    });
+    REQUIRE(motion != operations.end());
+    const auto serial = motion->get_if<core::StageMotionOperation>()->serial;
+    const auto& state = fixture.session->presentation_state();
+    REQUIRE(state.stage_channel_writes().size() == 1);
+    const auto key = state.stage_channel_writes().begin()->first;
+    const auto writes = [&] { return state.stage_channel_writes().at(key); };
+    CHECK(writes().latest == std::array<std::uint64_t, 4>{serial, 0, 0, 0});
+    CHECK(writes().direct == std::array<std::uint64_t, 4>{});
+
+    const auto mounted = [&]() -> const core::MountedStageNode& {
+        return stage_node_named(*fixture.presentation.reconciled_snapshots.back().stages, "a");
+    };
+    CHECK(mounted().channel_writes == writes());
+    // The change names the scale, and clears the position that the track committed.
+    REQUIRE(fixture.session->gateway().request_stage_node_transform(mounted().occurrence, key,
+                                                                    {.scale = Vec3{2, 2, 2}}));
+    send(fixture, tick);
+    const auto direct = writes().direct;
+    CHECK(direct[0] > serial);
+    CHECK(direct[2] == direct[0]);
+    CHECK(direct[1] == 0);
+    CHECK(mounted().channel_writes == writes());
+    CHECK(mounted().channel_writes.superseded(core::StageNodeChannel::Position, serial,
+                                              core::StageChannelWriter::Motion));
+
+    auto encoded = core::make_save_state(fixture.project, state);
+    REQUIRE(encoded);
+    auto restored = core::FlowExecutor::restore_session(fixture.project, encoded.value());
+    REQUIRE(restored);
+    REQUIRE(restored.value().stage_desired_state().size() == 1);
+    CHECK(restored.value().stage_desired_state().begin()->second.scale == Vec3{2, 2, 2});
+    CHECK(restored.value().stage_channel_writes().empty());
 }
 
 TEST_CASE("Resolve hooks set inputs between the mount value and the saved override",

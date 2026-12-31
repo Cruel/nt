@@ -530,8 +530,11 @@ TEST_CASE("World Camera transition samples the owning node with quaternion SLERP
     REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(endpoint), second, {100, 100}));
     StageTransitionBackend transitions(stages);
     PresentationCoordinator coordinator(nullptr, &transitions);
-    REQUIRE(coordinator.accept(
-        PresentationOperation{WorldCameraPoseOperation{common(1), {address, key}, std::nullopt}}));
+    REQUIRE(coordinator.accept(PresentationOperation{
+        DirectTransformOperation{common(1),
+                                 {address, key},
+                                 {.set = {StageNodeChannel::Position, StageNodeChannel::Rotation}},
+                                 std::nullopt}}));
     REQUIRE(coordinator.deliver_pending());
     RuntimeClockUpdate clocks;
     clocks.gameplay_delta = std::chrono::milliseconds{25};
@@ -557,8 +560,11 @@ TEST_CASE("World Camera transition samples the owning node with quaternion SLERP
     // depending on the partition of host frame deltas or a previous sample.
     StageTransitionBackend replay(stages);
     PresentationCoordinator replay_coordinator(nullptr, &replay);
-    REQUIRE(replay_coordinator.accept(
-        PresentationOperation{WorldCameraPoseOperation{common(1), {address, key}, std::nullopt}}));
+    REQUIRE(replay_coordinator.accept(PresentationOperation{
+        DirectTransformOperation{common(1),
+                                 {address, key},
+                                 {.set = {StageNodeChannel::Position, StageNodeChannel::Rotation}},
+                                 std::nullopt}}));
     REQUIRE(replay_coordinator.deliver_pending());
     clocks.gameplay_delta = std::chrono::milliseconds{10};
     replay.advance(clocks);

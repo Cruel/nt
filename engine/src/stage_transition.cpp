@@ -123,6 +123,30 @@ const core::MountedStageNode* operation_node(const RealizedStageFrame& frame,
     return found == stage.nodes.end() ? nullptr : &*found;
 }
 
+std::pair<const core::MountedStage*, const core::MountedStageNode*>
+find_operation_node(const RealizedStageFrame& frame, const core::StageNodeOperationTarget& target)
+{
+    for (const auto& stage : frame.snapshot->stages)
+        if (const auto* found = operation_node(frame, stage, target))
+            return {&stage, found};
+    return {};
+}
+
+// The committed pose with ambient replace tracks: what a Node shows without any finite operation.
+std::optional<core::Transform> underlying_transform(const core::MountedStageNode& node,
+                                                    const core::StageDesiredState& desired,
+                                                    const core::StageEvaluationSamples& samples)
+{
+    const auto saved = desired.find(node.key);
+    const auto ambient = samples.motion_replace.find(node.occurrence);
+    const auto evaluated = core::evaluate_transform(
+        core::committed_transform(
+            node, saved == desired.end() ? core::TransformOverride{} : saved->second, samples),
+        {}, ambient == samples.motion_replace.end() ? core::TransformOverride{} : ambient->second,
+        {}, {}, {}, core::identity_matrix);
+    return evaluated ? std::optional{evaluated->local} : std::nullopt;
+}
+
 bool owns_input(const core::MountedStageNode& mount, const std::string& name, std::uint64_t serial)
 {
     const auto latest = mount.composition_input_writes.find(name);
@@ -305,36 +329,6 @@ core::compiled::CameraView interpolate_camera(const core::compiled::CameraView& 
             std::lerp(a.rotation_degrees, b.rotation_degrees, t)};
 }
 
-struct WorldCameraEndpoint {
-    core::StageNodeKey key;
-    core::Transform local;
-    core::Mat4 parent_world;
-};
-
-std::optional<WorldCameraEndpoint>
-world_camera_endpoint(const RealizedStageFrame& frame, const core::StageNodeOperationTarget& target)
-{
-    for (const auto& output : frame.outputs) {
-        if (!output.world)
-            continue;
-        const auto* stage = mounted(frame, output.geometry.stage);
-        const auto* camera = stage ? operation_node(frame, *stage, target) : nullptr;
-        if (!camera || camera->occurrence != output.geometry.camera)
-            continue;
-        const auto evaluated = core::evaluate_stage(*stage, frame.snapshot->desired, {}, {});
-        if (!evaluated)
-            return std::nullopt;
-        const auto index = static_cast<std::size_t>(camera - stage->nodes.data());
-        auto parent_world = core::identity_matrix;
-        if (camera->parent)
-            if (const auto* parent = node(*stage, *camera->parent))
-                parent_world = evaluated.value()[parent - stage->nodes.data()].transform.world;
-        return WorldCameraEndpoint{camera->key, evaluated.value()[index].transform.local,
-                                   parent_world};
-    }
-    return std::nullopt;
-}
-
 core::TransformOverride interpolate_transform(const core::Transform& from,
                                               const core::Transform& to, float t)
 {
@@ -348,19 +342,18 @@ core::TransformOverride interpolate_transform(const core::Transform& from,
             .billboard = std::nullopt};
 }
 
-core::Result<void, core::Diagnostics>
-sample_world_camera(const RealizedStageFrame& frame, const core::MountedStage& stage,
-                    RealizedStageOutput::World& output, core::TransformOverride pose,
-                    const core::StageViewOverride* view = nullptr)
+core::Result<void, core::Diagnostics> sample_world_camera(const RealizedStageFrame& frame,
+                                                          const core::MountedStage& stage,
+                                                          RealizedStageOutput::World& output,
+                                                          const core::StageViewOverride& view)
 {
     using Result = core::Result<void, core::Diagnostics>;
-    auto eval = frame.ambient_samples.eval;
-    eval.finite[output.definition.camera] = std::move(pose);
     const Rect target = std::holds_alternative<core::SurfaceOutput>(output.definition.target)
                             ? output.geometry.viewport
                             : Rect{0, 0, frame.viewport.width, frame.viewport.height};
-    auto geometry = core::evaluate_world_output(stage, output.definition, target,
-                                                frame.snapshot->desired, eval, view);
+    auto geometry =
+        core::evaluate_world_output(stage, output.definition, target, frame.snapshot->desired,
+                                    frame.ambient_samples.eval, &view);
     if (!geometry)
         return Result::failure(std::move(geometry).error());
 
@@ -466,7 +459,7 @@ void apply_commit_source_desired(const core::MountedStage& current_stage,
                                  const RealizedStageFrame* source_frame,
                                  core::StageOccurrenceId binding_node,
                                  core::MotionTrackRefKind track_kind,
-                                 const core::MotionTrackSampleView& sample,
+                                 const core::MotionTrackSampleView& sample, std::uint64_t serial,
                                  core::StageDesiredState& effective_desired,
                                  core::StageEvaluationSamples& evaluation)
 {
@@ -488,7 +481,8 @@ void apply_commit_source_desired(const core::MountedStage& current_stage,
         if (!occ)
             continue;
         const auto* current_node = node(current_stage, *occ);
-        if (!current_node)
+        // Restoring a lane that a direct write took over would undo the newer value.
+        if (!current_node || core::motion_channel_superseded(current_stage, *occ, channel, serial))
             continue;
         if (channel.property == core::MotionProperty::CompositionInput) {
             const auto* previous =
@@ -627,17 +621,26 @@ void apply_commit_source_desired(const core::MountedStage& current_stage,
         const auto* previous =
             source_frame ? core::mounted_stage_node(*source_frame->snapshot, current_node->key)
                          : nullptr;
-        if (previous)
+        if (previous && channel.property == core::MotionProperty::Position)
             evaluation.inherited_offset_source.insert_or_assign(*occ,
                                                                 previous->inherited_camera_offset);
-        if (source_frame) {
-            if (const auto it = source_frame->snapshot->desired.find(current_node->key);
-                it != source_frame->snapshot->desired.end()) {
-                effective_desired[current_node->key] = it->second;
-                continue;
-            }
-        }
-        effective_desired.erase(current_node->key);
+        core::TransformOverride source;
+        if (source_frame)
+            if (const auto found = source_frame->snapshot->desired.find(current_node->key);
+                found != source_frame->snapshot->desired.end())
+                source = found->second;
+        // Only the animated channel returns. Another writer may own the rest of the override.
+        auto& target = effective_desired[current_node->key];
+        if (channel.property == core::MotionProperty::Position)
+            target.position = source.position;
+        else if (channel.property == core::MotionProperty::Rotation)
+            target.rotation = source.rotation;
+        else if (channel.property == core::MotionProperty::Scale)
+            target.scale = source.scale;
+        else
+            target.pivot = source.pivot;
+        if (target == core::TransformOverride{})
+            effective_desired.erase(current_node->key);
     }
 }
 
@@ -856,7 +859,7 @@ StageTransitionBackend::apply_room_camera_sample(const RealizedStageFrame& frame
         if (!stage)
             return Result::failure({diagnostic("room_navigation.camera_stage_not_retained",
                                                "Retained Camera output lost its Stage")});
-        return sample_world_camera(frame, *stage, *output.world, {}, &view);
+        return sample_world_camera(frame, *stage, *output.world, view);
     }
     auto geometry = camera_geometry(frame, output, view);
     if (!geometry)
@@ -893,18 +896,226 @@ bool StageTransitionBackend::accumulate_input_ease(const RealizedStageFrame& fra
     return changed;
 }
 
-bool StageTransitionBackend::input_ease_replaced(const CompositionInputEase& ease) const
+bool StageTransitionBackend::replaced(const Active& active) const
 {
     const auto revision = m_stages.revision();
     const auto* frame = revision ? m_stages.frame(*revision) : nullptr;
     if (!frame)
         return false;
-    for (const auto& stage : frame->snapshot->stages)
-        if (const auto* mount = operation_node(*frame, stage, ease.target))
-            return std::ranges::none_of(ease.inputs, [&](const auto& item) {
-                return owns_input(*mount, item.first, item.second.serial);
+    const auto check = [&](const core::StageNodeOperationTarget& target, const auto& taken_over) {
+        for (const auto& stage : frame->snapshot->stages)
+            if (const auto* bound = operation_node(*frame, stage, target))
+                return static_cast<bool>(taken_over(stage, *bound));
+        return false;
+    };
+    if (const auto* ease = std::get_if<CompositionInputEase>(&active.effect))
+        return check(ease->target, [&](const auto&, const auto& mount) {
+            return std::ranges::none_of(ease->inputs, [&](const auto& item) {
+                return owns_input(mount, item.first, item.second.serial);
             });
-    return false;
+        });
+    if (const auto* ease = std::get_if<DirectTransformEase>(&active.effect))
+        return check(ease->target, [&](const auto&, const auto& bound) {
+            const auto lost = [&](core::StageNodeChannel channel) {
+                return bound.channel_writes.superseded(channel, ease->write.serial,
+                                                       core::StageChannelWriter::Direct);
+            };
+            return std::ranges::all_of(ease->write.set, lost) &&
+                   std::ranges::all_of(ease->write.clear, lost);
+        });
+    const auto* motion = std::get_if<StageMotionEffect>(&active.effect);
+    // A marker-only track has no channel to lose.
+    if (!motion || motion->channels.empty())
+        return false;
+    return check(motion->target, [&](const auto& stage, const auto& bound) {
+        return std::ranges::all_of(motion->channels, [&](const auto& channel) {
+            const auto occurrence = core::resolve_motion_target_occurrence(
+                stage, bound.occurrence, motion->track_kind, channel.target);
+            return occurrence &&
+                   core::motion_channel_superseded(stage, *occurrence, channel, motion->serial);
+        });
+    });
+}
+
+void StageTransitionBackend::retire_replaced()
+{
+    std::erase_if(m_active, [&](const Active& active) {
+        if (!replaced(active))
+            return false;
+        (void)clock(active.common.clock).cancel(active.tween);
+        acknowledge(active.metadata,
+                    std::holds_alternative<CompositionInputEase>(active.effect)
+                        ? core::BackendOperationFact{core::BackendOperationCompleted{}}
+                        : core::BackendOperationFact{core::BackendOperationReplaced{}});
+        return true;
+    });
+}
+
+core::Result<bool, core::Diagnostics> StageTransitionBackend::accumulate_stage_motion(
+    const RealizedStageFrame& frame, const core::MountedStage& stage,
+    const StageMotionEffect& motion, core::PresentationSnapshotRevision source, double progress,
+    StageMotionNodeSamples& samples, core::StageDesiredState& desired) const
+{
+    using Result = core::Result<bool, core::Diagnostics>;
+    const auto* bound = operation_node(frame, stage, motion.target);
+    if (!bound)
+        return Result::success(false);
+    const double end_ms =
+        static_cast<double>(motion.track.duration_ms) / motion.track.playback_rate;
+    if (motion.persistence == core::compiled::StageMotionPersistence::Commit) {
+        // Restore even channels whose first segment has not begun.
+        // The target revision already contains their terminal values.
+        auto terminal = motion.prepared.sample_at(end_ms);
+        if (!terminal)
+            return Result::failure(std::move(terminal).error());
+        apply_commit_source_desired(stage, m_stages.frame(source), bound->occurrence,
+                                    motion.track_kind, terminal.value(), motion.serial, desired,
+                                    samples.eval);
+    }
+    auto sampled = motion.prepared.sample_at(end_ms * progress);
+    if (!sampled)
+        return Result::failure(std::move(sampled).error());
+    stage_detail::accumulate_motion_track_sample(stage, bound->occurrence, motion.track_kind,
+                                                 sampled.value(), true, samples, motion.serial);
+    return Result::success(true);
+}
+
+core::Result<bool, core::Diagnostics> StageTransitionBackend::accumulate_transform_ease(
+    const RealizedStageFrame& frame, const core::MountedStage& stage,
+    const DirectTransformEase& ease, float progress, StageMotionNodeSamples& samples,
+    const core::StageDesiredState& desired)
+{
+    using Result = core::Result<bool, core::Diagnostics>;
+    const auto* bound = ease.from ? operation_node(frame, stage, ease.target) : nullptr;
+    if (!bound)
+        return Result::success(false);
+    const auto owns = [&](core::StageNodeChannel channel) {
+        return ease.write.names(channel) &&
+               !bound->channel_writes.superseded(channel, ease.write.serial,
+                                                 core::StageChannelWriter::Direct);
+    };
+    const auto& from = *ease.from;
+    auto to = ease.to;
+    // A cleared channel lands on the live value underneath.
+    if (!ease.write.clear.empty()) {
+        const auto beneath = underlying_transform(*bound, desired, samples.eval);
+        if (!beneath)
+            return Result::failure({diagnostic("spatial.invalid_transform",
+                                               "An eased Stage Node has an invalid transform")});
+        if (ease.write.clear.contains(core::StageNodeChannel::Position))
+            to.position = beneath->position;
+        if (ease.write.clear.contains(core::StageNodeChannel::Rotation))
+            to.rotation = beneath->rotation;
+        if (ease.write.clear.contains(core::StageNodeChannel::Scale))
+            to.scale = beneath->scale;
+    }
+    const auto eased = interpolate_transform(from, to, progress);
+    core::TransformOverride owned;
+    if (owns(core::StageNodeChannel::Position))
+        owned.position = eased.position;
+    if (owns(core::StageNodeChannel::Rotation))
+        owned.rotation = eased.rotation;
+    if (owns(core::StageNodeChannel::Scale))
+        owned.scale = eased.scale;
+    if (owned == core::TransformOverride{})
+        return Result::success(false);
+    // No channel names the pivot, but a request can still replace it.
+    if (from.pivot != to.pivot)
+        owned.pivot = eased.pivot;
+    auto& finite = samples.eval.finite[bound->occurrence];
+    if (owned.position)
+        finite.position = owned.position;
+    if (owned.rotation)
+        finite.rotation = owned.rotation;
+    if (owned.scale)
+        finite.scale = owned.scale;
+    if (owned.pivot)
+        finite.pivot = owned.pivot;
+    return Result::success(true);
+}
+
+core::Result<bool, core::Diagnostics> StageTransitionBackend::accumulate_finite(
+    const RealizedStageFrame& frame, const core::MountedStage& stage, const Active& active,
+    StageMotionNodeSamples& samples, core::StageDesiredState& desired) const
+{
+    if (const auto* ease = std::get_if<CompositionInputEase>(&active.effect))
+        return core::Result<bool, core::Diagnostics>::success(
+            accumulate_input_ease(frame, stage, *ease, progress(active), samples));
+    if (const auto* ease = std::get_if<DirectTransformEase>(&active.effect))
+        return accumulate_transform_ease(frame, stage, *ease, progress(active), samples, desired);
+    if (const auto* motion = std::get_if<StageMotionEffect>(&active.effect))
+        return accumulate_stage_motion(frame, stage, *motion, active.common.revisions.source,
+                                       progress(active), samples, desired);
+    return core::Result<bool, core::Diagnostics>::success(false);
+}
+
+core::Result<StageTransitionBackend::DirectTransformEase, core::Diagnostics>
+StageTransitionBackend::prepare_transform_ease(const RealizedStageFrame& source,
+                                               const RealizedStageFrame& target,
+                                               const core::StageNodeOperationTarget& target_node,
+                                               const core::StageDirectWrite& write) const
+{
+    using Result = core::Result<DirectTransformEase, core::Diagnostics>;
+    const auto [target_stage, bound] = find_operation_node(target, target_node);
+    if (!bound)
+        return Result::failure({diagnostic("stage.transition_node_missing",
+                                           "Direct transform ease has no mounted Stage Node")});
+    const auto invalid = [] {
+        return Result::failure({diagnostic("spatial.invalid_transform",
+                                           "An eased Stage Node has an invalid transform")});
+    };
+    DirectTransformEase effect{target_node, write};
+    const auto committed = target.snapshot->desired.find(bound->key);
+    effect.to = core::committed_transform(
+        *bound,
+        committed == target.snapshot->desired.end() ? core::TransformOverride{} : committed->second,
+        target.ambient_samples.eval);
+    const auto [source_stage, previous] = find_operation_node(source, target_node);
+    // Without a predecessor picture there is no displayed pose to ease from.
+    if (!previous)
+        return Result::success(std::move(effect));
+
+    // The finite layer alone: ambient additive tracks, Controllers and Reactive Drivers keep
+    // playing over the ease. A finite additive track stays in, because this write takes it over.
+    auto samples = source.ambient_samples;
+    samples.eval.motion_additive.clear();
+    auto desired = source.snapshot->desired;
+    for (const auto& active : m_active)
+        if (auto sampled = accumulate_finite(source, *source_stage, active, samples, desired);
+            !sampled)
+            return Result::failure(std::move(sampled).error());
+    const auto override = [](const auto& layer, core::StageOccurrenceId node) {
+        const auto found = layer.find(node);
+        return found == layer.end() ? core::TransformOverride{} : found->second;
+    };
+    const auto beneath = underlying_transform(*previous, desired, samples.eval);
+    const auto displayed =
+        beneath
+            ? core::evaluate_transform(*beneath, {}, {},
+                                       override(samples.eval.finite, previous->occurrence),
+                                       override(samples.eval.motion_additive, previous->occurrence),
+                                       {}, core::identity_matrix)
+            : std::nullopt;
+    if (!displayed)
+        return invalid();
+    effect.from = displayed->local;
+
+    auto landing = effect.to;
+    if (!write.clear.empty()) {
+        const auto live =
+            underlying_transform(*bound, target.snapshot->desired, target.ambient_samples.eval);
+        if (!live)
+            return invalid();
+        if (write.clear.contains(core::StageNodeChannel::Rotation))
+            landing.rotation = live->rotation;
+        if (write.clear.contains(core::StageNodeChannel::Scale))
+            landing.scale = live->scale;
+    }
+    if (auto valid = core::validate_stage_transform_ease(*target_stage, bound->occurrence,
+                                                         *effect.from, landing, write);
+        !valid)
+        return Result::failure(std::move(valid).error());
+    return Result::success(std::move(effect));
 }
 
 core::Result<StageTransitionBackend::CompositionInputEase, core::Diagnostics>
@@ -914,53 +1125,24 @@ StageTransitionBackend::prepare_input_ease(const RealizedStageFrame& source,
                                            const core::CompositionInputEasing& easing) const
 {
     using Result = core::Result<CompositionInputEase, core::Diagnostics>;
-    const auto find = [&](const RealizedStageFrame& frame)
-        -> std::pair<const core::MountedStage*, const core::MountedStageNode*> {
-        for (const auto& stage : frame.snapshot->stages)
-            if (const auto* found = operation_node(frame, stage, target_node))
-                return {&stage, found};
-        return {};
-    };
-    const auto [target_stage, mount] = find(target);
+    const auto* mount = find_operation_node(target, target_node).second;
     if (!mount)
         return Result::failure({diagnostic("stage.transition_node_missing",
                                            "Composition Input easing has no mounted Stage Node")});
     CompositionInputEase effect{target_node};
     for (const auto& [name, input] : easing.inputs)
         effect.inputs[name].serial = input.serial;
-    const auto [source_stage, previous] = find(source);
+    const auto [source_stage, previous] = find_operation_node(source, target_node);
     // Without a predecessor picture there is no displayed value to ease from.
     if (!previous)
         return Result::success(std::move(effect));
 
     auto samples = source.ambient_samples;
     auto desired = source.snapshot->desired;
-    for (const auto& active : m_active) {
-        if (const auto* ease = std::get_if<CompositionInputEase>(&active.effect)) {
-            (void)accumulate_input_ease(source, *source_stage, *ease, progress(active), samples);
-            continue;
-        }
-        const auto* motion = std::get_if<StageMotionEffect>(&active.effect);
-        const auto* bound =
-            motion ? operation_node(source, *source_stage, motion->target) : nullptr;
-        if (!bound)
-            continue;
-        const double end_ms =
-            static_cast<double>(motion->track.duration_ms) / motion->track.playback_rate;
-        if (motion->persistence == core::compiled::StageMotionPersistence::Commit) {
-            auto terminal = motion->prepared.sample_at(end_ms);
-            if (!terminal)
-                return Result::failure(std::move(terminal).error());
-            apply_commit_source_desired(
-                *source_stage, m_stages.frame(active.common.revisions.source), bound->occurrence,
-                motion->track_kind, terminal.value(), desired, samples.eval);
-        }
-        auto sampled = motion->prepared.sample_at(end_ms * progress(active));
-        if (!sampled)
+    for (const auto& active : m_active)
+        if (auto sampled = accumulate_finite(source, *source_stage, active, samples, desired);
+            !sampled)
             return Result::failure(std::move(sampled).error());
-        stage_detail::accumulate_motion_track_sample(
-            *source_stage, bound->occurrence, motion->track_kind, sampled.value(), true, samples);
-    }
     const auto animated = samples.eval.input_motion.find(previous->occurrence);
     for (const auto& [name, input] : easing.inputs) {
         const auto before = previous->composition_inputs.find(name);
@@ -1214,23 +1396,14 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
                 return std::nullopt;
             }
             return NodeBlend{*selected, value == core::StageNodeBlendKind::Slide};
-        } else if constexpr (std::is_same_v<T, core::WorldCameraPoseBlend>) {
-            const auto* selected = std::get_if<core::StageNodeOperationTarget>(&domain);
-            if (!selected || !selected->mount)
-                return std::nullopt;
-            const auto from = world_camera_endpoint(*source, *selected);
-            const auto to = world_camera_endpoint(*target, *selected);
-            if (!from || !to || from->key != to->key || from->parent_world != to->parent_world ||
-                std::signbit(from->local.scale.x) != std::signbit(to->local.scale.x) ||
-                std::signbit(from->local.scale.y) != std::signbit(to->local.scale.y) ||
-                std::signbit(from->local.scale.z) != std::signbit(to->local.scale.z)) {
-                preparation_failure = core::Diagnostics{
-                    diagnostic("stage.transition_world_camera_invalid",
-                               "World Camera transition requires matching camera owners, parent "
-                               "poses and scale signs in both revisions")};
+        } else if constexpr (std::is_same_v<T, core::StageDirectWrite>) {
+            const auto& node = std::get<core::StageNodeFiniteEffect>(request->effect).target;
+            auto ease = prepare_transform_ease(*source, *target, node, value);
+            if (!ease) {
+                preparation_failure = std::move(ease).error();
                 return std::nullopt;
             }
-            return WorldCameraBlend{to->key, from->local, to->local};
+            return std::move(ease).value();
         } else if constexpr (std::is_same_v<T, core::CameraViewBlend>) {
             if (value.source_view.rotation_degrees != value.target_view.rotation_degrees &&
                 camera_turns_clip(*target)) {
@@ -1437,7 +1610,9 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
                                          false,
                                          {},
                                          {},
-                                         std::move(checked).value()};
+                                         std::move(checked).value(),
+                                         value.serial,
+                                         channels.value()};
                 for (std::size_t index = 0; index < value.track.markers.size(); ++index) {
                     const auto& marker = value.track.markers[index];
                     if (!marker.composition_signal)
@@ -1577,14 +1752,8 @@ void StageTransitionBackend::advance(const core::RuntimeClockUpdate& clocks)
 {
     m_gameplay.advance(clocks.gameplay_delta);
     m_unscaled.advance(clocks.unscaled_presentation_delta);
+    retire_replaced();
     for (auto it = m_active.begin(); it != m_active.end();) {
-        if (const auto* ease = std::get_if<CompositionInputEase>(&it->effect);
-            ease && input_ease_replaced(*ease)) {
-            (void)clock(it->common.clock).cancel(it->tween);
-            acknowledge(it->metadata, core::BackendOperationCompleted{});
-            it = m_active.erase(it);
-            continue;
-        }
         const auto sample = clock(it->common.clock).sample(it->tween);
         if (sample) {
             emit_cues(*it,
@@ -1720,6 +1889,8 @@ void StageTransitionBackend::reset(core::PresentationCancellationReason)
 }
 std::vector<core::BackendOperationAcknowledgement> StageTransitionBackend::take_acknowledgements()
 {
+    // A takeover ends with the publication that carries it, so no Skip can find it still live.
+    retire_replaced();
     return std::exchange(m_acknowledgements, {});
 }
 std::vector<CharacterGestureCueCrossing> StageTransitionBackend::take_gesture_cues()
@@ -1971,9 +2142,23 @@ StageTransitionBackend::sample_active_world_outputs(
                 return Result::failure(std::move(prepared).error());
             pending_ease = std::move(prepared).value();
         }
+    std::optional<DirectTransformEase> pending_transform;
+    if (const auto* write =
+            node_effect ? std::get_if<core::StageDirectWrite>(&node_effect->effect) : nullptr) {
+        const auto* source = m_stages.frame(finite->common.revisions.source);
+        if (!source)
+            return Result::failure({diagnostic("stage.transition_revision_missing",
+                                               "Direct transform ease lost its predecessor")});
+        auto prepared = prepare_transform_ease(*source, candidate, node_effect->target, *write);
+        if (!prepared)
+            return Result::failure(std::move(prepared).error());
+        pending_transform = std::move(prepared).value();
+    }
     const bool has_stage_motion =
-        pending_track || pending_ease || std::ranges::any_of(m_active, [](const auto& active) {
+        pending_track || pending_ease || pending_transform ||
+        std::ranges::any_of(m_active, [](const auto& active) {
             return std::holds_alternative<StageMotionEffect>(active.effect) ||
+                   std::holds_alternative<DirectTransformEase>(active.effect) ||
                    std::holds_alternative<CompositionInputEase>(active.effect);
         });
     auto outputs = candidate.outputs;
@@ -2001,49 +2186,11 @@ StageTransitionBackend::sample_active_world_outputs(
         StageMotionNodeSamples samples = candidate.ambient_samples;
         auto desired = candidate.snapshot->desired;
         bool has_motion = false;
-        const auto accumulate = [&](const core::StageNodeOperationTarget& target,
-                                    core::MotionTrackRefKind kind, const core::MotionTrack& track,
-                                    const core::PreparedMotionTrack& prepared,
-                                    core::compiled::StageMotionPersistence persistence,
-                                    core::PresentationSnapshotRevision source_revision,
-                                    double time_ms) -> core::Result<void, core::Diagnostics> {
-            using R = core::Result<void, core::Diagnostics>;
-            const auto* target_node = operation_node(candidate, *stage, target);
-            if (!target_node)
-                return R::success();
-            if (persistence == core::compiled::StageMotionPersistence::Commit) {
-                auto terminal = prepared.sample_at(static_cast<double>(track.duration_ms) /
-                                                   track.playback_rate);
-                if (!terminal)
-                    return R::failure(std::move(terminal).error());
-                apply_commit_source_desired(*stage, m_stages.frame(source_revision),
-                                            target_node->occurrence, kind, terminal.value(),
-                                            desired, samples.eval);
-            }
-            auto sampled = prepared.sample_at(time_ms);
-            if (!sampled)
-                return R::failure(std::move(sampled).error());
-            stage_detail::accumulate_motion_track_sample(*stage, target_node->occurrence, kind,
-                                                         sampled.value(), true, samples);
-            has_motion = true;
-            return R::success();
-        };
         for (const auto& active : m_active) {
-            if (const auto* ease = std::get_if<CompositionInputEase>(&active.effect)) {
-                has_motion |=
-                    accumulate_input_ease(candidate, *stage, *ease, progress(active), samples);
-                continue;
-            }
-            const auto* motion = std::get_if<StageMotionEffect>(&active.effect);
-            if (!motion)
-                continue;
-            auto sampled =
-                accumulate(motion->target, motion->track_kind, motion->track, motion->prepared,
-                           motion->persistence, active.common.revisions.source,
-                           static_cast<double>(motion->track.duration_ms) /
-                               motion->track.playback_rate * progress(active));
+            auto sampled = accumulate_finite(candidate, *stage, active, samples, desired);
             if (!sampled)
                 return Result::failure(std::move(sampled).error());
+            has_motion |= sampled.value();
         }
         if (pending_track) {
             if (const auto* target = operation_node(candidate, *stage, node_effect->target)) {
@@ -2051,23 +2198,32 @@ StageTransitionBackend::sample_active_world_outputs(
                     *stage, target->occurrence, pending_track->track_kind, pending_track->track);
                 if (!prepared)
                     return Result::failure(std::move(prepared).error());
+                const StageMotionEffect motion{.target = node_effect->target,
+                                               .resolved_key = target->key,
+                                               .track = pending_track->track,
+                                               .track_kind = pending_track->track_kind,
+                                               .persistence = pending_track->persistence,
+                                               .prepared = std::move(prepared).value(),
+                                               .serial = pending_track->serial};
                 auto sampled =
-                    accumulate(node_effect->target, pending_track->track_kind, pending_track->track,
-                               prepared.value(), pending_track->persistence,
-                               finite->common.revisions.source, 0);
+                    accumulate_stage_motion(candidate, *stage, motion,
+                                            finite->common.revisions.source, 0, samples, desired);
                 if (!sampled)
                     return Result::failure(std::move(sampled).error());
+                has_motion = true;
             }
         }
         if (pending_ease)
             has_motion |= accumulate_input_ease(candidate, *stage, *pending_ease, 0, samples);
+        if (pending_transform) {
+            auto sampled = accumulate_transform_ease(candidate, *stage, *pending_transform, 0,
+                                                     samples, desired);
+            if (!sampled)
+                return Result::failure(std::move(sampled).error());
+            has_motion |= sampled.value();
+        }
         if (has_motion) {
             core::resolve_stage_input_motion(*stage, samples);
-            for (const auto& active : m_active)
-                if (const auto* blend = std::get_if<WorldCameraBlend>(&active.effect);
-                    blend && blend->camera == camera->key)
-                    samples.eval.finite[output.world->definition.camera] =
-                        interpolate_transform(blend->source, blend->target, progress(active));
             const Rect target_rect =
                 output.surface_id ? output.geometry.viewport
                                   : Rect{0, 0, candidate.viewport.width, candidate.viewport.height};
@@ -2094,17 +2250,6 @@ StageTransitionBackend::sample_active_world_outputs(
                     output.world->layout_material_samples.insert_or_assign(draw.node,
                                                                            material->second);
             }
-            continue;
-        }
-        for (const auto& active : m_active) {
-            const auto* blend = std::get_if<WorldCameraBlend>(&active.effect);
-            if (!blend || blend->camera != camera->key)
-                continue;
-            auto sampled = sample_world_camera(
-                candidate, *stage, *output.world,
-                interpolate_transform(blend->source, blend->target, progress(active)));
-            if (!sampled)
-                return Result::failure(std::move(sampled).error());
         }
     }
     return Result::success(std::move(outputs));
@@ -2144,27 +2289,6 @@ StageTransitionBackend::initial_candidate_outputs(
                 return Result::failure(std::move(sampled).error());
         }
         return Result::success(std::move(outputs));
-    }
-    const auto* effect =
-        finite ? std::get_if<core::StageNodeFiniteEffect>(&finite->effect) : nullptr;
-    if (!effect || !std::holds_alternative<core::WorldCameraPoseBlend>(effect->effect))
-        return Result::success(std::move(outputs));
-    const auto* source = m_stages.frame(finite->common.revisions.source);
-    const auto from = source ? world_camera_endpoint(*source, effect->target) : std::nullopt;
-    const auto to = world_camera_endpoint(candidate, effect->target);
-    if (!from || !to || from->key != to->key)
-        return Result::failure(
-            {diagnostic("stage.transition_world_camera_invalid",
-                        "World Camera source or candidate pose is unavailable")});
-    for (auto& output : outputs) {
-        const auto* stage = mounted(candidate, output.geometry.stage);
-        const auto* camera = stage ? node(*stage, output.geometry.camera) : nullptr;
-        if (output.world && camera && camera->key == to->key) {
-            auto sampled = sample_world_camera(candidate, *stage, *output.world,
-                                               interpolate_transform(from->local, to->local, 0));
-            if (!sampled)
-                return Result::failure(std::move(sampled).error());
-        }
     }
     return Result::success(std::move(outputs));
 }
@@ -2253,44 +2377,11 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                     matched = true;
                     continue;
                 }
-                if (const auto* ease = std::get_if<CompositionInputEase>(&active.effect)) {
-                    matched |= accumulate_input_ease(*current, *current_stage, *ease,
-                                                     progress(active), merged_samples);
-                    continue;
-                }
-                const auto* stage_motion = std::get_if<StageMotionEffect>(&active.effect);
-                if (!stage_motion)
-                    continue;
-                const auto* target_node =
-                    operation_node(*current, *current_stage, stage_motion->target);
-                if (!target_node)
-                    continue;
-                matched = true;
-                const double time_ms = (static_cast<double>(stage_motion->track.duration_ms) /
-                                        stage_motion->track.playback_rate) *
-                                       static_cast<double>(progress(active));
-                if (stage_motion->persistence == core::compiled::StageMotionPersistence::Commit) {
-                    // Restore even channels whose first segment has not begun.
-                    // The target revision already contains their terminal values.
-                    const auto end_ms = static_cast<double>(stage_motion->track.duration_ms) /
-                                        stage_motion->track.playback_rate;
-                    auto terminal = stage_motion->prepared.sample_at(end_ms);
-                    if (!terminal)
-                        return core::Result<bool, core::Diagnostics>::failure(
-                            std::move(terminal).error());
-                    const auto* source_frame = m_stages.frame(active.common.revisions.source);
-                    apply_commit_source_desired(*current_stage, source_frame,
-                                                target_node->occurrence, stage_motion->track_kind,
-                                                terminal.value(), effective_desired,
-                                                merged_samples.eval);
-                }
-                auto evaluated = stage_motion->prepared.sample_at(time_ms);
-                if (!evaluated)
-                    return core::Result<bool, core::Diagnostics>::failure(
-                        std::move(evaluated).error());
-                stage_detail::accumulate_motion_track_sample(
-                    *current_stage, target_node->occurrence, stage_motion->track_kind,
-                    evaluated.value(), true, merged_samples);
+                auto sampled = accumulate_finite(*current, *current_stage, active, merged_samples,
+                                                 effective_desired);
+                if (!sampled)
+                    return sampled;
+                matched |= sampled.value();
             }
             core::resolve_stage_input_motion(*current_stage, merged_samples);
             return core::Result<bool, core::Diagnostics>::success(matched);
@@ -2344,15 +2435,6 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
             if (!has_stage_motion)
                 return Result::failure(std::move(has_stage_motion).error());
             if (has_stage_motion.value()) {
-                for (const auto& active : m_active) {
-                    if (const auto* blend = std::get_if<WorldCameraBlend>(&active.effect)) {
-                        if (blend->camera == camera->key) {
-                            merged_samples.eval.finite[output.world->definition.camera] =
-                                interpolate_transform(blend->source, blend->target,
-                                                      progress(active));
-                        }
-                    }
-                }
                 const Rect target_rect = output.surface_id ? output.geometry.viewport
                                                            : Rect{0, 0, current->viewport.width,
                                                                   current->viewport.height};
@@ -2388,16 +2470,6 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                     return Result::failure(std::move(sampled).error());
                 sample_material_blends();
                 continue;
-            }
-            for (const auto& active : m_active) {
-                const auto* blend = std::get_if<WorldCameraBlend>(&active.effect);
-                if (!blend || blend->camera != camera->key)
-                    continue;
-                auto sampled = sample_world_camera(
-                    *current, *current_stage, *output.world,
-                    interpolate_transform(blend->source, blend->target, progress(active)));
-                if (!sampled)
-                    return Result::failure(std::move(sampled).error());
             }
             sample_material_blends();
             continue;

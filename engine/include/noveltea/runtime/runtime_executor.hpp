@@ -109,10 +109,12 @@ struct PendingMaterialParameterOperation {
     std::optional<core::PresentationFlowCompletion> completion;
 };
 
-struct PendingWorldCameraPoseOperation {
+struct PendingDirectTransformOperation {
     core::StageNodeOperationTarget target;
+    core::StageDirectWrite write;
     std::chrono::milliseconds duration{0};
     bool skippable = true;
+    core::LayoutClockDomain clock = core::LayoutClockDomain::Gameplay;
     core::PresentationEasing easing = core::PresentationEasing::Linear;
     std::optional<core::PresentationFlowCompletion> completion;
 };
@@ -127,6 +129,7 @@ struct PendingStageMotionOperation {
     bool skippable = true;
     core::LayoutClockDomain clock = core::LayoutClockDomain::Gameplay;
     std::optional<core::PresentationFlowCompletion> completion;
+    std::uint64_t serial = 0;
 };
 
 struct PendingCompositionInputOperation {
@@ -197,7 +200,7 @@ using PendingPresentationOperation =
     std::variant<PendingSceneTransitionGroupOperation, PendingRoomNavigationOperation,
                  PendingBackgroundOperation, PendingActorOperation, PendingLayoutOperation,
                  PendingMaterialParameterOperation, PendingMotionOperation,
-                 PendingWorldCameraPoseOperation, PendingStageMotionOperation,
+                 PendingDirectTransformOperation, PendingStageMotionOperation,
                  PendingCompositionInputOperation, PendingPlayVideoOperation,
                  PendingSpatialCutOperation>;
 

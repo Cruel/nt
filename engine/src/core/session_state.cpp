@@ -1304,6 +1304,8 @@ void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) 
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_stage_composition_input_writes,
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
+    std::erase_if(m_stage_channel_writes,
+                  [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_motion_selections,
                   [&owner](const auto& value) { return value.owner == owner; });
     std::erase_if(m_material_selections,
@@ -1385,6 +1387,8 @@ Result<void, Diagnostics> SessionState::remove_mounted_stage(const StageMountKey
                   [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_stage_composition_input_writes,
                   [&](const auto& entry) { return entry.first.mount == key; });
+    std::erase_if(m_stage_channel_writes,
+                  [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_stage_features, [&](const auto& entry) { return entry.first.mount == key; });
     return Result<void, Diagnostics>::success();
 }
@@ -1434,6 +1438,8 @@ Result<void, Diagnostics> SessionState::upsert_mounted_stage(const CompiledProje
             std::erase_if(m_stage_composition_inputs,
                           [&](const auto& entry) { return entry.first.mount == key; });
             std::erase_if(m_stage_composition_input_writes,
+                          [&](const auto& entry) { return entry.first.mount == key; });
+            std::erase_if(m_stage_channel_writes,
                           [&](const auto& entry) { return entry.first.mount == key; });
             std::erase_if(m_stage_features,
                           [&](const auto& entry) { return entry.first.mount == key; });
@@ -2014,6 +2020,50 @@ std::uint64_t SessionState::mark_stage_composition_input_writes(const StageNodeK
     for (const auto& name : names)
         writes.insert_or_assign(name, serial);
     return serial;
+}
+
+std::uint64_t SessionState::mark_stage_channel_writes(
+    const std::map<StageNodeKey, std::set<StageNodeChannel>>& channels, StageChannelWriter writer)
+{
+    // Serials never repeat across Sessions, so no operation can match a later Session's write.
+    static std::atomic<std::uint64_t> next_serial{0};
+    const auto serial = ++next_serial;
+    for (const auto& [key, written] : channels) {
+        if (written.empty())
+            continue;
+        auto& writes = m_stage_channel_writes[key];
+        for (const auto channel : written) {
+            writes.latest[static_cast<std::size_t>(channel)] = serial;
+            if (writer == StageChannelWriter::Direct)
+                writes.direct[static_cast<std::size_t>(channel)] = serial;
+        }
+    }
+    return serial;
+}
+
+Result<StageDirectWrite, Diagnostics>
+SessionState::write_stage_node_transform(const CompiledProject& project, const StageNodeKey& key,
+                                         const TransformOverride& value)
+{
+    const auto existing = m_stage_desired.find(key);
+    const auto previous =
+        existing == m_stage_desired.end() ? TransformOverride{} : existing->second;
+    auto changed = set_stage_node_transform(project, key, value);
+    if (!changed)
+        return Result<StageDirectWrite, Diagnostics>::failure(std::move(changed).error());
+    StageDirectWrite write;
+    std::set<StageNodeChannel> named;
+    const auto name = [&](StageNodeChannel channel, bool set, bool was_set) {
+        if (!set && !was_set)
+            return;
+        (set ? write.set : write.clear).insert(channel);
+        named.insert(channel);
+    };
+    name(StageNodeChannel::Position, value.position.has_value(), previous.position.has_value());
+    name(StageNodeChannel::Rotation, value.rotation.has_value(), previous.rotation.has_value());
+    name(StageNodeChannel::Scale, value.scale.has_value(), previous.scale.has_value());
+    write.serial = mark_stage_channel_writes({{key, std::move(named)}}, StageChannelWriter::Direct);
+    return Result<StageDirectWrite, Diagnostics>::success(std::move(write));
 }
 
 void SessionState::remove_scene_presentation(const FlowFrame& frame) noexcept

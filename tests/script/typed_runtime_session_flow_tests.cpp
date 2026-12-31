@@ -58,7 +58,7 @@ TEST_CASE("Runtime publishes and rolls back a finite World Camera pose blend", "
     REQUIRE(pending.presentation_predecessor);
     REQUIRE_FALSE(fixture.presentation.presentation_operations.empty());
     const auto* operation = fixture.presentation.presentation_operations.back()
-                                .get_if<core::WorldCameraPoseOperation>();
+                                .get_if<core::DirectTransformOperation>();
     REQUIRE(operation);
     CHECK(operation->target.mount == key.mount);
     CHECK(operation->target.address == key.address);
@@ -67,13 +67,16 @@ TEST_CASE("Runtime publishes and rolls back a finite World Camera pose blend", "
     const auto lowered = core::lower_finite_operation(*operation);
     const auto* effect = std::get_if<core::StageNodeFiniteEffect>(&lowered.effect);
     REQUIRE(effect);
-    CHECK(std::holds_alternative<core::WorldCameraPoseBlend>(effect->effect));
+    CHECK(std::get<core::StageDirectWrite>(effect->effect) == operation->write);
+    CHECK(operation->write.set ==
+          std::set{core::StageNodeChannel::Position, core::StageNodeChannel::Rotation});
     REQUIRE(pending.publication->stages);
     const auto desired = pending.publication->stages->desired.find(key);
     REQUIRE(desired != pending.publication->stages->desired.end());
     CHECK(desired->second == target);
     REQUIRE(fixture.session->settle_presentation_publication(operation->common.id, false));
     CHECK_FALSE(fixture.session->presentation_state().stage_desired_state().contains(key));
+    CHECK(fixture.session->presentation_state().stage_channel_writes().empty());
     fixture.presentation.defer_operation_publication = false;
     const auto accepted = fixture.session->dispatch(request);
     REQUIRE(accepted.diagnostics.empty());

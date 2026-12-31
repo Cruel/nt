@@ -156,6 +156,35 @@ bool rotates_canvas_clip(const MountedStage& stage, StageOccurrenceId node)
     return turned_clip(stage, node, false) != nullptr;
 }
 
+Result<void, Diagnostics> validate_stage_transform_ease(const MountedStage& stage,
+                                                        StageOccurrenceId node,
+                                                        const Transform& from, const Transform& to,
+                                                        const StageDirectWrite& write)
+{
+    if (write.names(StageNodeChannel::Scale)) {
+        const auto crosses = [](float a, float b) { return !(a * b > 0); };
+        if (crosses(from.scale.x, to.scale.x) || crosses(from.scale.y, to.scale.y) ||
+            crosses(from.scale.z, to.scale.z))
+            return fail("spatial.scale_crosses_zero",
+                        "An eased scale cannot reach or cross zero. Change its sign instantly.");
+        if (from.scale != to.scale)
+            if (const auto* owner = turned_clip(stage, node, true))
+                return needs_isolation(*owner);
+    }
+    if (write.names(StageNodeChannel::Rotation)) {
+        // Opposite quaternions are one orientation.
+        const auto &a = from.rotation, &b = to.rotation;
+        const auto near = [&](float sign) {
+            return std::max({std::abs(a.x - sign * b.x), std::abs(a.y - sign * b.y),
+                             std::abs(a.z - sign * b.z), std::abs(a.w - sign * b.w)}) <= 1e-6f;
+        };
+        if (!near(1) && !near(-1))
+            if (const auto* owner = turned_clip(stage, node, false))
+                return needs_isolation(*owner);
+    }
+    return Result<void, Diagnostics>::success();
+}
+
 Result<std::vector<std::optional<Rect>>, Diagnostics>
 resolve_canvas_frames(const MountedStage& stage, std::span<const Mat4> projected,
                       std::map<StageOccurrenceId, CanvasGroupFrame>& groups)

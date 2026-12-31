@@ -14,12 +14,15 @@
 #include "host/stage_draw_plan.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <numbers>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -652,6 +655,473 @@ TEST_CASE("Eased Composition Inputs start at the picture and yield single inputs
     // Skip and Load drop the easing, so only the layers underneath remain.
     transitions.skip_operation(PresentationOperationId::from_number(5));
     CHECK(picture().first == at(300));
+}
+
+namespace {
+// One Canvas Stage whose "actor" carries a "limb", published and eased as a session does it.
+struct ChannelTakeoverFixture {
+    using Channel = StageNodeChannel;
+
+    MotionTestResources resources;
+    StagePresentationBackend stages{resources};
+    StageTransitionBackend transitions{stages};
+    PresentationCoordinator coordinator;
+    StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                        id<StageMountSlotId>("main")};
+    StageNodeKey actor{mount, {{}, {id<StageNodeId>("actor")}}};
+    StageNodeKey limb{mount, {{}, {id<StageNodeId>("actor"), id<StageNodeId>("limb")}}};
+    StageOccurrences occurrences;
+    StageDesiredState desired;
+    StageNodeChannelWrites writes;
+    std::uint64_t revision = 0;
+    std::uint64_t serial = 0;
+    std::int64_t now = 0;
+    // Waits on the next track, and delivers it, when set.
+    std::optional<PresentationFlowCompletion> completion;
+    RuntimePresentationBridge* bridge = nullptr;
+
+    ChannelTakeoverFixture()
+    {
+        const auto sprite = [](const char* name) {
+            StageNode node{.id = id<StageNodeId>(name)};
+            node.attachments.emplace_back(Visual{
+                .source = compiled::ImageVisual{id<AssetId>("sprite-a")},
+                .material =
+                    compiled::MaterialApplication{
+                        id<core::MaterialId>("tint-mat"),
+                        {compiled::MaterialApplicationParameterOverride{
+                            "u_tint_strength", compiled::MaterialParameterType::Float,
+                            compiled::MaterialApplicationLiteralSource{0.0}}},
+                        {}},
+                .color = Color{1.0f, 1.0f, 1.0f, 1.0f},
+                .bounds = Rect{0.0f, 0.0f, 40.0f, 40.0f},
+            });
+            return node;
+        };
+        StageNode camera{.id = id<StageNodeId>("camera")};
+        camera.attachments.emplace_back(Camera{Canvas2D{{400.0f, 300.0f}, 1.0f, 100.0f}});
+        auto body = sprite("actor");
+        body.children = {sprite("limb")};
+        const auto stage_id = id<StageId>("stage");
+        SpatialDefinitions defs;
+        defs.stages.emplace(stage_id, Stage{stage_id,
+                                            StageSpace::Canvas2D,
+                                            {camera, body},
+                                            {{{{}, {camera.id}}, ViewportOutput{}}}});
+        REQUIRE(occurrences.recompose(defs, {{mount, stage_id}}));
+        publish();
+        advance(0);
+    }
+
+    bool publish(const StagePresentationBackend::Admission& admit = {})
+    {
+        REQUIRE(occurrences.bind_desired(desired));
+        occurrences.bind_stage_channel_writes(writes);
+        const auto result = stages.reconcile(
+            std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+            PresentationSnapshotRevision::from_number(revision + 1), Size{400.0f, 300.0f}, admit);
+        if (!result)
+            return false;
+        ++revision;
+        return true;
+    }
+    FinitePresentationOperationCommon common(std::uint64_t source) const
+    {
+        return {.id = PresentationOperationId::from_number(serial),
+                .duration = std::chrono::milliseconds{1000},
+                .skippable = true,
+                .revisions = {PresentationSnapshotRevision::from_number(source),
+                              PresentationSnapshotRevision::from_number(revision)}};
+    }
+    void run(PresentationOperation operation)
+    {
+        if (bridge) {
+            REQUIRE(bridge->accept(operation));
+            REQUIRE(bridge->flush().diagnostics.empty());
+            return;
+        }
+        REQUIRE(coordinator.accept(operation));
+        const auto delivery =
+            coordinator.pending_finite_delivery(PresentationOperationId::from_number(serial));
+        REQUIRE(delivery);
+        REQUIRE(transitions.realize(*delivery));
+    }
+    StageDirectWrite write(const StageNodeKey& key, const TransformOverride& value,
+                           std::set<Channel> set, std::set<Channel> clear = {})
+    {
+        desired[key] = value;
+        ++serial;
+        for (const auto& channels : {set, clear})
+            for (const auto channel : channels)
+                writes[key].direct[static_cast<std::size_t>(channel)] =
+                    writes[key].latest[static_cast<std::size_t>(channel)] = serial;
+        return {serial, std::move(set), std::move(clear)};
+    }
+    void ease(const StageNodeKey& key, const TransformOverride& value, std::set<Channel> set,
+              std::set<Channel> clear = {})
+    {
+        auto change = write(key, value, std::move(set), std::move(clear));
+        REQUIRE(publish());
+        run(DirectTransformOperation{.common = common(revision - 1),
+                                     .target = StageNodeOperationTarget{key.address, mount},
+                                     .write = std::move(change),
+                                     .completion = std::nullopt});
+    }
+    // A committed track on the actor. The caller stores its terminal values in `desired`.
+    void track(std::vector<MotionSegment> segments, std::vector<MotionMarker> markers)
+    {
+        ++serial;
+        for (const auto& segment : segments) {
+            const auto& channel = std::get<MotionKeyframes>(segment.body).channel;
+            if (channel.property == MotionProperty::Position)
+                writes[channel.target.empty() ? actor : limb].latest[0] = serial;
+        }
+        REQUIRE(publish());
+        run(StageMotionOperation{
+            .common = common(revision - 1),
+            .target = StageNodeOperationTarget{actor.address, mount},
+            .track = MotionTrack{.id = id<MotionTrackId>("walk"),
+                                 .duration_ms = 1000,
+                                 .root = {1000, MotionParallel{std::move(segments)}},
+                                 .markers = std::move(markers)},
+            .track_kind = MotionTrackRefKind::Record,
+            .persistence = compiled::StageMotionPersistence::Commit,
+            .completion = completion,
+            .serial = serial});
+    }
+    static MotionSegment slide(StageNodePath target, float from, float to)
+    {
+        return {1000, MotionKeyframes{{std::move(target), MotionProperty::Position, {}},
+                                      {{0, Vec3{from, 0, 0}}, {1000, Vec3{to, 0, 0}}}}};
+    }
+    static MotionSegment tint()
+    {
+        return {1000, MotionKeyframes{{{}, MotionProperty::MaterialParameter, "u_tint_strength"},
+                                      {{0, 0.0}, {1000, 1.0}}}};
+    }
+    static StageNodePath limb_path() { return {id<StageNodeId>("limb")}; }
+    static MotionMarker marker(std::int64_t time, const char* signal)
+    {
+        return {time, signal, std::nullopt, std::string{signal}};
+    }
+
+    void advance(std::int64_t delta)
+    {
+        now += delta;
+        const auto clock = make_clock(now, now, delta, delta);
+        transitions.advance(clock);
+        stages.realize(clock);
+    }
+    // Each operation that ended since the last call, with how it ended.
+    std::map<std::uint64_t, std::string> ended()
+    {
+        std::map<std::uint64_t, std::string> result;
+        for (const auto& item : transitions.take_acknowledgements()) {
+            REQUIRE(coordinator.acknowledge(item));
+            const auto number = std::get<PresentationOperationId>(item.operation).number();
+            if (std::holds_alternative<BackendOperationCompleted>(item.fact))
+                CHECK(result.emplace(number, "completed").second);
+            else if (std::holds_alternative<BackendOperationReplaced>(item.fact))
+                CHECK(result.emplace(number, "replaced").second);
+        }
+        return result;
+    }
+    std::vector<std::string> signals()
+    {
+        std::vector<std::string> result;
+        for (const auto& crossing : transitions.take_motion_markers())
+            result.push_back(*crossing.marker.signal);
+        return result;
+    }
+    std::size_t barriers() const { return coordinator.checkpoint_status().active_barriers.size(); }
+    struct Picture {
+        float actor, limb, width, tint;
+    };
+    Picture picture() const
+    {
+        const auto outputs =
+            transitions.compose(PresentationSnapshotRevision::from_number(revision));
+        REQUIRE(outputs);
+        const auto& nodes = occurrences.snapshot().stages[0].nodes;
+        const auto* body = find_node_command(outputs.value(), nodes[1].occurrence);
+        const auto* arm = find_node_command(outputs.value(), nodes[2].occurrence);
+        REQUIRE(body);
+        REQUIRE(arm);
+        const float width = body->affine_corners
+                                ? (*body->affine_corners)[1].x - (*body->affine_corners)[0].x
+                                : body->rect.width;
+        const auto& uniforms = body->material_uniform_overrides;
+        return {command_origin(*body).x, command_origin(*arm).x, width,
+                uniforms.empty() ? 0.0f : std::get<float>(uniforms[0].value)};
+    }
+};
+
+auto near_value(float value) { return Catch::Approx(value).margin(0.1f); }
+using Ended = std::map<std::uint64_t, std::string>;
+using Signals = std::vector<std::string>;
+} // namespace
+
+TEST_CASE("Direct transform eases start at the picture and yield single channels",
+          "[stage-transition][stage-presentation]")
+{
+    ChannelTakeoverFixture fixture;
+    using enum StageNodeChannel;
+    fixture.ease(fixture.actor, {.position = Vec3{100, 0, 0}, .scale = Vec3{2, 1, 1}},
+                 {Position, Scale});
+    CHECK(fixture.picture().actor == near_value(0));
+    fixture.advance(500);
+    CHECK(fixture.picture().actor == near_value(50));
+    CHECK(fixture.picture().width == near_value(60));
+
+    // The second ease starts at the interrupted picture and leaves the scale to the first one.
+    fixture.ease(fixture.actor, {.position = Vec3{0, 0, 0}, .scale = Vec3{2, 1, 1}}, {Position});
+    CHECK(fixture.picture().actor == near_value(50));
+    fixture.advance(250);
+    CHECK(fixture.picture().actor == near_value(37.5f));
+    CHECK(fixture.picture().width == near_value(70));
+    CHECK(fixture.ended().empty());
+
+    // An instant change takes the last channel of the first ease, which then ends once.
+    (void)fixture.write(fixture.actor, {.position = Vec3{0, 0, 0}, .scale = Vec3{1, 1, 1}},
+                        {Scale});
+    REQUIRE(fixture.publish());
+    CHECK(fixture.picture().width == near_value(40));
+    CHECK(fixture.picture().actor == near_value(37.5f));
+    CHECK(fixture.ended() == Ended{{1, "replaced"}});
+    CHECK(fixture.ended().empty());
+
+    // A cleared channel lands on the authored value.
+    fixture.ease(fixture.actor, {}, {}, {Position});
+    CHECK(fixture.picture().actor == near_value(37.5f));
+    CHECK(fixture.ended() == Ended{{2, "replaced"}});
+    fixture.advance(1000);
+    CHECK(fixture.picture().actor == near_value(0));
+    CHECK(fixture.ended() == Ended{{4, "completed"}});
+}
+
+TEST_CASE("A direct change takes single channels from a committed track and keeps its markers",
+          "[stage-transition][stage-presentation][motion-track][causal-barrier]")
+{
+    ChannelTakeoverFixture fixture;
+    using Fixture = ChannelTakeoverFixture;
+    using enum StageNodeChannel;
+    const bool eased = GENERATE(true, false);
+    CAPTURE(eased);
+    const auto change = [&](const StageNodeKey& key, Vec3 position) {
+        if (eased)
+            return fixture.ease(key, {.position = position}, {Position});
+        (void)fixture.write(key, {.position = position}, {Position});
+        REQUIRE(fixture.publish());
+    };
+    fixture.desired = {{fixture.actor, {.position = Vec3{100, 0, 0}}},
+                       {fixture.limb, {.position = Vec3{40, 0, 0}}}};
+
+    SECTION("the descendant and Material channels survive")
+    {
+        fixture.track({Fixture::slide({}, 0, 100), Fixture::slide(Fixture::limb_path(), 0, 40),
+                       Fixture::tint()},
+                      {Fixture::marker(100, "early"), Fixture::marker(900, "late")});
+        fixture.advance(500);
+        CHECK(fixture.picture().actor == near_value(50));
+        CHECK(fixture.picture().limb == near_value(70));
+        CHECK(fixture.signals() == Signals{"early"});
+
+        // An instant value shows at once: the pre-commit restoration must not hide it.
+        change(fixture.actor, {200, 0, 0});
+        const float shown = eased ? 50 : 200;
+        CHECK(fixture.picture().actor == near_value(shown));
+        CHECK(fixture.picture().limb == near_value(shown + 20));
+        CHECK(fixture.picture().tint == Catch::Approx(.5f).margin(.01f));
+        CHECK(fixture.ended().empty());
+        CHECK(fixture.barriers() == 1);
+
+        change(fixture.limb, {0, 0, 0});
+        fixture.advance(250);
+        const float later = eased ? 50 + 150 * .25f : 200;
+        CHECK(fixture.picture().actor == near_value(later));
+        CHECK(fixture.picture().limb == near_value(later + (eased ? 15 : 0)));
+        CHECK(fixture.picture().tint == Catch::Approx(.75f).margin(.01f));
+        // Only the Material channel is left, and the timeline still runs to its own end.
+        CHECK(fixture.barriers() == 1);
+        fixture.advance(250);
+        CHECK(fixture.signals() == Signals{"late"});
+        CHECK(fixture.ended() == Ended{{1, "completed"}});
+        CHECK(fixture.barriers() == 0);
+    }
+    SECTION("taking the last channel ends the track once and drops its later markers")
+    {
+        fixture.track({Fixture::slide({}, 0, 100), Fixture::slide(Fixture::limb_path(), 0, 40)},
+                      {Fixture::marker(100, "early"), Fixture::marker(900, "late")});
+        fixture.advance(500);
+        change(fixture.actor, {0, 0, 0});
+        CHECK(fixture.ended().empty());
+        change(fixture.limb, {0, 0, 0});
+        CHECK(fixture.ended() == Ended{{1, "replaced"}});
+        CHECK(fixture.barriers() == 0);
+        fixture.advance(1000);
+        CHECK(fixture.signals() == Signals{"early"});
+        CHECK_FALSE(fixture.ended().contains(1));
+        CHECK(fixture.picture().actor == near_value(0));
+        CHECK(fixture.picture().limb == near_value(0));
+    }
+    SECTION("a track without transform channels keeps its cues")
+    {
+        fixture.track({Fixture::tint()}, {Fixture::marker(900, "late")});
+        change(fixture.actor, {0, 0, 0});
+        change(fixture.limb, {0, 0, 0});
+        fixture.advance(1000);
+        CHECK(fixture.signals() == Signals{"late"});
+        CHECK(fixture.ended().at(1) == "completed");
+    }
+}
+
+TEST_CASE("A finite track takes single channels from direct eases and replaces a track whole",
+          "[stage-transition][stage-presentation][motion-track]")
+{
+    ChannelTakeoverFixture fixture;
+    using Fixture = ChannelTakeoverFixture;
+    using enum StageNodeChannel;
+    fixture.ease(fixture.actor, {.position = Vec3{100, 0, 0}, .scale = Vec3{2, 1, 1}},
+                 {Position, Scale});
+    fixture.ease(fixture.limb, {.position = Vec3{40, 0, 0}}, {Position});
+    fixture.advance(500);
+
+    fixture.desired[fixture.actor].position = Vec3{300, 0, 0};
+    fixture.desired[fixture.limb].position = Vec3{0, 0, 0};
+    fixture.track({Fixture::slide({}, 200, 300), Fixture::slide(Fixture::limb_path(), 10, 0)},
+                  {Fixture::marker(900, "first")});
+    CHECK(fixture.picture().actor == near_value(200));
+    CHECK(fixture.picture().width == near_value(60));
+    // The limb ease lost its only channel to a descendant path of the track.
+    CHECK(fixture.ended() == Ended{{2, "replaced"}});
+
+    // A second track on the same target replaces the first one whole, also with other channels.
+    fixture.track({Fixture::tint()}, {Fixture::marker(900, "second")});
+    CHECK(fixture.barriers() == 1);
+    CHECK(fixture.picture().actor == near_value(300));
+    CHECK(fixture.picture().limb == near_value(300));
+    fixture.advance(1000);
+    CHECK(fixture.picture().width == near_value(80));
+    CHECK(fixture.signals() == Signals{"second"});
+    CHECK(fixture.ended() == Ended{{1, "completed"}, {4, "completed"}});
+}
+
+TEST_CASE("Semantic Skip after a partial takeover delivers the remaining markers in order",
+          "[stage-transition][motion-track][causal-barrier]")
+{
+    ChannelTakeoverFixture fixture;
+    using Fixture = ChannelTakeoverFixture;
+    using enum StageNodeChannel;
+    fixture.desired = {{fixture.actor, {.position = Vec3{100, 0, 0}}},
+                       {fixture.limb, {.position = Vec3{40, 0, 0}}}};
+    fixture.track(
+        {Fixture::slide({}, 0, 100), Fixture::slide(Fixture::limb_path(), 0, 40)},
+        {Fixture::marker(100, "a"), Fixture::marker(600, "b"), Fixture::marker(900, "c")});
+    fixture.advance(500);
+    (void)fixture.write(fixture.actor, {.position = Vec3{7, 0, 0}}, {Position});
+    REQUIRE(fixture.publish());
+
+    SECTION("a surviving track")
+    {
+        fixture.transitions.skip_operation(PresentationOperationId::from_number(1));
+        CHECK(fixture.signals() == Signals{"a", "b", "c"});
+        CHECK(fixture.picture().actor == near_value(7));
+        CHECK(fixture.picture().limb == near_value(47));
+    }
+    SECTION("a replaced track")
+    {
+        (void)fixture.write(fixture.limb, {.position = Vec3{0, 0, 0}}, {Position});
+        REQUIRE(fixture.publish());
+        CHECK(fixture.ended() == Ended{{1, "replaced"}});
+        fixture.transitions.skip_operation(PresentationOperationId::from_number(1));
+        CHECK(fixture.signals() == Signals{"a"});
+    }
+}
+
+TEST_CASE("Losing the last channel releases the wait on a track once",
+          "[stage-transition][motion-track][causal-barrier]")
+{
+    struct NullAudioAssetResolver final : RuntimeAudioAssetResolver {
+        [[nodiscard]] std::optional<std::string> resolve(const AssetId&,
+                                                         compiled::AudioPurpose) const override
+        {
+            return std::nullopt;
+        }
+    };
+    AudioSystem audio_system;
+    NullAudioAssetResolver audio_resolver;
+    assets::AssetManager asset_manager;
+    RuntimeAudioAdapter audio(audio_system, audio_resolver, asset_manager);
+    RuntimePresentationBridge bridge(audio);
+    ChannelTakeoverFixture fixture;
+    using Fixture = ChannelTakeoverFixture;
+    using enum StageNodeChannel;
+    bridge.bind_world_transition_backend(&fixture.transitions);
+    fixture.bridge = &bridge;
+    fixture.completion = PresentationFlowCompletion{
+        std::bit_cast<FlowFrameId>(std::uint64_t{101}),
+        std::bit_cast<PresentationFlowBlockerHandle>(std::uint64_t{201})};
+    fixture.desired = {{fixture.actor, {.position = Vec3{100, 0, 0}}},
+                       {fixture.limb, {.position = Vec3{40, 0, 0}}}};
+    fixture.track({Fixture::slide({}, 0, 100), Fixture::slide(Fixture::limb_path(), 0, 40)}, {});
+    fixture.advance(500);
+    const auto take = [&](const StageNodeKey& key) {
+        (void)fixture.write(key, {.position = Vec3{}}, {Position});
+        REQUIRE(fixture.publish());
+        const auto result = bridge.flush();
+        CHECK(result.diagnostics.empty());
+        return result.inputs;
+    };
+    CHECK(take(fixture.actor).empty());
+    CHECK(bridge.checkpoint_status().active_barriers.size() == 1);
+    const auto inputs = take(fixture.limb);
+    REQUIRE(inputs.size() == 1);
+    const auto* released = inputs.front().get_if<CompletePresentationInput>();
+    REQUIRE(released);
+    CHECK(released->completion == fixture.completion->blocker);
+    CHECK(bridge.checkpoint_status().active_barriers.empty());
+    CHECK(bridge.flush().inputs.empty());
+}
+
+TEST_CASE("A refused direct ease leaves the running operations and the picture unchanged",
+          "[stage-transition][stage-presentation]")
+{
+    ChannelTakeoverFixture fixture;
+    using enum StageNodeChannel;
+    fixture.ease(fixture.actor, {.position = Vec3{100, 0, 0}, .scale = Vec3{2, 1, 1}},
+                 {Position, Scale});
+    fixture.advance(500);
+    const auto desired = fixture.desired;
+    const auto writes = fixture.writes;
+
+    auto change = fixture.write(fixture.actor, {.scale = Vec3{-1, 1, 1}}, {Scale}, {Position});
+    auto common = fixture.common(fixture.revision);
+    common.revisions.target = PresentationSnapshotRevision::from_number(fixture.revision + 1);
+    REQUIRE(fixture.coordinator.accept(DirectTransformOperation{
+        .common = common,
+        .target = StageNodeOperationTarget{fixture.actor.address, fixture.mount},
+        .write = std::move(change),
+        .completion = std::nullopt}));
+    const auto delivery = fixture.coordinator.pending_finite_delivery(common.id);
+    REQUIRE(delivery);
+    RuntimePresentationSnapshot metadata;
+    metadata.revision = common.revisions.target;
+    std::string code;
+    CHECK_FALSE(fixture.publish([&](const RealizedStageFrame& candidate) {
+        auto result = fixture.transitions.realize_candidate(*delivery, candidate, metadata, {});
+        if (!result)
+            code = result.error().front().code;
+        return result;
+    }));
+    CHECK(code == "spatial.scale_crosses_zero");
+
+    fixture.desired = desired;
+    fixture.writes = writes;
+    CHECK(fixture.picture().actor == near_value(50));
+    CHECK(fixture.picture().width == near_value(60));
+    fixture.advance(500);
+    CHECK(fixture.picture().actor == near_value(100));
+    CHECK(fixture.picture().width == near_value(80));
 }
 
 TEST_CASE("Live ambient entries on one Node keep separate epochs and blend layers",

@@ -11,11 +11,14 @@
 #include "noveltea/core/stage_parameter.hpp"
 #include "noveltea/core/stage_playback.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <variant>
 
@@ -103,6 +106,52 @@ using CompositionDesiredInputs = std::map<StageNodeKey, CompositionInputs>;
 // latest. Disposable, so a Save File has none.
 using CompositionInputWrites = std::map<std::string, std::uint64_t>;
 using StageCompositionInputWrites = std::map<StageNodeKey, CompositionInputWrites>;
+
+// The parts of a Node that a direct change and a finite `stage-motion` take over one by one.
+enum class StageNodeChannel : std::uint8_t {
+    Position,
+    Rotation,
+    Scale,
+    Lens
+};
+inline constexpr std::size_t stage_node_channel_count = 4;
+enum class StageChannelWriter : std::uint8_t {
+    Direct,
+    Motion
+};
+// Serials of the latest writes per channel, or 0. Disposable, so a Save File has none. A direct
+// ease yields to any later writer. A finite `stage-motion` yields only to a later direct write,
+// because two tracks replace each other as whole operations.
+struct StageChannelWrites {
+    std::array<std::uint64_t, stage_node_channel_count> direct = {};
+    std::array<std::uint64_t, stage_node_channel_count> latest = {};
+    [[nodiscard]] bool superseded(StageNodeChannel channel, std::uint64_t serial,
+                                  StageChannelWriter owner) const noexcept
+    {
+        const auto& writes = owner == StageChannelWriter::Direct ? latest : direct;
+        return writes[static_cast<std::size_t>(channel)] > serial;
+    }
+    void merge(const StageChannelWrites& other) noexcept
+    {
+        for (std::size_t i = 0; i < stage_node_channel_count; ++i) {
+            direct[i] = std::max(direct[i], other.direct[i]);
+            latest[i] = std::max(latest[i], other.latest[i]);
+        }
+    }
+    bool operator==(const StageChannelWrites&) const = default;
+};
+using StageNodeChannelWrites = std::map<StageNodeKey, StageChannelWrites>;
+// The channels that one direct change names, and the serial that it wrote them with.
+struct StageDirectWrite {
+    std::uint64_t serial = 0;
+    std::set<StageNodeChannel> set = {};
+    std::set<StageNodeChannel> clear = {};
+    [[nodiscard]] bool names(StageNodeChannel channel) const
+    {
+        return set.contains(channel) || clear.contains(channel);
+    }
+    bool operator==(const StageDirectWrite&) const = default;
+};
 
 [[nodiscard]] inline bool valid_stage_node_address(const StageNodeAddress& address) noexcept
 {

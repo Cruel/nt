@@ -5,6 +5,9 @@
 #include "noveltea/core/presentation_operation_contracts.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 #include <chrono>
+#include <cstdint>
+#include <limits>
+#include <optional>
 #include <span>
 
 namespace noveltea::core {
@@ -103,10 +106,21 @@ stage_blur_writers(const StageSnapshot& snapshot, const MountedStage& stage);
 [[nodiscard]] Result<PreparedMotionTrack, Diagnostics>
 prepare_mounted_motion_track(const MountedStage& stage, StageOccurrenceId binding_node,
                              MotionTrackRefKind track_kind, const MotionTrack& track);
+// The channel of a Node that this lane animates, or nothing for a lane that no direct change names.
+[[nodiscard]] std::optional<StageNodeChannel>
+stage_node_channel(const MotionChannel& channel) noexcept;
+// Ambient tracks own no channels and never yield.
+inline constexpr auto unowned_motion_serial = std::numeric_limits<std::uint64_t>::max();
+// Whether a direct write after `serial` took this lane of a finite track over.
+[[nodiscard]] bool motion_channel_superseded(const MountedStage& stage, StageOccurrenceId target,
+                                             const MotionChannel& channel,
+                                             std::uint64_t serial) noexcept;
+// Skips the lanes that a direct write after `serial` took over.
 void accumulate_motion_track_sample(const MountedStage& stage, StageOccurrenceId binding_node,
                                     MotionTrackRefKind track_kind,
                                     const MotionTrackSampleView& sample, bool as_finite,
-                                    StageMotionNodeSamples& out);
+                                    StageMotionNodeSamples& out,
+                                    std::uint64_t serial = unowned_motion_serial);
 // The Motion Track form of an animatable input value, and back.
 [[nodiscard]] MotionValue input_motion_value(const CompositionValue& value) noexcept;
 [[nodiscard]] CompositionValue input_composition_value(const MotionValue& value) noexcept;

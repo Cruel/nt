@@ -215,7 +215,8 @@ struct PresentationOperationCancelled {
     auto operator<=>(const PresentationOperationCancelled&) const = default;
 };
 struct PresentationOperationReplaced {
-    PresentationOperationRef replacement;
+    // Absent when later writes took over every channel, because an instant write is no operation.
+    std::optional<PresentationOperationRef> replacement = std::nullopt;
     bool operator==(const PresentationOperationReplaced&) const = default;
 };
 enum class PresentationFailureDomain : std::uint8_t {

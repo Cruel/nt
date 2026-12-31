@@ -5687,6 +5687,24 @@ void StageOccurrences::bind_composition_input_writes(const StageCompositionInput
                 node.composition_input_writes = found->second;
 }
 
+void StageOccurrences::bind_stage_channel_writes(const StageNodeChannelWrites& writes)
+{
+    std::map<StageOccurrenceId, StageChannelWrites> latest;
+    for (const auto& [key, channels] : writes) {
+        const auto alias = m_snapshot.operation_aliases.find(key);
+        const auto* node =
+            alias == m_snapshot.operation_aliases.end() ? nullptr : resolve(alias->second);
+        if (!node)
+            node = resolve(key);
+        if (node)
+            latest[node->occurrence].merge(channels);
+    }
+    for (auto& stage : m_snapshot.stages)
+        for (auto& node : stage.nodes)
+            if (const auto found = latest.find(node.occurrence); found != latest.end())
+                node.channel_writes = found->second;
+}
+
 Result<std::set<StageOccurrenceId>, Diagnostics> stage_blur_writers(const StageSnapshot& snapshot,
                                                                     const MountedStage& stage)
 {

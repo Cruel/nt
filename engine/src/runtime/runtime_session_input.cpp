@@ -901,7 +901,7 @@ RuntimeSession::Impl::apply_input(const core::RuntimeInputMessage& input, bool s
                             "and no unsettled publication")};
                     } else {
                         auto source_state = m_kernel->state();
-                        auto changed = m_kernel->state().set_stage_node_transform(
+                        auto changed = m_kernel->state().write_stage_node_transform(
                             m_project, value.camera, value.transform);
                         if (!changed) {
                             result.diagnostics = std::move(changed).error();
@@ -910,10 +910,12 @@ RuntimeSession::Impl::apply_input(const core::RuntimeInputMessage& input, bool s
                             if (m_kernel->room_presentation())
                                 source_room = *m_kernel->room_presentation();
                             m_kernel->stage_pending_presentation(
-                                PendingWorldCameraPoseOperation{
+                                PendingDirectTransformOperation{
                                     {value.camera.address, value.camera.mount},
+                                    std::move(changed).value(),
                                     value.duration,
                                     value.skippable,
+                                    core::LayoutClockDomain::Gameplay,
                                     value.easing,
                                     std::nullopt},
                                 std::move(source_state), std::move(source_room));

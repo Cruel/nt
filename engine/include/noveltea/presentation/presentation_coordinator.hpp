@@ -60,13 +60,17 @@ struct BackendOperationCompleted {
     std::optional<Diagnostic> advisory = std::nullopt;
     bool operator==(const BackendOperationCompleted&) const = default;
 };
+// Later writes took over every channel. The operation ends and releases its waits.
+struct BackendOperationReplaced {
+    auto operator<=>(const BackendOperationReplaced&) const = default;
+};
 struct BackendOperationFailed {
     PresentationFailureDomain domain;
     Diagnostic diagnostic;
     bool operator==(const BackendOperationFailed&) const = default;
 };
-using BackendOperationFact =
-    std::variant<BackendOperationRunning, BackendOperationCompleted, BackendOperationFailed>;
+using BackendOperationFact = std::variant<BackendOperationRunning, BackendOperationCompleted,
+                                          BackendOperationReplaced, BackendOperationFailed>;
 
 struct BackendOperationAcknowledgement {
     PresentationOperationRef operation;

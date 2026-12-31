@@ -1339,6 +1339,7 @@ struct MountedStageNode {
     // Latest one-shot trigger, or 0. Playback fires each serial once.
     std::uint64_t audio_trigger = 0;
     CompositionInputWrites composition_input_writes = {};
+    StageChannelWrites channel_writes = {};
 };
 
 // One binding that reads an animatable Composition Input.
@@ -1630,6 +1631,12 @@ validate_canvas_clip_alignment(const MountedStage& stage,
                                                                    const MotionTrack& track);
 // Whether turning this Node (or this Camera) could turn an unisolated Canvas child clip.
 [[nodiscard]] bool rotates_canvas_clip(const MountedStage& stage, StageOccurrenceId node);
+// Admission of an eased direct transform. Two valid endpoints can still have an invalid path: a
+// scale through zero, or a turn that leaves the axes above an unisolated child clip.
+[[nodiscard]] Result<void, Diagnostics>
+validate_stage_transform_ease(const MountedStage& stage, StageOccurrenceId node,
+                              const Transform& from, const Transform& to,
+                              const StageDirectWrite& write);
 
 struct StageSemanticCounts {
     std::size_t characters = 0;
@@ -2436,6 +2443,7 @@ public:
     bind_desired_particle_emitting(const StageParticleEmittingState& desired);
     void bind_audio_triggers(const StageAudioTriggers& triggers);
     void bind_composition_input_writes(const StageCompositionInputWrites& writes);
+    void bind_stage_channel_writes(const StageNodeChannelWrites& writes);
     // Groups that a running finite operation may blur.
     void bind_blur_reservations(const std::set<StageNodeKey>& nodes);
     void bind_mesh_material_parameter(const StageNodeKey& key, const MaterialId& material,

@@ -1121,6 +1121,44 @@ TEST_CASE("StageMotionOperation classifies CausalBarrier when awaited or declari
     }
 }
 
+TEST_CASE("Direct transform eases coexist and a taken-over operation ends once as replaced")
+{
+    const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                              id<StageMountSlotId>("default")};
+    const StageNodeOperationTarget target{{{}, {id<StageNodeId>("actor")}}, mount};
+    const auto ease = [&](std::uint64_t number, StageDirectWrite write) {
+        return DirectTransformOperation{.common = finite_common(number),
+                                        .target = target,
+                                        .write = std::move(write),
+                                        .completion = std::nullopt};
+    };
+    using enum StageNodeChannel;
+    PresentationCoordinator coordinator;
+    auto awaited = ease(1, {1, {Position}});
+    awaited.completion = PresentationFlowCompletion{
+        std::bit_cast<FlowFrameId>(std::uint64_t{101}),
+        std::bit_cast<PresentationFlowBlockerHandle>(std::uint64_t{201})};
+    const auto first = coordinator.accept(awaited);
+    REQUIRE(first);
+    REQUIRE(coordinator.accept(ease(2, {2, {Rotation}, {Scale}})));
+    for (const std::uint64_t number : {1, 2})
+        CHECK(coordinator.pending_finite_delivery(PresentationOperationId::from_number(number)));
+    REQUIRE(coordinator.checkpoint_status().active_barriers.size() == 1);
+
+    const auto fact = acknowledgement(first.value(), BackendOperationReplaced{});
+    REQUIRE(coordinator.acknowledge(fact));
+    CHECK(coordinator.checkpoint_status().active_barriers.empty());
+    const auto& ended = coordinator.lifecycles().front();
+    REQUIRE(std::holds_alternative<PresentationOperationReplaced>(ended.state));
+    CHECK_FALSE(std::get<PresentationOperationReplaced>(ended.state).replacement);
+    CHECK_FALSE(coordinator.acknowledge(fact));
+
+    CHECK_FALSE(coordinator.accept(ease(3, {3})));
+    CHECK_FALSE(coordinator.accept(ease(4, {4, {Position}, {Position}})));
+    // The lens is reserved until its own ease exists.
+    CHECK_FALSE(coordinator.accept(ease(5, {5, {Lens}})));
+}
+
 TEST_CASE("coordinator reflects desired stage motion overrides in reconstructible activity")
 {
     PresentationCoordinator coordinator;

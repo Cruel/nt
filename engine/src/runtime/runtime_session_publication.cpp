@@ -106,17 +106,18 @@ std::optional<core::PresentationOperation> materialize_operation(
                                                                value.playback, value.completion};
                     return core::PlayMotionOperation{motion_common, value.target, value.motion,
                                                      value.playback, value.completion};
-                } else if constexpr (std::is_same_v<T, PendingWorldCameraPoseOperation>) {
-                    auto camera_common = common;
-                    camera_common.easing = value.easing;
-                    return core::WorldCameraPoseOperation{camera_common, value.target,
-                                                          value.completion};
+                } else if constexpr (std::is_same_v<T, PendingDirectTransformOperation>) {
+                    auto transform_common = common;
+                    transform_common.clock = value.clock;
+                    transform_common.easing = value.easing;
+                    return core::DirectTransformOperation{transform_common, value.target,
+                                                          value.write, value.completion};
                 } else if constexpr (std::is_same_v<T, PendingStageMotionOperation>) {
                     auto motion_common = common;
                     motion_common.clock = value.clock;
-                    return core::StageMotionOperation{motion_common,     value.target,
-                                                      value.track,       value.track_kind,
-                                                      value.persistence, value.completion};
+                    return core::StageMotionOperation{
+                        motion_common,     value.target,     value.track, value.track_kind,
+                        value.persistence, value.completion, value.serial};
                 } else if constexpr (std::is_same_v<T, PendingCompositionInputOperation>) {
                     auto input_common = common;
                     input_common.clock = value.clock;
