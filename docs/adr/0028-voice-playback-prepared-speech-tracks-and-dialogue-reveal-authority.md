@@ -1,6 +1,7 @@
 # Voice Playback, Prepared Speech Tracks and Dialogue Reveal Authority
 
-**Accepted design, 2026-12-30.** Implementation is pending.
+**Accepted design, 2026-12-30.** Implemented, except that waveform scrubbing does not yet drive a
+rendered focused preview (#1107). Certification in #1063 stays open on that gate.
 
 A player can hear Japanese while reading English, reveal the whole sentence on the first click,
 or interrupt the speaker halfway through a word. One playback clock can keep the performance

@@ -62,10 +62,11 @@ Verify against current code before expanding scope; these capabilities already e
 ```mermaid
 flowchart LR
     classDef queued fill:#2b2d42,stroke:#8d99ae,stroke-dasharray: 5 5,color:#edf2f4
+    classDef implemented fill:#1b4332,stroke:#74c69d,color:#edf2f4
 
     CAM["<b>1. Same-Stage Cameras &amp;<br/>Direct Transform/FOV Easing</b><br/>set-stage-camera · Eased Transform/LookAt"]:::queued
     SPATIAL["<b>2. Spatial Controller, Kinematic<br/>Collider, 3D Input &amp; HUD Channel</b><br/>World Queries · move_and_slide · Two-Way RmlUi"]:::queued
-    DLG["<b>3A. Interactive Dialogue &amp;<br/>Audio-Synced ActiveText</b><br/>Interrupts · Anchors · [say] · Blips · Timing"]:::queued
+    DLG["<b>3A. Interactive Dialogue &amp;<br/>Audio-Synced ActiveText</b><br/>Interrupts · Anchors · [say] · Blips · Timing"]:::implemented
     AVATAR["<b>3B. Stylized 15-Viseme Lip-Sync<br/>&amp; Expressive Avatar Polish</b><br/>256 Morphs · 15-Viseme · Mouth Ducking · Twink"]:::queued
     BRIDGE["<b>4. 3D &amp; Point-and-Click<br/>UI/World Bridge</b><br/>RmlUi Surface Feeds · Bone Sockets · Layout Size · D&amp;D"]:::queued
 
@@ -77,8 +78,8 @@ flowchart LR
 |---|---|---|---|
 | **1. Same-Stage Camera Choreography & Direct Stage Transform/FOV Easing** | None | Specced ([#1076](https://github.com/Cruel/nt/issues/1076), [ADR 0030](../../adr/0030-stage-camera-selection-and-direct-transform-easing.md)) | Per-output Camera Selection, synchronized Stage Node transform and lens easing, captured `lookAt`, continuous Camera inheritance and pure resolve hooks. |
 | **2. Spatial Controller Primitives, Kinematic `Collider`, 3D Input & Two-Way Controller ↔ RmlUi Channel** | Shared aim solver and selectors with **1**, either delivery order | Specced ([#1090](https://github.com/Cruel/nt/issues/1090), [ADR 0031](../../adr/0031-stage-controller-spatial-queries-and-hud-channels.md)) | World-space queries and projection, planar movement and 3D Collider queries, pointer lock, analog gamepad axes and disposable HUD Channels. |
-| **3A. Interactive Dialogue & Audio-Synced ActiveText** | None *(shares Voice playhead & prepared sidecar seam with **3B**)* | In progress (`#1049`, `#1050`–`#1053` merged, `#1054`–`#1063` open, ADR `0028`) | Mid-line Dialogue interrupts, payloads, branching continuations & testimony navigation; out-of-band displayed-grapheme point & span cues + `[say=...]` phonetic tag; optional `[0, 1]` expression weight; ActiveText reveal audio blips; prepared audio-to-text reveal timing track playback + waveform adjustment & canonical track import. |
-| **3B. Stylized 15-Viseme Lip-Sync & Expressive Avatar Polish** | Sequenced seams on `#1049` (`#1057`, `#1058`, `#1059`, `#1060`, `#1061`; `#1052` & `#1053` merged) | Specced (`#1064`, ADR `0029` — ticketing) | `model_limits::morph_targets` `64 → 256` per mesh (`4M` sparse deltas/model) + host-prepared blink-safe per-vertex `mouth_mask`; canonical 15-viseme / VRM-5 prepared lip-sync with decoupled zero-AI MFCC generator, waveform Viseme lane & Audio Asset Character audition; categorical Expression ↔ 15-viseme smooth mouth override, post-smoothing `PP` closure & `[0, 1]` VRM clamping; Twink-backed `Disposable` expression/gaze smoothing; customizable gaze weights, eye-only offsets & blink presets/triggers. |
+| **3A. Interactive Dialogue & Audio-Synced ActiveText** | None *(shares Voice playhead & prepared sidecar seam with **3B**)* | Implemented (`#1050`–`#1062`, ADR `0028`); certification `#1063` has one gate open: rendered waveform scrub preview (`#1107`) | Mid-line Dialogue interrupts, payloads, branching continuations & testimony navigation; out-of-band displayed-grapheme point & span cues + `[say=...]` phonetic tag; optional `[0, 1]` expression weight; ActiveText reveal audio blips; prepared audio-to-text reveal timing track playback + waveform adjustment & canonical track import. |
+| **3B. Stylized 15-Viseme Lip-Sync & Expressive Avatar Polish** | Seams on `#1049` are delivered (`#1052`, `#1053`, `#1057`–`#1061`) except the rendered scrub preview (`#1107`) | Specced (`#1064`, ADR `0029` — ticketing) | `model_limits::morph_targets` `64 → 256` per mesh (`4M` sparse deltas/model) + host-prepared blink-safe per-vertex `mouth_mask`; canonical 15-viseme / VRM-5 prepared lip-sync with decoupled zero-AI MFCC generator, waveform Viseme lane & Audio Asset Character audition; categorical Expression ↔ 15-viseme smooth mouth override, post-smoothing `PP` closure & `[0, 1]` VRM clamping; Twink-backed `Disposable` expression/gaze smoothing; customizable gaze weights, eye-only offsets & blink presets/triggers. |
 | **4. 3D / Point-and-Click Ergonomics & UI/World Bridge** | Soft dependency on **Spec 2** (shared pointer/input conventions) | Pre-grilling *(modular — may grill as one spec or split per slice)* | Live `SurfaceOutput` embeds inside RmlUi + diegetic `Render Surface` pointer UV input forwarding; `Model Node` bone sockets; authored logical pixel dimensions for `LayoutSurface`; Inventory drag-and-drop onto Room-claimed `Drop Surface`s. |
 
 > **Schema cutover coordination:** Serialize atomic cutovers touching `engine/contracts/stage-node-attachments.json`, `contracts.tsv`, compiled-project wire, Save File V1, or `feature-lab` under `SCHEMA_VERSION_POLICY.md`. Specs 1 and 2 share one domain aim solver and the ADR 0030 selector conventions. Coordinate those changes regardless of implementation order. When grilling **3A** and **3B** back-to-back, pass the first spec's proposed ADR into the second session so the shared Voice playhead timestamp (`RuntimeAudioAdapter`) and prepared Audio Asset sidecar convention align cleanly.
@@ -197,7 +198,7 @@ flowchart LR
 - `engine/include/noveltea/active_text_playback.hpp`, `engine/src/active_text_playback.cpp`, `engine/src/core/rich_text.cpp`, `engine/src/ui/rmlui/active_text_presenter.cpp`
 - `engine/src/runtime_audio_adapter.cpp`
 
-**Decision Frontier Status:** Settled in `#1049` and [ADR 0028](../../adr/0028-voice-playback-prepared-speech-tracks-and-dialogue-reveal-authority.md) (tickets `#1050`–`#1063`).
+**Decision Frontier Status:** Settled in `#1049` and [ADR 0028](../../adr/0028-voice-playback-prepared-speech-tracks-and-dialogue-reveal-authority.md) (tickets `#1050`–`#1063`; `#1107` remains open).
 
 ---
 
