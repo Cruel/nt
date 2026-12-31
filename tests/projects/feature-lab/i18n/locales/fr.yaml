@@ -121,3 +121,17 @@ f0b75a61-85b2-53fd-9d5f-5b43eb6bb8f1:
   review: needs-review
   sourceFingerprint: fnv1a:5bed5acf00f602bbf9230fadc6fc68ff
   text: Bureau de lecture
+25700000-0000-4000-8000-000000000011:
+  dialogueCues:
+    - id: mismatch-voice
+      position:
+        order: 0
+        start: 0
+    - id: mismatch-face
+      position:
+        order: 1
+        start: 0
+  origin: ai
+  review: needs-review
+  sourceFingerprint: fnv1a:195c83bd48293459b4aebccf85e116cd
+  text: Tu as réussi ! La bouche suit l’enregistrement, pas ce texte.

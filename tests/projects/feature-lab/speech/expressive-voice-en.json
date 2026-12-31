@@ -1,0 +1,203 @@
+{
+  "recording": {
+    "fingerprint": "xxh3-128:febdeb5621bfe35eaa99155709468064",
+    "durationMs": 3800
+  },
+  "revealTimingTracks": [],
+  "visemeTrack": {
+    "generator": "noveltea-acoustic",
+    "keyframes": [
+      {
+        "timeMs": 50,
+        "weights": {
+          "sil": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 110,
+        "weights": {
+          "ih": 0.6
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 180,
+        "weights": {
+          "ou": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 330,
+        "weights": {
+          "ou": 0.9
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 430,
+        "weights": {
+          "sil": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 500,
+        "weights": {
+          "DD": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 580,
+        "weights": {
+          "ih": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 760,
+        "weights": {
+          "DD": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 860,
+        "weights": {
+          "ih": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 1080,
+        "weights": {
+          "ih": 0.8
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 1180,
+        "weights": {
+          "DD": 0.9
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 1290,
+        "weights": {
+          "sil": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 1380,
+        "weights": {
+          "aa": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 1440,
+        "weights": {
+          "PP": 1,
+          "aa": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 1840,
+        "weights": {
+          "PP": 1,
+          "aa": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 1900,
+        "weights": {
+          "aa": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 2010,
+        "weights": {
+          "ih": 0.6
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 2080,
+        "weights": {
+          "ou": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 2230,
+        "weights": {
+          "ou": 0.9
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 2330,
+        "weights": {
+          "sil": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 2400,
+        "weights": {
+          "DD": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 2480,
+        "weights": {
+          "ih": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 2660,
+        "weights": {
+          "DD": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 2760,
+        "weights": {
+          "ih": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 2980,
+        "weights": {
+          "ih": 0.8
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 3080,
+        "weights": {
+          "DD": 0.9
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 3190,
+        "weights": {
+          "sil": 1
+        },
+        "locked": true
+      }
+    ]
+  }
+}

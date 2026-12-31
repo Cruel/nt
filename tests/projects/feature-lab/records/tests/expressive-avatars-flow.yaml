@@ -1,0 +1,420 @@
+id: expressive-avatars-flow
+label: Expressive avatars flow
+data:
+  displayName: Expressive avatars flow
+  steps:
+    - id: start
+      label: Keep the English Voice
+      input: set-voice-locale
+      setVoiceLocale: {
+          locale: en
+        }
+    - id: text
+      label: Read in French
+      input: set-text-locale
+      setTextLocale: {
+          locale: fr
+        }
+    - id: hub
+      label: Enter the automation router
+      input: navigate
+      navigate: {
+          exitId: world-composition-test-entry
+        }
+    - id: enter
+      label: Enter the station
+      input: navigate
+      navigate: {
+          exitId: expressive-avatars-test-entry
+        }
+      expectations:
+        - id: in-expressive-avatars
+          type: active-flow
+          operator: eq
+          activeFlow: {
+              kind: dialogue,
+              flowId: expressive-avatars
+            }
+    - id: play-mismatch
+      label: Choose play-mismatch
+      input: dialogue-choice
+      dialogueChoice: {
+          edgeId: play-mismatch
+        }
+      expectations:
+        - id: play-mismatch-mark
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: expressive-avatar-check,
+              value: mismatch
+            }
+    - id: read-mismatch-line
+      label: Complete mismatch-line
+      input: continue
+      expectations:
+        - id: seen-mismatch-line
+          type: expect-seen
+          operator: eq
+          seenContent: {
+              target: {
+                kind: dialogue-line,
+                recordId: expressive-avatars,
+                itemId: mismatch-line
+              },
+              seen: true
+            }
+    - id: compare-visemes
+      label: Choose compare-visemes
+      input: dialogue-choice
+      dialogueChoice: {
+          edgeId: compare-visemes
+        }
+      expectations:
+        - id: compare-visemes-mark
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: expressive-avatar-check,
+              value: visemes
+            }
+    - id: read-visemes-pink
+      label: Complete visemes-pink
+      input: continue
+      expectations:
+        - id: seen-visemes-pink
+          type: expect-seen
+          operator: eq
+          seenContent: {
+              target: {
+                kind: dialogue-line,
+                recordId: expressive-avatars,
+                itemId: visemes-pink
+              },
+              seen: true
+            }
+    - id: read-visemes-twist
+      label: Complete visemes-twist
+      input: continue
+      expectations:
+        - id: seen-visemes-twist
+          type: expect-seen
+          operator: eq
+          seenContent: {
+              target: {
+                kind: dialogue-line,
+                recordId: expressive-avatars,
+                itemId: visemes-twist
+              },
+              seen: true
+            }
+    - id: read-visemes-seed
+      label: Complete visemes-seed
+      input: continue
+      expectations:
+        - id: seen-visemes-seed
+          type: expect-seen
+          operator: eq
+          seenContent: {
+              target: {
+                kind: dialogue-line,
+                recordId: expressive-avatars,
+                itemId: visemes-seed
+              },
+              seen: true
+            }
+    - id: compare-faces
+      label: Choose compare-faces
+      input: dialogue-choice
+      dialogueChoice: {
+          edgeId: compare-faces
+        }
+      expectations:
+        - id: compare-faces-mark
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: expressive-avatar-check,
+              value: faces
+            }
+    - id: read-faces-pink-joy
+      label: Complete faces-pink-joy
+      input: continue
+      expectations:
+        - id: seen-faces-pink-joy
+          type: expect-seen
+          operator: eq
+          seenContent: {
+              target: {
+                kind: dialogue-line,
+                recordId: expressive-avatars,
+                itemId: faces-pink-joy
+              },
+              seen: true
+            }
+    - id: read-faces-twist-joy
+      label: Complete faces-twist-joy
+      input: continue
+      expectations:
+        - id: seen-faces-twist-joy
+          type: expect-seen
+          operator: eq
+          seenContent: {
+              target: {
+                kind: dialogue-line,
+                recordId: expressive-avatars,
+                itemId: faces-twist-joy
+              },
+              seen: true
+            }
+    - id: read-faces-seed-joy
+      label: Complete faces-seed-joy
+      input: continue
+      expectations:
+        - id: seen-faces-seed-joy
+          type: expect-seen
+          operator: eq
+          seenContent: {
+              target: {
+                kind: dialogue-line,
+                recordId: expressive-avatars,
+                itemId: faces-seed-joy
+              },
+              seen: true
+            }
+    - id: read-faces-seed-shock
+      label: Complete faces-seed-shock
+      input: continue
+      expectations:
+        - id: seen-faces-seed-shock
+          type: expect-seen
+          operator: eq
+          seenContent: {
+              target: {
+                kind: dialogue-line,
+                recordId: expressive-avatars,
+                itemId: faces-seed-shock
+              },
+              seen: true
+            }
+    - id: read-faces-pink-shock
+      label: Complete faces-pink-shock
+      input: continue
+      expectations:
+        - id: seen-faces-pink-shock
+          type: expect-seen
+          operator: eq
+          seenContent: {
+              target: {
+                kind: dialogue-line,
+                recordId: expressive-avatars,
+                itemId: faces-pink-shock
+              },
+              seen: true
+            }
+    - id: read-faces-pink-blend
+      label: Complete faces-pink-blend
+      input: continue
+      expectations:
+        - id: seen-faces-pink-blend
+          type: expect-seen
+          operator: eq
+          seenContent: {
+              target: {
+                kind: dialogue-line,
+                recordId: expressive-avatars,
+                itemId: faces-pink-blend
+              },
+              seen: true
+            }
+    - id: finish
+      label: Leave the first Dialogue
+      input: dialogue-choice
+      dialogueChoice: {
+          edgeId: finish
+        }
+    - id: finish-line
+      label: End the first Dialogue
+      input: continue
+    - id: gaze-room
+      label: Enter the gaze room
+      input: navigate
+      navigate: {
+          exitId: gaze
+        }
+      expectations:
+        - id: room-lab-expressive-gaze
+          type: current-room
+          operator: eq
+          currentRoom: {
+              roomId: lab-expressive-gaze
+            }
+        - id: in-expressive-gaze
+          type: active-flow
+          operator: eq
+          activeFlow: {
+              kind: dialogue,
+              flowId: expressive-gaze
+            }
+    - id: eye-glance
+      label: Choose eye-glance
+      input: dialogue-choice
+      dialogueChoice: {
+          edgeId: eye-glance
+        }
+    - id: apply-eye-glance
+      label: Apply eye-glance
+      input: tick
+      expectations:
+        - id: eye-glance-mark
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: expressive-avatar-check,
+              value: eye-glance
+            }
+    - id: read-glance-line
+      label: Complete glance-line
+      input: continue
+      expectations:
+        - id: seen-glance-line
+          type: expect-seen
+          operator: eq
+          seenContent: {
+              target: {
+                kind: dialogue-line,
+                recordId: expressive-gaze,
+                itemId: glance-line
+              },
+              seen: true
+            }
+    - id: body-turn
+      label: Choose body-turn
+      input: dialogue-choice
+      dialogueChoice: {
+          edgeId: body-turn
+        }
+    - id: apply-body-turn
+      label: Apply body-turn
+      input: tick
+      expectations:
+        - id: body-turn-mark
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: expressive-avatar-check,
+              value: body-turn
+            }
+    - id: read-turn-line
+      label: Complete turn-line
+      input: continue
+      expectations:
+        - id: seen-turn-line
+          type: expect-seen
+          operator: eq
+          seenContent: {
+              target: {
+                kind: dialogue-line,
+                recordId: expressive-gaze,
+                itemId: turn-line
+              },
+              seen: true
+            }
+    - id: gaze-release
+      label: Choose gaze-release
+      input: dialogue-choice
+      dialogueChoice: {
+          edgeId: gaze-release
+        }
+    - id: apply-gaze-release
+      label: Apply gaze-release
+      input: tick
+      expectations:
+        - id: gaze-release-mark
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: expressive-avatar-check,
+              value: gaze-release
+            }
+    - id: read-release-line
+      label: Complete release-line
+      input: continue
+      expectations:
+        - id: seen-release-line
+          type: expect-seen
+          operator: eq
+          seenContent: {
+              target: {
+                kind: dialogue-line,
+                recordId: expressive-gaze,
+                itemId: release-line
+              },
+              seen: true
+            }
+    - id: trigger-blink
+      label: Choose trigger-blink
+      input: dialogue-choice
+      dialogueChoice: {
+          edgeId: trigger-blink
+        }
+      expectations:
+        - id: trigger-blink-mark
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: expressive-avatar-check,
+              value: trigger-blink
+            }
+        - id: blink-requested
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: expressive-blink-requests,
+              value: 1
+            }
+    - id: read-blink-line
+      label: Complete blink-line
+      input: continue
+      expectations:
+        - id: seen-blink-line
+          type: expect-seen
+          operator: eq
+          seenContent: {
+              target: {
+                kind: dialogue-line,
+                recordId: expressive-gaze,
+                itemId: blink-line
+              },
+              seen: true
+            }
+    - id: gaze-finish
+      label: Leave the gaze Dialogue
+      input: dialogue-choice
+      dialogueChoice: {
+          edgeId: finish
+        }
+    - id: gaze-finish-line
+      label: End the gaze Dialogue
+      input: continue
+    - id: back
+      label: Return to the first room
+      input: navigate
+      navigate: {
+          exitId: faces
+        }
+      expectations:
+        - id: room-lab-expressive-avatars
+          type: current-room
+          operator: eq
+          currentRoom: {
+              roomId: lab-expressive-avatars
+            }

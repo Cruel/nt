@@ -26,7 +26,7 @@ RETRYABLE_HTTP_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
 MAX_RETRY_AFTER_SECONDS = 60.0
 # Keep the branded Cesium Man source certification-only until a public
 # debranded derivative is reviewed. The other originals are redistributable.
-FEATURE_LAB_MODELS = ("fox", "constraint-twist", "seed-san", "idle-talking")
+FEATURE_LAB_MODELS = ("fox", "constraint-twist", "seed-san", "pink-claw-clip-girl", "idle-talking")
 
 
 def cache_root():

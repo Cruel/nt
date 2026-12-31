@@ -1,0 +1,30 @@
+id: lab-expressive-gaze
+label: Expressive Gaze and Blinks
+data:
+  displayName: Expressive Gaze and Blinks
+  description: Compare eye-only glances, full turns, gaze-shift blinks and triggered blinks.
+  stages:
+    - {
+        slotId: world,
+        stage: lab-expressive-gaze
+      }
+  exits:
+    - {
+        id: faces,
+        label: Lip-sync and Expressions,
+        direction: west,
+        target: lab-expressive-avatars
+      }
+    - {
+        id: home,
+        label: Feature Lab,
+        direction: south,
+        target: feature-lab-home
+      }
+  lifecycle:
+    afterEnter:
+      - {
+          id: converse,
+          kind: call-dialogue,
+          dialogue: expressive-gaze
+        }

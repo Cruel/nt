@@ -1,0 +1,30 @@
+id: lab-expressive-avatars
+label: Expressive Avatars and Lip-Sync
+data:
+  displayName: Expressive Avatars and Lip-Sync
+  description: Compare lip-sync and whole-face Expressions on three VRM avatars. Continue to the gaze and blink room.
+  stages:
+    - {
+        slotId: actors,
+        stage: lab-expressive-faces
+      }
+  exits:
+    - {
+        id: gaze,
+        label: Gaze and blinks,
+        direction: east,
+        target: lab-expressive-gaze
+      }
+    - {
+        id: home,
+        label: Feature Lab,
+        direction: west,
+        target: feature-lab-home
+      }
+  lifecycle:
+    afterEnter:
+      - {
+          id: converse,
+          kind: call-dialogue,
+          dialogue: expressive-avatars
+        }

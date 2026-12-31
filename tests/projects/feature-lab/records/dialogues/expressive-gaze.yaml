@@ -1,0 +1,147 @@
+id: expressive-gaze
+label: Expressive gaze and blinks
+data:
+  displayName: Expressive gaze and blinks
+  entryBlockId: menu
+  blocks:
+    - id: menu
+      type: choice
+      label: Choose a check
+    - id: done
+      type: sequence
+      segments:
+        - {
+            id: done-line,
+            type: line,
+            text: "Take an exit to continue."
+          }
+    - id: glance
+      type: sequence
+      segments:
+        - {
+            id: glance-line,
+            type: line,
+            speaker: expressive-pink,
+            text: "Only my eyes move, and the quick glance makes me blink."
+          }
+    - id: turn
+      type: sequence
+      segments:
+        - {
+            id: turn-line,
+            type: line,
+            speaker: expressive-pink,
+            text: "My head, neck and chest follow my eyes."
+          }
+    - id: release
+      type: sequence
+      segments:
+        - {
+            id: release-line,
+            type: line,
+            speaker: expressive-pink,
+            text: "I look at the camera again."
+          }
+    - id: blink
+      type: sequence
+      segments:
+        - {
+            id: blink-line,
+            type: line,
+            speaker: expressive-pink,
+            text: "Pink and Constraint Twist blink. Seed-san is in Shock and does not."
+          }
+  edges:
+    - id: eye-glance
+      kind: choice
+      fromBlockId: menu
+      toBlockId: glance
+      label: Glance with the eyes only
+      effects:
+        - id: glance-everyone
+          kind: run-lua
+          source: "for _, name in ipairs({'pink', 'twist', 'seed'}) do assert(noveltea.models.set_gaze('world', {terminal={'performers', name}}, {kind='worldPoint', position={4, 1.4, 4}, smooth_ms=120, head_weight=0, neck_weight=0, chest_weight=0, eye_offset_deg={yaw=10, pitch=-4}})) end"
+        - {
+            id: mark-glance,
+            kind: set-global-property,
+            variable: expressive-avatar-check,
+            value: eye-glance
+          }
+    - id: body-turn
+      kind: choice
+      fromBlockId: menu
+      toBlockId: turn
+      label: Turn the whole upper body
+      effects:
+        - id: turn-everyone
+          kind: run-lua
+          source: "for _, name in ipairs({'pink', 'twist', 'seed'}) do assert(noveltea.models.set_gaze('world', {terminal={'performers', name}}, {kind='worldPoint', position={-4, 1.4, 4}, smooth_ms=250})) end"
+        - {
+            id: mark-turn,
+            kind: set-global-property,
+            variable: expressive-avatar-check,
+            value: body-turn
+          }
+    - id: gaze-release
+      kind: choice
+      fromBlockId: menu
+      toBlockId: release
+      label: Look back at the camera
+      effects:
+        - id: release-everyone
+          kind: run-lua
+          source: "for _, name in ipairs({'pink', 'twist', 'seed'}) do assert(noveltea.models.clear_gaze('world', {terminal={'performers', name}})) end"
+        - {
+            id: mark-release,
+            kind: set-global-property,
+            variable: expressive-avatar-check,
+            value: gaze-release
+          }
+    - id: trigger-blink
+      kind: choice
+      fromBlockId: menu
+      toBlockId: blink
+      label: Trigger a blink on everyone
+      effects:
+        - id: request-blink
+          kind: run-lua
+          source: assert(Game.set_prop('expressive-blink-requests', Game.prop('expressive-blink-requests') + 1))
+        - {
+            id: mark-blink,
+            kind: set-global-property,
+            variable: expressive-avatar-check,
+            value: trigger-blink
+          }
+    - {
+        id: glance-menu,
+        kind: next,
+        fromBlockId: glance,
+        toBlockId: menu
+      }
+    - {
+        id: turn-menu,
+        kind: next,
+        fromBlockId: turn,
+        toBlockId: menu
+      }
+    - {
+        id: release-menu,
+        kind: next,
+        fromBlockId: release,
+        toBlockId: menu
+      }
+    - {
+        id: blink-menu,
+        kind: next,
+        fromBlockId: blink,
+        toBlockId: menu
+      }
+    - {
+        id: finish,
+        kind: choice,
+        fromBlockId: menu,
+        toBlockId: done,
+        label: Finish
+      }
+  completion:
+    kind: return

@@ -1,0 +1,77 @@
+id: expressive-seed
+label: Seed-san
+data:
+  displayName: Seed-san
+  defaults: {
+      profileId: world,
+      expressionId: neutral
+    }
+  profiles:
+    - id: world
+      label: World
+      kind: model-3d
+      asset: lab-seed-san
+      transform: {
+          position: [
+            0.5,
+            0,
+            0
+          ],
+          rotationDeg: [
+            0,
+            -8,
+            0
+          ]
+        }
+      gaze: {
+          kind: activeCamera,
+          smoothMs: 180
+        }
+      expressionSmoothing: {
+          smoothTimeMs: 160
+        }
+      defaultPoseId: rest
+      poses:
+        - {
+            id: rest,
+            label: Talking idle,
+            clip: Idle_Talking_Loop,
+            clipAsset: lab-idle-talking
+          }
+      automaticAnimations:
+        blink: {
+            mode: random-range,
+            minIntervalMs: 2500,
+            maxIntervalMs: 5000,
+            doubleBlinkChance: 0.15,
+            vrm: true,
+            blinkOnGazeShift: true,
+            gazeShiftThresholdDeg: 12
+          }
+        speaking:
+          syncMode: auto
+          vrm: true
+  expressions:
+    - {
+        id: neutral,
+        label: Neutral
+      }
+    - id: joy
+      label: Whole-face joy
+      profiles:
+        - {
+            profileId: world,
+            expressionWeights: {
+              happy: 1
+            }
+          }
+    - id: shock
+      label: Whole-face shock, no blinking
+      profiles:
+        - {
+            profileId: world,
+            expressionWeights: {
+              surprised: 1
+            },
+            blinkPolicy: block
+          }

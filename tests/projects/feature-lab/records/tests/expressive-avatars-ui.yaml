@@ -1,0 +1,56 @@
+id: expressive-avatars-ui
+label: Expressive avatars UI
+data:
+  displayName: Expressive avatars UI
+  steps:
+    - id: start
+      label: Fresh Lab home
+      input: tick
+    - id: category
+      label: Open Dialogue & Presentation
+      input: ui-click
+      uiClick:
+        documentId: runtime_game
+        mountInstanceId: null
+        selector: "#feature-lab-category-dialogue-presentation"
+    - id: launch
+      label: Launch the station from the catalog
+      input: ui-click
+      uiClick:
+        documentId: runtime_game
+        mountInstanceId: null
+        selector: "#feature-lab-launch-lab-expressive-avatars"
+      expectations:
+        - id: expressive-avatars-open
+          type: active-flow
+          operator: eq
+          activeFlow: {
+              kind: dialogue,
+              flowId: expressive-avatars
+            }
+    - id: visemes
+      label: Choose the lip-sync comparison
+      input: ui-click
+      uiClick:
+        documentId: runtime_dialogue
+        mountInstanceId: null
+        selector: "#rt_options .option:nth-child(1)"
+      expectations:
+        - id: visemes
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: expressive-avatar-check,
+              value: visemes
+            }
+        - id: line-shown
+          type: ui-element
+          operator: eq
+          uiElement: {
+              documentId: runtime_dialogue,
+              mountInstanceId: null,
+              selector: "#rt_body",
+              field: visible,
+              value: true
+            }

@@ -26,6 +26,19 @@ Asset Requirements, Test step counts and unlinked Tests, and separate exclusions
 are not execution results or proof of every manual step; unlinked Tests and checks without automation
 are permitted. `ready` means the workflow exists, not that perceptual acceptance has occurred.
 
+### Expressive Avatars and Lip-Sync
+
+The station has two Rooms because their targets differ. `lab-expressive-avatars` uses Dialogue Stage Slots,
+which `speaker-expression` cues can reach. `lab-expressive-gaze` uses Stage cast anchors, which gaze commands
+and the Stage Controller's `node:trigger_blink()` can reach.
+
+- `speech/expressive-voice-en.json` and `-fr.json` hold hand-corrected Viseme Tracks. Between the two English
+  phrases, `aa` and `PP` are both at full weight, so any gap between the lips is a fault.
+- `expressive-voice-fr` is a slowed copy of the English recording, not French speech. It gives French a
+  recording of its own, so French text with an English Voice shows which recording the mouth follows.
+- The authored Tests check choices, locales, Expression selection, accepted gaze commands and blink requests.
+  Test runners play no audio and run no Stage Controllers, so check mouths, eyes and blinks in the player.
+
 ## Web publication
 
 ### Practical model assets
@@ -44,7 +57,8 @@ rejected rather than overwritten. CI restores the same corpus from its model
 cache; publication also hydrates the disposable Project copy directly.
 
 The Animated GLB Models, VRM Humanoid Models and Hybrid 3D Conversation stations
-reuse Fox, Constraint Twist Sample, Seed-san and Idle Talking Loop. Each registered
+reuse Fox, Constraint Twist Sample, Seed-san and Idle Talking Loop. The Expressive Avatars
+and Lip-Sync station adds Pink Claw-Clip Girl, a CC0 avatar with 115 face morph targets. Each registered
 Model Asset has a distribution-notice attachment under `support/licenses/`.
 The original third-party asset licenses remain applicable regardless of any
 license for NovelTea or the Lab's own authored content. The original Cesium Man

@@ -1,0 +1,5 @@
+id: expressive-avatar-check
+label: Expressive avatar last check
+data:
+  type: string
+  value: ""

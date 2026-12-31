@@ -1,0 +1,6 @@
+id: expressive-blinks
+label: expressive-blinks
+data:
+  source:
+    kind: project-file
+    path: scripts/expressive-blinks.lua

@@ -13,3 +13,8 @@ theatre-movie:
   origin: ai
   review: needs-review
   sourceFingerprint: fnv1a:4f57ed6c4a36df3852b5a1aadd4fbc1c
+expressive-voice-en:
+  asset: expressive-voice-fr
+  origin: ai
+  review: needs-review
+  sourceFingerprint: fnv1a:c5f9713bf3ff45471ca3d2899e98f94b

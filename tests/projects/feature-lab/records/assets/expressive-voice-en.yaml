@@ -1,0 +1,12 @@
+id: expressive-voice-en
+label: Expressive avatar Voice (en recording)
+data:
+  kind: audio
+  source:
+    type: project-file
+    path: assets/audio/expressive-voice-en.mp3
+  aliases: []
+  mimeType: audio/mpeg
+  extension: .mp3
+  imageMetadata: null
+  speechSidecar: true

@@ -1,0 +1,5 @@
+id: expressive-blink-requests
+label: Expressive avatar blink requests
+data:
+  type: integer
+  value: 0

@@ -1,0 +1,96 @@
+{
+  "recording": {
+    "fingerprint": "xxh3-128:5538749665fd30573f1439e7046259e1",
+    "durationMs": 2909
+  },
+  "revealTimingTracks": [],
+  "visemeTrack": {
+    "generator": "noveltea-acoustic",
+    "keyframes": [
+      {
+        "timeMs": 91,
+        "weights": {
+          "sil": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 200,
+        "weights": {
+          "ih": 0.6
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 327,
+        "weights": {
+          "ou": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 600,
+        "weights": {
+          "ou": 0.9
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 782,
+        "weights": {
+          "sil": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 909,
+        "weights": {
+          "DD": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 1055,
+        "weights": {
+          "ih": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 1382,
+        "weights": {
+          "DD": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 1564,
+        "weights": {
+          "ih": 1
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 1964,
+        "weights": {
+          "ih": 0.8
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 2145,
+        "weights": {
+          "DD": 0.9
+        },
+        "locked": true
+      },
+      {
+        "timeMs": 2345,
+        "weights": {
+          "sil": 1
+        },
+        "locked": true
+      }
+    ]
+  }
+}

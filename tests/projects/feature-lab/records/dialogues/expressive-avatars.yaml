@@ -1,0 +1,343 @@
+id: expressive-avatars
+label: Expressive avatars and lip-sync
+data:
+  displayName: Expressive avatars and lip-sync
+  stageSlots:
+    - id: pink
+      label: Pink
+      initial:
+        character: expressive-pink
+        profileId: world
+        poseId: rest
+        expressionId: neutral
+        position: center
+        offset: {
+            x: 0,
+            "y": 0
+          }
+        scale: 1
+    - id: twist
+      label: Twist
+      initial:
+        character: expressive-twist
+        profileId: world
+        poseId: rest
+        expressionId: neutral
+        position: center
+        offset: {
+            x: 0,
+            "y": 0
+          }
+        scale: 1
+    - id: seed
+      label: Seed
+      initial:
+        character: expressive-seed
+        profileId: world
+        poseId: rest
+        expressionId: neutral
+        position: center
+        offset: {
+            x: 0,
+            "y": 0
+          }
+        scale: 1
+  entryBlockId: menu
+  blocks:
+    - id: menu
+      type: choice
+      label: Choose a check
+    - id: visemes
+      type: sequence
+      segments:
+        - id: visemes-pink
+          type: line
+          speaker: expressive-pink
+          text: "You did it! You did it!"
+          cues:
+            - {
+                id: visemes-pink-voice,
+                kind: voice,
+                asset: expressive-voice-en,
+                pausePolicy: owner,
+                gain: 0.8,
+                speechSync: true
+              }
+            - {
+                id: visemes-pink-face,
+                kind: speaker-expression,
+                position: {
+                  order: 1
+                },
+                expressionId: neutral
+              }
+        - id: visemes-twist
+          type: line
+          speaker: expressive-twist
+          text: "You did it! You did it!"
+          cues:
+            - {
+                id: visemes-twist-voice,
+                kind: voice,
+                asset: expressive-voice-en,
+                pausePolicy: owner,
+                gain: 0.8,
+                speechSync: true
+              }
+            - {
+                id: visemes-twist-face,
+                kind: speaker-expression,
+                position: {
+                  order: 1
+                },
+                expressionId: neutral
+              }
+        - id: visemes-seed
+          type: line
+          speaker: expressive-seed
+          text: "You did it! You did it!"
+          cues:
+            - {
+                id: visemes-seed-voice,
+                kind: voice,
+                asset: expressive-voice-en,
+                pausePolicy: owner,
+                gain: 0.8,
+                speechSync: true
+              }
+            - {
+                id: visemes-seed-face,
+                kind: speaker-expression,
+                position: {
+                  order: 1
+                },
+                expressionId: neutral
+              }
+    - id: mismatch
+      type: sequence
+      segments:
+        - id: mismatch-line
+          type: line
+          speaker: expressive-pink
+          text: {
+              localized: expressive.mismatch,
+              markup: active-text
+            }
+          cues:
+            - {
+                id: mismatch-voice,
+                kind: voice,
+                asset: expressive-voice-en,
+                pausePolicy: owner,
+                gain: 0.8,
+                speechSync: true
+              }
+            - {
+                id: mismatch-face,
+                kind: speaker-expression,
+                position: {
+                  order: 1
+                },
+                expressionId: neutral
+              }
+    - id: faces
+      type: sequence
+      segments:
+        - id: faces-pink-joy
+          type: line
+          speaker: expressive-pink
+          text: "Joy keeps my eyes and brows while I speak."
+          cues:
+            - {
+                id: faces-pink-joy-voice,
+                kind: voice,
+                asset: expressive-voice-en,
+                pausePolicy: owner,
+                gain: 0.8,
+                speechSync: true
+              }
+            - {
+                id: faces-pink-joy-face,
+                kind: speaker-expression,
+                position: {
+                  order: 1
+                },
+                expressionId: joy
+              }
+        - id: faces-twist-joy
+          type: line
+          speaker: expressive-twist
+          text: "My whole-face Joy does the same."
+          cues:
+            - {
+                id: faces-twist-joy-voice,
+                kind: voice,
+                asset: expressive-voice-en,
+                pausePolicy: owner,
+                gain: 0.8,
+                speechSync: true
+              }
+            - {
+                id: faces-twist-joy-face,
+                kind: speaker-expression,
+                position: {
+                  order: 1
+                },
+                expressionId: joy
+              }
+        - id: faces-seed-joy
+          type: line
+          speaker: expressive-seed
+          text: "My happy face does the same."
+          cues:
+            - {
+                id: faces-seed-joy-voice,
+                kind: voice,
+                asset: expressive-voice-en,
+                pausePolicy: owner,
+                gain: 0.8,
+                speechSync: true
+              }
+            - {
+                id: faces-seed-joy-face,
+                kind: speaker-expression,
+                position: {
+                  order: 1
+                },
+                expressionId: joy
+              }
+        - id: faces-seed-shock
+          type: line
+          speaker: expressive-seed
+          text: "Shock opens my mouth, yet my lips still close between phrases."
+          cues:
+            - {
+                id: faces-seed-shock-voice,
+                kind: voice,
+                asset: expressive-voice-en,
+                pausePolicy: owner,
+                gain: 0.8,
+                speechSync: true
+              }
+            - {
+                id: faces-seed-shock-face,
+                kind: speaker-expression,
+                position: {
+                  order: 1
+                },
+                expressionId: shock
+              }
+        - id: faces-pink-shock
+          type: line
+          speaker: expressive-pink
+          text: "My shock does not blink."
+          cues:
+            - {
+                id: faces-pink-shock-voice,
+                kind: voice,
+                asset: expressive-voice-en,
+                pausePolicy: owner,
+                gain: 0.8,
+                speechSync: true
+              }
+            - {
+                id: faces-pink-shock-face,
+                kind: speaker-expression,
+                position: {
+                  order: 1
+                },
+                expressionId: shock
+              }
+        - id: faces-pink-blend
+          type: line
+          speaker: expressive-pink
+          text: "Blended shock adds to my speech without stretching my mouth too far."
+          cues:
+            - {
+                id: faces-pink-blend-voice,
+                kind: voice,
+                asset: expressive-voice-en,
+                pausePolicy: owner,
+                gain: 0.8,
+                speechSync: true
+              }
+            - {
+                id: faces-pink-blend-face,
+                kind: speaker-expression,
+                position: {
+                  order: 1
+                },
+                expressionId: shock-blend
+              }
+    - id: done
+      type: sequence
+      segments:
+        - {
+            id: done-line,
+            type: line,
+            text: "Take an exit to continue."
+          }
+  edges:
+    - id: compare-visemes
+      kind: choice
+      fromBlockId: menu
+      toBlockId: visemes
+      label: Compare 15-viseme and VRM vowel lip-sync
+      effects:
+        - {
+            id: mark-visemes,
+            kind: set-global-property,
+            variable: expressive-avatar-check,
+            value: visemes
+          }
+    - id: play-mismatch
+      kind: choice
+      fromBlockId: menu
+      toBlockId: mismatch
+      label: Speak the English recording under this text language
+      effects:
+        - {
+            id: mark-mismatch,
+            kind: set-global-property,
+            variable: expressive-avatar-check,
+            value: mismatch
+          }
+    - id: compare-faces
+      kind: choice
+      fromBlockId: menu
+      toBlockId: faces
+      label: Speak through whole-face Joy and Shock
+      effects:
+        - {
+            id: mark-faces,
+            kind: set-global-property,
+            variable: expressive-avatar-check,
+            value: faces
+          }
+    - {
+        id: visemes-menu,
+        kind: next,
+        fromBlockId: visemes,
+        toBlockId: menu
+      }
+    - {
+        id: mismatch-menu,
+        kind: next,
+        fromBlockId: mismatch,
+        toBlockId: menu
+      }
+    - {
+        id: faces-menu,
+        kind: next,
+        fromBlockId: faces,
+        toBlockId: menu
+      }
+    - {
+        id: finish,
+        kind: choice,
+        fromBlockId: menu,
+        toBlockId: done,
+        label: Finish
+      }
+  completion:
+    kind: return
