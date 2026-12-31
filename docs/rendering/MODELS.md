@@ -7,7 +7,8 @@ Characters, see [Character](../engine/CHARACTER.md).
 Decisions: [ADR 0013](../adr/0013-prepared-models-and-animation-evaluators.md) (preparation and Ozz),
 [ADR 0015](../adr/0015-world3d-lighting-materials-and-shadows.md) (lighting),
 [ADR 0016](../adr/0016-skinned-morphed-models-and-3d-characters.md) (skins, morphs, Characters),
-[ADR 0017](../adr/0017-humanoid-characters-vrm-vrma-mtoon.md) (VRM, IK, springs).
+[ADR 0017](../adr/0017-humanoid-characters-vrm-vrma-mtoon.md) (VRM, IK, springs),
+[ADR 0029](../adr/0029-stylized-viseme-lip-sync-mouth-arbitration-and-expressive-avatar-control.md) (viseme lip-sync, mouth arbitration, avatar polish).
 
 ## From file to screen
 

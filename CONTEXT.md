@@ -255,6 +255,9 @@ The set of time-based speech tracks associated with one concrete Audio Asset. La
 **Reveal Timing Track**:
 A mapping between positions in one voice recording and the boundaries of visible graphemes in a particular text realization. The same recording can have distinct mappings for different translations.
 
+**Viseme Track**:
+A recording-scoped sequence of sparse canonical 15-viseme keyframes stored in a Speech Sidecar on the recording's absolute millisecond timeline, sampled from the live Voice Playhead independently of text-locale matching to drive stylized mouth animation.
+
 **Map**:
 An optional, typically image-backed authored presentation and selection projection over Rooms and authoritative Room exits. It does not define a second navigation topology; generated graph layout is only an authoring convenience.
 _See_: `docs/engine/MAP.md`
