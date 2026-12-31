@@ -4,10 +4,12 @@
 #include <jsoncons_ext/jsonpointer/jsonpointer.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace noveltea::authoring {
@@ -154,9 +156,18 @@ void overrides(ValidationResult& result, const Json& data, std::string_view coll
                         blink_policy != "block" && blink_policy != "allow")
                         add(result, path + "/blinkPolicy", "character.model.blink-policy",
                             "blinkPolicy must be inherit, block, or allow.");
-                } else if (member(entry, "blinkPolicy")) {
-                    add(result, path + "/blinkPolicy", "character.model.override-kind",
-                        "Model Appearance cannot specify blinkPolicy.");
+                    const auto mouth_policy = text(entry, "mouthPolicy");
+                    if (!mouth_policy.empty() && mouth_policy != "override" &&
+                        mouth_policy != "blend")
+                        add(result, path + "/mouthPolicy", "character.model.mouth-policy",
+                            "mouthPolicy must be override or blend.");
+                } else {
+                    if (member(entry, "blinkPolicy"))
+                        add(result, path + "/blinkPolicy", "character.model.override-kind",
+                            "Model Appearance cannot specify blinkPolicy.");
+                    if (member(entry, "mouthPolicy"))
+                        add(result, path + "/mouthPolicy", "character.model.override-kind",
+                            "Model Appearance cannot specify mouthPolicy.");
                 }
                 model_mask(result, entry, target, path);
                 continue;
@@ -586,8 +597,43 @@ ValidationResult validate_character_local(std::string_view normalized_record)
                     unique_ids(result, poses, base + "/poses", "pose");
                     require_member(result, profile, "defaultPoseId", ids(poses), base,
                                    "default pose");
-                    model_mask(result, member(member(profile, "automaticAnimations"), "speaking"),
-                               profile, base + "/automaticAnimations/speaking");
+                    if (const auto* mouth_morphs = member(profile, "mouthMorphs");
+                        mouth_morphs && mouth_morphs->is_array()) {
+                        if (mouth_morphs->size() > 512)
+                            add(result, base + "/mouthMorphs", "character.model.mouth-morphs",
+                                "mouthMorphs supports at most 512 entries.");
+                        std::set<std::string> seen;
+                        for (std::size_t m = 0; m < mouth_morphs->size(); ++m) {
+                            const auto value = string_of(element(mouth_morphs, m));
+                            if (value.empty() || !seen.insert(value).second)
+                                add(result, base + "/mouthMorphs/" + std::to_string(m),
+                                    "character.model.mouth-morphs",
+                                    "mouthMorphs entries must be non-empty and unique.");
+                        }
+                    }
+                    const auto* speaking =
+                        member(member(profile, "automaticAnimations"), "speaking");
+                    model_mask(result, speaking, profile, base + "/automaticAnimations/speaking");
+                    if (const auto* visemes = member(speaking, "visemes");
+                        visemes && visemes->is_object()) {
+                        static constexpr std::array<std::string_view, 15> k_visemes{
+                            "sil", "PP", "FF", "TH", "DD", "kk", "CH", "SS",
+                            "nn",  "RR", "aa", "E",  "ih", "oh", "ou"};
+                        for (const auto& entry : visemes->object_range()) {
+                            const auto key = std::string(entry.key());
+                            const auto vpath =
+                                base + "/automaticAnimations/speaking/visemes/" + key;
+                            if (std::ranges::find(k_visemes, key) == k_visemes.end())
+                                add(result, vpath, "character.model.viseme",
+                                    "Unknown viseme key '" + key + "'.");
+                            const auto* mw = member(&entry.value(), "morphWeights");
+                            const auto* ew = member(&entry.value(), "expressionWeights");
+                            if ((!mw || mw->empty()) && (!ew || ew->empty()))
+                                add(result, vpath, "character.model.viseme",
+                                    "Viseme binding requires at least one morph or expression "
+                                    "weight.");
+                        }
+                    }
                     continue;
                 }
                 if (!layers || layers->empty())

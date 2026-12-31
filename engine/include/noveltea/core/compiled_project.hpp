@@ -6,7 +6,9 @@
 #include "noveltea/core/acoustic_evaluator.hpp"
 #include "noveltea/core/compiled_types.hpp"
 #include "noveltea/core/character_blink_policy.hpp"
+#include "noveltea/core/character_mouth_policy.hpp"
 #include "noveltea/core/speech_sync_mode.hpp"
+#include "noveltea/core/viseme_track.hpp"
 #include "noveltea/core/input_region_mask.hpp"
 #include "noveltea/core/presentation_keys.hpp"
 #include "noveltea/core/stage_playback.hpp"
@@ -850,13 +852,23 @@ struct CharacterModelClip {
     std::optional<AssetId> clip_asset = std::nullopt;
     bool operator==(const CharacterModelClip&) const = default;
 };
+struct CharacterModelVisemeBinding {
+    CharacterModelMorphWeights morph_weights;
+    std::map<std::string, double> expression_weights;
+    bool operator==(const CharacterModelVisemeBinding&) const = default;
+};
+using CharacterModelVisemeBindings = std::map<Viseme, CharacterModelVisemeBinding>;
 struct CharacterModelSpeaking {
     SpeechSyncMode sync_mode = SpeechSyncMode::Auto;
     double voice_threshold = .04;
     enum class VrmDefault {
         Aa
     };
-    std::variant<CharacterModelSpeechMorphs, CharacterModelClip, VrmDefault> target;
+    std::variant<std::monostate, CharacterModelSpeechMorphs, CharacterModelClip, VrmDefault> target;
+    CharacterModelVisemeBindings visemes = {};
+    double loudness_emphasis = 0.35;
+    // nullopt uses default asymmetric Twink smoothing (15 ms close / 30 ms release); 0 is raw.
+    std::optional<std::uint32_t> viseme_smooth_ms = std::nullopt;
     bool operator==(const CharacterModelSpeaking&) const = default;
 };
 struct CharacterModelGazeBinding {
@@ -890,6 +902,8 @@ struct CharacterModelProfile {
     std::map<std::string, std::vector<std::string>> layer_masks = {};
     bool cast_shadows = true;
     bool receive_shadows = true;
+    std::optional<std::vector<std::string>> mouth_morphs = std::nullopt;
+    bool auto_mouth_mask = true;
     std::optional<CharacterModelBlink> blink = std::nullopt;
     std::optional<CharacterModelSpeaking> speaking = std::nullopt;
     std::optional<ModelGazeIntent> gaze = std::nullopt;
@@ -951,6 +965,7 @@ struct CharacterProfileLayerOverrides {
         std::map<std::string, double> expression_weights = {};
         std::optional<AssetId> clip_asset = std::nullopt;
         CharacterExpressionBlinkPolicy blink_policy = CharacterExpressionBlinkPolicy::Inherit;
+        CharacterExpressionMouthPolicy mouth_policy = CharacterExpressionMouthPolicy::Override;
         bool operator==(const ModelOverrides&) const = default;
     };
     std::optional<ModelOverrides> model = std::nullopt;

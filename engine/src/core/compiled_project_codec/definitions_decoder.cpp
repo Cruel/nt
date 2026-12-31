@@ -664,8 +664,8 @@ struct CharacterModelWireReader {
         }
         return result;
     }
-    [[nodiscard]] std::optional<std::vector<std::string>> strings(const jsoncons::json& raw,
-                                                                  const std::string& where)
+    [[nodiscard]] std::optional<std::vector<std::string>>
+    strings(const jsoncons::json& raw, const std::string& where, bool allow_empty = false)
     {
         auto result = decoder.array<std::string>(
             raw, where, [&](const auto& item, const auto& p) -> std::optional<std::string> {
@@ -676,8 +676,11 @@ struct CharacterModelWireReader {
                 }
                 return decoded;
             });
-        if (result && (result->empty() || result->size() > 512)) {
-            decoder.error(k_code_number, "Model selector list requires 1 to 512 entries.", where);
+        if (result && ((!allow_empty && result->empty()) || result->size() > 512)) {
+            decoder.error(k_code_number,
+                          allow_empty ? "Model selector list supports at most 512 entries."
+                                      : "Model selector list requires 1 to 512 entries.",
+                          where);
             return std::nullopt;
         }
         return result;
@@ -783,21 +786,84 @@ std::optional<CharacterModelSpeaking> decode_character_model_speaking(CharacterM
 {
     const bool clip_target = r.field("clip") != nullptr;
     const bool vrm_target = r.field("vrm") != nullptr;
+    const bool morph_target = r.field("morphWeights") != nullptr;
+    const bool visemes_field = r.field("visemes") != nullptr;
     if (vrm_target) {
-        if (!r.decoder.object(r.value, r.path, {"vrm", "syncMode"}) || !r.boolean("vrm", false)) {
+        if (!r.decoder.object(r.value, r.path,
+                              {"vrm", "syncMode", "voiceThreshold", "visemes", "loudnessEmphasis",
+                               "visemeSmoothMs"}) ||
+            !r.boolean("vrm", false)) {
             r.decoder.error(k_code_variant, "VRM automatic speaking requires vrm: true.", r.path);
             return std::nullopt;
         }
     } else if (clip_target) {
-        if (!r.decoder.object(r.value, r.path, {"clip", "layerMask", "syncMode", "voiceThreshold"}))
+        if (!r.decoder.object(r.value, r.path,
+                              {"clip", "layerMask", "syncMode", "voiceThreshold", "visemes",
+                               "loudnessEmphasis", "visemeSmoothMs"}))
             return std::nullopt;
-    } else if (!r.decoder.object(
-                   r.value, r.path,
-                   {"morphWeights", "syncMode", "voiceThreshold", "attackMs", "releaseMs", "gain"}))
+    } else if (morph_target) {
+        if (!r.decoder.object(r.value, r.path,
+                              {"morphWeights", "syncMode", "voiceThreshold", "attackMs",
+                               "releaseMs", "gain", "visemes", "loudnessEmphasis",
+                               "visemeSmoothMs"}))
+            return std::nullopt;
+    } else if (visemes_field) {
+        if (!r.decoder.object(
+                r.value, r.path,
+                {"visemes", "syncMode", "voiceThreshold", "loudnessEmphasis", "visemeSmoothMs"}))
+            return std::nullopt;
+    } else {
+        r.decoder.error(k_code_variant,
+                        "Speaking requires morphWeights, clip, vrm: true, or visemes.", r.path);
         return std::nullopt;
+    }
     CharacterModelSpeaking result;
     result.sync_mode = r.speech_mode();
     result.voice_threshold = r.number("voiceThreshold", .04, .005, .5);
+    result.loudness_emphasis = r.number("loudnessEmphasis", 0.35, 0.0, 1.0);
+    if (r.field("visemeSmoothMs"))
+        result.viseme_smooth_ms =
+            static_cast<std::uint32_t>(r.milliseconds("visemeSmoothMs", 0, 0, 500));
+    if (const auto* visemes = r.field("visemes")) {
+        const auto visemes_path = pointer_child(r.path, "visemes");
+        if (!visemes->is_object()) {
+            r.decoder.error(k_code_type, "Viseme bindings must be an object.", visemes_path);
+        } else {
+            for (const auto& entry : visemes->object_range()) {
+                const auto name = std::string(entry.key());
+                const auto entry_path = pointer_child(visemes_path, name);
+                const auto viseme = viseme_from_name(name);
+                if (!viseme) {
+                    r.decoder.error(k_code_enum, "Unknown viseme binding key.", entry_path);
+                    continue;
+                }
+                if (!r.decoder.object(entry.value(), entry_path,
+                                      {"morphWeights", "expressionWeights"}))
+                    continue;
+                CharacterModelWireReader br{r.decoder, entry.value(), entry_path};
+                CharacterModelVisemeBinding binding;
+                binding.morph_weights = br.morphs(0, 1);
+                binding.expression_weights =
+                    br.map<double>("expressionWeights", [&](const auto& raw, const auto& p) {
+                        auto weight = r.decoder.finite_number(raw, p);
+                        if (weight && (*weight < 0 || *weight > 1)) {
+                            r.decoder.error(k_code_number,
+                                            "Viseme expression weight must be in [0, 1].", p);
+                            weight.reset();
+                        }
+                        return weight;
+                    });
+                if (binding.morph_weights.empty() && binding.expression_weights.empty()) {
+                    r.decoder.error(
+                        k_code_variant,
+                        "Viseme binding requires at least one morph or expression weight.",
+                        entry_path);
+                    continue;
+                }
+                result.visemes.emplace(*viseme, std::move(binding));
+            }
+        }
+    }
     if (vrm_target) {
         result.target = CharacterModelSpeaking::VrmDefault::Aa;
     } else if (clip_target) {
@@ -805,12 +871,17 @@ std::optional<CharacterModelSpeaking> decode_character_model_speaking(CharacterM
         if (!clip)
             return std::nullopt;
         result.target = CharacterModelClip{*clip, r.selector("layerMask")};
-    } else {
-        if (!r.decoder.member(r.value, "morphWeights", r.path))
-            return std::nullopt;
+    } else if (morph_target) {
         result.target = CharacterModelSpeechMorphs{
             r.morphs(0, 1), r.number("attackMs", 35, 0, 1000), r.number("releaseMs", 120, 0, 2000),
             r.number("gain", 1, 0, 16, true)};
+    } else {
+        if (result.visemes.empty()) {
+            r.decoder.error(k_code_variant, "Standalone viseme speaking requires bindings.",
+                            pointer_child(r.path, "visemes"));
+            return std::nullopt;
+        }
+        result.target = std::monostate{};
     }
     return result;
 }
@@ -869,9 +940,25 @@ decode_character_model_profile(Decoder& decoder, const jsoncons::json& value,
                                const std::string& path)
 {
     if (!decoder.object(value, path,
-                        {"kind", "id", "asset", "scene", "roots", "transform", "materialOverrides",
-                         "layerMasks", "castShadows", "receiveShadows", "defaultPoseId", "poses",
-                         "automaticAnimations", "gaze", "gazeBinding", "ik", "springWind",
+                        {"kind",
+                         "id",
+                         "asset",
+                         "scene",
+                         "roots",
+                         "transform",
+                         "materialOverrides",
+                         "layerMasks",
+                         "castShadows",
+                         "receiveShadows",
+                         "mouthMorphs",
+                         "autoMouthMask",
+                         "defaultPoseId",
+                         "poses",
+                         "automaticAnimations",
+                         "gaze",
+                         "gazeBinding",
+                         "ik",
+                         "springWind",
                          "expressionSmoothing"}))
         return std::nullopt;
     const auto* id_value = decoder.member(value, "id", path);
@@ -915,6 +1002,9 @@ decode_character_model_profile(Decoder& decoder, const jsoncons::json& value,
         "layerMasks", [&](const auto& raw, const auto& p) { return r.strings(raw, p); });
     model.cast_shadows = r.boolean("castShadows", true);
     model.receive_shadows = r.boolean("receiveShadows", true);
+    if (const auto* mouth_morphs = r.field("mouthMorphs"))
+        model.mouth_morphs = r.strings(*mouth_morphs, pointer_child(path, "mouthMorphs"), true);
+    model.auto_mouth_mask = r.boolean("autoMouthMask", true);
     if (const auto* gaze = r.field("gaze"))
         model.gaze = decode_model_gaze_intent(decoder, *gaze, pointer_child(path, "gaze"));
     if (const auto* binding = r.field("gazeBinding")) {
@@ -1728,7 +1818,7 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const json
                            : decoder.object(profile, profile_pointer,
                                             {"profileId", "morphWeights", "materialOverrides",
                                              "clip", "clipAsset", "layerMask", "fadeMs",
-                                             "expressionWeights", "blinkPolicy"});
+                                             "expressionWeights", "blinkPolicy", "mouthPolicy"});
             if (!valid)
                 return std::nullopt;
             const auto* id_value = decoder.member(profile, "profileId", profile_pointer);
@@ -1773,6 +1863,14 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const json
                                  {"block", CharacterExpressionBlinkPolicy::Block},
                                  {"allow", CharacterExpressionBlinkPolicy::Allow}})
                             .value_or(CharacterExpressionBlinkPolicy::Inherit);
+                if (const auto* policy = r.field("mouthPolicy"))
+                    model.mouth_policy =
+                        decoder
+                            .enumeration<CharacterExpressionMouthPolicy>(
+                                *policy, pointer_child(profile_pointer, "mouthPolicy"),
+                                {{"override", CharacterExpressionMouthPolicy::Override},
+                                 {"blend", CharacterExpressionMouthPolicy::Blend}})
+                            .value_or(CharacterExpressionMouthPolicy::Override);
             }
             return CharacterProfileLayerOverrides{*id, {}, std::move(model)};
         }

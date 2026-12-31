@@ -98,7 +98,19 @@ visibility. Gestures select Model clips with optional masks and fade durations. 
 definitions retain their Stage-node motion and may additionally map to Model clips per Profile.
 Model automatic blink and speaking each select morph weights, a Model clip, or the opt-in
 VRM preset (`vrm: true`). VRM blink uses `blink` or both `blinkLeft` and `blinkRight`;
-speaking drives `aa` directly from Speech Signal intensity. Model `blink` also accepts opt-in
+speaking drives `aa` directly from Speech Signal intensity. Model `speaking` also accepts
+optional explicit 15-viseme rig bindings (`visemes`, keyed by the canonical 15 visemes with
+`morphWeights` and/or `expressionWeights` recipes—usable alongside another target or standalone
+for non-VRM `.glb` rigs without requiring `model-3d-vrm`), optional `loudnessEmphasis` (finite
+`[0, 1]`, default `0.35`, `0` disables), and optional `visemeSmoothMs` (integer `[0, 500]`;
+omitted uses the default asymmetric `15 ms`/`30 ms` smoothing and explicit `0` disables smoothing
+and is preserved in sparse YAML and `sc2:`). `model-3d` Profiles also accept editable
+`mouthMorphs` (omitted uses automatic detection; explicit `[]` disables automatic seeding) and
+`autoMouthMask` (default `true`, opt-out for bespoke rigs). Model inspection and the Character
+Editor auto-detect standard VRChat (`vrc.v_*`), Oculus (`viseme_*`), and ARKit mouth blendshape
+recipes, and auto-seed `mouthMorphs` from bound visemes, VRM five-vowel expression binds, and
+VRoid/ARKit mouth naming hints (`Fcl_MTH_*`, `mouth*`, `jaw*`, excluding blink hints).
+Model `blink` also accepts opt-in
 `blinkOnGazeShift` (default `false`), `gazeShiftThresholdDeg` (default `20`), and
 `gazeShiftCooldownMs` (default `400`), comparing head-rest-space angular delta against the last
 settled or blinked authoritative gaze direction (including `eyeOffsetDeg`), with cooldown on the
@@ -106,11 +118,14 @@ Stage gameplay clock and reset on Load, Rollback, Semantic Skip, and static scru
 Editor also provides quick-fill blink cadence presets (`natural`, `alert`, `nervous`) that
 populate standard `random-range` timing fields without adding runtime schema variants.
 Character Expressions can specify `expressionWeights` using admitted VRM expression names and
-weights in `[0, 1]`, plus an optional sparse `blinkPolicy` (`inherit` default, `block`, or
-`allow`). `block` suppresses both automatic and triggered blinks even when the underlying VRM
+weights in `[0, 1]`, optional sparse `blinkPolicy` (`inherit` default, `block`, or
+`allow`), and optional sparse `mouthPolicy` (`override` default or `blend`; Character Expressions
+never accept `block` or `lock` so speech cannot be frozen). `block` suppresses both automatic and triggered blinks even when the underlying VRM
 expression sets `overrideBlink: none`; `allow` permits blinks even when the VRM expression sets
-`overrideBlink: block`; `inherit` preserves VRM `overrideBlink` semantics. Default `inherit` is
-omitted in sparse YAML and Save Contract hashes.
+`overrideBlink: block`; `inherit` preserves VRM `overrideBlink` semantics. Default `inherit` and
+`override` are omitted in sparse YAML and Save Contract hashes. The Character Editor surfaces a
+non-blocking warning when a single custom Expression sums conflicting presets past `1.0` or drives
+a shared morph target past `1.0`.
 Named layer masks on VRM Models also accept canonical humanoid bone names. Pose, Idle,
 Expression and Gesture clip selections can pair `clip` with a Model Asset `clipAsset` reference
 to a compatible VRMA library. External library identity is retained independently of the clip
@@ -286,4 +301,5 @@ the declaration's condition and visibility and the Character's enabled/visible s
 
 ## Non-goals
 
-Live2D and authored viseme lip sync are not supported.
+Live2D is not supported. Runtime 15-viseme playback and mouth-channel arbitration are tracked on
+ADR 0029.

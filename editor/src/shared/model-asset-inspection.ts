@@ -59,6 +59,9 @@ export const modelAssetInspectionSchema = z.object({
           named.extend({
             isBinary: z.boolean(),
             morphBindCount: index,
+            morphBinds: z
+              .array(z.object({ node: index, target: index, weight: z.number().finite() }))
+              .optional(),
             colorBindCount: index,
             textureBindCount: index,
           }),

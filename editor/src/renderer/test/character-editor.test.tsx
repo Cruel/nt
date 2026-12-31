@@ -914,4 +914,153 @@ describe('CharacterEditor', () => {
     await waitFor(() => expect(readExpression()?.fadeMs).toBeUndefined());
     await flush('/characters/iris/data/expressions');
   }, 15_000);
+
+  it('authors 15-viseme speaking, mouthMorphs, autoMouthMask, mouthPolicy, and warns on Expression over-drive', async () => {
+    const project = createAuthoringProject();
+    const data = defaultCharacterData('Iris');
+    const profile = createCharacterProfile('world', 'World', 'model-3d', 'hero');
+    if (profile.kind !== 'model-3d') throw new Error('Expected Model profile');
+    project.characters.iris = {
+      id: 'iris',
+      label: 'Iris',
+      data: {
+        ...data,
+        profiles: [...data.profiles, profile],
+        expressions: [
+          {
+            id: 'neutral',
+            label: 'Neutral',
+            profiles: [
+              ...data.expressions[0]!.profiles,
+              {
+                profileId: 'world',
+                expressionWeights: { happy: 0.7, relaxed: 0.6 },
+              },
+            ],
+          },
+        ],
+      },
+    };
+    project.assets.hero = {
+      id: 'hero',
+      label: 'hero',
+      data: {
+        kind: 'model',
+        source: { type: 'project-file', path: 'assets/hero.vrm' },
+        aliases: [],
+        imageMetadata: null,
+      },
+    };
+    const modelInspection = {
+      ok: true,
+      diagnostics: [],
+      model: {
+        sourceRevision: `sha256:${'a'.repeat(64)}`,
+        defaultScene: 0,
+        scenes: [{ name: 'Main', roots: [0] }],
+        nodes: [
+          {
+            name: 'Head',
+            children: [],
+            mesh: 0,
+            textureMaterials: [],
+            camera: null,
+            decomposable: true,
+          },
+        ],
+        clips: [],
+        cameras: [],
+        materials: [],
+        images: [],
+        dependencies: [],
+        bindings: [],
+        meshes: [
+          {
+            morphTargets: [
+              { name: 'vrc.v_aa', defaultWeight: 0, sparseDeltaCount: 1 },
+              { name: 'vrc.v_pp', defaultWeight: 0, sparseDeltaCount: 1 },
+              { name: 'Fcl_EYE_Close', defaultWeight: 0, sparseDeltaCount: 1 },
+            ],
+          },
+        ],
+        expressions: [
+          {
+            name: 'happy',
+            isBinary: false,
+            morphBindCount: 1,
+            colorBindCount: 0,
+            textureBindCount: 0,
+          },
+          {
+            name: 'relaxed',
+            isBinary: false,
+            morphBindCount: 1,
+            colorBindCount: 0,
+            textureBindCount: 0,
+          },
+        ],
+      },
+    };
+    Object.defineProperty(window.noveltea, 'nativeProjectInspectModelAsset', {
+      configurable: true,
+      value: vi.fn(async () => modelInspection),
+    });
+    admitNativeRendererCommandFixture(project);
+    render(<CharacterEditor tab={tab} />);
+    const pane = within(
+      document.querySelector<HTMLElement>('[data-workbench-anchor="character.profile.world"]')!,
+    );
+    const readProfile = () => {
+      const current = parseCharacterData(
+        useProjectStore.getState().admittedProject!.characters.iris!.data,
+      )!.profiles.find((p) => p.id === 'world')!;
+      if (current.kind !== 'model-3d') throw new Error('Expected Model profile');
+      return current;
+    };
+    const readExpression = () =>
+      parseCharacterData(
+        useProjectStore.getState().admittedProject!.characters.iris!.data,
+      )!.expressions[0]!.profiles.find((p) => p.profileId === 'world') as
+        | { mouthPolicy?: string }
+        | undefined;
+    const flush = async (path: string) => {
+      await act(async () => {
+        projectEdits.endFieldSession(path);
+        await projectEdits.flushField(path);
+      });
+    };
+
+    await pane.findByRole('button', { name: 'Auto-seed mouth morphs' });
+
+    fireEvent.click(pane.getByLabelText('Auto-generate per-vertex mouth mask'));
+    await waitFor(() => expect(readProfile().autoMouthMask).toBe(false));
+    await flush('/characters/iris/data/profiles');
+
+    fireEvent.click(pane.getByRole('button', { name: 'Auto-seed mouth morphs' }));
+    await waitFor(() => expect(readProfile().mouthMorphs).toEqual(['vrc.v_aa', 'vrc.v_pp']));
+    await flush('/characters/iris/data/profiles');
+
+    fireEvent.change(pane.getByLabelText('Speaking target'), { target: { value: 'visemes' } });
+    await waitFor(() =>
+      expect(readProfile().automaticAnimations.speaking?.visemes).toEqual({
+        aa: { morphWeights: { 'vrc.v_aa': 1 } },
+        PP: { morphWeights: { 'vrc.v_pp': 1 } },
+      }),
+    );
+    await flush('/characters/iris/data/profiles');
+
+    fireEvent.click(pane.getByLabelText('Raw (disable viseme smoothing)'));
+    await waitFor(() => expect(readProfile().automaticAnimations.speaking?.visemeSmoothMs).toBe(0));
+    await flush('/characters/iris/data/profiles');
+
+    const expression = within(
+      document.querySelector<HTMLElement>(
+        '[data-workbench-anchor="character.expression.neutral"]',
+      )!,
+    );
+    expect(expression.getByTestId('expression-overdrive-warning')).toBeInTheDocument();
+    fireEvent.change(expression.getByLabelText('Mouth policy'), { target: { value: 'blend' } });
+    await waitFor(() => expect(readExpression()?.mouthPolicy).toBe('blend'));
+    await flush('/characters/iris/data/expressions');
+  }, 15_000);
 });

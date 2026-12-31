@@ -3854,13 +3854,50 @@ private:
                           where);
             }
         }
+        if (model.mouth_morphs) {
+            const auto where = path + "/mouthMorphs";
+            if (model.mouth_morphs->size() > 512)
+                error("character.model.mouth_morphs", "mouthMorphs supports at most 512 entries.",
+                      where);
+            std::set<std::string> seen;
+            for (const auto& morph : *model.mouth_morphs) {
+                if (morph.empty() || !seen.insert(morph).second)
+                    error("character.model.mouth_morphs", "Duplicate or empty mouthMorphs entry.",
+                          where);
+                else if (!selected.playback_catalog ||
+                         !selected.playback_catalog->morph_keys.contains(morph))
+                    error("character.model.morph", "Unknown Character Model mouth morph selector.",
+                          where);
+            }
+        }
         if (model.speaking) {
             const auto where = path + "/automaticAnimations/speaking";
             const auto& speaking = *model.speaking;
             if (speaking.sync_mode > SpeechSyncMode::Always ||
                 !std::isfinite(speaking.voice_threshold) || speaking.voice_threshold < .005 ||
-                speaking.voice_threshold > .5)
+                speaking.voice_threshold > .5 || !std::isfinite(speaking.loudness_emphasis) ||
+                speaking.loudness_emphasis < 0.0 || speaking.loudness_emphasis > 1.0 ||
+                (speaking.viseme_smooth_ms && *speaking.viseme_smooth_ms > 500))
                 error("character.model.speaking", "Invalid Model Character speech policy.", where);
+            for (const auto& [viseme, binding] : speaking.visemes) {
+                const auto viseme_path =
+                    where + "/visemes/" +
+                    std::string(viseme_names[static_cast<std::size_t>(viseme)]);
+                if (binding.morph_weights.empty() && binding.expression_weights.empty())
+                    error("character.model.speaking",
+                          "Viseme binding requires at least one morph or expression weight.",
+                          viseme_path);
+                character_model_morphs(selected, binding.morph_weights,
+                                       viseme_path + "/morphWeights", 0, 1);
+                for (const auto& [name, weight] : binding.expression_weights) {
+                    const auto& keys = selected.playback_catalog->vrm_expression_keys;
+                    if (!keys || !keys->contains(name) || !std::isfinite(weight) || weight < 0 ||
+                        weight > 1)
+                        error("character.model.expression",
+                              "Unknown VRM expression or invalid weight.",
+                              composition_pointer_child(viseme_path + "/expressionWeights", name));
+                }
+            }
             if (const auto* clip = std::get_if<CharacterModelClip>(&speaking.target)) {
                 character_model_clip(selected, clip->clip, where + "/clip");
                 character_model_mask(model, clip->layer_mask, where + "/layerMask");
@@ -3874,11 +3911,15 @@ private:
                     error("character.model.speaking", "Invalid Model speech envelope policy.",
                           where);
                 character_model_morphs(selected, morphs.weights, where + "/morphWeights", 0, 1);
-            } else {
+            } else if (std::holds_alternative<CharacterModelSpeaking::VrmDefault>(
+                           speaking.target)) {
                 const auto& keys = selected.playback_catalog->vrm_expression_keys;
                 if (!keys || !keys->contains("aa"))
                     error("character.model.speaking", "VRM speaking requires the aa preset.",
                           where);
+            } else if (speaking.visemes.empty()) {
+                error("character.model.speaking",
+                      "Standalone viseme speaking requires at least one viseme binding.", where);
             }
         }
     }
@@ -4075,7 +4116,9 @@ private:
                                 if (override.clip || override.clip_asset || override.layer_mask ||
                                     override.fade_ms || !override.expression_weights.empty() ||
                                     override.blink_policy !=
-                                        CharacterExpressionBlinkPolicy::Inherit)
+                                        CharacterExpressionBlinkPolicy::Inherit ||
+                                    override.mouth_policy !=
+                                        CharacterExpressionMouthPolicy::Override)
                                     error("character.model.override-kind",
                                           "Model Appearance cannot use Expression playback.",
                                           override_path);

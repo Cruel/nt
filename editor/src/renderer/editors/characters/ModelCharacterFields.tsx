@@ -10,6 +10,13 @@ import {
 } from '../../../shared/project-schema/authoring-characters';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import type { ModelAssetInspection } from '../../../shared/model-asset-inspection';
+import {
+  detectExpressionOverdriveWarnings,
+  detectVisemeRig,
+  seedMouthMorphs,
+  type VisemeRigSource,
+} from '../../../shared/model-viseme-detection';
+import { visemeNames, type Viseme } from '../../../shared/project-schema/authoring-speech';
 import type { MaterialApplication } from '../../../shared/project-schema/authoring-material-applications';
 import { ModelMorphWeightsFields, ModelVisibilityFields } from '../stages/ModelPlaybackFields';
 import { HumanoidModelFields, SpringWindFields } from '../stages/HumanoidModelFields';
@@ -624,13 +631,182 @@ function ExpressionFadeOverrideField({
     </label>
   );
 }
+function visemeSourceLabel(source: VisemeRigSource, t: (key: string) => string): string {
+  switch (source) {
+    case 'vrchat':
+      return t('modelInspector.visemeSourceVrchat');
+    case 'oculus':
+      return t('modelInspector.visemeSourceOculus');
+    case 'arkit':
+      return t('modelInspector.visemeSourceArkit');
+    case 'mixed':
+      return t('modelInspector.visemeSourceMixed');
+    case 'none':
+      return t('modelInspector.visemeSourceNone');
+  }
+}
+
+function VisemeBindingsFields({
+  model,
+  morphs,
+  expressionNames,
+  value,
+  requireNonEmpty,
+  onChange,
+}: {
+  model: ModelAssetInspection['model'] | undefined;
+  morphs: NonNullable<ReturnType<typeof selectors>>['morphs'];
+  expressionNames: string[];
+  value: Speaking['visemes'];
+  requireNonEmpty: boolean;
+  onChange: (next: Speaking['visemes']) => void;
+}) {
+  const { t } = useTranslation('workspace');
+  const detected = detectVisemeRig(model, morphs);
+  const current = value ?? {};
+  const boundVisemes = visemeNames.filter((name) => current[name] !== undefined);
+  const unboundVisemes = visemeNames.filter((name) => current[name] === undefined);
+
+  const update = (next: Record<string, NonNullable<Speaking['visemes']>[Viseme] | undefined>) => {
+    const cleaned: NonNullable<Speaking['visemes']> = {};
+    for (const name of visemeNames) {
+      const entry = next[name];
+      if (
+        entry &&
+        (Object.keys(entry.morphWeights ?? {}).length > 0 ||
+          Object.keys(entry.expressionWeights ?? {}).length > 0)
+      ) {
+        cleaned[name] = entry;
+      }
+    }
+    onChange(Object.keys(cleaned).length > 0 ? cleaned : undefined);
+  };
+
+  return (
+    <fieldset className="space-y-2 rounded border p-2">
+      <legend className="text-xs">{t('modelInspector.visemeBindings')}</legend>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[11px] text-muted-foreground">
+          {t('modelInspector.detectedVisemeRig', {
+            source: visemeSourceLabel(detected.source, t),
+            count: detected.detectedCount,
+          })}
+        </span>
+        <button
+          className={button}
+          type="button"
+          disabled={detected.detectedCount === 0}
+          onClick={() => update({ ...current, ...detected.bindings })}
+        >
+          {t('modelInspector.autoDetectVisemes')}
+        </button>
+      </div>
+      {boundVisemes.map((viseme) => {
+        const binding = current[viseme]!;
+        const canRemove = !requireNonEmpty || boundVisemes.length > 1;
+        return (
+          <div key={viseme} className="space-y-1 rounded border p-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-xs">{viseme}</span>
+              <button
+                className={button}
+                type="button"
+                disabled={!canRemove}
+                aria-label={t('modelInspector.removeVisemeBinding', { viseme })}
+                onClick={() => {
+                  const next = { ...current };
+                  delete next[viseme];
+                  update(next);
+                }}
+              >
+                ×
+              </button>
+            </div>
+            {morphs.length > 0 && (
+              <details open={!!binding.morphWeights}>
+                <summary className="cursor-pointer text-[11px]">
+                  {t('modelInspector.visemeMorphWeights')}
+                </summary>
+                <ModelMorphWeightsFields
+                  options={morphs}
+                  value={binding.morphWeights ?? {}}
+                  min={0}
+                  max={1}
+                  live
+                  onChange={(morphWeights) => {
+                    update({
+                      ...current,
+                      [viseme]: {
+                        ...binding,
+                        morphWeights: sparse(morphWeights),
+                      },
+                    });
+                  }}
+                />
+              </details>
+            )}
+            {expressionNames.length > 0 && (
+              <details open={!!binding.expressionWeights}>
+                <summary className="cursor-pointer text-[11px]">
+                  {t('modelInspector.visemeExpressionWeights')}
+                </summary>
+                <ModelMorphWeightsFields
+                  expression
+                  options={expressionNames.map((name) => ({
+                    key: name,
+                    label: name,
+                    defaultWeight: 0,
+                  }))}
+                  value={binding.expressionWeights ?? {}}
+                  min={0}
+                  max={1}
+                  live
+                  onChange={(expressionWeights) => {
+                    update({
+                      ...current,
+                      [viseme]: {
+                        ...binding,
+                        expressionWeights: sparse(expressionWeights),
+                      },
+                    });
+                  }}
+                />
+              </details>
+            )}
+          </div>
+        );
+      })}
+      {unboundVisemes.length > 0 && (morphs.length > 0 || expressionNames.length > 0) && (
+        <Choice
+          label={t('modelInspector.addVisemeBinding')}
+          options={list(unboundVisemes)}
+          onChange={(selected) => {
+            if (!selected) return;
+            const viseme = selected as Viseme;
+            const defaultBinding =
+              detected.bindings[viseme] ??
+              (morphs[0]
+                ? { morphWeights: { [morphs[0].key]: 1 } }
+                : expressionNames[0]
+                  ? { expressionWeights: { [expressionNames[0]]: 1 } }
+                  : undefined);
+            if (defaultBinding) update({ ...current, [viseme]: defaultBinding });
+          }}
+        />
+      )}
+    </fieldset>
+  );
+}
+
 function Automatic({
   profile,
+  model,
   opts,
   expressionNames,
   onChange,
 }: {
   profile: Profile;
+  model: ModelAssetInspection['model'] | undefined;
   opts: ReturnType<typeof selectors>;
   expressionNames: string[];
   onChange: (v: Profile['automaticAnimations']) => void;
@@ -643,6 +819,16 @@ function Automatic({
     expressionNames.includes('blink') ||
     (expressionNames.includes('blinkLeft') && expressionNames.includes('blinkRight'));
   const vrmSpeaking = expressionNames.includes('aa');
+  const speakingKind = speaking
+    ? 'vrm' in speaking
+      ? 'vrm'
+      : 'clip' in speaking
+        ? 'clip'
+        : 'morphWeights' in speaking
+          ? 'morph'
+          : 'visemes'
+    : '';
+  const detectedVisemes = detectVisemeRig(model, morphs);
   const setBlink = (value: Blink | null) =>
     onChange({ ...profile.automaticAnimations, blink: value });
   const setSpeaking = (value: Speaking | null) =>
@@ -757,31 +943,50 @@ function Automatic({
       )}
       <Choice
         label="Speaking target"
-        value={speaking ? ('vrm' in speaking ? 'vrm' : 'clip' in speaking ? 'clip' : 'morph') : ''}
-        options={list(['morph', 'clip', 'vrm']).filter((item) =>
-          item.key === 'vrm'
-            ? vrmSpeaking || (!!speaking && 'vrm' in speaking)
-            : item.key === 'morph'
-              ? morphs.length > 0
-              : clips.length > 0,
-        )}
+        value={speakingKind}
+        options={[
+          ...list(['morph', 'clip', 'vrm']).filter((item) =>
+            item.key === 'vrm'
+              ? vrmSpeaking || speakingKind === 'vrm'
+              : item.key === 'morph'
+                ? morphs.length > 0
+                : clips.length > 0,
+          ),
+          ...(detectedVisemes.detectedCount > 0 ||
+          morphs.length > 0 ||
+          expressionNames.length > 0 ||
+          speakingKind === 'visemes'
+            ? [{ key: 'visemes', label: t('modelInspector.speakingTargetVisemes') }]
+            : []),
+        ]}
         onChange={(kind) => {
+          const shared = speaking
+            ? {
+                syncMode: speaking.syncMode,
+                voiceThreshold: speaking.voiceThreshold,
+                visemes: speaking.visemes,
+                loudnessEmphasis: speaking.loudnessEmphasis,
+                visemeSmoothMs: speaking.visemeSmoothMs,
+              }
+            : {};
           if (!kind) setSpeaking(null);
-          else if (kind === 'vrm') setSpeaking({ vrm: true, syncMode: speaking?.syncMode });
-          else if (kind === 'clip' && clips[0])
-            setSpeaking({
-              clip: clips[0].key,
-              syncMode: speaking?.syncMode,
-              voiceThreshold:
-                speaking && 'voiceThreshold' in speaking ? speaking.voiceThreshold : undefined,
-            });
+          else if (kind === 'vrm') setSpeaking({ vrm: true, ...shared });
+          else if (kind === 'clip' && clips[0]) setSpeaking({ clip: clips[0].key, ...shared });
           else if (kind === 'morph' && morphs[0])
-            setSpeaking({
-              morphWeights: { [morphs[0].key]: 1 },
-              syncMode: speaking?.syncMode,
-              voiceThreshold:
-                speaking && 'voiceThreshold' in speaking ? speaking.voiceThreshold : undefined,
-            });
+            setSpeaking({ morphWeights: { [morphs[0].key]: 1 }, ...shared });
+          else if (kind === 'visemes') {
+            const initial =
+              speaking?.visemes && Object.keys(speaking.visemes).length > 0
+                ? speaking.visemes
+                : detectedVisemes.detectedCount > 0
+                  ? detectedVisemes.bindings
+                  : morphs[0]
+                    ? { aa: { morphWeights: { [morphs[0].key]: 1 } } }
+                    : expressionNames[0]
+                      ? { aa: { expressionWeights: { [expressionNames[0]]: 1 } } }
+                      : undefined;
+            if (initial) setSpeaking({ ...shared, visemes: initial });
+          }
         }}
       />
       {speaking && (
@@ -798,15 +1003,13 @@ function Automatic({
               })
             }
           />
-          {!('vrm' in speaking) && (
-            <NumberField
-              label="Voice threshold"
-              value={speaking.voiceThreshold ?? 0.03}
-              min={0.005}
-              max={0.5}
-              onChange={(voiceThreshold) => setSpeaking({ ...speaking, voiceThreshold })}
-            />
-          )}
+          <NumberField
+            label="Voice threshold"
+            value={speaking.voiceThreshold ?? 0.04}
+            min={0.005}
+            max={0.5}
+            onChange={(voiceThreshold) => setSpeaking({ ...speaking, voiceThreshold })}
+          />
           {'vrm' in speaking ? null : 'clip' in speaking ? (
             <>
               <Choice
@@ -822,7 +1025,7 @@ function Automatic({
                 onChange={(layerMask) => setSpeaking({ ...speaking, layerMask })}
               />
             </>
-          ) : (
+          ) : 'morphWeights' in speaking ? (
             <>
               <ModelMorphWeightsFields
                 options={morphs}
@@ -854,7 +1057,65 @@ function Automatic({
                 onChange={(gain) => setSpeaking({ ...speaking, gain })}
               />
             </>
-          )}
+          ) : null}
+          <NumberField
+            label={t('modelInspector.loudnessEmphasis')}
+            value={speaking.loudnessEmphasis ?? 0.35}
+            min={0}
+            max={1}
+            onChange={(value) =>
+              setSpeaking({
+                ...speaking,
+                loudnessEmphasis: Math.abs(value - 0.35) < 1e-6 ? undefined : value,
+              })
+            }
+          />
+          <label className="flex items-center gap-1.5 text-xs">
+            <input
+              type="checkbox"
+              checked={speaking.visemeSmoothMs === 0}
+              onChange={(e) =>
+                setSpeaking({
+                  ...speaking,
+                  visemeSmoothMs: e.currentTarget.checked ? 0 : undefined,
+                })
+              }
+            />
+            {t('modelInspector.visemeRaw')}
+          </label>
+          <label className="block text-xs">
+            {t('modelInspector.visemeSmoothMs')}
+            <input
+              className={field}
+              type="number"
+              min={0}
+              max={500}
+              step={1}
+              placeholder={t('modelInspector.visemeSmoothDefault')}
+              value={speaking.visemeSmoothMs ?? ''}
+              onChange={(e) => {
+                const raw = e.currentTarget.value.trim();
+                if (raw === '') {
+                  setSpeaking({ ...speaking, visemeSmoothMs: undefined });
+                  return;
+                }
+                const parsed = Number(raw);
+                if (Number.isFinite(parsed))
+                  setSpeaking({
+                    ...speaking,
+                    visemeSmoothMs: Math.min(500, Math.max(0, Math.round(parsed))),
+                  });
+              }}
+            />
+          </label>
+          <VisemeBindingsFields
+            model={model}
+            morphs={morphs}
+            expressionNames={expressionNames}
+            value={speaking.visemes}
+            requireNonEmpty={speakingKind === 'visemes'}
+            onChange={(visemes) => setSpeaking({ ...speaking, visemes } as Speaking)}
+          />
         </>
       )}
     </fieldset>
@@ -868,6 +1129,7 @@ export function ModelCharacterProfileFields({
   renderableAssetIds,
   onChange,
 }: InspectedProps & { onChange: (patch: Partial<Profile>) => void }) {
+  const { t } = useTranslation('workspace');
   const opts = selectors({ project, profile, inspection });
   const model = inspection?.model;
   const scene = model ? modelSceneIndex(model, profile.scene) : null;
@@ -982,6 +1244,55 @@ export function ModelCharacterProfileFields({
         value={profile.expressionSmoothing}
         onChange={(expressionSmoothing) => onChange({ expressionSmoothing })}
       />
+      <fieldset className="space-y-2 rounded border p-2">
+        <legend className="text-xs">{t('modelInspector.mouthMorphs')}</legend>
+        <label className="flex items-center gap-2 text-xs">
+          <input
+            type="checkbox"
+            checked={profile.autoMouthMask ?? true}
+            onChange={(e) =>
+              onChange({ autoMouthMask: e.currentTarget.checked ? undefined : false })
+            }
+          />
+          {t('modelInspector.autoMouthMask')}
+        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            className={button}
+            type="button"
+            disabled={!opts?.morphs.length}
+            onClick={() =>
+              onChange({
+                mouthMorphs: seedMouthMorphs(
+                  model,
+                  opts?.morphs ?? [],
+                  profile.automaticAnimations.speaking?.visemes,
+                ),
+              })
+            }
+          >
+            {t('modelInspector.autoSeedMouthMorphs')}
+          </button>
+          {profile.mouthMorphs !== undefined && (
+            <button
+              className={button}
+              type="button"
+              onClick={() => onChange({ mouthMorphs: undefined })}
+            >
+              {t('modelInspector.mouthMorphsUseAuto')}
+            </button>
+          )}
+        </div>
+        {profile.mouthMorphs === undefined && (
+          <p className="text-[11px] text-muted-foreground">{t('modelInspector.mouthMorphsAuto')}</p>
+        )}
+        <Keys
+          label={t('modelInspector.mouthMorphs')}
+          value={profile.mouthMorphs ?? []}
+          options={opts?.morphs ?? []}
+          onChange={(mouthMorphs) => onChange({ mouthMorphs })}
+        />
+      </fieldset>
       <fieldset className="space-y-2">
         <legend className="text-xs">Poses</legend>
         <button
@@ -1118,6 +1429,7 @@ export function ModelCharacterProfileFields({
       </fieldset>
       <Automatic
         profile={profile}
+        model={model}
         opts={opts}
         expressionNames={inspection?.model?.expressions?.map((expression) => expression.name) ?? []}
         onChange={(automaticAnimations) => onChange({ automaticAnimations })}
@@ -1137,6 +1449,11 @@ export function ModelExpressionFields({
   const opts = selectors({ project, profile, inspection });
   const next = (patch: Partial<Expression>) =>
     onChange({ profileId: profile.id, ...value, ...patch });
+  const overdriveWarnings = detectExpressionOverdriveWarnings(
+    inspection?.model,
+    opts?.morphs ?? [],
+    value ?? {},
+  );
   return (
     <div className="space-y-2 rounded border p-2 text-xs">
       <div>{profile.label}</div>
@@ -1158,6 +1475,45 @@ export function ModelExpressionFields({
           })
         }
       />
+      <Choice
+        label={t('modelInspector.mouthPolicy')}
+        value={value?.mouthPolicy ?? 'override'}
+        options={[
+          { key: 'override', label: t('modelInspector.mouthPolicyOverride') },
+          { key: 'blend', label: t('modelInspector.mouthPolicyBlend') },
+        ]}
+        required
+        onChange={(mouthPolicy) =>
+          next({
+            mouthPolicy:
+              mouthPolicy === 'override'
+                ? undefined
+                : (mouthPolicy as Expression['mouthPolicy']),
+          })
+        }
+      />
+      {overdriveWarnings.length > 0 && (
+        <div
+          role="status"
+          data-testid="expression-overdrive-warning"
+          className="space-y-1 rounded border border-amber-500/50 bg-amber-500/10 p-2 text-[11px] text-amber-800 dark:text-amber-200"
+        >
+          {overdriveWarnings.map((warning, index) => (
+            <p key={index}>
+              {warning.kind === 'expression-sum'
+                ? t('modelInspector.expressionOverdrivePresetSum', {
+                    presets: warning.presets.join(', '),
+                    total: warning.total.toFixed(2),
+                  })
+                : t('modelInspector.expressionOverdriveSharedMorph', {
+                    morph: warning.morphName,
+                    total: warning.total.toFixed(2),
+                    sources: warning.sources.join(', '),
+                  })}
+            </p>
+          ))}
+        </div>
+      )}
       <ModelMorphWeightsFields
         options={opts?.morphs ?? []}
         value={value?.morphWeights ?? {}}

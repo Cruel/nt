@@ -14,6 +14,7 @@ import type { AuthoringProject, AuthoringRecordBase } from './authoring-project'
 import { withSchemaDocumentation } from './schema-documentation';
 import { nativeOperation } from './native-schema-operations';
 import { modelAuthoritativeGazeSchema, modelIkIntentSchema } from './authoring-spatial';
+import { visemeNames, type Viseme } from './authoring-speech';
 import { speechBlipOverrideSchema } from './authoring-typography';
 
 export const characterPreviewBackgroundValues = [
@@ -234,9 +235,39 @@ export const model3dBlinkSchema = z.union([
     }),
   ),
 ]);
+export const model3dVisemeBindingSchema = nativeOperation(
+  'character.viseme-binding',
+  z
+    .object({
+      morphWeights: mouthWeights.optional(),
+      expressionWeights: mouthWeights.optional(),
+    })
+    .strict()
+    .refine(
+      (v) =>
+        (v.morphWeights !== undefined && Object.keys(v.morphWeights).length > 0) ||
+        (v.expressionWeights !== undefined && Object.keys(v.expressionWeights).length > 0),
+      { message: 'Viseme binding requires at least one morph or expression weight.' },
+    ),
+);
+export type Model3dVisemeBinding = z.infer<typeof model3dVisemeBindingSchema>;
+
+export const model3dVisemeBindingsSchema = z
+  .object(
+    Object.fromEntries(visemeNames.map((name) => [name, model3dVisemeBindingSchema.optional()])) as Record<
+      Viseme,
+      z.ZodOptional<typeof model3dVisemeBindingSchema>
+    >,
+  )
+  .strict();
+export type Model3dVisemeBindings = z.infer<typeof model3dVisemeBindingsSchema>;
+
 const speechFields = {
   syncMode: z.enum(['auto', 'voice', 'text', 'always']).optional(),
   voiceThreshold: z.number().finite().min(0.005).max(0.5).optional(),
+  visemes: model3dVisemeBindingsSchema.optional(),
+  loudnessEmphasis: z.number().finite().min(0).max(1).optional(),
+  visemeSmoothMs: z.number().int().min(0).max(500).optional(),
 };
 export const model3dSpeakingSchema = z.union([
   z
@@ -249,7 +280,18 @@ export const model3dSpeakingSchema = z.union([
     })
     .strict(),
   z.object({ ...speechFields, clip: selector, layerMask: selector.optional() }).strict(),
-  z.object({ vrm: z.literal(true), syncMode: speechFields.syncMode }).strict(),
+  z.object({ ...speechFields, vrm: z.literal(true) }).strict(),
+  z
+    .object({
+      ...speechFields,
+      visemes: nativeOperation(
+        'character.viseme-bindings-nonempty',
+        model3dVisemeBindingsSchema.refine((v) => Object.keys(v).length > 0, {
+          message: 'Standalone viseme speaking requires at least one viseme binding.',
+        }),
+      ),
+    })
+    .strict(),
 ]);
 export const model3dPoseSchema = z
   .object({
@@ -300,6 +342,8 @@ export const model3dProfileSchema = z
     expressionSmoothing: model3dExpressionSmoothingSchema.optional(),
     castShadows: z.boolean().optional(),
     receiveShadows: z.boolean().optional(),
+    mouthMorphs: z.array(selector).max(512).optional(),
+    autoMouthMask: z.boolean().optional(),
     defaultPoseId: entityIdSchema,
     poses: z.array(model3dPoseSchema).default([]),
     automaticAnimations: z
@@ -387,6 +431,9 @@ export const characterProfileLayerOverridesDataSchema = z
 export const characterExpressionBlinkPolicySchema = z.enum(['inherit', 'block', 'allow']);
 export type CharacterExpressionBlinkPolicy = z.infer<typeof characterExpressionBlinkPolicySchema>;
 
+export const characterExpressionMouthPolicySchema = z.enum(['override', 'blend']);
+export type CharacterExpressionMouthPolicy = z.infer<typeof characterExpressionMouthPolicySchema>;
+
 export const model3dExpressionOverrideSchema = z
   .object({
     profileId: entityIdSchema,
@@ -398,6 +445,7 @@ export const model3dExpressionOverrideSchema = z
     materialOverrides: materials.optional(),
     fadeMs,
     blinkPolicy: characterExpressionBlinkPolicySchema.optional(),
+    mouthPolicy: characterExpressionMouthPolicySchema.optional(),
   })
   .strict();
 export const model3dAppearanceOverrideSchema = z
@@ -909,6 +957,19 @@ export function validateCharacterData(
       validateUniqueIds(profile.poses, `${profilePath}/poses`, 'pose', diagnostics);
       if (!profile.poses.some((pose) => pose.id === profile.defaultPoseId))
         diagnostics.push(diagnostic(`${profilePath}/defaultPoseId`, 'Missing default pose.'));
+      if (profile.mouthMorphs) {
+        const seen = new Set<string>();
+        profile.mouthMorphs.forEach((morph, morphIndex) => {
+          if (seen.has(morph))
+            diagnostics.push(
+              diagnostic(
+                `${profilePath}/mouthMorphs/${morphIndex}`,
+                `Duplicate mouth morph '${morph}'.`,
+              ),
+            );
+          seen.add(morph);
+        });
+      }
       for (const [slot, material] of Object.entries(profile.materialOverrides ?? {}))
         validateMaterialApplication(
           project,

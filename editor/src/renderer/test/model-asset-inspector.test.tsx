@@ -129,6 +129,20 @@ describe('Model Asset Inspector', () => {
           colorBindCount: 0,
           textureBindCount: 0,
         },
+        {
+          name: 'vrc.v_aa',
+          isBinary: false,
+          morphBindCount: 1,
+          colorBindCount: 0,
+          textureBindCount: 0,
+        },
+        {
+          name: 'vrc.v_pp',
+          isBinary: false,
+          morphBindCount: 1,
+          colorBindCount: 0,
+          textureBindCount: 0,
+        },
       ],
       springBones: {
         springCount: 1,
@@ -159,6 +173,7 @@ describe('Model Asset Inspector', () => {
     });
     render(<InspectorFixture />);
     await screen.findByText('Humanoid Rig (1/55 bones)');
+    expect(screen.getByText('Detected viseme rig: VRChat (2/15)')).toBeInTheDocument();
     expect(screen.getByText('head · Required · Unmapped')).toBeInTheDocument();
     expect(screen.getByText('leftEye · Optional · Unmapped')).toBeInTheDocument();
     expect(screen.getByText('Artist')).toBeInTheDocument();

@@ -568,7 +568,8 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
                 !clip(mouth->clip, mouth->layer_mask, state.speech_clip.elapsed_seconds,
                       core::MotionTrackLoop::Loop))
                 return fail();
-        } else {
+        } else if (std::holds_alternative<core::compiled::CharacterModelSpeaking::VrmDefault>(
+                       speaking->target)) {
             if (!catalog.vrm_expression_keys || !catalog.vrm_expression_keys->contains("aa"))
                 return fail();
             const auto weight = core::sample_character_vrm_speech(

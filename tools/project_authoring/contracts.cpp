@@ -160,6 +160,8 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "speech.sidecar",
                                                    "character.blink-range",
                                                    "character.blink-target",
+                                                   "character.viseme-binding",
+                                                   "character.viseme-bindings-nonempty",
                                                    "hotspot.bounds",
                                                    "hotspot.motion-track",
                                                    "material.application-parameter",
@@ -1442,6 +1444,21 @@ class Validator {
                 value->at("minIntervalMs").as<double>() > value->at("maxIntervalMs").as<double>())
                 issue(errors, path + "/minIntervalMs", "semantic." + id,
                       "Minimum blink interval must not exceed maximum blink interval.");
+        } else if (id == "character.viseme-binding") {
+            const bool has_morph = value && value->is_object() && value->contains("morphWeights") &&
+                                   value->at("morphWeights").is_object() &&
+                                   !value->at("morphWeights").empty();
+            const bool has_expr = value && value->is_object() &&
+                                  value->contains("expressionWeights") &&
+                                  value->at("expressionWeights").is_object() &&
+                                  !value->at("expressionWeights").empty();
+            if (!has_morph && !has_expr)
+                issue(errors, path, "semantic." + id,
+                      "Viseme binding requires at least one morph or expression weight.");
+        } else if (id == "character.viseme-bindings-nonempty") {
+            if (!value || !value->is_object() || value->empty())
+                issue(errors, path, "semantic." + id,
+                      "Standalone viseme speaking requires at least one viseme binding.");
         } else if (id == "spatial.model-node-visibility-count") {
             if (value && value->is_object() && value->size() > 512)
                 issue(errors, path, "semantic." + id,

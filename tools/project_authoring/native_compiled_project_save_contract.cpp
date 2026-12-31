@@ -605,6 +605,9 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                     if (!mapping.contains("layers") &&
                         field_or(mapping, "blinkPolicy", "inherit") == "inherit")
                         mapping.erase("blinkPolicy");
+                    if (!mapping.contains("layers") &&
+                        field_or(mapping, "mouthPolicy", "override") == "override")
+                        mapping.erase("mouthPolicy");
                     if (mapping.contains("expressionWeights") &&
                         mapping.at("expressionWeights").empty())
                         mapping.erase("expressionWeights");
@@ -637,6 +640,8 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                     profile.erase("castShadows");
                 if (field_or(profile, "receiveShadows", true))
                     profile.erase("receiveShadows");
+                if (field_or(profile, "autoMouthMask", true))
+                    profile.erase("autoMouthMask");
                 // Explicit none suppresses a VRMA lookAt track; absence lets it play.
                 if (profile.contains("gaze")) {
                     auto& gaze = profile.at("gaze");
@@ -737,6 +742,10 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                     speaking.erase("releaseMs");
                 if (field_or(speaking, "gain", 1.0) == 1.0)
                     speaking.erase("gain");
+                if (field_or(speaking, "loudnessEmphasis", 0.35) == 0.35)
+                    speaking.erase("loudnessEmphasis");
+                if (speaking.contains("visemes") && speaking.at("visemes").empty())
+                    speaking.erase("visemes");
             }
         }
     };

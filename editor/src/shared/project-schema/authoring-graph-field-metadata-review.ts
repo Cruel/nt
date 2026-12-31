@@ -1983,7 +1983,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     archetypes: '20458452',
     assets: '91e9461a',
     bootstrapModule: 'd01eb484',
-    characters: '250b446d',
+    characters: '646ac430',
     compositions: '386e1901',
     dialogues: 'd69eea5a',
     entrypoint: 'a61673d4',

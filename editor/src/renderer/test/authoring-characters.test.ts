@@ -6,8 +6,14 @@ import {
   characterPresentationProfileDataSchema,
   layered2dBlinkSchema,
   model3dExpressionOverrideSchema,
+  model3dSpeakingSchema,
   validateCharacterData,
 } from '../../shared/project-schema/authoring-characters';
+import {
+  detectExpressionOverdriveWarnings,
+  detectVisemeRig,
+  seedMouthMorphs,
+} from '../../shared/model-viseme-detection';
 import { emptyMaterialApplication } from '../../shared/project-schema/authoring-material-applications';
 import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
 import {
@@ -632,5 +638,187 @@ describe('authoring characters schema', () => {
       stiffness: 240,
       dampingRatio: 0.65,
     });
+  });
+
+  it('validates 15-viseme speaking, mouthMorphs, autoMouthMask, and fail-closed mouthPolicy', () => {
+    for (const valid of [undefined, 'override', 'blend'] as const) {
+      expect(
+        model3dExpressionOverrideSchema.safeParse({
+          profileId: 'world',
+          ...(valid ? { mouthPolicy: valid } : {}),
+        }).success,
+      ).toBe(true);
+    }
+    for (const invalid of ['block', 'lock', 'deny']) {
+      expect(
+        model3dExpressionOverrideSchema.safeParse({ profileId: 'world', mouthPolicy: invalid })
+          .success,
+      ).toBe(false);
+    }
+
+    expect(
+      model3dSpeakingSchema.safeParse({
+        visemes: { aa: { morphWeights: { 'vrc.v_aa': 1 } } },
+        loudnessEmphasis: 0,
+        visemeSmoothMs: 0,
+      }).success,
+    ).toBe(true);
+    expect(
+      model3dSpeakingSchema.safeParse({
+        visemes: { aa: { expressionWeights: { aa: 1 } } },
+        vrm: true,
+      }).success,
+    ).toBe(true);
+    for (const bad of [
+      { visemes: {} },
+      { visemes: { zz: { morphWeights: { a: 1 } } } },
+      { visemes: { aa: {} } },
+      { visemes: { aa: { morphWeights: { a: 1.5 } } } },
+      { visemes: { aa: { morphWeights: { a: 1 } } }, loudnessEmphasis: 1.2 },
+      { visemes: { aa: { morphWeights: { a: 1 } } }, visemeSmoothMs: 501 },
+    ]) {
+      expect(model3dSpeakingSchema.safeParse(bad).success).toBe(false);
+    }
+
+    const baseProfile = {
+      id: 'world',
+      label: 'World',
+      kind: 'model-3d' as const,
+      asset: characterAssetRef('hero-model'),
+      defaultPoseId: 'idle',
+      poses: [{ id: 'idle', label: 'Idle' }],
+      mouthMorphs: [] as string[],
+      autoMouthMask: false,
+      automaticAnimations: {
+        blink: null,
+        speaking: {
+          visemes: { aa: { morphWeights: { 'vrc.v_aa': 1 } } },
+          loudnessEmphasis: 0.35,
+          visemeSmoothMs: 0,
+        },
+      },
+    };
+    const record = {
+      id: 'iris',
+      label: 'Iris',
+      data: {
+        ...defaultCharacterData('Iris'),
+        profiles: [...defaultCharacterData('Iris').profiles, baseProfile],
+        expressions: [
+          {
+            id: 'neutral',
+            label: 'Neutral',
+            profiles: [{ profileId: 'world', mouthPolicy: 'override' as const }],
+          },
+          {
+            id: 'soft',
+            label: 'Soft',
+            profiles: [{ profileId: 'world', mouthPolicy: 'blend' as const }],
+          },
+        ],
+      },
+    };
+    const yaml = encodeSparseRecordYaml('characters', record);
+    expect(yaml).not.toContain('mouthPolicy: override');
+    expect(yaml).toContain('mouthPolicy: blend');
+    expect(yaml).toContain('autoMouthMask: false');
+    expect(yaml).toContain('mouthMorphs: []');
+    expect(yaml).toContain('visemeSmoothMs: 0');
+    expect(yaml).not.toContain('loudnessEmphasis');
+    const decoded = decodeSparseRecordYaml('characters', yaml) as typeof record;
+    const world = decoded.data.profiles.find((p) => p.id === 'world');
+    expect(world?.kind === 'model-3d' ? world.mouthMorphs : undefined).toEqual([]);
+    expect(world?.kind === 'model-3d' ? world.autoMouthMask : undefined).toBe(false);
+    expect(
+      world?.kind === 'model-3d' ? world.automaticAnimations.speaking?.visemeSmoothMs : undefined,
+    ).toBe(0);
+  });
+
+  it('auto-detects VRChat, Oculus, and ARKit viseme rigs, seeds mouthMorphs, and warns on over-drive', () => {
+    const vrcMorphs = [
+      { key: 'vrc.v_sil', targets: [{ node: 0, target: 0 }] },
+      { key: 'vrc.v_pp', targets: [{ node: 0, target: 1 }] },
+      { key: 'vrc.v_aa', targets: [{ node: 0, target: 2 }] },
+      { key: 'Fcl_EYE_Close', targets: [{ node: 0, target: 3 }] },
+      { key: 'Fcl_MTH_Fun', targets: [{ node: 0, target: 4 }] },
+      { key: 'custom_vowel', targets: [{ node: 0, target: 5 }] },
+    ];
+    const vrcModel = {
+      sourceRevision: `sha256:${'a'.repeat(64)}`,
+      defaultScene: 0,
+      scenes: [],
+      nodes: [],
+      clips: [],
+      cameras: [],
+      materials: [],
+      images: [],
+      dependencies: [],
+      bindings: [],
+      expressions: [
+        {
+          name: 'aa',
+          isBinary: false,
+          morphBindCount: 1,
+          morphBinds: [{ node: 0, target: 5, weight: 1 }],
+          colorBindCount: 0,
+          textureBindCount: 0,
+        },
+        {
+          name: 'happy',
+          isBinary: false,
+          morphBindCount: 1,
+          morphBinds: [{ node: 0, target: 4, weight: 0.8 }],
+          colorBindCount: 0,
+          textureBindCount: 0,
+        },
+        {
+          name: 'relaxed',
+          isBinary: false,
+          morphBindCount: 1,
+          morphBinds: [{ node: 0, target: 4, weight: 0.6 }],
+          colorBindCount: 0,
+          textureBindCount: 0,
+        },
+      ],
+    };
+    const vrcDetected = detectVisemeRig(vrcModel, vrcMorphs);
+    expect(vrcDetected.source).toBe('vrchat');
+    expect(vrcDetected.detectedCount).toBe(3);
+    expect(vrcDetected.bindings.aa).toEqual({ morphWeights: { 'vrc.v_aa': 1 } });
+
+    const oculusDetected = detectVisemeRig(undefined, [
+      { key: 'viseme_PP', targets: [{ node: 0, target: 0 }] },
+      { key: 'viseme_I', targets: [{ node: 0, target: 1 }] },
+    ]);
+    expect(oculusDetected.source).toBe('oculus');
+    expect(oculusDetected.bindings.ih).toEqual({ morphWeights: { viseme_I: 1 } });
+
+    const arkitDetected = detectVisemeRig(undefined, [
+      { key: 'jawOpen', targets: [{ node: 0, target: 0 }] },
+      { key: 'mouthClose', targets: [{ node: 0, target: 1 }] },
+      { key: 'mouthFunnel', targets: [{ node: 0, target: 2 }] },
+    ]);
+    expect(arkitDetected.source).toBe('arkit');
+    expect(arkitDetected.bindings.oh?.morphWeights).toMatchObject({
+      jawOpen: 0.55,
+      mouthFunnel: 0.65,
+    });
+
+    const seeded = seedMouthMorphs(vrcModel, vrcMorphs, vrcDetected.bindings);
+    expect(seeded).toContain('vrc.v_aa');
+    expect(seeded).toContain('vrc.v_pp');
+    expect(seeded).toContain('custom_vowel');
+    expect(seeded).toContain('Fcl_MTH_Fun');
+    expect(seeded).not.toContain('Fcl_EYE_Close');
+
+    const warnings = detectExpressionOverdriveWarnings(vrcModel, vrcMorphs, {
+      expressionWeights: { happy: 0.9, relaxed: 0.7 },
+    });
+    expect(warnings.some((w) => w.kind === 'expression-sum' && w.total > 1)).toBe(true);
+    expect(
+      warnings.some(
+        (w) => w.kind === 'shared-morph' && w.morphName === 'Fcl_MTH_Fun' && w.total > 1,
+      ),
+    ).toBe(true);
   });
 });

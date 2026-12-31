@@ -1317,8 +1317,10 @@ nativeIt('normalizes default Model Character semantic-axis policies in sc2', () 
                       ik: [],
                       springWind: [0, 0, 0],
                       expressionSmoothing: { mode: 'smooth-damp', smoothTimeMs: 120 },
+                      autoMouthMask: nondefault ? false : true,
                     }
                   : {}),
+                ...(nondefault ? { mouthMorphs: [] } : {}),
                 poses: [
                   {
                     id: 'idle',
@@ -1340,6 +1342,7 @@ nativeIt('normalizes default Model Character semantic-axis policies in sc2', () 
                     ...(explicit ? { expressionWeights: {} } : {}),
                     ...(nondefault ? { fadeMs: 0 } : {}),
                     ...(explicit ? { blinkPolicy: nondefault ? 'block' : 'inherit' } : {}),
+                    ...(explicit ? { mouthPolicy: nondefault ? 'blend' : 'override' } : {}),
                   },
                 ],
               },

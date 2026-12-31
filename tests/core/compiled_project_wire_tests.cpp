@@ -1196,6 +1196,155 @@ TEST_CASE(
     CHECK_FALSE(decode_compiled_project(document));
 }
 
+TEST_CASE("Compiled 15-viseme speaking, mouthMorphs, and mouthPolicy validate and gate features",
+          "[character][model][viseme]")
+{
+    auto document = fixture("scene-program");
+    document["resources"]["assets"].push_back(noveltea::core::json_access::parse(R"({
+      "id":"glb-avatar","kind":"model","path":"assets/.prepared-models/glb-avatar/model.ntpm",
+      "aliases":[],
+      "modelSpawn":{
+        "sourceRevision":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "defaultScene":0,"scenes":[{
+          "name":"Scene","roots":[0],"nodeMaterials":[{"node":0,"slots":[],"mesh":0}],
+          "rootKeys":{"Root":0},"textureKeys":{},"unlitMaterials":[],
+          "model":{
+            "asset":{"kind":"asset","id":"glb-avatar"},"scene":0,"activeNodeCount":1,
+            "ozzClipCount":0,
+            "structureHash":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "clipKeys":{},"nodeKeys":{"Root":0},
+            "playbackCatalog":{"nodeCount":1,"writableNodes":[0],"nodeParents":[null],
+              "morphChannels":[{"node":0,"target":0},{"node":0,"target":1}],
+              "morphKeys":{
+                "vrc.v_aa":[{"node":0,"target":0}],
+                "vrc.v_pp":[{"node":0,"target":1}]
+              },
+              "clips":[]
+            }
+          }
+        }]
+      }
+    })")
+                                                  .value());
+    auto& hero = document["definitions"]["characters"][0];
+    hero["profiles"].push_back(noveltea::core::json_access::parse(R"({
+      "id":"world","kind":"model-3d","asset":{"kind":"asset","id":"glb-avatar"},
+      "scene":"Scene","roots":["Root"],"defaultPoseId":"idle","poses":[{"id":"idle"}],
+      "mouthMorphs":["vrc.v_aa","vrc.v_pp"],
+      "autoMouthMask":false,
+      "automaticAnimations":{
+        "blink":null,
+        "speaking":{
+          "loudnessEmphasis":0,
+          "visemeSmoothMs":0,
+          "visemes":{
+            "aa":{"morphWeights":{"vrc.v_aa":1}},
+            "PP":{"morphWeights":{"vrc.v_pp":1}}
+          }
+        }
+      }
+    })")
+                                   .value());
+    hero["expressions"][0]["profiles"].push_back(
+        noveltea::core::json_access::parse(R"({"profileId":"world","mouthPolicy":"blend"})")
+            .value());
+
+    SECTION("Decodes sparse fields and keeps non-VRM raw visemes free of model-3d-vrm")
+    {
+        const auto decoded = decode_compiled_project(document);
+        if (!decoded)
+            for (const auto& diagnostic : decoded.error())
+                WARN(diagnostic.code << ": " << diagnostic.message << " at "
+                                     << diagnostic.json_pointer);
+        REQUIRE(decoded);
+        CHECK_FALSE(decoded.value().required_features().contains("model-3d-vrm"));
+        const auto* character = decoded.value().find_character(CharacterId::create("hero").value());
+        REQUIRE(character);
+        const auto& model = *character->profiles.back().model;
+        REQUIRE(model.mouth_morphs);
+        CHECK(*model.mouth_morphs == std::vector<std::string>{"vrc.v_aa", "vrc.v_pp"});
+        CHECK_FALSE(model.auto_mouth_mask);
+        REQUIRE(model.speaking);
+        CHECK(std::holds_alternative<std::monostate>(model.speaking->target));
+        CHECK(model.speaking->loudness_emphasis == 0.0);
+        CHECK(model.speaking->viseme_smooth_ms == std::optional<std::uint32_t>{0});
+        REQUIRE(model.speaking->visemes.contains(Viseme::aa));
+        CHECK(model.speaking->visemes.at(Viseme::aa).morph_weights.at("vrc.v_aa") == 1.0);
+        CHECK(character->expressions.front().profiles.back().model->mouth_policy ==
+              CharacterExpressionMouthPolicy::Blend);
+
+        auto defaults = document;
+        auto& dp = defaults["definitions"]["characters"][0]["profiles"];
+        auto& p = dp.at(dp.size() - 1);
+        p["mouthMorphs"] = jsoncons::json::array();
+        p.erase("autoMouthMask");
+        p["automaticAnimations"]["speaking"].erase("loudnessEmphasis");
+        p["automaticAnimations"]["speaking"].erase("visemeSmoothMs");
+        auto& ep = defaults["definitions"]["characters"][0]["expressions"][0]["profiles"];
+        ep.at(ep.size() - 1).erase("mouthPolicy");
+        const auto dec_defaults = decode_compiled_project(defaults);
+        REQUIRE(dec_defaults);
+        const auto& dm = *dec_defaults.value()
+                              .find_character(CharacterId::create("hero").value())
+                              ->profiles.back()
+                              .model;
+        REQUIRE(dm.mouth_morphs);
+        CHECK(dm.mouth_morphs->empty());
+        CHECK(dm.auto_mouth_mask);
+        CHECK(dm.speaking->loudness_emphasis == Catch::Approx(0.35));
+        CHECK_FALSE(dm.speaking->viseme_smooth_ms.has_value());
+        CHECK(dec_defaults.value()
+                  .find_character(CharacterId::create("hero").value())
+                  ->expressions.front()
+                  .profiles.back()
+                  .model->mouth_policy == CharacterExpressionMouthPolicy::Override);
+    }
+    SECTION("Rejects mouthPolicy block and lock fail-closed")
+    {
+        for (const auto* invalid : {"block", "lock"}) {
+            auto bad = document;
+            auto& ep = bad["definitions"]["characters"][0]["expressions"][0]["profiles"];
+            ep.at(ep.size() - 1)["mouthPolicy"] = invalid;
+            CHECK_FALSE(decode_compiled_project(bad));
+        }
+    }
+    SECTION("Rejects invalid viseme keys, empty bindings, and out-of-bounds knobs")
+    {
+        auto bad_key = document;
+        bad_key["definitions"]["characters"][0]["profiles"][1]["automaticAnimations"]["speaking"]
+               ["visemes"]["zz"] = jsoncons::json::object(
+                   {{"morphWeights", jsoncons::json::object({{"vrc.v_aa", 1}})}});
+        CHECK_FALSE(decode_compiled_project(bad_key));
+
+        auto empty_binding = document;
+        empty_binding["definitions"]["characters"][0]["profiles"][1]["automaticAnimations"]
+                     ["speaking"]["visemes"]["aa"] = jsoncons::json::object();
+        CHECK_FALSE(decode_compiled_project(empty_binding));
+
+        auto bad_loudness = document;
+        bad_loudness["definitions"]["characters"][0]["profiles"][1]["automaticAnimations"]
+                    ["speaking"]["loudnessEmphasis"] = 1.5;
+        CHECK_FALSE(decode_compiled_project(bad_loudness));
+
+        auto bad_smooth = document;
+        bad_smooth["definitions"]["characters"][0]["profiles"][1]["automaticAnimations"]["speaking"]
+                  ["visemeSmoothMs"] = 600;
+        CHECK_FALSE(decode_compiled_project(bad_smooth));
+    }
+    SECTION("Rejects unknown mouthMorphs selector and duplicates")
+    {
+        auto unknown_morph = document;
+        unknown_morph["definitions"]["characters"][0]["profiles"][1]["mouthMorphs"] =
+            jsoncons::json::array({"missing"});
+        CHECK_FALSE(decode_compiled_project(unknown_morph));
+
+        auto duplicate_morph = document;
+        duplicate_morph["definitions"]["characters"][0]["profiles"][1]["mouthMorphs"] =
+            jsoncons::json::array({"vrc.v_aa", "vrc.v_aa"});
+        CHECK_FALSE(decode_compiled_project(duplicate_morph));
+    }
+}
+
 TEST_CASE("Compiled Model attachments validate references and declare only reachable features",
           "[model][model-ozz]")
 {

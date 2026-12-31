@@ -209,13 +209,19 @@ Json native_project_model_inspection(const fs::path& root, const Json& record)
                 metadata["meta"]["thumbnailDataUrl"] = std::move(thumbnail);
         }
         metadata["expressions"] = Json::array();
-        for (const auto& [name, expression] : vrm.expressions)
+        for (const auto& [name, expression] : vrm.expressions) {
+            Json morph_binds = Json::array();
+            for (const auto& bind : expression.morph_binds)
+                morph_binds.push_back(Json::object(
+                    {{"node", bind.node}, {"target", bind.target}, {"weight", bind.weight}}));
             metadata["expressions"].push_back(
                 Json::object({{"name", name},
                               {"isBinary", expression.is_binary},
                               {"morphBindCount", expression.morph_binds.size()},
+                              {"morphBinds", std::move(morph_binds)},
                               {"colorBindCount", expression.color_binds.size()},
                               {"textureBindCount", expression.texture_binds.size()}}));
+        }
         if (vrm.look_at) {
             const auto& look = *vrm.look_at;
             const auto range = [](const PreparedLookAtRangeMap& map) -> Json {

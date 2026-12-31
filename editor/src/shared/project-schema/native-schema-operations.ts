@@ -19,6 +19,8 @@ export const nativeOperationCatalog = {
   'asset.validate': 'refinement',
   'character.blink-range': 'refinement',
   'character.blink-target': 'refinement',
+  'character.viseme-binding': 'refinement',
+  'character.viseme-bindings-nonempty': 'refinement',
   'editor.recovery-pointer': 'refinement',
   'export.android-profile': 'refinement',
   'export.localization-policy': 'refinement',

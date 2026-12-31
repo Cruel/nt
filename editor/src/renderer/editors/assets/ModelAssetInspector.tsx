@@ -21,6 +21,7 @@ import {
   type ModelBindingTarget,
 } from '@/project/model-binding-operations';
 import type { ModelAssetInspection } from '../../../shared/model-asset-inspection';
+import { detectVisemeRig, type VisemeRigSource } from '../../../shared/model-viseme-detection';
 import {
   parseAssetData,
   modelTextureChannelValues,
@@ -135,6 +136,21 @@ function ModelClipPreview({
       )}
     </>
   );
+}
+
+function visemeSourceLabel(source: VisemeRigSource, t: (key: string) => string): string {
+  switch (source) {
+    case 'vrchat':
+      return t('modelInspector.visemeSourceVrchat');
+    case 'oculus':
+      return t('modelInspector.visemeSourceOculus');
+    case 'arkit':
+      return t('modelInspector.visemeSourceArkit');
+    case 'mixed':
+      return t('modelInspector.visemeSourceMixed');
+    case 'none':
+      return t('modelInspector.visemeSourceNone');
+  }
 }
 
 export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }: Props) {
@@ -377,9 +393,24 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
           {finding.message}
         </p>
       ))}
-      {model && (
+      {model && (() => {
+        const morphOptions = (model.meshes ?? []).flatMap((mesh) =>
+          mesh.morphTargets
+            .filter((target) => target.name)
+            .map((target) => ({ key: target.name, targets: [] })),
+        );
+        const detected = detectVisemeRig(model, morphOptions);
+        return (
         <>
           <HumanoidAssetMetadata model={model} />
+          {detected.detectedCount > 0 && (
+            <p className="text-xs text-muted-foreground">
+              {t('modelInspector.detectedVisemeRig', {
+                source: visemeSourceLabel(detected.source, t),
+                count: detected.detectedCount,
+              })}
+            </p>
+          )}
           <Label>{t('modelInspector.scene')}</Label>
           <Select
             value={sceneIndex === null ? null : String(sceneIndex)}
@@ -890,7 +921,8 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
             />
           )}
         </>
-      )}
+        );
+      })()}
     </section>
   );
 }
