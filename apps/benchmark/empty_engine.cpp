@@ -142,7 +142,8 @@ bool EmptyEngine::prepare(const Options& options, std::string& reason)
 #endif
     config.compiled_project.clear();
     config.load_title_screen = false;
-    config.enable_audio = false;
+    // Viseme Tracks follow the Voice playhead, so speech workloads need the real audio clock.
+    config.enable_audio = options.feature_lab_audio;
     if (workload_ != EngineWorkload::EmptyEngine) {
 #if defined(__ANDROID__)
         const char* preference = SDL_GetPrefPath("org.noveltea", "benchmark");
@@ -292,6 +293,7 @@ void EmptyEngine::diagnostic_frame(DiagnosticObservation& observation)
         observation.spatial_color_allocations = counters.color_target_allocations;
         observation.spatial_depth_allocations = counters.depth_target_allocations;
         observation.spatial_merged_quads = counters.merged_quads;
+        observation.dynamic_morph_allocations = counters.dynamic_morph_vertex_buffer_allocations;
         const auto [structures, batches] = EngineTooling::spatial_world_rebuild_counts(*engine_);
         observation.unchanged_structure_rebuilds = structures;
         observation.unchanged_batch_rebuilds = batches;

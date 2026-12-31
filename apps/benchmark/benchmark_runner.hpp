@@ -88,6 +88,7 @@ struct DiagnosticObservation {
     std::optional<uint32_t> spatial_color_allocations;
     std::optional<uint32_t> spatial_depth_allocations;
     std::optional<uint32_t> spatial_merged_quads;
+    std::optional<uint32_t> dynamic_morph_allocations;
     std::optional<uint32_t> unchanged_structure_rebuilds;
     std::optional<uint32_t> unchanged_batch_rebuilds;
     std::optional<uint32_t> controller_callbacks_invoked;
@@ -132,6 +133,7 @@ struct DiagnosticSummary {
     CounterSummary spatial_color_allocations;
     CounterSummary spatial_depth_allocations;
     CounterSummary spatial_merged_quads;
+    CounterSummary dynamic_morph_allocations;
     CounterSummary unchanged_structure_rebuilds;
     CounterSummary unchanged_batch_rebuilds;
     CounterSummary controller_callbacks_invoked;

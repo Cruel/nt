@@ -589,11 +589,13 @@ int main()
     Options feature_lab;
     feature_lab.scenario = "engine-feature-lab";
     feature_lab.feature_lab_package = "local/feature-lab.ntpkg";
+    feature_lab.feature_lab_audio = true;
     const auto feature_encoded = parse_json(encode_configuration(feature_lab));
     Options feature_decoded;
     if (!check(decode_configuration(json_access::dump(feature_encoded), feature_decoded, error) &&
                    feature_decoded.scenario == "engine-feature-lab" &&
                    feature_decoded.feature_lab_package == feature_lab.feature_lab_package &&
+                   feature_decoded.feature_lab_audio &&
                    parse_json(encode_configuration(feature_decoded)) == feature_encoded,
                "optional Feature Lab path roundtrips explicitly"))
         return 1;

@@ -73,6 +73,7 @@ void print_usage()
               "video-decode|video-upload|video-present|"
               "asset-source-read|asset-project-prepare|asset-texture-realize]");
     std::puts("       [--clock-policy realtime|fixed-step] [--feature-lab-package FILE]");
+    std::puts("       [--feature-lab-audio]");
     std::puts("       [--cpu-work-units 1..4096] (CPU work size; asset scenarios 1..64)");
     std::puts("       [--asset-cache cold|warm] (asset scenarios only; no OS-cache eviction)");
     std::puts("       [--native-quads 1..2048] [--native-glyphs 1..4096]");
@@ -1424,6 +1425,7 @@ int run_dashboard(Options options)
         if (quick) {
             run_options.clock_policy = "realtime";
             run_options.feature_lab_package.clear();
+            run_options.feature_lab_audio = false;
         }
         run_options.quick_suite = quick;
 #if defined(__ANDROID__)
@@ -1889,6 +1891,7 @@ int run(const Options& options)
             noveltea::benchmark::reference_scenario_options(options, options.scenario);
         suite_options.clock_policy = "realtime";
         suite_options.feature_lab_package.clear();
+        suite_options.feature_lab_audio = false;
         std::vector<Environment> environments;
         const SuiteResult suite =
             run_native_quick_suite(suite_options, graphics, clock, environments);

@@ -118,6 +118,10 @@ bool parse_options(int argc, const char* const argv[], Options& options, std::st
             options.transparent_overlay = false;
             continue;
         }
+        if (flag == "--feature-lab-audio") {
+            options.feature_lab_audio = true;
+            continue;
+        }
         if (flag == "--raw-samples") {
             has_cli_settings = true;
             options.raw_samples = true;
@@ -545,8 +549,10 @@ Options reference_scenario_options(const Options& base, std::string_view scenari
 {
     Options selected = base;
     selected.scenario = scenario;
-    if (scenario != "engine-feature-lab")
+    if (scenario != "engine-feature-lab") {
         selected.feature_lab_package.clear();
+        selected.feature_lab_audio = false;
+    }
     if (scenario != "engine-compiled-empty" && scenario != "engine-compiled-menu" &&
         scenario != "engine-feature-lab")
         selected.clock_policy = "realtime";
@@ -599,7 +605,8 @@ bool validate_reference_options(const Options& options, std::string& reason)
                                   options.scenario == "engine-feature-lab";
     if ((options.clock_policy != "realtime" && options.clock_policy != "fixed-step") ||
         (options.clock_policy == "fixed-step" && !project_scenario) ||
-        (!options.feature_lab_package.empty() && options.scenario != "engine-feature-lab")) {
+        ((!options.feature_lab_package.empty() || options.feature_lab_audio) &&
+         options.scenario != "engine-feature-lab")) {
         reason = "fixed-step clock requires a Compiled Project scenario; package path requires "
                  "Feature Lab";
         return false;

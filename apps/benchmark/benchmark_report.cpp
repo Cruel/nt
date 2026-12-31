@@ -144,7 +144,8 @@ Json configuration(const Options& options)
                                    {"text_mode", options.ui_text_mode},
                                    {"redraw", options.ui_redraw}});
     else if (options.scenario == "engine-feature-lab")
-        parameters = Json::object({{"package_path", options.feature_lab_package}});
+        parameters = Json::object(
+            {{"package_path", options.feature_lab_package}, {"audio", options.feature_lab_audio}});
     else if (options.scenario == "raw-bgfx-draw-calls")
         parameters = Json::object({{"draw_calls", options.draw_calls},
                                    {"quad_count", options.quad_count},
@@ -254,6 +255,7 @@ Json diagnostic_result(const DiagnosticSummary& value)
          {"spatial_color_allocations", counter_summary(value.spatial_color_allocations)},
          {"spatial_depth_allocations", counter_summary(value.spatial_depth_allocations)},
          {"spatial_merged_quads", counter_summary(value.spatial_merged_quads)},
+         {"dynamic_morph_allocations", counter_summary(value.dynamic_morph_allocations)},
          {"unchanged_structure_rebuilds", counter_summary(value.unchanged_structure_rebuilds)},
          {"unchanged_batch_rebuilds", counter_summary(value.unchanged_batch_rebuilds)},
          {"controller_callbacks_invoked", counter_summary(value.controller_callbacks_invoked)},
@@ -439,9 +441,10 @@ bool decode_configuration(std::string_view source, Options& options, std::string
             return false;
         }
     } else if (scenario == "engine-feature-lab") {
-        if (!has_fields(parameters, {"package_path"}) ||
-            !member_or_null(parameters, "package_path").is_string()) {
-            reason = "invalid Feature Lab package path";
+        if (!has_fields(parameters, {"package_path", "audio"}) ||
+            !member_or_null(parameters, "package_path").is_string() ||
+            !member_or_null(parameters, "audio").is_bool()) {
+            reason = "invalid Feature Lab package path or audio setting";
             return false;
         }
     } else if (is_ui_effects_scenario(scenario)) {
@@ -594,8 +597,10 @@ bool decode_configuration(std::string_view source, Options& options, std::string
         next.cpu_work_units = static_cast<uint32_t>(u64(parameters, "work_units"));
     if (is_asset_scenario(scenario))
         next.asset_cache = str(parameters, "cache");
-    if (scenario == "engine-feature-lab")
+    if (scenario == "engine-feature-lab") {
         next.feature_lab_package = str(parameters, "package_path");
+        next.feature_lab_audio = boolean(parameters, "audio");
+    }
     if (is_ui_effects_scenario(scenario)) {
         next.ui_clipping = static_cast<uint32_t>(u64(parameters, "clipping"));
         next.ui_transforms = static_cast<uint32_t>(u64(parameters, "transforms"));

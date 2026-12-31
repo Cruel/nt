@@ -284,7 +284,7 @@ def main():
     parser.add_argument("--check-phase3-gates", action="store_true",
                         help="Require Phase 3 spatial parity and text frame budget")
     parser.add_argument("--check-phase4-gates", action="store_true",
-                        help="Require matched #653 timing and zero idle Controller work")
+                        help="Require matched #653 timing and zero idle Controller or morph work")
     parser.add_argument("--matched-baseline", type=Path,
                         help="Fresh historical #653 report directory for Room–Stage parity")
     parser.add_argument("--prepare-only", action="store_true")
@@ -500,7 +500,8 @@ def check_matched_baseline(output, candidate, baseline_dir, *, phase4=False):
                 if phase4:
                     limits.update(spatial_passes=4, unchanged_structure_rebuilds=0,
                                   controller_callbacks_invoked=0,
-                                  controller_transient_nodes_allocated=0)
+                                  controller_transient_nodes_allocated=0,
+                                  dynamic_morph_allocations=0)
                     # The separate motion fixture intentionally rebuilds moving batches;
                     # zero unchanged rebuilds applies to the pinned #653 workloads.
                     if name != "motion":

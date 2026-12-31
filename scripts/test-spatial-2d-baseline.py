@@ -203,6 +203,7 @@ class MatchedParity(unittest.TestCase):
                                                ("unchanged_batch_rebuilds", 0),
                                                ("controller_callbacks_invoked", 0),
                                                ("controller_transient_nodes_allocated", 0),
+                                               ("dynamic_morph_allocations", 0),
                                                ("spatial_merged_quads", merge))}
                 trial = {"outcome": "complete", "measured_frames": 300, "raw_samples": [0] * 300,
                          "frame_wall_ms": {"p50_ms": p50, "p95_ms": 20}, "diagnostic": counters}

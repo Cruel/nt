@@ -366,6 +366,8 @@ DiagnosticSummary summarize_diagnostics(const std::vector<DiagnosticObservation>
         diagnostic_counts(observations, &DiagnosticObservation::spatial_depth_allocations);
     result.spatial_merged_quads =
         diagnostic_counts(observations, &DiagnosticObservation::spatial_merged_quads);
+    result.dynamic_morph_allocations =
+        diagnostic_counts(observations, &DiagnosticObservation::dynamic_morph_allocations);
     result.unchanged_structure_rebuilds =
         diagnostic_counts(observations, &DiagnosticObservation::unchanged_structure_rebuilds);
     result.unchanged_batch_rebuilds =

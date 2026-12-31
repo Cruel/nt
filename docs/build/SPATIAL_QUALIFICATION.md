@@ -1,9 +1,10 @@
 # Spatial qualification: 2D performance and reference fixtures
 
-Two procedures for changes to Stages, cameras, transitions or the renderer. Both are V2 checks, not part of
+Three procedures for changes to Stages, cameras, transitions or the renderer. Both are V2 checks, not part of
 ordinary tickets:
 
 - **2D performance gate:** an ordinary 2D game must not become slower or use more GPU targets.
+- **High-morph avatar gate:** one speaking VRM avatar must fit in a frame without allocating per frame.
 - **Reference fixtures:** small Projects played in the real player, with their pixels checked.
 
 For a single change, start with the readback tests in [Renderer](../rendering/RENDERER.md).
@@ -63,7 +64,7 @@ The output folder must not exist yet. For a quick check that the packages still 
 | Gate | Requires |
 | --- | --- |
 | `--matched-baseline` | Median p50 at most 5% and p95 at most 10% above the historical run. At most 14 spatial passes and one color target. No depth targets, and no unchanged rebuilds in `static`. `motion` still merges its quads |
-| `--check-phase4-gates`, with the above | Also at most 4 spatial passes, no unchanged rebuilds in `static` or `active`, and no Stage Controller work |
+| `--check-phase4-gates`, with the above | Also at most 4 spatial passes, no unchanged rebuilds in `static` or `active`, no Stage Controller work, and no morph buffers |
 | `--workload phase3 --check-phase3-gates` | Exactly 4 passes, no depth targets, no unchanged rebuilds, and a text p95 of at most 16.67 ms |
 | `--workload all --check-phase2-gates` | Compares with times recorded on one old host. Use only on that setup (Debug, GNU 12.2.0, X11 software OpenGL) |
 
@@ -82,6 +83,7 @@ The diagnostic run records these separately from bgfx's own statistics.
 | `spatial_passes` | Spatial views used in the frame, without UI, text and media |
 | `spatial_merged_quads` | Draw calls saved in the frame by merging quads |
 | `spatial_color_allocations`, `spatial_depth_allocations` | Spatial render targets created since the renderer started |
+| `dynamic_morph_allocations` | Vertex buffers created for morphed Models since the renderer started |
 | `unchanged_structure_rebuilds` | Times an unchanged snapshot was applied again, in total |
 | `unchanged_batch_rebuilds` | Batch rebuilds of an unchanged snapshot, in total. Motion causes these too |
 
@@ -98,6 +100,30 @@ The script pins the Feature Lab revision and every conversion step by hash and r
 to the script. Do not replace it with the current Feature Lab, because then the two runs differ. Afterwards
 run `python3 scripts/test-spatial-2d-baseline.py`. It tests the conversion and the gates, not performance.
 Without the editor's Node packages it skips the YAML conversion tests.
+
+## High-morph avatar gate
+
+`scripts/expressive-avatar-benchmark.py` measures one VRM avatar with more than 64 morphs, from a copy of Feature
+Lab. It needs the Feature Lab models and the packaged CLI, which has the pinned FFmpeg.
+
+```sh
+cmake --preset linux-benchmark-release
+cmake --build --preset linux-benchmark-release --target noveltea-benchmark-app
+xvfb-run -a python3 scripts/expressive-avatar-benchmark.py --require-clean \
+  --cli build/cli/linux/noveltea \
+  --benchmark build/linux-benchmark-release/apps/benchmark/noveltea-benchmark-app \
+  --output build/reports/expressive-avatar
+```
+
+| Workload | Contents |
+| --- | --- |
+| `speaking` | A voiced line with a Viseme Track, a whole-face Expression, blinks, gaze shifts, an idle clip and spring bones |
+| `settled` | The same avatar at rest |
+
+It passes when neither workload creates a morph buffer while measuring, and `speaking` keeps `cpu_operation_ms`
+p95 at or below 16.67 ms. That number is processor time, but software rendering inflates it, so record which GPU
+was used. `--feature-lab-audio` turns on the audio device in the benchmark app; without it no Voice plays and the
+mouth stays still.
 
 ## Reference fixtures
 

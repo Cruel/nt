@@ -22,6 +22,7 @@ struct Options {
     std::string profile = "clean";
     std::string clock_policy = "realtime"; // Full Engine workloads may use fixed 60 Hz steps.
     std::string feature_lab_package;       // Optional exported .ntpkg, staged before warmup.
+    bool feature_lab_audio = false;
     bool vsync = false;
     bool native_resolution = false; // Use display pixel dimensions instead of explicit window size.
     std::string capacity_dimension; // Empty disables search; geometry, ui, pixels.
