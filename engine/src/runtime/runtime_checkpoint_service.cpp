@@ -401,7 +401,9 @@ RuntimeCheckpointService::rollback_boundary(const core::SessionState& session) c
         !session.blocker())
         return RollbackBoundary{Kind::Room, 0, session.room_entry_sequence(), std::nullopt};
     if (stack.empty() || std::ranges::any_of(stack, [](const auto& frame) {
-            return std::holds_alternative<core::RoomTransitionFrame>(frame);
+            const auto* transition = std::get_if<core::RoomTransitionFrame>(&frame);
+            return transition &&
+                   transition->position.stage != core::RoomTransitionStage::AfterEnter;
         }))
         return std::nullopt;
     const auto* scene = std::get_if<core::SceneFrame>(&stack.back());

@@ -1137,14 +1137,26 @@ int tests_from_native_runtime(const Arguments& incoming)
     if (flags)
         request["verifySpatial"] = true;
     Json prepared_model_entries = Json::array();
+    Json prepared_audio_paths = Json::array();
     for (const auto values = json_access::value_or(options, "fileEntries", Json(Json::array()));
          const auto& item : values.array_range()) {
         const auto path = json_access::value_or(item, "packagePath", std::string{});
         if (path.starts_with("assets/.prepared-models/") && path.ends_with("/model.ntpm"))
             prepared_model_entries.push_back(item);
+        else if (path.starts_with("assets/.prepared-audio/") && !path.ends_with(".ntsp")) {
+            const auto source_text = json_access::value_or(item, "source", std::string{});
+            std::error_code error;
+            if (!source_text.empty() &&
+                std::filesystem::is_regular_file(native_path_from_utf8(source_text), error) &&
+                !error &&
+                std::filesystem::file_size(native_path_from_utf8(source_text), error) > 0 && !error)
+                prepared_audio_paths.push_back(path);
+        }
     }
     if (!prepared_model_entries.empty())
         request["preparedModelEntries"] = std::move(prepared_model_entries);
+    if (!prepared_audio_paths.empty())
+        request["preparedAudioPaths"] = std::move(prepared_audio_paths);
     for (const auto values = json_access::value_or(options, "textEntries", Json(Json::array()));
          const auto& item : values.array_range()) {
         if (json_access::value_or(item, "packagePath", std::string("")) ==

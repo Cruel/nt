@@ -117,6 +117,11 @@ public:
         refresh_image_paths();
     }
 
+    void set_prepared_audio_paths(std::unordered_set<std::string> paths)
+    {
+        m_package_prepared_audio = std::move(paths);
+    }
+
     void rebind_package(const LoadedCompiledPackage& package)
     {
         m_project = &package.project();
@@ -291,7 +296,8 @@ private:
                                   ? resolved->path
                                   : "project:/" + resolved->path;
             auto bytes = m_sources->read_script_source(path);
-            if (!bytes || bytes.value_if()->empty())
+            if ((!bytes || bytes.value_if()->empty()) &&
+                !m_package_prepared_audio.contains(resolved->path))
                 return Result<void, Diagnostics>::failure(
                     {{.code = "audio.missing_asset_source",
                       .message = "Resolved audio asset source is unavailable: " + resolved->path}});
@@ -305,6 +311,7 @@ private:
     bool m_verify_audio_sources = false;
     const noveltea::runtime::ScriptSourcePort* m_sources = nullptr;
     std::map<AssetId, std::string> m_image_paths;
+    std::unordered_set<std::string> m_package_prepared_audio;
     mutable std::map<std::string, std::optional<noveltea::assets::RegionMaskCoverage>> m_masks;
 };
 
@@ -983,6 +990,18 @@ Json run_compiled_playback(const Json& request, bool immutable_resources = false
             sources.add("project:/" + path, *bytes);
         }
     }
+    std::unordered_set<std::string> prepared_audio_paths;
+    if (const auto* entries = json_access::member(request, "preparedAudioPaths"); entries) {
+        if (!entries->is_array())
+            return fail("Prepared Audio paths must be an array.");
+        for (const auto& entry : entries->array_range()) {
+            if (!entry.is_string())
+                return fail("Prepared Audio path must be a string.");
+            const auto path = entry.as<std::string>();
+            if (path.starts_with("assets/.prepared-audio/") && safe_project_relative_path(path))
+                prepared_audio_paths.insert(path);
+        }
+    }
 
     noveltea::script::ScriptRuntime scripts;
     auto initialized = scripts.initialize({&sources});
@@ -1096,6 +1115,7 @@ Json run_compiled_playback(const Json& request, bool immutable_resources = false
         prestart_profiles.push_back(profile.state());
     }
     std::unique_ptr<noveltea::script::ScriptRuntime> replacement_scripts;
+    presentation->set_prepared_audio_paths(prepared_audio_paths);
     auto runtime = load_headless_running_game(
         std::move(*input.value_if()), scripts, *presentation, saves, sources,
         {.repository = &profile}, {.capture_rollback = needs_rollback},
@@ -1280,6 +1300,7 @@ Json run_compiled_playback(const Json& request, bool immutable_resources = false
             candidate_presentation->bind_drop_sources(
                 running_game.package().project(), running_game.runtime_locale(), sources,
                 profile.settings().preferences().voice_locale, has_project_root);
+            candidate_presentation->set_prepared_audio_paths(prepared_audio_paths);
             candidate_presentation->rebind_package(running_game.package());
             auto candidate =
                 load ? running_game.prepare_load_candidate(load->slot, *candidate_scripts,
@@ -1887,6 +1908,8 @@ Json run_test_suite_impl(const Json& request, bool immutable_resources = false,
             preflight_request["preparedMediaManifest"] = *media;
         if (auto* models = json_access::member(request, "preparedModelEntries"); models)
             preflight_request["preparedModelEntries"] = *models;
+        if (auto* audio = json_access::member(request, "preparedAudioPaths"); audio)
+            preflight_request["preparedAudioPaths"] = *audio;
         if (auto* variants = json_access::member(request, "shaderVariants"); variants)
             preflight_request["shaderVariants"] = *variants;
         const auto preflight =
@@ -1944,6 +1967,8 @@ Json run_test_suite_impl(const Json& request, bool immutable_resources = false,
             single_request["preparedMediaManifest"] = *media;
         if (auto* models = json_access::member(request, "preparedModelEntries"); models)
             single_request["preparedModelEntries"] = *models;
+        if (auto* audio = json_access::member(request, "preparedAudioPaths"); audio)
+            single_request["preparedAudioPaths"] = *audio;
         if (auto* variants = json_access::member(request, "shaderVariants"); variants)
             single_request["shaderVariants"] = *variants;
         if (immutable_resources)
