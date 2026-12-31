@@ -2107,6 +2107,10 @@ void certify_deferred_cache_hit_asset_proof(const std::filesystem::path& source)
 
 int main(int argc, char** argv)
 {
+    // Shutdown validation must run before static teardown.
+    struct ReleaseNativeResident {
+        ~ReleaseNativeResident() { noveltea::tooling::release_native_disk_validation_owner(); }
+    } release_resident;
     try {
         if (argc == 3 && std::string_view(argv[1]) == "--icon-references") {
             certify_icon_references(argv[2]);

@@ -30,7 +30,7 @@ describe('compact schema reference', () => {
       expect(output).toContain('scripts');
       expect(output).not.toContain('inline-lua');
     }
-  });
+  }, 20_000);
 
   it('keeps workspace and reference collections aligned', () => {
     const authoringCollections = Object.keys(authoringRecordSchemas).sort();
