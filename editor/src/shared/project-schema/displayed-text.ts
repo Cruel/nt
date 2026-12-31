@@ -203,6 +203,19 @@ export function displayedTextLength(source: string, markup: DisplayedTextMarkup)
   return displayedTextUnits(source, markup).length;
 }
 
+/** One readable label per displayed unit, for showing clean prose with cue placements. */
+export function displayedTextLabels(source: string, markup: DisplayedTextMarkup): string[] {
+  const names = Array.from(source.matchAll(messageTokenPattern), (match) => match[1]).filter(
+    (name) => name !== undefined,
+  );
+  return displayedTextUnits(source, markup).map((unit) => {
+    if (unit === '\uFFFC') return '\u25A3';
+    return unit.startsWith(argumentAtom)
+      ? `{${names.shift() ?? ''}}${unit.slice(argumentAtom.length)}`
+      : unit;
+  });
+}
+
 interface TextPattern {
   kind: string;
   text?: string;
@@ -219,6 +232,20 @@ export function displayedMessageLength(
       ? Math.min(...Object.values(pattern.cases).map(shortest))
       : displayedTextLength(pattern.text ?? '', markup);
   return message.pattern ? shortest(message.pattern) : displayedTextLength(message.text, markup);
+}
+
+/** Labels of the text placements are measured against: the shortest leaf of a pattern. */
+export function displayedMessageLabels(
+  message: { text: string; pattern?: TextPattern },
+  markup: DisplayedTextMarkup,
+): string[] {
+  const shortest = (pattern: TextPattern): string[] =>
+    pattern.cases
+      ? Object.values(pattern.cases)
+          .map(shortest)
+          .reduce((best, labels) => (labels.length < best.length ? labels : best))
+      : displayedTextLabels(pattern.text ?? '', markup);
+  return message.pattern ? shortest(message.pattern) : displayedTextLabels(message.text, markup);
 }
 
 export function compareCuePositions(left: CuePosition, right: CuePosition): number {
@@ -334,7 +361,8 @@ export function rebaseCuePlacements<T extends { position: CuePosition }>(
   return cues.map((cue) => {
     const start = move(cue.position.start);
     const position: CuePosition = { ...cue.position, start };
-    if (cue.position.end !== undefined) position.end = Math.max(move(cue.position.end), start + 1);
+    // Deleting a whole phrase leaves an empty span for validation to report, not a guess.
+    if (cue.position.end !== undefined) position.end = move(cue.position.end);
     return { ...cue, position };
   });
 }

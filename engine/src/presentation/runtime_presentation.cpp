@@ -3,6 +3,7 @@
 
 #include "noveltea/presentation/room_presentation.hpp"
 #include "noveltea/presentation/room_stage_projection.hpp"
+#include "noveltea/core/dialogue_cues.hpp"
 #include "noveltea/core/property_resolver.hpp"
 #include "noveltea/core/session_state.hpp"
 #include "noveltea/core/stage_motion.hpp"
@@ -378,6 +379,7 @@ struct ActorSource {
     bool desired_override = false;
     std::optional<PresentationOwner> desired_owner;
     double expression_weight = 1.0;
+    std::optional<ExpressionChannel> expression_channel = std::nullopt;
 };
 
 template<class SemanticEntry>
@@ -844,6 +846,8 @@ void append_actor(const CompiledProject& project, const runtime::RuntimeWorld& w
         actor.speaking, diagnostics);
     if (profile->model && !model)
         return;
+    if (model && model->attachment.character)
+        model->attachment.character->expression_channel = actor.expression_channel;
     result.actors.push_back(PresentationActor{actor.key,
                                               actor.desired_owner,
                                               actor.character,
@@ -865,7 +869,8 @@ void append_actor(const CompiledProject& project, const runtime::RuntimeWorld& w
                                               actor.presentation_complete,
                                               actor.speaking,
                                               std::move(model),
-                                              actor.expression_weight});
+                                              actor.expression_weight,
+                                              actor.expression_channel});
 }
 
 Result<PresentationEnvironmentInstanceId, Diagnostics>
@@ -1539,10 +1544,12 @@ RoomLoweringDraftBuilder::prepare(const CompiledProject& project,
     return Result<PresentationLoweringDraft, Diagnostics>::success(std::move(result));
 }
 
-Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
-    const CompiledProject& project, const runtime::RuntimeWorld& world, const SessionState& state,
-    const ResolvedRoomPresentation* room_presentation,
-    const std::vector<SceneStageRoomPresentation>* scene_stages, StageProjectionTransaction* stages)
+Result<PresentationLoweringDraft, Diagnostics>
+PresentationProjector::prepare(const CompiledProject& project, const runtime::RuntimeWorld& world,
+                               const SessionState& state,
+                               const ResolvedRoomPresentation* room_presentation,
+                               const std::vector<SceneStageRoomPresentation>* scene_stages,
+                               StageProjectionTransaction* stages, std::string_view locale)
 {
     PresentationLoweringDraft result;
     Diagnostics diagnostics;
@@ -1907,6 +1914,7 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
     const auto* dialogue =
         dialogue_frame == nullptr ? nullptr : project.find_dialogue(dialogue_frame->dialogue);
     if (dialogue_frame != nullptr && dialogue != nullptr) {
+        const auto* span = active_expression_span(project, state, locale);
         for (std::size_t index = 0; index < dialogue_frame->stage_slots.size(); ++index) {
             const auto& slot_state = dialogue_frame->stage_slots[index];
             if (!slot_state.value)
@@ -1934,6 +1942,13 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
             const bool speaking = slot_definition->speaker_sync && state.presented_text() &&
                                   state.presented_text()->speaker &&
                                   *state.presented_text()->speaker == slot_state.value->character;
+            // The slot keeps its durable Expression, so ending the span shows its latest value.
+            const auto* temporary = speaking ? span : nullptr;
+            std::optional<ExpressionChannel> channel;
+            if (slot_definition->speaker_sync)
+                channel.emplace(temporary ? std::optional{ExpressionSpanPresentation{
+                                                temporary->id, temporary->fade}}
+                                          : std::nullopt);
             const auto order =
                 index > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())
                     ? std::numeric_limits<std::int32_t>::max()
@@ -1943,14 +1958,15 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
                 ActorSource{
                     ScopedActorKey{std::move(*instance.value_if())}, slot_state.value->character,
                     slot_state.value->profile_id, slot_state.value->pose_id,
-                    slot_state.value->expression_id, slot_state.value->appearance_id,
-                    character->defaults.idle_id,
+                    temporary ? temporary->expression_id : slot_state.value->expression_id,
+                    slot_state.value->appearance_id, character->defaults.idle_id,
                     ActorLogicalPlacement{slot_state.value->position, slot_state.value->offset,
                                           slot_state.value->scale},
                     std::nullopt, std::nullopt, order, true, slot_state.value->visible, true,
                     speaking, true,
                     DialoguePresentationOwner{dialogue_frame->frame_id, dialogue_frame->dialogue},
-                    slot_state.value->expression_weight},
+                    temporary ? temporary->expression_weight : slot_state.value->expression_weight,
+                    std::move(channel)},
                 result, diagnostics);
         }
     }

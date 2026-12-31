@@ -366,6 +366,40 @@ describe('authoring dialogues schema', () => {
     expect(decodeSparseRecordYaml('dialogues', yaml)).toMatchObject({ data });
   });
 
+  it('admits fades only on Expression spans', () => {
+    const project = createAuthoringProject();
+    const diagnostics = (end: number | undefined, fadeInMs: number) => {
+      const data = defaultDialogueData('Intro');
+      const block = data.blocks[0]!;
+      if (block.type !== 'sequence' || block.segments[0]?.type !== 'line')
+        throw new Error('Expected default line.');
+      block.segments[0].text = { source: { kind: 'inline', text: 'Hello' }, markup: 'plain' };
+      block.segments[0].cues = [
+        {
+          id: 'face',
+          kind: 'speaker-expression',
+          position: { start: 1, order: 0, ...(end === undefined ? {} : { end }) },
+          expressionId: 'neutral',
+          fadeInMs,
+        },
+      ];
+      project.dialogues.intro = {
+        id: 'intro',
+        label: 'Intro',
+        data: dialogueDataSchema.parse(data),
+      };
+      return validateDialogueData(project, 'intro', project.dialogues.intro)
+        .map((item) => item.message)
+        .filter((message) => /fade|span/i.test(message));
+    };
+    expect(diagnostics(3, 120)).toEqual([]);
+    expect(diagnostics(undefined, 0)).toEqual([]);
+    expect(diagnostics(undefined, 120)).toEqual(['Only an Expression span can fade.']);
+    // Deleting the marked words leaves a repairable empty span.
+    expect(diagnostics(1, 0)).toEqual(['Cue span end must be greater than its start.']);
+    expect(() => diagnostics(3, 10_001)).toThrow();
+  });
+
   it('keeps Expression weights sparse in YAML and bounded in the schema', () => {
     const project = createAuthoringProject();
     project.characters.iris = { id: 'iris', label: 'Iris', data: defaultCharacterData('Iris') };

@@ -204,7 +204,7 @@ core::Result<void, core::Diagnostics>
 prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* dormant,
                StageSpriteKey key, const core::Visual& visual, bool world, bool panel_material,
                SpriteResourceResolver& resources, bool refresh_resources, bool retain_video_stream,
-               const Clock& clock, const ControlledStagePlayback* playback);
+               const Clock& clock, const ControlledStagePlayback* playback, bool settle = false);
 void prepare_dormant_motions(
     DormantMotions& dormant, const Sprites& sprites, const core::StageSnapshot& snapshot,
     const Sprites* previous, const DormantMotions* previous_dormant, bool retain_video_streams,

@@ -4183,5 +4183,61 @@
     "resources": "⟦{{width}} × {{height}} · {{attachments}} áţţáçħḿëñţš · {{format}} · {{slots}} ƥøøľ šľøţš · {{views}} vïëŵš · {{kib}} KiB⟧",
     "particleResources": "⟦{{maxParticles}} ḿáẋ ƥářţïçľëš · {{width}} × {{height}} · {{attachments}} áţţáçħḿëñţš · {{format}} · {{slots}} ƥøøľ šľøţš · {{views}} vïëŵš · {{kib}} KiB⟧",
     "failed": "⟦Ţħë šïḿüľáţïøñ çøḿḿáñď ŵáš řëĵëçţëď.⟧"
+  },
+  "cueText": {
+    "title": "⟦Cues⟧",
+    "help": "⟦Click the text to place the caret, or drag over words to select them, then add a cue. Drag a highlight edge to move it.⟧",
+    "lineText": "⟦Line text with cues⟧",
+    "translationText": "⟦{{label}} text with cues⟧",
+    "empty": "⟦No displayed text⟧",
+    "caretAt": "⟦Caret at {{position}}⟧",
+    "selected": "⟦Selected {{start}} to {{end}}⟧",
+    "cue": "⟦{{kind}} cue {{id}}⟧",
+    "startHandle": "⟦Start of {{kind}} cue {{id}}⟧",
+    "endHandle": "⟦End of {{kind}} cue {{id}}⟧",
+    "repairSpan": "⟦Use selection⟧",
+    "repairSpanHint": "⟦Select the words this cue should cover first.⟧",
+    "repairPoint": "⟦Move to caret⟧",
+    "remove": "⟦Remove cue⟧",
+    "kinds": {
+      "speaker-expression": "⟦Expression⟧",
+      "voice": "⟦Voice⟧",
+      "sound-effect": "⟦Sound Effect⟧",
+      "stage": "⟦Stage⟧",
+      "media": "⟦Media⟧",
+      "gesture": "⟦Gesture⟧",
+      "camera": "⟦Camera⟧",
+      "audio-filter": "⟦Audio Filter⟧",
+      "model-playback": "⟦Model playback⟧"
+    },
+    "issues": {
+      "span-unsupported": "⟦Cue {{id}} does not support a span.⟧",
+      "span-invalid": "⟦Cue {{id}} no longer covers any text.⟧",
+      "out-of-range": "⟦Cue {{id}} is beyond the displayed text.⟧",
+      "duplicate": "⟦Cue {{id}} shares its start and order with another cue.⟧",
+      "overlap": "⟦Cue {{id}} overlaps another span of the same kind.⟧",
+      "order": "⟦Cue {{id}} is out of order.⟧"
+    },
+    "commands": {
+      "move": "⟦Move Dialogue cue⟧",
+      "remove": "⟦Remove Dialogue cue⟧",
+      "addExpression": "⟦Add Dialogue Expression cue⟧"
+    },
+    "expression": {
+      "add": "⟦Add Expression⟧",
+      "needsSpeaker": "⟦Choose a speaker for this Line first.⟧",
+      "expression": "⟦Expression⟧",
+      "fadeInMs": "⟦Fade in (ms)⟧",
+      "fadeOutMs": "⟦Fade out (ms)⟧",
+      "easing": "⟦Easing⟧",
+      "spanHint": "⟦Temporary. The current Expression returns when the span ends.⟧",
+      "pointHint": "⟦Changes the Expression from here on. Set End to make it temporary.⟧",
+      "easings": {
+        "linear": "⟦Linear⟧",
+        "ease-in": "⟦Ease in⟧",
+        "ease-out": "⟦Ease out⟧",
+        "ease-in-out": "⟦Ease in and out⟧"
+      }
+    }
   }
 }

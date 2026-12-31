@@ -68,15 +68,17 @@ RuntimePresentationModel::project(const core::CompiledProject& project,
                                   const core::SessionState& state,
                                   const core::ResolvedRoomPresentation* room_presentation,
                                   const std::vector<core::SceneStageRoomPresentation>* scene_stages,
-                                  core::StageProjectionTransaction* stages) const
+                                  core::StageProjectionTransaction* stages,
+                                  std::string_view locale) const
 {
     using Result = core::Result<core::RuntimePresentationSnapshot, core::Diagnostics>;
     // RuntimeSession supplies the transactional occurrence owner. Independent
     // projections still build an actual Stage graph, never a family snapshot.
     const core::StageOccurrences empty;
     core::StageProjectionTransaction standalone{empty};
-    auto prepared = core::PresentationProjector::prepare(
-        project, world, state, room_presentation, scene_stages, stages ? stages : &standalone);
+    auto prepared =
+        core::PresentationProjector::prepare(project, world, state, room_presentation, scene_stages,
+                                             stages ? stages : &standalone, locale);
     if (!prepared)
         return Result::failure(std::move(prepared).error());
     auto publication = std::move(prepared).value().publication;

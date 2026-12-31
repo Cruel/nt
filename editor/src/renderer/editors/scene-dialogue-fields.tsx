@@ -33,6 +33,7 @@ export function SemanticNumberInput({
   pathParts,
   value,
   mode = 'decimal',
+  optional = false,
   onChange,
   onBlur,
   ...props
@@ -42,6 +43,8 @@ export function SemanticNumberInput({
   pathParts: readonly string[];
   value: number | '';
   mode?: 'decimal' | 'integer';
+  /** Empty text clears the value instead of waiting for a number. */
+  optional?: boolean;
 }) {
   const saveUnitId = recordSaveUnitId(collection, recordId);
   const path = buildJsonPointer([collection, recordId, 'data', ...pathParts]);
@@ -54,6 +57,7 @@ export function SemanticNumberInput({
     event: ChangeEvent<HTMLInputElement> | CompositionEvent<HTMLInputElement>,
   ) => {
     setEditing({ path, text });
+    const cleared = optional && !composing.current && text.trim() === '';
     const parsed = composing.current
       ? undefined
       : parseProjectNumberText(text, {
@@ -61,14 +65,14 @@ export function SemanticNumberInput({
           min: props.min === undefined ? undefined : Number(props.min),
           max: props.max === undefined ? undefined : Number(props.max),
         });
-    if (parsed === undefined) {
+    if (parsed === undefined && !cleared) {
       usePendingInputStore.getState().setPendingInput(saveUnitId, path, {
         value: text,
         diagnosticCode: 'editor.pending-input.number.invalid',
       });
     } else {
       usePendingInputStore.getState().clearPendingInput(saveUnitId, path);
-      if (parsed !== value) onChange?.(event as ChangeEvent<HTMLInputElement>);
+      if ((cleared ? '' : parsed) !== value) onChange?.(event as ChangeEvent<HTMLInputElement>);
     }
   };
   return (

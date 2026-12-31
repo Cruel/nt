@@ -156,6 +156,12 @@ Json semantic_cue(const Json& cue)
     if (kind == "speaker-expression") {
         result["expressionId"] = cue.at("expressionId");
         lower_expression_weight(cue, result);
+        // Defaults stay out of the compiled Project, like full intensity.
+        for (const auto* name : {"fadeInMs", "fadeOutMs"})
+            if (cue.contains(name) && cue.at(name).as<double>() != 0)
+                result[name] = cue.at(name);
+        if (cue.contains("easing") && cue.at("easing") != "linear")
+            result["easing"] = cue.at("easing");
     } else if (kind == "stage") {
         result["mutation"] = stage_mutation(cue.at("mutation"));
     } else if (kind == "media") {

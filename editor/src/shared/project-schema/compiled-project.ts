@@ -2650,6 +2650,9 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
     id,
     kind: z.literal('speaker-expression'),
     weight: expressionWeightSchema,
+    fadeInMs: z.number().int().min(1).max(10_000).optional(),
+    fadeOutMs: z.number().int().min(1).max(10_000).optional(),
+    easing: z.enum(['linear', 'ease-in', 'ease-out', 'ease-in-out']).optional(),
     position: dialogueCuePositionSchema,
   }),
   strict({

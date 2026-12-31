@@ -161,9 +161,13 @@ const dialogueMediaMutationSchema = strict({
 
 const dialogueCuePositionSchema = strict({
   start: z.number().int().nonnegative(),
-  end: z.number().int().positive().optional(),
+  end: z.number().int().nonnegative().optional(),
   order: z.number().int().nonnegative(),
 });
+
+export const expressionFadeEasingValues = ['linear', 'ease-in', 'ease-out', 'ease-in-out'] as const;
+export const maxExpressionFadeMs = 10_000;
+const expressionFadeMsSchema = z.number().int().min(0).max(maxExpressionFadeMs).optional();
 
 const dialogueSpeakerExpressionCueSchema = strict({
   id: entityIdSchema,
@@ -171,6 +175,9 @@ const dialogueSpeakerExpressionCueSchema = strict({
   position: dialogueCuePositionSchema,
   expressionId: entityIdSchema,
   weight: expressionWeightSchema,
+  fadeInMs: expressionFadeMsSchema,
+  fadeOutMs: expressionFadeMsSchema,
+  easing: z.enum(expressionFadeEasingValues).optional(),
 });
 const dialogueStageCueSchema = strict({
   id: entityIdSchema,
@@ -610,6 +617,7 @@ export const dialogueDataSchema = withSchemaDocumentation(
     constraints: [
       'Dialogue cue position.start, position.end and position.order default to 0, absent and 0. start and end count displayed graphemes from zero: ActiveText tags count nothing, an icon counts one, and a Message argument counts one. end is exclusive and greater than start.',
       'Only speaker-expression and voice cues may set position.end. Cues at one start need distinct order values, Voice spans in one Line cannot overlap, and Expression spans in one Line cannot overlap.',
+      'A speaker-expression cue with position.end is temporary and may set fadeInMs, fadeOutMs and easing, which default to 0, 0 and linear. Without position.end it changes the durable Expression and cannot fade.',
       'Positions cannot exceed the displayed length of the Line. Lua text accepts only start 0 without an end.',
       'Sequence blocks admit at most one outgoing next edge and no choice edges; Choice blocks require at least one outgoing choice edge and admit no next edges; Redirect and Comment blocks cannot own outgoing edges.',
       'Interrupt route IDs are unique across the Dialogue. The first matching route wins, searching Line, Sequence, then Dialogue scope; a disabled scope hides its own and broader routes.',
@@ -1113,7 +1121,14 @@ export function validateDialogueData(
                 diagnostic(`${cuePath}/id`, `Duplicate Dialogue cue ID '${cue.id}'.`),
               );
             cueIds.add(cue.id);
-            if (cue.kind === 'speaker-expression') return;
+            if (cue.kind === 'speaker-expression') {
+              if (
+                cue.position.end === undefined &&
+                (cue.fadeInMs || cue.fadeOutMs || (cue.easing ?? 'linear') !== 'linear')
+              )
+                diagnostics.push(diagnostic(cuePath, 'Only an Expression span can fade.'));
+              return;
+            }
             if (cue.kind === 'audio-filter') {
               if (cue.target.kind === 'instance' && cue.target.instanceOwner === 'room')
                 requireRecord(

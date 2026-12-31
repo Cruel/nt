@@ -38,6 +38,8 @@ import {
   useWorkbenchEditorTabState,
   type WorkbenchTabStatePayload,
 } from '@/workbench/workbench-tab-state';
+import { CueTextEditor, type CueTextIssue } from '@/components/cue-text/CueTextEditor';
+import type { CueTextSelection } from '@/components/cue-text/cue-text-model';
 import { ChevronDown, ChevronRight, Ellipsis, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { registerWorkbenchTargetHandler } from '@/workbench/workbench-navigation';
@@ -61,7 +63,9 @@ import {
 } from '../../../shared/authoring-localization-workflow';
 import {
   cuePlacementFingerprint,
+  displayedMessageLabels,
   displayedMessageLength,
+  type CuePosition,
   rebaseCuePlacements,
   validateCuePlacements,
 } from '../../../shared/project-schema/displayed-text';
@@ -198,6 +202,10 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
   const [voiceLocaleBusy, setVoiceLocaleBusy] = useState(false);
   const [localeError, setLocaleError] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
+  const [cueSelection, setCueSelection] = useState<CueTextSelection & { messageId: string | null }>(
+    { messageId: null, anchor: 0, focus: 0 },
+  );
+  const [selectedCueId, setSelectedCueId] = useState<string | null>(null);
   const [creatingMessage, setCreatingMessage] = useState(false);
   const [messageDraft, setMessageDraft] = useState<MessageDraft>(emptyDraft);
   const [messageError, setMessageError] = useState<string | null>(null);
@@ -911,8 +919,7 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
   function setDialogueCuePosition(
     view: MessageView,
     cueId: string,
-    field: 'start' | 'end' | 'order',
-    value: number,
+    position: Partial<CuePosition>,
   ) {
     const locale = effectiveTargetLocale;
     const existing = localization.translations[locale]?.[view.id];
@@ -920,8 +927,14 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
     const cues = dialogueCuePlacements(existing.dialogueCues ?? view.dialogueCues);
     const index = cues.findIndex((cue) => cue.id === cueId);
     if (index < 0) return;
-    if (cues[index]!.position[field] === value && existing.dialogueCues !== undefined) return;
-    cues[index]!.position[field] = value;
+    const next = { ...cues[index]!.position, ...position };
+    if (
+      cuePlacementFingerprint({ id: cueId, position: next }) ===
+        cuePlacementFingerprint(cues[index]!) &&
+      existing.dialogueCues !== undefined
+    )
+      return;
+    cues[index]!.position = next;
     const path = `${translationRecordPath(locale, view.id)}/dialogueCues`;
     void run(t('localizationEditor.commands.placeDialogueCue', { locale }), [
       { op: existing.dialogueCues === undefined ? 'add' : 'replace', path, value: cues },
@@ -930,26 +943,32 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
 
   function dialogueCueIssues(view: MessageView, translation: LocalizationTranslation) {
     const placed = translation.dialogueCues ?? [];
-    const issues: string[] = [];
+    const issues: CueTextIssue[] = [];
     // Evaluate in source order, because the source owns the order of events.
     const cues = (view.dialogueCues ?? []).flatMap((source) => {
       const matches = placed.filter((cue) => cue.id === source.id);
       const cue = matches[0];
       if (!cue || matches.length > 1) return [];
       if ((cue.position.end === undefined) !== (source.position.end === undefined))
-        issues.push(t('localizationEditor.translations.cueForm', { id: source.id }));
+        issues.push({
+          cueId: null,
+          message: t('localizationEditor.translations.cueForm', { id: source.id }),
+        });
       return [{ id: cue.id, kind: source.kind, position: cue.position }];
     });
     if (cues.length !== (view.dialogueCues?.length ?? 0) || cues.length !== placed.length)
-      issues.push(t('localizationEditor.translations.cueContract'));
+      issues.push({ cueId: null, message: t('localizationEditor.translations.cueContract') });
     for (const issue of validateCuePlacements(
       cues,
       displayedMessageLength(translation, view.dialogueMarkup ?? 'plain'),
       true,
-    ))
-      issues.push(
-        t(`localizationEditor.translations.cueIssues.${issue.code}`, { id: cues[issue.index]!.id }),
-      );
+    )) {
+      const cueId = cues[issue.index]!.id;
+      issues.push({
+        cueId,
+        message: t(`localizationEditor.translations.cueIssues.${issue.code}`, { id: cueId }),
+      });
+    }
     return issues;
   }
 
@@ -2960,6 +2979,38 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
                                     <div className="text-xs font-medium text-muted-foreground">
                                       {t('localizationEditor.labels.dialogueCuePlacements')}
                                     </div>
+                                    <CueTextEditor
+                                      label={t('cueText.translationText', {
+                                        label: effectiveTargetLocale,
+                                      })}
+                                      units={displayedMessageLabels(
+                                        translation,
+                                        view.dialogueMarkup ?? 'plain',
+                                      )}
+                                      cues={view.dialogueCues.map((source) => ({
+                                        id: source.id,
+                                        kind: source.kind,
+                                        position:
+                                          translation.dialogueCues?.find(
+                                            (candidate) => candidate.id === source.id,
+                                          )?.position ?? source.position,
+                                      }))}
+                                      issues={dialogueCueIssues(view, translation)}
+                                      selection={
+                                        cueSelection.messageId === view.id
+                                          ? cueSelection
+                                          : { anchor: 0, focus: 0 }
+                                      }
+                                      selectedCueId={selectedCueId}
+                                      disabled={effective.inherited || !localTranslation}
+                                      onSelectionChange={(selection) =>
+                                        setCueSelection({ ...selection, messageId: view.id })
+                                      }
+                                      onSelectCue={setSelectedCueId}
+                                      onPlace={(cueId, position) =>
+                                        setDialogueCuePosition(view, cueId, position)
+                                      }
+                                    />
                                     {view.dialogueCues.map((sourceCue) => {
                                       const cue =
                                         translation.dialogueCues?.find(
@@ -3005,12 +3056,9 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
                                                       Number.isInteger(value) &&
                                                       value >= (field === 'end' ? 1 : 0)
                                                     )
-                                                      setDialogueCuePosition(
-                                                        view,
-                                                        sourceCue.id,
-                                                        field,
-                                                        value,
-                                                      );
+                                                      setDialogueCuePosition(view, sourceCue.id, {
+                                                        [field]: value,
+                                                      });
                                                   }}
                                                 />
                                               </div>
@@ -3019,11 +3067,6 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
                                         </div>
                                       );
                                     })}
-                                    {dialogueCueIssues(view, translation).map((issue) => (
-                                      <p key={issue} className="text-xs text-destructive">
-                                        {issue}
-                                      </p>
-                                    ))}
                                   </div>
                                 )}
                               <div className="flex flex-wrap gap-2 pt-1">

@@ -740,6 +740,30 @@ bool ModelPlayback::fade_out(ModelEntryId id, std::uint32_t fade_ms,
     return true;
 }
 
+void ModelPlayback::ease_fade(ModelEntryId id, std::uint32_t fade_ms,
+                              compiled::TransitionEasing easing)
+{
+    if (fade_ms == 0)
+        return;
+    auto fade = m_crossfades.find(id);
+    if (fade == m_crossfades.end()) {
+        const auto entry = m_entries.find(id);
+        if (entry == m_entries.end())
+            return;
+        const auto& definition = entry->second.definition;
+        ModelLayerCrossfade incoming;
+        incoming.layer = entry->second.request.layer;
+        incoming.clock = entry->second.request.clock;
+        incoming.duration = static_cast<double>(fade_ms) / 1000.0;
+        incoming.channels = definition.channels;
+        incoming.morph_channels = definition.morph_channels;
+        incoming.expression_channels = definition.expression_channels;
+        incoming.look_at = definition.look_at;
+        fade = m_crossfades.emplace(id, std::move(incoming)).first;
+    }
+    fade->second.easing = easing;
+}
+
 bool ModelPlayback::clear_clips() noexcept
 {
     const bool had = !m_entries.empty() || !m_crossfades.empty();
@@ -1190,7 +1214,7 @@ ModelPlayback::compose_clip_layer(const PreparedModel& model, const ModelClipEva
             }
             if (outgoing.size() != pose.size())
                 return std::nullopt;
-            const auto progress = static_cast<float>(fade.elapsed / fade.duration);
+            const auto progress = fade.progress();
             for (const auto channel : fade.channels) {
                 if (channel.node >= pose.size() ||
                     !fade_channel(pose[channel.node], outgoing[channel.node], pose[channel.node],
@@ -1268,7 +1292,7 @@ std::optional<ModelMorphPose> ModelPlayback::compose_morph_layer(
                     if (!compose(outgoing, entry, fade.outgoing_settings, *mask))
                         return std::nullopt;
             }
-            const auto progress = static_cast<float>(fade.elapsed / fade.duration);
+            const auto progress = fade.progress();
             for (const auto channel : fade.morph_channels) {
                 const auto from = outgoing.find(channel);
                 const auto to = pose.find(channel);
@@ -1364,7 +1388,7 @@ ModelPlayback::sample_humanoid(const PreparedModel& model, const ModelAnimationL
                 for (const auto& entry : fade.outgoing)
                     if (!compose(outgoing, entry, fade.outgoing_settings))
                         return std::nullopt;
-            const auto progress = static_cast<float>(fade.elapsed / fade.duration);
+            const auto progress = fade.progress();
             for (const auto& channel : fade.expression_channels) {
                 const auto from = outgoing.expressions.find(channel);
                 const auto to = pose.expressions.find(channel);

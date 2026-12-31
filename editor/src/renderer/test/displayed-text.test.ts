@@ -90,6 +90,6 @@ describe('displayed text coordinates', () => {
     // A tag that is still being typed moves nothing before it.
     expect(rebase('Hello there', 'Hello [bthere', 3)).toEqual([3, undefined]);
     expect(rebase('Hello there', 'Oh, Hello there', 6, 11)).toEqual([10, 15]);
-    expect(rebase('Hello there', 'Hello', 6, 11)).toEqual([5, 6]);
+    expect(rebase('Hello there', 'Hello', 6, 11)).toEqual([5, 5]);
   });
 });

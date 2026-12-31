@@ -209,6 +209,59 @@ describe('DialogueEditor', () => {
     await waitFor(() => expect(cue()).not.toHaveProperty('spatialBinding'));
   });
 
+  it('adds an Expression span over selected words and moves it in separate Undo steps', async () => {
+    const project = createAuthoringProject();
+    project.characters.iris = { id: 'iris', label: 'Iris', data: defaultCharacterData('Iris') };
+    const data = defaultDialogueData('Intro');
+    data.defaultSpeaker = { $ref: { collection: 'characters', id: 'iris' } };
+    const block = data.blocks[0]!;
+    if (block.type !== 'sequence' || block.segments[0]?.type !== 'line')
+      throw new Error('Expected default Dialogue line.');
+    block.segments[0].text = {
+      source: { kind: 'inline', text: '[b]Hello[/b] world' },
+      markup: 'active-text',
+    };
+    project.dialogues.intro = { id: 'intro', label: 'Intro', data };
+    admitNativeRendererCommandFixture(project);
+    render(<DialogueEditor tab={tab} />);
+    const cues = () => {
+      const current = (useProjectStore.getState().document as typeof project).dialogues.intro!.data
+        .blocks[0]!;
+      if (current.type !== 'sequence' || current.segments[0]?.type !== 'line')
+        throw new Error('Expected default Dialogue line.');
+      return current.segments[0].cues;
+    };
+    const text = screen.getByRole('textbox', { name: 'Line text with cues' });
+    expect(text.textContent).toBe('Hello world');
+    fireEvent.keyDown(text, { key: 'ArrowRight', ctrlKey: true, shiftKey: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Expression' }));
+    await waitFor(() =>
+      expect(cues()).toEqual([
+        {
+          id: 'expression-cue',
+          kind: 'speaker-expression',
+          position: { start: 0, end: 5, order: 0 },
+          expressionId: 'neutral',
+        },
+      ]),
+    );
+    fireEvent.keyDown(
+      screen.getByRole('slider', { name: 'End of Expression cue expression-cue' }),
+      { key: 'ArrowRight' },
+    );
+    await waitFor(() => expect(cues()[0]!.position).toMatchObject({ start: 0, end: 6 }));
+    await act(async () => expect((await projectEdits.undo()).ok).toBe(true));
+    expect(cues()[0]!.position).toMatchObject({ start: 0, end: 5 });
+
+    const fade = screen.getByLabelText('Fade in (ms)');
+    fireEvent.change(fade, { target: { value: '120' } });
+    await waitFor(() => expect(cues()[0]).toMatchObject({ fadeInMs: 120 }));
+    // A point changes the durable Expression, so it cannot keep the fade.
+    fireEvent.change(screen.getByLabelText('End'), { target: { value: '' } });
+    await waitFor(() => expect(cues()[0]).not.toHaveProperty('fadeInMs'));
+    expect(cues()[0]!.position).not.toHaveProperty('end');
+  });
+
   it('authors Voice cue ducking opt-out and restores the implicit default', async () => {
     const project = createAuthoringProject();
     project.assets.bark = {
@@ -591,11 +644,12 @@ describe('DialogueEditor', () => {
     fireEvent.change(screen.getByLabelText('Speaker expression override'), {
       target: { value: 'smile' },
     });
-    await waitFor(() => expect(screen.getAllByLabelText('Expression weight')).toHaveLength(2));
+    // The cue inspector, the presentation controls and the Stage mutation each have one.
+    await waitFor(() => expect(screen.getAllByLabelText('Expression weight')).toHaveLength(3));
     fireEvent.change(screen.getAllByLabelText('Expression weight')[0]!, {
       target: { value: '0.6' },
     });
-    fireEvent.change(screen.getAllByLabelText('Expression weight')[1]!, {
+    fireEvent.change(screen.getAllByLabelText('Expression weight')[2]!, {
       target: { value: '' },
     });
     await waitFor(() => {
@@ -669,15 +723,21 @@ describe('DialogueEditor', () => {
     fireEvent.click(within(container).getByRole('switch'));
     await waitFor(() =>
       expect(
-        (useProjectStore.getState().document as { dialogues: { intro: { data: { manualAdvance?: boolean } } } })
-          .dialogues.intro.data.manualAdvance,
+        (
+          useProjectStore.getState().document as {
+            dialogues: { intro: { data: { manualAdvance?: boolean } } };
+          }
+        ).dialogues.intro.data.manualAdvance,
       ).toBe(true),
     );
     fireEvent.click(within(container).getByRole('button', { name: 'Add interrupt' }));
     await waitFor(() =>
       expect(
-        (useProjectStore.getState().document as { dialogues: { intro: { data: { interrupts?: unknown[] } } } })
-          .dialogues.intro.data.interrupts,
+        (
+          useProjectStore.getState().document as {
+            dialogues: { intro: { data: { interrupts?: unknown[] } } };
+          }
+        ).dialogues.intro.data.interrupts,
       ).toHaveLength(1),
     );
     fireEvent.click(screen.getByRole('button', { name: 'Add return-from-interrupt' }));

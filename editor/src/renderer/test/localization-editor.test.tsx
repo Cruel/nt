@@ -807,6 +807,12 @@ describe('LocalizationEditor', () => {
     expect(screen.getByText('Cue camera is beyond the displayed text.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Mark reviewed' })).toBeDisabled();
 
+    // The translated text offers the same placement controls, but no way to remove a source cue.
+    const text = screen.getByRole('textbox', { name: 'es text with cues' });
+    expect(text.textContent).toBe('Traducido');
+    expect(screen.queryByRole('button', { name: 'Remove cue' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Move to caret' }));
+    await waitFor(() => expect(screen.getByLabelText('Cue camera start')).toHaveValue(0));
     const start = screen.getByLabelText('Cue camera start');
     await user.clear(start);
     await user.type(start, '2');

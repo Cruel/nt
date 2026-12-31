@@ -70,6 +70,8 @@ struct PresentationActor {
     bool speaking = false;
     std::optional<PresentationActorModel> model = std::nullopt;
     double expression_weight = 1.0;
+    // Present on occurrences that a speaker Expression span can cover.
+    std::optional<ExpressionChannel> expression_channel = std::nullopt;
     bool operator==(const PresentationActor&) const = default;
 };
 
@@ -265,7 +267,7 @@ public:
     prepare(const CompiledProject& project, const runtime::RuntimeWorld& world,
             const SessionState& state, const ResolvedRoomPresentation* room_presentation = nullptr,
             const std::vector<SceneStageRoomPresentation>* scene_stages = nullptr,
-            StageProjectionTransaction* stages = nullptr);
+            StageProjectionTransaction* stages = nullptr, std::string_view locale = {});
 };
 
 } // namespace noveltea::core

@@ -1980,7 +1980,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     bootstrapModule: 'd01eb484',
     characters: '2990d131',
     compositions: '10994de0',
-    dialogues: '6e2f757c',
+    dialogues: '6503a1fb',
     entrypoint: 'a61673d4',
     export: 'a3c1d6b3',
     inputActions: '3b0ea2c1',

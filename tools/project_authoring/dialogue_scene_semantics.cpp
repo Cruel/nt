@@ -327,8 +327,20 @@ void dialogue_local(ValidationResult& result, const Json& data)
                     else if (str(source, "kind") == "lua-expression")
                         length = 0;
                     std::vector<core::DialogueCuePlacementInput> placements;
-                    for (const auto& cue : cues->array_range())
+                    for (std::size_t k = 0; k < cues->size(); ++k) {
+                        const auto& cue = cues->at(k);
                         placements.push_back(dialogue_cue_placement(cue));
+                        const auto* fade_in = field(&cue, "fadeInMs");
+                        const auto* fade_out = field(&cue, "fadeOutMs");
+                        const auto easing = str(&cue, "easing");
+                        if (str(&cue, "kind") == "speaker-expression" && !placements.back().end &&
+                            ((fade_in && fade_in->as<double>() != 0) ||
+                             (fade_out && fade_out->as<double>() != 0) ||
+                             (!easing.empty() && easing != "linear")))
+                            issue(result, path + "/cues/" + std::to_string(k),
+                                  "dialogue.cue.fade-unsupported",
+                                  "Only an Expression span can fade.");
+                    }
                     for (const auto& found :
                          core::validate_dialogue_cue_placements(placements, length, false))
                         issue(result, path + "/cues/" + std::to_string(found.index) + "/position",

@@ -130,6 +130,9 @@ void certify_cue_placements()
     const auto at_end = list({cue("a", R"({"start":4,"order":0})", camera)});
     const auto past_end = list({cue("a", R"({"start":5,"order":0})", camera)});
     const auto reversed = list({cue("a", R"({"start":2,"order":0,"end":2})", voice)});
+    const auto fade = std::string(expression) + R"(,"fadeInMs":120,"easing":"ease-out")";
+    const auto faded_span = list({cue("a", R"({"start":0,"order":0,"end":2})", fade)});
+    const auto faded_point = list({cue("a", R"({"start":0,"order":0})", fade)});
     const auto camera_span = list({cue("a", R"({"start":0,"order":0,"end":2})", camera)});
     for (const auto& item : std::vector<Case>{
              {"Text", at_end, "", ""},
@@ -141,6 +144,8 @@ void certify_cue_placements()
              {"Text", two_points, second, "dialogue.cue.position-duplicate"},
              {"Text", voices, second, "dialogue.cue.span-overlap"},
              {"Text", faces, second, "dialogue.cue.span-overlap"},
+             {"Text", faded_span, "", ""},
+             {"Text", faded_point, "/cues/0", "dialogue.cue.fade-unsupported"},
              {"Text", reversed, first, "dialogue.cue.span-invalid"},
              {"Text", camera_span, first, "dialogue.cue.span-unsupported"}}) {
         const auto record = R"({"id":"cues","data":{"entryBlockId":"start","edges":[],"blocks":[
