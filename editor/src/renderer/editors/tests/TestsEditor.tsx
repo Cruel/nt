@@ -1118,6 +1118,14 @@ export function TestsEditor({ tab }: WorkbenchEditorProps) {
     replaceStep(step.id, {
       input,
       ...playerLoopStepPayload(step, input),
+      lineInterrupt:
+        input === 'line-interrupt'
+          ? (step.lineInterrupt ?? defaultTestStep(input).lineInterrupt)
+          : undefined,
+      statementNavigation:
+        input === 'statement-navigation'
+          ? (step.statementNavigation ?? defaultTestStep(input).statementNavigation)
+          : undefined,
       stageActivityOutcome:
         input === 'stage-activity-outcome'
           ? (step.stageActivityOutcome ?? defaultTestStep(input).stageActivityOutcome)
@@ -1607,6 +1615,35 @@ export function TestsEditor({ tab }: WorkbenchEditorProps) {
                     })
                   }
                 />
+              ) : null}
+              {activeStep.input === 'line-interrupt' ? (
+                <Input
+                  aria-label="Line Interrupt ID"
+                  value={activeStep.lineInterrupt?.interruptId ?? ''}
+                  onChange={(event) =>
+                    replaceStep(activeStep.id, {
+                      lineInterrupt: {
+                        ...activeStep.lineInterrupt,
+                        interruptId: event.currentTarget.value,
+                      },
+                    })
+                  }
+                />
+              ) : null}
+              {activeStep.input === 'statement-navigation' ? (
+                <Select
+                  value={activeStep.statementNavigation?.direction ?? 'next'}
+                  onValueChange={(direction) =>
+                    replaceStep(activeStep.id, {
+                      statementNavigation: {
+                        direction: direction === 'previous' ? 'previous' : 'next',
+                      },
+                    })
+                  }
+                >
+                  <SelectItem value="previous">Previous</SelectItem>
+                  <SelectItem value="next">Next</SelectItem>
+                </Select>
               ) : null}
               {activeStep.input === 'scene-choice' ? (
                 <Input

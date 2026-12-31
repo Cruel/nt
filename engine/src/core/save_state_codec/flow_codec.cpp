@@ -474,9 +474,9 @@ std::optional<SceneFramePosition> decode_scene_position(Decoder& d, const jsonco
 jsoncons::json encode_dialogue_position(const DialogueFramePosition& value)
 {
     static constexpr std::string_view names[] = {
-        "enter-block",     "present-segment",      "apply-segment-effects",
-        "present-choices", "apply-choice-effects", "follow-edge",
-        "complete"};
+        "enter-block",     "present-segment",        "apply-segment-effects",
+        "present-choices", "apply-choice-effects",   "follow-edge",
+        "complete",        "apply-interrupt-effects"};
     return jsoncons::json::object({{"block", value.block.text()},
                                    {"segment", encode_optional_id(value.segment)},
                                    {"edge", encode_optional_id(value.edge)},
@@ -533,10 +533,10 @@ decode_dialogue_position(Decoder& d, const jsoncons::json& value, std::string_vi
     if (!block_id || !segment_id || !edge_id || !name || !effect_index || !awaiting_value ||
         !next_cue_index || !reveal_value || !effect_command_id || !page)
         return std::nullopt;
-    const std::array<std::string_view, 7> names = {
-        "enter-block",     "present-segment",      "apply-segment-effects",
-        "present-choices", "apply-choice-effects", "follow-edge",
-        "complete"};
+    const std::array<std::string_view, 8> names = {
+        "enter-block",     "present-segment",        "apply-segment-effects",
+        "present-choices", "apply-choice-effects",   "follow-edge",
+        "complete",        "apply-interrupt-effects"};
     const auto found = std::find(names.begin(), names.end(), *name);
     if (found == names.end()) {
         d.error(k_variant, "Unknown Dialogue stage '" + *name + "'.", child(pointer, "stage"));
@@ -1008,6 +1008,109 @@ decode_command_results(Decoder& d, const jsoncons::json& value, std::string_view
     return decoded_bindings;
 }
 
+jsoncons::json
+encode_interrupt_continuations(const std::vector<InterruptContinuation>& continuations)
+{
+    auto encoded = jsoncons::json::array();
+    for (const auto& continuation : continuations)
+        encoded.push_back(jsoncons::json::object(
+            {{"block", continuation.block.text()}, {"segment", continuation.segment.text()}}));
+    return encoded;
+}
+
+std::optional<std::vector<InterruptContinuation>>
+decode_interrupt_continuations(Decoder& d, const jsoncons::json& value, std::string_view pointer)
+{
+    if (!value.is_array() || value.empty() || value.size() > max_interrupt_continuations) {
+        d.error(k_type, "Expected one to eight Interrupt Continuations.", std::string(pointer));
+        return std::nullopt;
+    }
+    std::vector<InterruptContinuation> decoded;
+    decoded.reserve(value.size());
+    for (std::size_t item = 0; item < value.size(); ++item) {
+        const auto item_pointer = index(pointer, item);
+        const auto* entry = json_access::element(value, item);
+        if (!entry || !d.object(*entry, item_pointer, {"block", "segment"}))
+            return std::nullopt;
+        const auto* block_value = d.member(*entry, "block", item_pointer);
+        const auto* segment_value = d.member(*entry, "segment", item_pointer);
+        auto block = block_value ? d.id<DialogueBlockId>(*block_value, child(item_pointer, "block"))
+                                 : std::nullopt;
+        auto segment = segment_value
+                           ? d.id<DialogueSegmentId>(*segment_value, child(item_pointer, "segment"))
+                           : std::nullopt;
+        if (!block || !segment)
+            return std::nullopt;
+        decoded.push_back({std::move(*block), std::move(*segment)});
+    }
+    return decoded;
+}
+
+jsoncons::json encode_active_interrupt(const ActiveDialogueInterrupt& active)
+{
+    auto payload = jsoncons::json::array();
+    for (const auto& binding : active.payload) {
+        auto entry = jsoncons::json::object({{"field", binding.field.text()}});
+        if (const auto* instance = std::get_if<InteractableInstanceId>(&binding.value))
+            entry.insert_or_assign("interactable", instance->text());
+        else
+            entry.insert_or_assign("value", encode_value(std::get<RuntimeValue>(binding.value)));
+        payload.push_back(std::move(entry));
+    }
+    return jsoncons::json::object({{"interrupt", active.interrupt.text()},
+                                   {"route", active.route.text()},
+                                   {"payload", std::move(payload)}});
+}
+
+std::optional<ActiveDialogueInterrupt>
+decode_active_interrupt(Decoder& d, const jsoncons::json& value, std::string_view pointer)
+{
+    if (!d.object(value, pointer, {"interrupt", "route", "payload"}))
+        return std::nullopt;
+    const auto* interrupt_value = d.member(value, "interrupt", pointer);
+    const auto* route_value = d.member(value, "route", pointer);
+    const auto* payload = d.member(value, "payload", pointer);
+    auto interrupt = interrupt_value
+                         ? d.id<DialogueInterruptId>(*interrupt_value, child(pointer, "interrupt"))
+                         : std::nullopt;
+    auto route = route_value ? d.id<DialogueInterruptRouteId>(*route_value, child(pointer, "route"))
+                             : std::nullopt;
+    const auto payload_pointer = child(pointer, "payload");
+    if (payload && !payload->is_array())
+        d.error(k_type, "Expected an array.", payload_pointer);
+    if (!interrupt || !route || !payload || !payload->is_array())
+        return std::nullopt;
+    ActiveDialogueInterrupt decoded{std::move(*interrupt), std::move(*route), {}};
+    for (std::size_t item = 0; item < payload->size(); ++item) {
+        const auto item_pointer = index(payload_pointer, item);
+        const auto* entry = json_access::element(*payload, item);
+        if (!entry || !d.object(*entry, item_pointer, {"field", "value", "interactable"}))
+            return std::nullopt;
+        const auto* field_value = d.member(*entry, "field", item_pointer);
+        auto field =
+            field_value ? d.id<DialogueInterruptFieldId>(*field_value, child(item_pointer, "field"))
+                        : std::nullopt;
+        const auto* instance_value = json_access::member(*entry, "interactable");
+        const auto* scalar_value =
+            instance_value ? nullptr : d.member(*entry, "value", item_pointer);
+        if (!field || (!instance_value && !scalar_value))
+            return std::nullopt;
+        if (instance_value) {
+            auto instance =
+                d.id<InteractableInstanceId>(*instance_value, child(item_pointer, "interactable"));
+            if (!instance)
+                return std::nullopt;
+            decoded.payload.push_back({std::move(*field), std::move(*instance)});
+        } else {
+            auto scalar = decode_value(d, *scalar_value, child(item_pointer, "value"));
+            if (!scalar)
+                return std::nullopt;
+            decoded.payload.push_back({std::move(*field), std::move(*scalar)});
+        }
+    }
+    return decoded;
+}
+
 jsoncons::json encode_dialogue_window(const DialogueWindow& window)
 {
     jsoncons::json entries = jsoncons::json::array();
@@ -1167,7 +1270,7 @@ jsoncons::json encode_frame(const SavedFlowFrame& frame)
                 jsoncons::json media_slots = jsoncons::json::array();
                 for (const auto& slot : value.media_slots)
                     media_slots.push_back(encode_dialogue_media_state(slot));
-                return jsoncons::json::object(
+                auto frame = jsoncons::json::object(
                     {{"kind", "dialogue"},
                      {"id", value.snapshot_id.value},
                      {"dialogue", value.dialogue.text()},
@@ -1177,6 +1280,14 @@ jsoncons::json encode_frame(const SavedFlowFrame& frame)
                      {"window", encode_dialogue_window(value.window)},
                      {"destination", encode_destination(value.destination)},
                      {"commandResults", encode_command_results(value.command_results)}});
+                if (!value.interrupt_continuations.empty())
+                    frame.insert_or_assign(
+                        "interruptContinuations",
+                        encode_interrupt_continuations(value.interrupt_continuations));
+                if (value.active_interrupt)
+                    frame.insert_or_assign("activeInterrupt",
+                                           encode_active_interrupt(*value.active_interrupt));
+                return frame;
             } else if constexpr (std::is_same_v<T, SavedInteractionFrame>) {
                 jsoncons::json bindings = jsoncons::json::array();
                 for (const auto& binding : value.invocation.bindings) {
@@ -1364,7 +1475,7 @@ std::optional<SavedFlowFrame> decode_frame(Decoder& d, const jsoncons::json& val
     if (*name == "dialogue") {
         d.object(value, pointer,
                  {"kind", "id", "dialogue", "position", "stageSlots", "mediaSlots", "destination",
-                  "commandResults", "window"});
+                  "commandResults", "window", "interruptContinuations", "activeInterrupt"});
         const auto* dialogue = d.member(value, "dialogue", pointer);
         const auto* position = d.member(value, "position", pointer);
         const auto* stage_slots = d.member(value, "stageSlots", pointer);
@@ -1417,6 +1528,21 @@ std::optional<SavedFlowFrame> decode_frame(Decoder& d, const jsoncons::json& val
                 return std::nullopt;
             decoded_media_slots.push_back(std::move(*decoded));
         }
+        std::vector<InterruptContinuation> continuations;
+        if (const auto* encoded = json_access::member(value, "interruptContinuations")) {
+            auto decoded = decode_interrupt_continuations(d, *encoded,
+                                                          child(pointer, "interruptContinuations"));
+            if (!decoded)
+                return std::nullopt;
+            continuations = std::move(*decoded);
+        }
+        std::optional<ActiveDialogueInterrupt> active_interrupt;
+        if (const auto* encoded = json_access::member(value, "activeInterrupt")) {
+            active_interrupt =
+                decode_active_interrupt(d, *encoded, child(pointer, "activeInterrupt"));
+            if (!active_interrupt)
+                return std::nullopt;
+        }
         return dialogue_id && saved_position && saved_destination && decoded_command_results &&
                        window
                    ? std::optional<SavedFlowFrame>(
@@ -1427,7 +1553,9 @@ std::optional<SavedFlowFrame> decode_frame(Decoder& d, const jsoncons::json& val
                                             std::move(decoded_media_slots),
                                             std::move(*saved_destination),
                                             std::move(*decoded_command_results),
-                                            std::move(*window)})
+                                            std::move(*window),
+                                            std::move(continuations),
+                                            std::move(active_interrupt)})
                    : std::nullopt;
     }
     if (*name == "interaction") {

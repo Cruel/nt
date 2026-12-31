@@ -866,7 +866,8 @@ Result<CompiledProject, Diagnostics> link(compiled::wire::SharedProject wire,
             std::move(value.default_speaker), std::move(value.stage_slots),
             std::move(value.media_slots), std::move(value.program), std::move(value.settings),
             std::move(value.completion), std::move(value.layout), std::move(value.window),
-            value.include_choices_in_window, value.max_window_entries}));
+            value.include_choices_in_window, value.max_window_entries, value.interrupts,
+            value.manual_advance}));
     LINK_DEFINITIONS(
         maps, maps, MapDefinition, MapId,
         (compiled::MapDefinition{std::move(identity), std::move(value.connections),

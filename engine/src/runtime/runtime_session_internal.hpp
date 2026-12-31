@@ -356,6 +356,10 @@ struct RuntimeSession::Impl final : RuntimeCommandGatewayServices {
     [[nodiscard]] bool logical_stage_sample_settled() const;
     [[nodiscard]] bool layout_profile_event_ready() const noexcept;
     void apply_layout_profile_event(const core::LayoutProfileEventInput&, WorkResult&);
+    template<class Input> void leave_dialogue_line(const Input& input, WorkResult& result);
+    [[nodiscard]] core::Diagnostics
+    stop_line_voices(const core::FlowFrameId& owner,
+                     const std::vector<core::AudioOperationId>& operations);
     [[nodiscard]] core::Result<core::ControllerCommandBatchInput, core::Diagnostics>
     rebind_controller_replay(const core::ControllerCommandBatchInput& batch,
                              ControllerReplayLineage& lineage) const;
@@ -646,6 +650,8 @@ struct RuntimeSession::Impl final : RuntimeCommandGatewayServices {
     std::vector<SceneEventPresentationOperation> m_scene_event_presentation_operations;
     std::vector<SceneEventAudioOperation> m_scene_event_audio_operations;
     std::optional<core::AudioOperation> m_pending_audio;
+    // Awaited Line Voices stopped by an abandoned Line. Their late completions have no waiter.
+    std::vector<core::AudioOperationId> m_abandoned_audio;
     std::optional<DialogueAudioWait> m_dialogue_audio_wait;
     std::optional<core::InputFlowBlockerHandle> m_line_voice_wait;
     std::vector<core::AudioOperationId> m_line_voice_operations;

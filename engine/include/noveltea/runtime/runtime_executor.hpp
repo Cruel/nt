@@ -201,6 +201,11 @@ using PendingPresentationOperation =
                  PendingCompositionInputOperation, PendingPlayVideoOperation,
                  PendingSpatialCutOperation>;
 
+struct DialogueInterruptAdmission {
+    core::ActiveDialogueInterrupt interrupt;
+    bool dismiss_source = false;
+};
+
 // Backend-neutral program executor for Scene, Dialogue, Interaction, and Room-transition frames.
 // External adapters remain outside this type and communicate through typed runtime ports.
 class RuntimeExecutor {
@@ -311,6 +316,13 @@ public:
     choose_dialogue_option(const core::FlowFrameId& owner,
                            const core::InputFlowBlockerHandle& handle,
                            const core::DialogueEdgeId& edge);
+    // Selection never changes state. Failure means rejected input; an empty result means that no
+    // route or statement is eligible.
+    [[nodiscard]] core::Result<std::optional<DialogueInterruptAdmission>, core::Diagnostics>
+    select_dialogue_interrupt(const core::DialogueInterruptId& interrupt,
+                              std::span<const core::InterruptPayloadInput> payload);
+    [[nodiscard]] core::Result<std::optional<core::DialogueSegmentId>, core::Diagnostics>
+    select_statement(core::StatementNavigationDirection direction);
     [[nodiscard]] core::Result<void, core::Diagnostics> navigate(const core::RoomExitId& exit);
     [[nodiscard]] core::Result<void, RuntimeExecutionError>
     interact(core::VerbId verb, std::vector<core::InteractionSubjectBinding> bindings);
@@ -493,7 +505,8 @@ private:
         const core::GameplayCommand& command, core::SessionState& state, RuntimeWorld& world,
         core::FlowExecutor& flow, core::SharedPrimitiveEvaluator& primitives,
         std::span<const core::InteractionSubjectBinding> interaction_bindings,
-        std::vector<core::CommandResultBinding>& command_results) const;
+        std::vector<core::CommandResultBinding>& command_results,
+        std::span<const core::InterruptPayloadBinding> interrupt_payload = {}) const;
     [[nodiscard]] core::Result<std::size_t, core::Diagnostics> apply_immediate_gameplay_batch(
         std::span<const core::GameplayCommand> commands,
         std::span<const core::InteractionSubjectBinding> interaction_bindings,

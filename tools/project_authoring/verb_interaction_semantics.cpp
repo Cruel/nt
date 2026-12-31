@@ -528,6 +528,9 @@ public:
         else if (kind == "command-result")
             report(out_, path + "/bindingId", "authoring.condition.result-out-of-scope",
                    "Command result is not in scope here.");
+        else if (kind == "interrupt-payload")
+            report(out_, path + "/fieldId", "authoring.condition.interrupt-payload-out-of-scope",
+                   "Line Interrupt payload is not in scope here.");
         else if (kind == "current-room" && !current_room)
             report(out_, path, "authoring.condition.current-room-out-of-scope",
                    "Current Room is not available in this Condition host.");

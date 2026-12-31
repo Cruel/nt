@@ -130,6 +130,8 @@ struct SavedDialogueFrame {
     ReturnDestination destination;
     std::vector<CommandResultBinding> command_results;
     DialogueWindow window = {};
+    std::vector<InterruptContinuation> interrupt_continuations = {};
+    std::optional<ActiveDialogueInterrupt> active_interrupt = std::nullopt;
 };
 struct SavedInteractionFrame {
     SavedFlowFrameId snapshot_id;

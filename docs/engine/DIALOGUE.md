@@ -22,8 +22,8 @@ are not part of the runtime conversation graph. See [Project narrative traceabil
 The authoritative Dialogue authoring boundary lives in
 `editor/src/shared/project-schema/authoring-dialogues.ts`.
 
-- Sequence blocks contain ordered `line`, `run-lua`, `call-scene`, `handoff`, `clear-window` or
-  `comment` segments and at most one Next edge.
+- Sequence blocks contain ordered `line`, `run-lua`, `call-scene`, `handoff`, `clear-window`,
+  `return-from-interrupt` or `comment` segments and at most one Next edge.
 - Choice blocks contain one or more ordered Choice edges and no transcript segments.
 - Redirect blocks contain exactly one target block ID and own no edges.
 - Comment blocks are editor-only and cannot be entry blocks or flow targets.
@@ -124,6 +124,52 @@ suppress that item, but it cannot force logging when the global mode excludes it
 
 RunLua segments are explicit yield-capable instructions with an optional Condition. Comment segments
 and Comment blocks are tooling-only and are removed by compilation.
+
+## Line Interrupts
+
+A Dialogue can declare `interrupts`: named responses that the player may trigger while a Line waits,
+such as pressing a witness or presenting evidence. Each declaration has a stable ID, typed `payload`
+fields, its `sources` and ordered `routes`.
+
+- **Payload** fields are `boolean`, `integer`, `number`, `string` or `interactable-instance`. Every
+  field is required. Only a `layout-signal` source can supply a payload, and its Signal fields must
+  match by name, be required and be non-nullable. The other sources are `input-action`, which names a
+  Project Input Action, and `dialogue-control`.
+- **Routes** have an optional Condition, a Gameplay Command `effects` program, a `dismissSource` flag
+  (default false), and a target. The target is a `block`, or a `handoff` with a `resumeBlockId` and an
+  optional scalar payload. `resumeBlockId` is where the Dialogue continues when the Scene resumes it.
+  Route IDs are unique within the Dialogue.
+- **Scopes.** A Sequence or Line can list `interrupts` entries that add more specific routes or set
+  `disabled`. Routes are tried from Line to Sequence to Dialogue, and the first match wins. A disabled
+  scope hides its own and all broader routes.
+
+Inside a route, Conditions, commands and the Handoff payload can read a field with
+`{ kind: interrupt-payload, fieldId }`. The operand is valid wherever a command or Condition accepts an
+exact Interactable, and as the `value` of `set-global-property` and `set-property`. The
+`interrupt-payload-comparison` Condition compares a field with a scalar or with
+`{ interactable: <reference> }`. The operand is an error outside a route. Values survive commands that
+suspend, and are discarded when routing finishes.
+
+A route with `canReturn: true` pushes an **Interrupt Continuation**, the position of the interrupted
+Line. A `return-from-interrupt` segment pops the innermost one. `position: current-line` evaluates the
+interrupted Line again, and `next-line` resumes after it. Both start a fresh visit, skip Lines that are
+no longer eligible, and complete the Sequence normally when none remains. One Dialogue invocation holds
+at most eight continuations, including across a Handoff; a route that would exceed this is rejected
+before it consumes the Line. A return with no continuation faults the Dialogue. Validation reports a
+return that no route can reach with a continuation.
+
+Next and Choice edges and Redirect blocks accept `interruptContinuations`: `preserve` (default),
+`discard-current` or `discard-all`. The choice applies with the transfer, after Choice effects commit.
+
+## Statement Navigation and manual advance
+
+`statementNavigation` on a Sequence lets the player move to the previous or next eligible Line. Such a
+Sequence may contain only Lines and comments. `wrap` (default false) joins its ends. Navigation checks
+Conditions and `showOnce` again for each Line, so a `showOnce` Line is a warning here. Continue ignores
+wrapping and follows the ordinary Next edge.
+
+`manualAdvance` on a Dialogue, overridable per Sequence, stops Auto and Skip on each Line. The player
+can still reveal the rest of the text and then continue.
 
 ## Graph validation
 
@@ -242,6 +288,19 @@ Dialogue-local and does not mutate semantic Character state. Media Slot placemen
 world geometry; the runtime RmlUi model publishes the slot data to the Dialogue Layout as
 `gameplay.dialogue.stage_slots` and `gameplay.dialogue.media_slots`.
 
+An accepted Line Interrupt or Statement Navigation leaves the Line without completing it, even when its
+text is fully revealed. State from crossed cues, the visit and the Text Log entry stay. Uncrossed cues,
+Line effects, the completion autosave and seen credit are dropped, and the Line's Voice stops. A live
+source must name the exact Line visit through `DialogueLineOccurrence`; Tests and Playback omit it to
+address the current Line. Stale, malformed, disabled or unmatched input is Unhandled and changes
+nothing; it is never queued. Input is also Unhandled while the Line awaits a Sound Effect or a
+presentation operation.
+
+Rollback returns to the entry of a Line visit. If a causal operation blocks the checkpoint at entry, the
+visit gets no Rollback entry; a later state with crossed cues or revealed text never replaces it.
+Accepted interrupts and navigation clear Rollforward. Save V1 stores the continuations, and the payload
+and route of an interrupt whose effects are still running, and revalidates them against the Dialogue.
+
 Dialogue choices continue to use the specialized Dialogue choice contract and the existing Dialogue
 Layout path (`gameplay.dialogue.choices`). They do not route through the Scene Choice System Layout role.
 
@@ -278,6 +337,7 @@ typed text-log entries have one session-owned source of truth.
 ```text
 editor/src/shared/project-schema/authoring-flow.ts
 editor/src/shared/project-schema/authoring-dialogues.ts
+editor/src/shared/project-schema/authoring-dialogue-interrupts.ts
 editor/src/shared/project-schema/dialogue-project.ts
 editor/src/renderer/project/dialogue-operations.ts
 editor/src/renderer/editors/dialogues/DialogueEditor.tsx
@@ -286,6 +346,8 @@ tools/project_authoring/dialogue_scene_semantics.cpp
 tools/project_authoring/native_authoring_dialogue_interaction.cpp
 engine/src/core/compiled_project_codec/dialogue_decoder.cpp
 engine/include/noveltea/core/compiled_project.hpp
+engine/include/noveltea/core/dialogue_interrupts.hpp
+engine/src/core/dialogue_interrupts.cpp
 engine/include/noveltea/core/feature_state.hpp
 engine/include/noveltea/core/feature_view.hpp
 engine/include/noveltea/core/flow.hpp
@@ -305,6 +367,7 @@ editor/src/renderer/test/authoring-dialogues.test.ts
 editor/src/renderer/test/dialogue-operations.test.ts
 editor/src/renderer/test/dialogue-editor.test.tsx
 tests/script/typed_dialogue_execution_tests.cpp
+tests/script/typed_runtime_session_dialogue_interrupt_tests.cpp
 tests/core/save_state_tests.cpp
 ```
 

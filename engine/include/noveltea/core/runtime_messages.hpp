@@ -59,6 +59,24 @@ struct SelectDialogueChoiceInput {
     DialogueEdgeId edge;
     auto operator<=>(const SelectDialogueChoiceInput&) const = default;
 };
+// Identifies one visit to a waiting Line, including repeated visits to the same segment.
+struct DialogueLineOccurrence {
+    FlowFrameId frame;
+    InputFlowBlockerHandle wait;
+    auto operator<=>(const DialogueLineOccurrence&) const = default;
+};
+// Live sources must supply `occurrence`. Semantic playback omits it to address the current Line.
+struct DialogueInterruptInput {
+    DialogueInterruptId interrupt;
+    std::vector<InterruptPayloadInput> payload = {};
+    std::optional<DialogueLineOccurrence> occurrence = std::nullopt;
+    bool operator==(const DialogueInterruptInput&) const = default;
+};
+struct StatementNavigationInput {
+    StatementNavigationDirection direction = StatementNavigationDirection::Next;
+    std::optional<DialogueLineOccurrence> occurrence = std::nullopt;
+    auto operator<=>(const StatementNavigationInput&) const = default;
+};
 struct NavigateRoomInput {
     RoomExitId exit;
     std::optional<RoomId> owner = std::nullopt;
@@ -260,9 +278,9 @@ struct MockStageActivityOutcomeInput {
 using RuntimeInputMessageVariant = std::variant<
     StartRuntimeInput, StopRuntimeInput, ResetRuntimeInput, AdvanceTimeInput, ContinueInput,
     FastForwardInput, AdvanceDialogueRevealInput, SelectSceneChoiceInput, SelectDialogueChoiceInput,
-    NavigateRoomInput, BlendWorldCameraInput, SelectInteractionSubjectsInput,
-    ClearInteractionSubjectSelectionInput, PrimaryActivateInput, OpenVerbMenuInput,
-    PresentInventoryInput, PresentContextualLayoutInput, InvokeInteractionInput,
+    DialogueInterruptInput, StatementNavigationInput, NavigateRoomInput, BlendWorldCameraInput,
+    SelectInteractionSubjectsInput, ClearInteractionSubjectSelectionInput, PrimaryActivateInput,
+    OpenVerbMenuInput, PresentInventoryInput, PresentContextualLayoutInput, InvokeInteractionInput,
     BeginCommandBuilderInput, CommandBuilderSubjectPressInput, UpdateCommandBuilderWatchInput,
     SubmitCommandBuilderInput, CancelCommandBuilderInput, SetVariableDebugInput,
     SetPropertyDebugInput, LayoutSignalInput, CompositionSignalInput, CommitLayoutStateInput,

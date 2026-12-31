@@ -301,6 +301,15 @@ const inventoryReferenceSchema = strict({ owner: inventoryOwnerSchema, inventory
 
 const interactionSlotOperandSchema = strict({ kind: z.literal('interaction-slot'), slotId: id });
 const commandResultOperandSchema = strict({ kind: z.literal('command-result'), bindingId: id });
+const interruptPayloadOperandSchema = strict({
+  kind: z.literal('interrupt-payload'),
+  fieldId: layoutContractIdSchema,
+});
+const compiledGameplayValueSchema = z.union([runtimeValueSchema, interruptPayloadOperandSchema]);
+const interruptPayloadComparisonValueSchema = z.union([
+  runtimeValueSchema,
+  strict({ interactable: interactableReferenceSchema }),
+]);
 export const compiledGameplayIdentityOperandSchema = z.discriminatedUnion('kind', [
   strict({ kind: z.literal('room'), room: roomReferenceSchema }),
   strict({ kind: z.literal('character'), character: characterReferenceSchema }),
@@ -314,17 +323,20 @@ export const compiledGameplayIdentityOperandSchema = z.discriminatedUnion('kind'
   strict({ kind: z.literal('current-room') }),
   interactionSlotOperandSchema,
   commandResultOperandSchema,
+  interruptPayloadOperandSchema,
 ]);
 export const compiledInteractableOperandSchema = z.discriminatedUnion('kind', [
   strict({ kind: z.literal('interactable'), interactable: interactableReferenceSchema }),
   interactionSlotOperandSchema,
   commandResultOperandSchema,
+  interruptPayloadOperandSchema,
 ]);
 export const compiledLocationSubjectOperandSchema = z.discriminatedUnion('kind', [
   strict({ kind: z.literal('character'), character: characterReferenceSchema }),
   strict({ kind: z.literal('interactable'), interactable: interactableReferenceSchema }),
   interactionSlotOperandSchema,
   commandResultOperandSchema,
+  interruptPayloadOperandSchema,
 ]);
 export const compiledRoomOperandSchema = z.discriminatedUnion('kind', [
   strict({ kind: z.literal('room'), room: roomReferenceSchema }),
@@ -343,6 +355,7 @@ export const compiledInventoryOwnerOperandSchema = z.discriminatedUnion('kind', 
   }),
   interactionSlotOperandSchema,
   commandResultOperandSchema,
+  interruptPayloadOperandSchema,
 ]);
 export const compiledInventoryOperandSchema = z.discriminatedUnion('kind', [
   strict({ kind: z.literal('inventory'), inventory: inventoryReferenceSchema }),
@@ -416,6 +429,12 @@ export type CompiledCondition =
       value?: z.infer<typeof runtimeValueSchema>;
     }
   | {
+      kind: 'interrupt-payload-comparison';
+      fieldId: string;
+      operator: z.infer<typeof compiledPropertyComparisonOperatorSchema>;
+      value?: z.infer<typeof interruptPayloadComparisonValueSchema>;
+    }
+  | {
       kind: 'trait-presence';
       owner: z.infer<typeof compiledGameplayIdentityOperandSchema>;
       trait: z.infer<typeof traitReferenceSchema>;
@@ -463,6 +482,12 @@ export const compiledConditionSchema: z.ZodType<CompiledCondition> = z.lazy(() =
       value: runtimeValueSchema.optional(),
     }),
     strict({
+      kind: z.literal('interrupt-payload-comparison'),
+      fieldId: layoutContractIdSchema,
+      operator: compiledPropertyComparisonOperatorSchema,
+      value: interruptPayloadComparisonValueSchema.optional(),
+    }),
+    strict({
       kind: z.literal('trait-presence'),
       owner: compiledGameplayIdentityOperandSchema,
       trait: traitReferenceSchema,
@@ -508,7 +533,7 @@ export type CompiledGameplayCommand =
       id: string;
       kind: 'set-global-property';
       property: z.infer<typeof propertyReferenceSchema>;
-      value: z.infer<typeof runtimeValueSchema>;
+      value: z.infer<typeof compiledGameplayValueSchema>;
     }
   | { id: string; kind: 'unset-global-property'; property: z.infer<typeof propertyReferenceSchema> }
   | { id: string; kind: 'unlock-profile-entry'; unlockId: string }
@@ -519,7 +544,7 @@ export type CompiledGameplayCommand =
       kind: 'set-property';
       owner: z.infer<typeof compiledGameplayIdentityOperandSchema>;
       property: z.infer<typeof propertyReferenceSchema>;
-      value: z.infer<typeof runtimeValueSchema>;
+      value: z.infer<typeof compiledGameplayValueSchema>;
     }
   | {
       id: string;
@@ -681,7 +706,7 @@ export const compiledGameplayCommandSchema: z.ZodType<CompiledGameplayCommand> =
       id,
       kind: z.literal('set-global-property'),
       property: propertyReferenceSchema,
-      value: runtimeValueSchema,
+      value: compiledGameplayValueSchema,
     }),
     strict({ id, kind: z.literal('unset-global-property'), property: propertyReferenceSchema }),
     strict({
@@ -689,7 +714,7 @@ export const compiledGameplayCommandSchema: z.ZodType<CompiledGameplayCommand> =
       kind: z.literal('set-property'),
       owner: compiledGameplayIdentityOperandSchema,
       property: propertyReferenceSchema,
-      value: runtimeValueSchema,
+      value: compiledGameplayValueSchema,
     }),
     strict({
       id,
@@ -2813,10 +2838,38 @@ const dialogueSeenFields = {
   seenTracking: z.enum(['normal', 'never']).optional(),
   seenKey: z.string().min(1).optional(),
 };
+const interruptContinuationsSchema = z
+  .enum(['preserve', 'discard-current', 'discard-all'])
+  .optional();
+const dialogueInterruptRouteSchema = strict({
+  id,
+  condition: compiledConditionSchema.optional(),
+  effects: z.array(compiledGameplayCommandSchema),
+  dismissSource: z.boolean().optional(),
+  canReturn: z.boolean().optional(),
+  target: z.discriminatedUnion('kind', [
+    strict({ kind: z.literal('block'), blockId: id }),
+    strict({
+      kind: z.literal('handoff'),
+      resumeBlockId: id,
+      payload: compiledGameplayValueSchema.optional(),
+    }),
+  ]),
+});
+const dialogueInterruptOverridesSchema = z
+  .array(
+    strict({
+      interruptId: id,
+      disabled: z.boolean().optional(),
+      routes: z.array(dialogueInterruptRouteSchema).optional(),
+    }),
+  )
+  .optional();
 const dialogueSegmentSchema = z.discriminatedUnion('kind', [
   strict({
     ...dialogueWindowFields,
     ...dialogueSeenFields,
+    interrupts: dialogueInterruptOverridesSchema,
     blockRollback: z.boolean().optional(),
     clearWindow: z.boolean().optional(),
     autosaveSafePoint: z.boolean(),
@@ -2856,6 +2909,12 @@ const dialogueSegmentSchema = z.discriminatedUnion('kind', [
     id,
     kind: z.literal('clear-window'),
   }),
+  strict({
+    condition: compiledConditionSchema.optional(),
+    id,
+    kind: z.literal('return-from-interrupt'),
+    position: z.enum(['current-line', 'next-line']),
+  }),
 ]);
 const dialogueBlockSchema = z.discriminatedUnion('kind', [
   strict({
@@ -2864,12 +2923,26 @@ const dialogueBlockSchema = z.discriminatedUnion('kind', [
     id,
     kind: z.literal('sequence'),
     segments: z.array(dialogueSegmentSchema),
+    interrupts: dialogueInterruptOverridesSchema,
+    statementNavigation: strict({ wrap: z.boolean().optional() }).optional(),
+    manualAdvance: z.boolean().optional(),
   }),
   strict({ ...dialogueWindowFields, id, kind: z.literal('choice') }),
-  strict({ id, kind: z.literal('redirect'), targetBlockId: id }),
+  strict({
+    id,
+    interruptContinuations: interruptContinuationsSchema,
+    kind: z.literal('redirect'),
+    targetBlockId: id,
+  }),
 ]);
 const dialogueEdgeSchema = z.discriminatedUnion('kind', [
-  strict({ fromBlockId: id, id, kind: z.literal('next'), toBlockId: id }),
+  strict({
+    fromBlockId: id,
+    id,
+    interruptContinuations: interruptContinuationsSchema,
+    kind: z.literal('next'),
+    toBlockId: id,
+  }),
   strict({
     ...dialogueSeenFields,
     autosaveSafePoint: z.boolean(),
@@ -2877,6 +2950,7 @@ const dialogueEdgeSchema = z.discriminatedUnion('kind', [
     effects: z.array(compiledGameplayCommandSchema),
     fromBlockId: id,
     id,
+    interruptContinuations: interruptContinuationsSchema,
     kind: z.literal('choice'),
     label: compiledTextSchema,
     logged: z.boolean(),
@@ -2888,7 +2962,30 @@ export const dialogueProgramSchema = strict({
   edges: z.array(dialogueEdgeSchema),
   entryBlockId: id,
 });
+const dialogueInterruptSchema = strict({
+  id,
+  payload: z.array(
+    strict({
+      id: layoutContractIdSchema,
+      type: z.enum(['boolean', 'integer', 'number', 'string', 'interactable-instance']),
+    }),
+  ),
+  sources: z.array(
+    z.discriminatedUnion('kind', [
+      strict({ kind: z.literal('input-action'), action: layoutContractIdSchema }),
+      strict({ kind: z.literal('dialogue-control') }),
+      strict({
+        kind: z.literal('layout-signal'),
+        layout: layoutReferenceSchema,
+        signalId: layoutContractIdSchema,
+      }),
+    ]),
+  ),
+  routes: z.array(dialogueInterruptRouteSchema),
+});
 const dialogueDefinitionSchema = strict({
+  interrupts: z.array(dialogueInterruptSchema).optional(),
+  manualAdvance: z.boolean().optional(),
   ...dialogueWindowFields,
   layout: layoutReferenceSchema.nullable().optional(),
   includeChoicesInWindow: z.boolean().optional(),

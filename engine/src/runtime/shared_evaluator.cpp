@@ -236,6 +236,70 @@ resolve_interaction_slot(const InteractionSlotOperand& operand, ConditionEvaluat
         found->subject);
 }
 
+Result<InterruptPayloadValue, Diagnostics>
+resolve_interrupt_payload(const DialogueInterruptFieldId& field, ConditionEvaluationContext context)
+{
+    const auto found = std::ranges::find_if(
+        context.interrupt_payload, [&](const auto& binding) { return binding.field == field; });
+    if (found == context.interrupt_payload.end())
+        return Result<InterruptPayloadValue, Diagnostics>::failure(evaluation_error(
+            "execution.interrupt_payload_unavailable",
+            "Line Interrupt payload field '" + field.text() + "' is not bound outside its route"));
+    return Result<InterruptPayloadValue, Diagnostics>::success(found->value);
+}
+
+Result<bool, Diagnostics> compare_interrupt_payload(const InterruptPayloadComparison& comparison,
+                                                    ConditionEvaluationContext context)
+{
+    return std::visit(
+        [&](const auto& value) -> Result<bool, Diagnostics> {
+            using T = std::decay_t<decltype(value)>;
+            auto resolved = resolve_interrupt_payload(value.field, context);
+            const auto* current = resolved.value_if();
+            if (current == nullptr)
+                return Result<bool, Diagnostics>::failure(resolved.error());
+            if constexpr (std::is_same_v<T, InterruptPayloadTruthiness>) {
+                return compare_truthiness(interrupt_payload_scalar(*current), value.operation);
+            } else {
+                if (current->index() != value.value.index())
+                    return Result<bool, Diagnostics>::failure(evaluation_error(
+                        "execution.invalid_comparison_value",
+                        "Line Interrupt payload comparison mixes incompatible types"));
+                if (value.operation == ValueComparisonOperator::Equal ||
+                    value.operation == ValueComparisonOperator::NotEqual) {
+                    const auto left = interrupt_payload_scalar(*current);
+                    const auto* constant = std::get_if<RuntimeValue>(&value.value);
+                    const auto right =
+                        constant
+                            ? *constant
+                            : RuntimeValue{std::get<InteractableInstanceId>(value.value).text()};
+                    const bool equal = is_number(left) && is_number(right)
+                                           ? number_value(left) == number_value(right)
+                                           : left == right;
+                    return Result<bool, Diagnostics>::success(
+                        equal == (value.operation == ValueComparisonOperator::Equal));
+                }
+                const auto* left = std::get_if<RuntimeValue>(current);
+                const auto* right = std::get_if<RuntimeValue>(&value.value);
+                int order = 0;
+                if (left && is_number(*left) && is_number(*right))
+                    order = number_value(*left) < number_value(*right)   ? -1
+                            : number_value(*left) > number_value(*right) ? 1
+                                                                         : 0;
+                else if (left && std::holds_alternative<std::string>(*left) &&
+                         std::holds_alternative<std::string>(*right))
+                    order = std::get<std::string>(*left).compare(std::get<std::string>(*right));
+                else
+                    return Result<bool, Diagnostics>::failure(
+                        evaluation_error("execution.invalid_comparison_operator",
+                                         "Line Interrupt payload value is not orderable"));
+                return compare_quantity(static_cast<std::uint64_t>((order > 0) - (order < 0) + 1),
+                                        value.operation, 1);
+            }
+        },
+        comparison);
+}
+
 Result<GameplayOperandValue, Diagnostics>
 resolve_identity_operand(const GameplayIdentityOperand& operand, const SessionState& state,
                          ConditionEvaluationContext context)
@@ -253,6 +317,17 @@ resolve_identity_operand(const GameplayIdentityOperand& operand, const SessionSt
                 return resolve_interaction_slot(value, context);
             } else if constexpr (std::is_same_v<T, CommandResultOperand>) {
                 return resolve_command_result(value, context);
+            } else if constexpr (std::is_same_v<T, InterruptPayloadOperand>) {
+                auto resolved = resolve_interrupt_payload(value.field, context);
+                const auto* payload = resolved.value_if();
+                if (payload == nullptr)
+                    return Result<GameplayOperandValue, Diagnostics>::failure(resolved.error());
+                const auto* instance = std::get_if<InteractableInstanceId>(payload);
+                return instance
+                           ? Result<GameplayOperandValue, Diagnostics>::success(*instance)
+                           : Result<GameplayOperandValue, Diagnostics>::failure(evaluation_error(
+                                 "execution.condition_operand_type_mismatch",
+                                 "Line Interrupt payload field is not an Interactable Instance"));
             } else {
                 return Result<GameplayOperandValue, Diagnostics>::success(value);
             }
@@ -519,6 +594,19 @@ const PlayerProfileState* SharedPrimitiveEvaluator::profile_state() const noexce
     return m_profile_source ? m_profile_source->profile_state() : nullptr;
 }
 
+Result<RuntimeValue, Diagnostics>
+SharedPrimitiveEvaluator::resolve_value(const GameplayValueOperand& operand,
+                                        ConditionEvaluationContext context) const
+{
+    if (const auto* value = std::get_if<RuntimeValue>(&operand))
+        return Result<RuntimeValue, Diagnostics>::success(*value);
+    auto resolved =
+        resolve_interrupt_payload(std::get<InterruptPayloadOperand>(operand).field, context);
+    const auto* payload = resolved.value_if();
+    return payload ? Result<RuntimeValue, Diagnostics>::success(interrupt_payload_scalar(*payload))
+                   : Result<RuntimeValue, Diagnostics>::failure(resolved.error());
+}
+
 PlayerProfileState* SharedPrimitiveEvaluator::staged_profile()
 {
     if (!m_staged_profile) {
@@ -623,6 +711,8 @@ SharedPrimitiveEvaluator::evaluate(const Condition& condition,
                         evaluation_error("execution.missing_profile_property",
                                          "Profile Property has no current value"));
                 return compare_profile_values(declaration->second.shape, value, current->second);
+            } else if constexpr (std::is_same_v<T, InterruptPayloadComparison>) {
+                return compare_interrupt_payload(value, context);
             } else if constexpr (std::is_same_v<T, GlobalPropertyComparison>) {
                 return std::visit(
                     [this](const auto& comparison) -> Result<bool, Diagnostics> {

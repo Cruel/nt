@@ -52,7 +52,9 @@ SavedFlowFrame save_frame(const SavedFrameMap& frame_ids, const FlowFrame& frame
                     value.media_slots,
                     value.destination,
                     value.command_results,
-                    DialogueWindow{value.window.next_sequence, value.window.entries, std::nullopt}};
+                    DialogueWindow{value.window.next_sequence, value.window.entries, std::nullopt},
+                    value.interrupt_continuations,
+                    value.active_interrupt};
             else if constexpr (std::is_same_v<T, InteractionFrame>)
                 return SavedInteractionFrame{snapshot_id,       value.invocation,
                                              value.program,     value.position,

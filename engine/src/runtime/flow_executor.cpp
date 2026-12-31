@@ -465,7 +465,7 @@ Result<void, Diagnostics> FlowExecutor::validate_position(const FlowFrame& frame
                                         ? nullptr
                                         : find_dialogue_block(*dialogue, candidate->block);
                 if (candidate == nullptr || dialogue == nullptr || block == nullptr ||
-                    candidate->stage > DialogueFramePosition::Stage::Complete)
+                    candidate->stage > DialogueFramePosition::Stage::ApplyInterruptEffects)
                     return false;
                 const auto* segment = candidate->segment
                                           ? find_dialogue_segment(*block, *candidate->segment)
@@ -495,6 +495,18 @@ Result<void, Diagnostics> FlowExecutor::validate_position(const FlowFrame& frame
                            (!candidate->awaiting_completion ||
                             candidate->next_effect < line->effects.size()) &&
                            valid_dialogue_effect_command(line->effects, *candidate);
+                }
+                case DialogueFramePosition::Stage::ApplyInterruptEffects: {
+                    const auto* route =
+                        value.active_interrupt && candidate->segment && !candidate->edge
+                            ? compiled::find_interrupt_route(*dialogue, candidate->block,
+                                                             *candidate->segment,
+                                                             *value.active_interrupt)
+                            : nullptr;
+                    return route != nullptr && candidate->next_effect <= route->effects.size() &&
+                           (!candidate->awaiting_completion ||
+                            candidate->next_effect < route->effects.size()) &&
+                           valid_dialogue_effect_command(route->effects, *candidate);
                 }
                 case DialogueFramePosition::Stage::PresentChoices:
                     return std::holds_alternative<compiled::DialogueChoiceBlock>(*block) &&

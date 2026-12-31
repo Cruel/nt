@@ -630,17 +630,21 @@ core::Result<void, core::Diagnostics> RuntimeExecutor::apply_immediate_gameplay_
     const core::GameplayCommand& command, core::SessionState& state, RuntimeWorld& world,
     core::FlowExecutor& flow, core::SharedPrimitiveEvaluator& primitives,
     std::span<const core::InteractionSubjectBinding> interaction_bindings,
-    std::vector<core::CommandResultBinding>& command_results) const
+    std::vector<core::CommandResultBinding>& command_results,
+    std::span<const core::InterruptPayloadBinding> interrupt_payload) const
 {
     const core::ConditionEvaluationContext context{.interaction_bindings = interaction_bindings,
-                                                   .command_results = command_results};
+                                                   .command_results = command_results,
+                                                   .interrupt_payload = interrupt_payload};
     core::PropertyResolver properties(m_project, state);
     return std::visit(
         [&](const auto& value) -> core::Result<void, core::Diagnostics> {
             using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, core::SetGlobalPropertyCommand>)
-                return properties.set_global(value.property, value.value);
-            else if constexpr (std::is_same_v<T, core::UnsetGlobalPropertyCommand>)
+            if constexpr (std::is_same_v<T, core::SetGlobalPropertyCommand>) {
+                auto resolved = primitives.resolve_value(value.value, context);
+                return resolved ? properties.set_global(value.property, *resolved.value_if())
+                                : core::Result<void, core::Diagnostics>::failure(resolved.error());
+            } else if constexpr (std::is_same_v<T, core::UnsetGlobalPropertyCommand>)
                 return properties.unset_global(value.property);
             else if constexpr (std::is_same_v<T, core::UnlockProfileEntryCommand> ||
                                std::is_same_v<T, core::SetProfilePropertyCommand> ||
@@ -651,9 +655,13 @@ core::Result<void, core::Diagnostics> RuntimeExecutor::apply_immediate_gameplay_
                 auto owner = primitives.resolve_property_owner_operand(value.owner, context);
                 if (!owner)
                     return core::Result<void, core::Diagnostics>::failure(owner.error());
-                if constexpr (std::is_same_v<T, core::SetPropertyCommand>)
-                    return properties.set(*owner.value_if(), value.property, value.value);
-                else
+                if constexpr (std::is_same_v<T, core::SetPropertyCommand>) {
+                    auto resolved = primitives.resolve_value(value.value, context);
+                    return resolved
+                               ? properties.set(*owner.value_if(), value.property,
+                                                *resolved.value_if())
+                               : core::Result<void, core::Diagnostics>::failure(resolved.error());
+                } else
                     return properties.unset(*owner.value_if(), value.property);
             } else if constexpr (std::is_same_v<T, core::AddTraitCommand> ||
                                  std::is_same_v<T, core::RemoveTraitCommand>) {
@@ -902,9 +910,9 @@ core::Result<void, core::Diagnostics> RuntimeExecutor::apply_immediate_gameplay_
                             execution_error("execution.yielding_nested_gameplay_command",
                                             "Yielding Gameplay Commands are not admissible inside "
                                             "If/Else branches"));
-                    auto applied =
-                        apply_immediate_gameplay_command(child, state, world, flow, primitives,
-                                                         interaction_bindings, command_results);
+                    auto applied = apply_immediate_gameplay_command(
+                        child, state, world, flow, primitives, interaction_bindings,
+                        command_results, interrupt_payload);
                     if (!applied)
                         return applied;
                 }

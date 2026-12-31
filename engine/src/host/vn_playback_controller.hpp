@@ -33,6 +33,7 @@ struct VnPlaybackFrame {
     bool seen = false;
     bool voice_pending = false;
     bool paused = false;
+    bool manual_advance = false;
 };
 
 // Disposable player controls. Neither toggling nor observing can dispatch
@@ -116,7 +117,12 @@ public:
             // The held physical action may continue after a manually read
             // unseen line, but cannot advance this line automatically.
         }
-        m_skip_admitted = frame.context == VnPlaybackContext::Text &&
+        const bool manual = frame.context == VnPlaybackContext::Text && frame.manual_advance;
+        if (manual) {
+            manual_continue();
+            m_toggle_skip = false;
+        }
+        m_skip_admitted = !manual && frame.context == VnPlaybackContext::Text &&
                           (frame.seen || preferences.skip_unseen) && !frame.paused;
     }
 

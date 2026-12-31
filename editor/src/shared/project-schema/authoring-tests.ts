@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { entityIdSchema } from './authoring-common';
+import { entityIdSchema, layoutContractIdSchema } from './authoring-common';
 import { authoredRuntimeValueSchema } from './authoring-properties';
 import { featureRefSchema, type FeatureRefData } from './authoring-features';
 import { parseInteractableData } from './authoring-interactables';
@@ -20,6 +20,8 @@ export const testInputTypeValues = [
   'continue',
   'fast-forward',
   'dialogue-choice',
+  'line-interrupt',
+  'statement-navigation',
   'scene-choice',
   'stage-activity-outcome',
   'navigate',
@@ -404,6 +406,19 @@ export const testStepDataSchema = z
       .object({ optionId: entityIdSchema.default('choice') })
       .strict()
       .default({ optionId: 'choice' }),
+    lineInterrupt: z
+      .object({
+        interruptId: entityIdSchema,
+        payload: z
+          .record(layoutContractIdSchema, z.union([z.boolean(), z.number().finite(), z.string()]))
+          .optional(),
+      })
+      .strict()
+      .optional(),
+    statementNavigation: z
+      .object({ direction: z.enum(['previous', 'next']) })
+      .strict()
+      .optional(),
     stageActivityOutcome: z
       .object({
         outcome: z.string().min(1),
@@ -578,6 +593,8 @@ export function defaultTestStep(input: TestInputType = 'tick', label?: string): 
     ...(input === 'stage-activity-outcome'
       ? { stageActivityOutcome: { outcome: 'complete' } }
       : {}),
+    ...(input === 'line-interrupt' ? { lineInterrupt: { interruptId: 'interrupt' } } : {}),
+    ...(input === 'statement-navigation' ? { statementNavigation: { direction: 'next' } } : {}),
     ...(input === 'set-voice-locale' ? { setVoiceLocale: { locale: null } } : {}),
     ...(input === 'set-text-locale' ? { setTextLocale: { locale: 'en' } } : {}),
   });
@@ -1094,6 +1111,12 @@ function validateStep(
       validateSeenTarget(project, target, `${path}/setProfileState/seen/${index}`, diagnostics),
     );
   }
+  if (step.input === 'line-interrupt' && !step.lineInterrupt)
+    diagnostics.push(diagnostic(`${path}/lineInterrupt`, 'Line Interrupt payload is required.'));
+  if (step.input === 'statement-navigation' && !step.statementNavigation)
+    diagnostics.push(
+      diagnostic(`${path}/statementNavigation`, 'Statement Navigation direction is required.'),
+    );
   if (step.input === 'set-voice-locale' && !step.setVoiceLocale)
     diagnostics.push(diagnostic(`${path}/setVoiceLocale`, 'Voice locale payload is required.'));
   if (step.input === 'set-text-locale' && !step.setTextLocale)

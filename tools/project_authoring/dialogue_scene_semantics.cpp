@@ -58,6 +58,172 @@ void unique(ValidationResult& result, const Json* values, const std::string& bas
     }
 }
 
+template<class Visit> void each(const Json* items, const std::string& path, Visit&& visit)
+{
+    if (items && items->is_array())
+        for (std::size_t i = 0; i < items->size(); ++i)
+            visit(items->at(i), path + "/" + std::to_string(i));
+}
+
+std::string route_target(const Json& route)
+{
+    const auto* target = field(&route, "target");
+    return str(target, str(target, "kind") == "handoff" ? "resumeBlockId" : "blockId");
+}
+
+void interrupt_targets(const Json& data, const Json& sequence, std::vector<std::string>& output)
+{
+    bool has_line = false;
+    const auto scope = [&](const Json& owner) {
+        each(field(&owner, "interrupts"), "", [&](const Json& interrupt, const auto&) {
+            each(field(&interrupt, "routes"), "",
+                 [&](const Json& route, const auto&) { output.push_back(route_target(route)); });
+        });
+    };
+    each(field(&sequence, "segments"), "", [&](const Json& segment, const auto&) {
+        if (str(&segment, "type") != "line")
+            return;
+        has_line = true;
+        scope(segment);
+    });
+    if (has_line) {
+        scope(data);
+        scope(sequence);
+    }
+}
+
+// Reports payload operands that are outside a route, undeclared, or not an Interactable Instance
+// where one is required. `payload` is null outside a route.
+void interrupt_operands(ValidationResult& result, const Json& value, const Json* payload,
+                        const std::string& path, bool scalar = false)
+{
+    if (value.is_array())
+        return each(&value, path, [&](const Json& child, const std::string& child_path) {
+            interrupt_operands(result, child, payload, child_path);
+        });
+    if (!value.is_object())
+        return;
+    const auto kind = str(&value, "kind");
+    if (kind == "interrupt-payload" || kind == "interrupt-payload-comparison") {
+        const auto id = str(&value, "fieldId");
+        std::string type;
+        each(payload, "", [&](const Json& declared, const auto&) {
+            if (str(&declared, "id") == id)
+                type = str(&declared, "type");
+        });
+        if (type.empty())
+            issue(result, path + "/fieldId", "dialogue.interrupt.payload-out-of-scope",
+                  "Line Interrupt payload field '" + id + "' is not in scope here.");
+        else if (kind == "interrupt-payload" && !scalar && type != "interactable-instance")
+            issue(result, path + "/fieldId", "dialogue.interrupt.payload-type",
+                  "Line Interrupt payload field '" + id + "' is not an Interactable Instance.");
+    }
+    for (const auto& member : value.object_range())
+        interrupt_operands(result, member.value(), payload, path + "/" + std::string(member.key()),
+                           member.key() == "value" || member.key() == "payload");
+}
+
+void dialogue_interrupts(ValidationResult& result, const Json& data, const Json& blocks,
+                         const std::map<std::string, const Json*>& block_by_id)
+{
+    std::set<std::string> route_ids;
+    bool returnable = false;
+    const auto routes = [&](const Json& owner, const Json* payload, const std::string& path) {
+        each(field(&owner, "routes"), path + "/routes",
+             [&](const Json& route, const std::string& route_path) {
+                 if (!route_ids.insert(str(&route, "id")).second)
+                     issue(result, route_path + "/id", "dialogue.interrupt.duplicate-route",
+                           "Line Interrupt route IDs must be unique across the Dialogue.");
+                 if (const auto* value = field(&route, "canReturn"))
+                     returnable |= *value == true;
+                 interrupt_operands(result, route, payload, route_path);
+                 const auto target = route_target(route);
+                 const auto found = block_by_id.find(target);
+                 if (found == block_by_id.end())
+                     issue(result, route_path + "/target", "dialogue.interrupt.target-missing",
+                           "Missing Line Interrupt target block '" + target + "'.");
+                 else if (str(found->second, "type") == "comment")
+                     issue(result, route_path + "/target", "dialogue.interrupt.comment-target",
+                           "A Line Interrupt route cannot target a Comment block.");
+             });
+    };
+    const auto* interrupts = field(&data, "interrupts");
+    unique(result, interrupts, "/data/interrupts", "Line Interrupt");
+    each(interrupts, "/data/interrupts", [&](const Json& interrupt, const std::string& path) {
+        const auto* payload = field(&interrupt, "payload");
+        unique(result, payload, path + "/payload", "payload field");
+        each(field(&interrupt, "sources"), path + "/sources",
+             [&](const Json& source, const std::string& source_path) {
+                 if (str(&source, "kind") != "layout-signal" && payload && !payload->empty())
+                     issue(result, source_path, "dialogue.interrupt.source-payload",
+                           "Only a Layout Signal can supply a Line Interrupt payload.");
+             });
+        routes(interrupt, payload, path);
+    });
+    const auto declared = index(interrupts);
+    const auto overrides = [&](const Json& owner, const std::string& path) {
+        std::set<std::string> seen;
+        each(field(&owner, "interrupts"), path + "/interrupts",
+             [&](const Json& item, const std::string& item_path) {
+                 const auto id = str(&item, "interruptId");
+                 const auto found = declared.find(id);
+                 if (found == declared.end())
+                     issue(result, item_path + "/interruptId", "dialogue.interrupt.undeclared",
+                           "Line Interrupt '" + id + "' is not declared by this Dialogue.");
+                 if (!seen.insert(id).second)
+                     issue(result, item_path + "/interruptId",
+                           "dialogue.interrupt.duplicate-override",
+                           "Line Interrupt '" + id + "' is overridden more than once here.");
+                 const auto* disabled = field(&item, "disabled");
+                 const auto* own_routes = field(&item, "routes");
+                 if (disabled && *disabled == true && own_routes && !own_routes->empty())
+                     issue(result, item_path + "/routes", "dialogue.interrupt.disabled-routes",
+                           "A disabled Line Interrupt cannot declare routes.");
+                 routes(item, found == declared.end() ? nullptr : field(found->second, "payload"),
+                        item_path);
+             });
+    };
+    std::vector<std::string> returns;
+    each(&blocks, "/data/blocks", [&](const Json& block, const std::string& path) {
+        if (str(&block, "type") != "sequence")
+            return;
+        overrides(block, path);
+        const bool navigable = field(&block, "statementNavigation") != nullptr;
+        each(field(&block, "segments"), path + "/segments",
+             [&](const Json& segment, const std::string& segment_path) {
+                 const auto type = str(&segment, "type");
+                 if (type == "return-from-interrupt")
+                     returns.push_back(segment_path);
+                 if (type != "line") {
+                     if (navigable && type != "comment")
+                         issue(result, segment_path, "dialogue.navigation.lines-only",
+                               "A Sequence with Statement Navigation may contain only Lines and "
+                               "comments.");
+                 } else {
+                     overrides(segment, segment_path);
+                     const auto* once = field(&segment, "showOnce");
+                     if (navigable && once && *once == true)
+                         issue(result, segment_path + "/showOnce", "dialogue.navigation.show-once",
+                               "Statement Navigation cannot return to a show-once Line after it "
+                               "was seen.",
+                               "warning");
+                 }
+                 for (const auto* key : {"condition", "effects"})
+                     if (const auto* value = field(&segment, key))
+                         interrupt_operands(result, *value, nullptr, segment_path + "/" + key);
+             });
+    });
+    each(field(&data, "edges"), "/data/edges", [&](const Json& edge, const std::string& path) {
+        for (const auto* key : {"condition", "effects"})
+            if (const auto* value = field(&edge, key))
+                interrupt_operands(result, *value, nullptr, path + "/" + key);
+    });
+    if (!returnable)
+        for (const auto& path : returns)
+            issue(result, path, "dialogue.interrupt.return-unreachable",
+                  "No Line Interrupt route in this Dialogue can return.");
+}
+
 void dialogue_local(ValidationResult& result, const Json& data)
 {
     const auto* blocks = field(&data, "blocks");
@@ -112,6 +278,7 @@ void dialogue_local(ValidationResult& result, const Json& data)
 
     if (!blocks || !blocks->is_array())
         return;
+    dialogue_interrupts(result, data, *blocks, block_by_id);
     for (std::size_t i = 0; i < blocks->size(); ++i) {
         const auto& block = blocks->at(i);
         const auto base = "/data/blocks/" + std::to_string(i);
@@ -204,6 +371,8 @@ void dialogue_local(ValidationResult& result, const Json& data)
                 pending.push_back(str(block, "targetBlockId"));
             for (const auto* edge : outgoing[id])
                 pending.push_back(str(edge, "toBlockId"));
+            if (str(block, "type") == "sequence")
+                interrupt_targets(data, *block, pending);
         }
         for (std::size_t i = 0; i < blocks->size(); ++i) {
             const auto& block = blocks->at(i);
@@ -434,6 +603,39 @@ ValidationResult validate_dialogue_scene_entrypoint(std::string_view family,
     return result;
 }
 
+static void interrupt_signal(ValidationResult& result, const Json& interrupt, const Json& source,
+                             const AuthoringRecordResolver& resolve, const std::string& path)
+{
+    if (str(&source, "kind") != "layout-signal")
+        return;
+    const auto layout_source = resolve("layouts", ref(field(&source, "layout")));
+    if (!layout_source)
+        return;
+    const auto layout = Json::parse(*layout_source);
+    const auto id = str(&source, "signalId");
+    const auto* signal =
+        field(field(field(field(&layout, "data"), "contract"), "signals"), id.c_str());
+    if (!signal) {
+        issue(result, path + "/signalId", "dialogue.interrupt.signal-missing",
+              "Missing Layout Signal '" + id + "'.");
+        return;
+    }
+    each(field(&interrupt, "payload"), "", [&](const Json& declared, const auto&) {
+        const auto field_id = str(&declared, "id");
+        const auto type = str(&declared, "type");
+        const auto* shape = field(field(signal, "fields"), field_id.c_str());
+        const auto actual = str(shape, "type");
+        const auto* required = field(shape, "required");
+        const auto* nullable = field(shape, "nullable");
+        const bool compatible = actual == (type == "interactable-instance" ? "string" : type) ||
+                                (type == "number" && actual == "integer");
+        if (!compatible || (required && *required == false) || (nullable && *nullable == true))
+            issue(result, path + "/signalId", "dialogue.interrupt.signal-payload",
+                  "Layout Signal '" + id + "' does not supply required payload field '" + field_id +
+                      "' with a compatible type.");
+    });
+}
+
 ValidationResult validate_dialogue_scene_dependencies(
     std::string_view family, std::string_view normalized_record,
     const AuthoringRecordResolver& resolve,
@@ -538,6 +740,13 @@ ValidationResult validate_dialogue_scene_dependencies(
                           "Missing required Scene '" + target_id + "' input '" + id + "'.");
         };
         if (family == "dialogues") {
+            each(field(data, "interrupts"), "/data/interrupts",
+                 [&](const Json& interrupt, const std::string& path) {
+                     each(field(&interrupt, "sources"), path + "/sources",
+                          [&](const Json& source, const std::string& source_path) {
+                              interrupt_signal(result, interrupt, source, resolve, source_path);
+                          });
+                 });
             const auto* blocks = field(data, "blocks");
             if (blocks && blocks->is_array())
                 for (std::size_t i = 0; i < blocks->size(); ++i) {

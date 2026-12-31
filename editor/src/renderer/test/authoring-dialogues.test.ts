@@ -9,9 +9,11 @@ import {
   dialogueDataSchema,
   dialogueLineCueSchema,
   validateDialogueData,
+  type DialogueData,
   type DialogueLineCue,
 } from '../../shared/project-schema/authoring-dialogues';
 import { inlineTextContent } from '../../shared/project-schema/authoring-flow';
+import { defaultLayoutData, layoutDataSchema } from '../../shared/project-schema/authoring-layouts';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { defaultSceneData } from '../../shared/project-schema/authoring-scenes';
 import {
@@ -27,7 +29,167 @@ import {
   dialoguePreviewRevision,
 } from '../../shared/project-schema/dialogue-project';
 
+const interruptDialogue = () =>
+  dialogueDataSchema.parse({
+    ...defaultDialogueData('Cross-examination'),
+    manualAdvance: true,
+    interrupts: [
+      {
+        id: 'present',
+        payload: [{ id: 'item', type: 'interactable-instance' }],
+        sources: [
+          {
+            kind: 'layout-signal',
+            layout: { $ref: { collection: 'layouts', id: 'record' } },
+            signalId: 'evidence_chosen',
+          },
+        ],
+        routes: [
+          {
+            id: 'present-any',
+            canReturn: true,
+            effects: [
+              {
+                id: 'reveal',
+                kind: 'set-visible',
+                subject: { kind: 'interrupt-payload', fieldId: 'item' },
+                visible: true,
+              },
+            ],
+            target: { kind: 'block', blockId: 'objection' },
+          },
+        ],
+      },
+    ],
+    blocks: [
+      {
+        ...defaultDialogueBlock('sequence', 'start'),
+        statementNavigation: { wrap: true },
+        interrupts: [{ interruptId: 'present', disabled: true }],
+        segments: [
+          {
+            ...defaultDialogueSegment('line', 'line-1'),
+            text: inlineTextContent('Statement'),
+            interrupts: [
+              {
+                interruptId: 'present',
+                routes: [
+                  { id: 'press', effects: [], target: { kind: 'block', blockId: 'objection' } },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        ...defaultDialogueBlock('sequence', 'objection'),
+        segments: [
+          { ...defaultDialogueSegment('line', 'line-2'), text: inlineTextContent('Objection') },
+          defaultDialogueSegment('return-from-interrupt', 'back'),
+        ],
+      },
+    ],
+  });
+
+const interruptProject = () => {
+  const project = createAuthoringProject();
+  project.layouts.record = {
+    id: 'record',
+    label: 'Record',
+    data: layoutDataSchema.parse({
+      ...defaultLayoutData('Record'),
+      contract: {
+        inputs: {},
+        signals: { evidence_chosen: { fields: { item: { type: 'string', nullable: false } } } },
+      },
+    }),
+  } as never;
+  return project;
+};
+
 describe('authoring dialogues schema', () => {
+  it('round-trips Line Interrupts through sparse YAML without default noise', () => {
+    const data = interruptDialogue();
+    const yaml = encodeSparseRecordYaml('dialogues', {
+      id: 'trial',
+      label: 'Trial',
+      data,
+    } as never);
+    expect(yaml).toContain('statementNavigation');
+    expect(yaml).toContain('canReturn: true');
+    expect(yaml).not.toMatch(/dismissSource|interruptContinuations|disabled: false/);
+    expect(decodeSparseRecordYaml('dialogues', yaml)).toMatchObject({ data });
+    const plain = encodeSparseRecordYaml('dialogues', {
+      id: 'plain',
+      label: 'Plain',
+      data: defaultDialogueData('Plain'),
+    } as never);
+    expect(plain).not.toMatch(/interrupt|manualAdvance|statementNavigation/i);
+  });
+
+  it('validates Line Interrupt references, payload scope and Statement Navigation', () => {
+    const messages = (edit: (data: DialogueData) => void) => {
+      const data = interruptDialogue();
+      edit(data);
+      return validateDialogueData(interruptProject(), 'trial', {
+        id: 'trial',
+        label: 'Trial',
+        data,
+      } as never).map((item) => `${item.severity}: ${item.message}`);
+    };
+    const start = (data: DialogueData) =>
+      data.blocks[0] as Extract<DialogueData['blocks'][number], { type: 'sequence' }>;
+    expect(messages(() => {})).toEqual([]);
+    const cases: [string, (data: DialogueData) => void][] = [
+      ['error: Missing Line Interrupt target block', (data) => data.blocks.splice(1, 1)],
+      [
+        "error: Line Interrupt 'gone' is not declared",
+        (data) => (start(data).interrupts![0]!.interruptId = 'gone'),
+      ],
+      [
+        'error: Duplicate Line Interrupt route ID',
+        (data) => {
+          data.interrupts![0]!.routes[0]!.id = 'press';
+        },
+      ],
+      ['is not in scope here', (data) => (data.interrupts![0]!.payload = [])],
+      [
+        'is not an Interactable Instance',
+        (data) => {
+          data.interrupts![0]!.payload[0]!.type = 'string';
+        },
+      ],
+      [
+        'does not supply required payload field',
+        (data) => {
+          data.interrupts![0]!.payload[0]!.type = 'integer';
+        },
+      ],
+      [
+        'A disabled Line Interrupt cannot declare routes',
+        (data) => {
+          start(data).interrupts![0]!.routes = [
+            { id: 'extra', effects: [], target: { kind: 'block', blockId: 'objection' } },
+          ];
+        },
+      ],
+      [
+        'may contain only Lines and comments',
+        (data) => {
+          start(data).segments.push(defaultDialogueSegment('handoff', 'leave'));
+        },
+      ],
+      [
+        'warning: Statement Navigation cannot return to a show-once Line',
+        (data) => {
+          (start(data).segments[0] as { showOnce: boolean }).showOnce = true;
+        },
+      ],
+    ];
+    for (const [expected, edit] of cases)
+      expect(messages(edit)).toEqual(expect.arrayContaining([expect.stringContaining(expected)]));
+  });
+
   it('preserves typed audio filter cues through semantic markup', () => {
     const cue = dialogueLineCueSchema.parse({
       id: 'muffle',
@@ -317,6 +479,7 @@ describe('authoring dialogues schema', () => {
       windowPolicy: 'replace',
       includeChoicesInWindow: false,
       maxWindowEntries: 100,
+      manualAdvance: false,
       defaultSpeaker: null,
       stageSlots: [],
       mediaSlots: [],

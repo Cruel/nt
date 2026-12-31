@@ -57,15 +57,21 @@ struct CommandResultOperand {
     CommandResultBindingId binding_id;
     bool operator==(const CommandResultOperand&) const = default;
 };
+// A field of the Line Interrupt payload bound while its route is evaluated and executed.
+struct InterruptPayloadOperand {
+    DialogueInterruptFieldId field;
+    bool operator==(const InterruptPayloadOperand&) const = default;
+};
 
 using GameplayIdentityOperand =
     std::variant<RoomId, CharacterId, InteractableInstanceId, RoomFeatureRef,
                  InteractableFeatureRef, CurrentRoomOperand, InteractionSlotOperand,
-                 CommandResultOperand>;
-using InteractableOperand =
-    std::variant<InteractableInstanceId, InteractionSlotOperand, CommandResultOperand>;
+                 CommandResultOperand, InterruptPayloadOperand>;
+using InteractableOperand = std::variant<InteractableInstanceId, InteractionSlotOperand,
+                                         CommandResultOperand, InterruptPayloadOperand>;
 using LocationSubjectOperand =
-    std::variant<CharacterId, InteractableInstanceId, InteractionSlotOperand, CommandResultOperand>;
+    std::variant<CharacterId, InteractableInstanceId, InteractionSlotOperand, CommandResultOperand,
+                 InterruptPayloadOperand>;
 using RoomOperand = std::variant<RoomId, CurrentRoomOperand, CommandResultOperand>;
 
 struct ProjectInventoryOwnerOperand {
@@ -73,7 +79,8 @@ struct ProjectInventoryOwnerOperand {
 };
 using InventoryOwnerOperand =
     std::variant<ProjectInventoryOwnerOperand, CharacterId, InteractableInstanceId, RoomFeatureRef,
-                 InteractableFeatureRef, InteractionSlotOperand, CommandResultOperand>;
+                 InteractableFeatureRef, InteractionSlotOperand, CommandResultOperand,
+                 InterruptPayloadOperand>;
 struct ExactInventoryOperand {
     compiled::InventoryRef inventory;
     bool operator==(const ExactInventoryOperand&) const = default;

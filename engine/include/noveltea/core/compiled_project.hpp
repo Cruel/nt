@@ -26,6 +26,7 @@
 
 #include "noveltea/core/execution_primitives.hpp"
 #include "noveltea/core/gameplay_references.hpp"
+#include "noveltea/core/dialogue_interrupts.hpp"
 #include "noveltea/core/input_actions.hpp"
 #include "noveltea/core/layout_contracts.hpp"
 #include "noveltea/core/layout_scale_policy.hpp"
@@ -2551,6 +2552,63 @@ struct DialogueWindowPresentation {
     PersistableValue::Object meta = {};
 };
 
+struct DialogueInterruptInputActionSource {
+    std::string action;
+    bool operator==(const DialogueInterruptInputActionSource&) const = default;
+};
+struct DialogueInterruptControlSource {
+    bool operator==(const DialogueInterruptControlSource&) const = default;
+};
+struct DialogueInterruptLayoutSignalSource {
+    LayoutId layout;
+    LayoutSignalId signal;
+    bool operator==(const DialogueInterruptLayoutSignalSource&) const = default;
+};
+using DialogueInterruptSource =
+    std::variant<DialogueInterruptInputActionSource, DialogueInterruptControlSource,
+                 DialogueInterruptLayoutSignalSource>;
+struct DialogueInterruptBlockTarget {
+    DialogueBlockId block;
+};
+// The Dialogue enters `resume_block` when the awaiting Scene resumes it.
+struct DialogueInterruptHandoffTarget {
+    DialogueBlockId resume_block;
+    std::optional<GameplayValueOperand> payload;
+};
+using DialogueInterruptTarget =
+    std::variant<DialogueInterruptBlockTarget, DialogueInterruptHandoffTarget>;
+struct DialogueInterruptRoute {
+    DialogueInterruptRouteId id;
+    std::optional<Condition> condition;
+    std::vector<GameplayCommand> effects;
+    bool dismiss_source = false;
+    bool returnable = false;
+    DialogueInterruptTarget target;
+};
+struct DialogueInterruptOverride {
+    DialogueInterruptId interrupt;
+    bool disabled = false;
+    std::vector<DialogueInterruptRoute> routes;
+};
+struct DialogueInterruptDefinition {
+    DialogueInterruptId id;
+    std::vector<DialogueInterruptPayloadField> payload;
+    std::vector<DialogueInterruptSource> sources;
+    std::vector<DialogueInterruptRoute> routes;
+};
+enum class InterruptContinuationPolicy : std::uint8_t {
+    Preserve,
+    DiscardCurrent,
+    DiscardAll,
+};
+enum class InterruptReturnPosition : std::uint8_t {
+    CurrentLine,
+    NextLine,
+};
+struct DialogueStatementNavigation {
+    bool wrap = false;
+};
+
 struct DialogueLineSegment {
     DialogueSegmentId id;
     bool autosave_safe_point;
@@ -2566,6 +2624,7 @@ struct DialogueLineSegment {
     bool seen_tracking = true;
     std::optional<std::string> seen_key = std::nullopt;
     bool block_rollback = false;
+    std::vector<DialogueInterruptOverride> interrupts = {};
 };
 struct DialogueRunLuaSegment {
     DialogueSegmentId id;
@@ -2593,14 +2652,23 @@ struct DialogueClearWindowSegment {
     DialogueSegmentId id;
     std::optional<Condition> condition;
 };
+struct DialogueReturnFromInterruptSegment {
+    DialogueSegmentId id;
+    std::optional<Condition> condition;
+    InterruptReturnPosition position = InterruptReturnPosition::CurrentLine;
+};
 using DialogueSegment =
     std::variant<DialogueLineSegment, DialogueRunLuaSegment, DialogueCallSceneSegment,
-                 DialogueHandoffSegment, DialogueClearWindowSegment>;
+                 DialogueHandoffSegment, DialogueClearWindowSegment,
+                 DialogueReturnFromInterruptSegment>;
 struct DialogueSequenceBlock {
     DialogueBlockId id;
     std::optional<CharacterId> default_speaker;
     std::vector<DialogueSegment> segments;
     DialogueWindowPresentation window = {};
+    std::vector<DialogueInterruptOverride> interrupts = {};
+    std::optional<DialogueStatementNavigation> statement_navigation = std::nullopt;
+    std::optional<bool> manual_advance = std::nullopt;
 };
 struct DialogueChoiceBlock {
     DialogueBlockId id;
@@ -2609,6 +2677,7 @@ struct DialogueChoiceBlock {
 struct DialogueRedirectBlock {
     DialogueBlockId id;
     DialogueBlockId target_block_id;
+    InterruptContinuationPolicy interrupt_continuations = InterruptContinuationPolicy::Preserve;
 };
 using DialogueBlock =
     std::variant<DialogueSequenceBlock, DialogueChoiceBlock, DialogueRedirectBlock>;
@@ -2616,6 +2685,7 @@ struct DialogueNextEdge {
     DialogueEdgeId id;
     DialogueBlockId from_block_id;
     DialogueBlockId to_block_id;
+    InterruptContinuationPolicy interrupt_continuations = InterruptContinuationPolicy::Preserve;
 };
 struct DialogueChoiceEdge {
     DialogueEdgeId id;
@@ -2628,6 +2698,7 @@ struct DialogueChoiceEdge {
     DialogueBlockId to_block_id;
     bool seen_tracking = true;
     std::optional<std::string> seen_key = std::nullopt;
+    InterruptContinuationPolicy interrupt_continuations = InterruptContinuationPolicy::Preserve;
 };
 using DialogueEdge = std::variant<DialogueNextEdge, DialogueChoiceEdge>;
 struct DialogueProgram {
@@ -2658,7 +2729,20 @@ struct DialogueDefinition {
     DialogueWindowPresentation window = {};
     bool include_choices_in_window = false;
     std::size_t max_window_entries = 100;
+    std::vector<DialogueInterruptDefinition> interrupts = {};
+    bool manual_advance = false;
 };
+[[nodiscard]] const DialogueInterruptDefinition*
+find_dialogue_interrupt(const DialogueDefinition& dialogue, const DialogueInterruptId& interrupt);
+// Most specific scope first. A disabled scope hides its own and every broader route.
+[[nodiscard]] std::vector<const DialogueInterruptRoute*>
+effective_interrupt_routes(const DialogueInterruptDefinition& definition,
+                           const DialogueSequenceBlock& sequence, const DialogueLineSegment& line);
+[[nodiscard]] const DialogueInterruptRoute*
+find_interrupt_route(const DialogueDefinition& dialogue, const DialogueBlockId& block,
+                     const DialogueSegmentId& segment, const ActiveDialogueInterrupt& active);
+[[nodiscard]] bool dialogue_manual_advance(const DialogueDefinition& dialogue,
+                                           const DialogueBlockId& block);
 
 struct MapPolygon {
     std::vector<Vector2> points;

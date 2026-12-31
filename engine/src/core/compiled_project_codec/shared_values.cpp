@@ -269,6 +269,24 @@ decode_condition_interactable_matcher(Decoder& decoder, const jsoncons::json& va
                                       std::string_view pointer);
 } // namespace
 
+std::optional<GameplayValueOperand> decode_gameplay_value_operand(Decoder& decoder,
+                                                                  const jsoncons::json& value,
+                                                                  std::string_view pointer)
+{
+    const auto* kind = value.is_object() ? json_access::member(value, "kind") : nullptr;
+    if (kind && kind->is_string() && kind->as<std::string>() == "interrupt-payload") {
+        decoder.object(value, pointer, {"fieldId", "kind"});
+        const auto* field_value = decoder.member(value, "fieldId", pointer);
+        auto field = field_value ? decoder.id<DialogueInterruptFieldId>(
+                                       *field_value, pointer_child(pointer, "fieldId"))
+                                 : std::nullopt;
+        return field ? std::optional<GameplayValueOperand>(InterruptPayloadOperand{*field})
+                     : std::nullopt;
+    }
+    auto scalar = decode_runtime_value(decoder, value, pointer);
+    return scalar ? std::optional<GameplayValueOperand>(std::move(*scalar)) : std::nullopt;
+}
+
 std::optional<Condition> decode_condition_impl(Decoder& decoder, const jsoncons::json& value,
                                                std::string_view pointer)
 {
@@ -363,6 +381,54 @@ std::optional<Condition> decode_condition_impl(Decoder& decoder, const jsoncons:
             return Condition{ProfilePropertyComparison{std::move(*property), *operation,
                                                        std::move(*comparison)}};
         return std::nullopt;
+    }
+    if (*kind == "interrupt-payload-comparison") {
+        decoder.object(value, pointer, {"fieldId", "kind", "operator", "value"});
+        const auto* field_value = decoder.member(value, "fieldId", pointer);
+        const auto* operation_value = decoder.member(value, "operator", pointer);
+        auto field = field_value ? decoder.id<DialogueInterruptFieldId>(
+                                       *field_value, pointer_child(pointer, "fieldId"))
+                                 : std::nullopt;
+        auto operation = operation_value
+                             ? decoder.string(*operation_value, pointer_child(pointer, "operator"))
+                             : std::nullopt;
+        if (!field || !operation)
+            return std::nullopt;
+        if (*operation == "truthy" || *operation == "falsy") {
+            if (json_access::member(value, "value"))
+                decoder.error(k_code_unknown, "Truthiness comparisons do not accept 'value'.",
+                              pointer_child(pointer, "value"));
+            return Condition{InterruptPayloadComparison{InterruptPayloadTruthiness{
+                std::move(*field),
+                *operation == "truthy" ? TruthinessOperator::Truthy : TruthinessOperator::Falsy}}};
+        }
+        auto comparison_operator = decoder.enumeration<ValueComparisonOperator>(
+            *operation_value, pointer_child(pointer, "operator"),
+            {{"equal", ValueComparisonOperator::Equal},
+             {"not-equal", ValueComparisonOperator::NotEqual},
+             {"less", ValueComparisonOperator::Less},
+             {"less-equal", ValueComparisonOperator::LessEqual},
+             {"greater", ValueComparisonOperator::Greater},
+             {"greater-equal", ValueComparisonOperator::GreaterEqual}});
+        const auto* comparison_value = decoder.member(value, "value", pointer);
+        if (!comparison_operator || !comparison_value)
+            return std::nullopt;
+        const auto value_pointer = pointer_child(pointer, "value");
+        std::optional<InterruptPayloadConstant> constant;
+        if (comparison_value->is_object() &&
+            json_access::member(*comparison_value, "interactable")) {
+            decoder.object(*comparison_value, value_pointer, {"interactable"});
+            if (auto instance = decode_reference<InteractableInstanceId>(
+                    decoder, *json_access::member(*comparison_value, "interactable"),
+                    pointer_child(value_pointer, "interactable"), "interactable"))
+                constant = std::move(*instance);
+        } else if (auto scalar = decode_runtime_value(decoder, *comparison_value, value_pointer)) {
+            constant = std::move(*scalar);
+        }
+        return constant ? std::optional<Condition>(
+                              InterruptPayloadComparison{InterruptPayloadValueComparison{
+                                  std::move(*field), *comparison_operator, std::move(*constant)}})
+                        : std::nullopt;
     }
     if (*kind == "global-property-comparison") {
         decoder.object(value, pointer, {"kind", "operator", "property", "value"});
@@ -597,10 +663,11 @@ std::optional<GameplayCommand> decode_gameplay_command_impl(Decoder& decoder,
                                                      "property")
                       : std::nullopt;
     };
-    const auto runtime_value = [&](std::string_view name) -> std::optional<RuntimeValue> {
+    const auto value_operand = [&](std::string_view name) -> std::optional<GameplayValueOperand> {
         const auto* member = decoder.member(value, name, pointer);
-        return member ? decode_runtime_value(decoder, *member, pointer_child(pointer, name))
-                      : std::nullopt;
+        return member
+                   ? decode_gameplay_value_operand(decoder, *member, pointer_child(pointer, name))
+                   : std::nullopt;
     };
     const auto identity = [&](std::string_view name) -> std::optional<GameplayIdentityOperand> {
         const auto* member = decoder.member(value, name, pointer);
@@ -740,7 +807,7 @@ std::optional<GameplayCommand> decode_gameplay_command_impl(Decoder& decoder,
     if (*kind == "set-global-property") {
         decoder.object(value, pointer, {"id", "kind", "property", "value"});
         auto p = property("property");
-        auto v = runtime_value("value");
+        auto v = value_operand("value");
         return p && v ? std::optional<GameplayCommand>(GameplayCommand{
                             std::move(*id), SetGlobalPropertyCommand{std::move(*p), std::move(*v)}})
                       : std::nullopt;
@@ -766,7 +833,7 @@ std::optional<GameplayCommand> decode_gameplay_command_impl(Decoder& decoder,
         if (*kind == "unset-property")
             return GameplayCommand{std::move(*id),
                                    UnsetPropertyCommand{std::move(*owner), std::move(*p)}};
-        auto v = runtime_value("value");
+        auto v = value_operand("value");
         return v ? std::optional<GameplayCommand>(GameplayCommand{
                        std::move(*id),
                        SetPropertyCommand{std::move(*owner), std::move(*p), std::move(*v)}})
@@ -1585,6 +1652,15 @@ std::optional<GameplayIdentityOperand> decode_gameplay_identity_operand(Decoder&
         return binding ? std::optional<GameplayIdentityOperand>(CommandResultOperand{*binding})
                        : std::nullopt;
     }
+    if (*kind == "interrupt-payload") {
+        decoder.object(value, pointer, {"fieldId", "kind"});
+        const auto* field_value = decoder.member(value, "fieldId", pointer);
+        auto field = field_value ? decoder.id<DialogueInterruptFieldId>(
+                                       *field_value, pointer_child(pointer, "fieldId"))
+                                 : std::nullopt;
+        return field ? std::optional<GameplayIdentityOperand>(InterruptPayloadOperand{*field})
+                     : std::nullopt;
+    }
     decoder.object(value, pointer, {"kind"});
     decoder.error(k_code_variant, "Unknown gameplay identity operand variant '" + *kind + "'.",
                   pointer_child(pointer, "kind"));
@@ -1603,6 +1679,8 @@ decode_interactable_operand(Decoder& decoder, const jsoncons::json& value, std::
         return InteractableOperand{*slot};
     if (const auto* result = std::get_if<CommandResultOperand>(&*decoded))
         return InteractableOperand{*result};
+    if (const auto* payload = std::get_if<InterruptPayloadOperand>(&*decoded))
+        return InteractableOperand{*payload};
     decoder.error(k_code_variant, "Operand cannot resolve an Interactable.", std::string(pointer));
     return std::nullopt;
 }
@@ -1622,6 +1700,8 @@ std::optional<LocationSubjectOperand> decode_location_subject_operand(Decoder& d
         return LocationSubjectOperand{*slot};
     if (const auto* result = std::get_if<CommandResultOperand>(&*decoded))
         return LocationSubjectOperand{*result};
+    if (const auto* payload = std::get_if<InterruptPayloadOperand>(&*decoded))
+        return LocationSubjectOperand{*payload};
     decoder.error(k_code_variant, "Operand cannot expose a Location.", std::string(pointer));
     return std::nullopt;
 }
@@ -1675,6 +1755,8 @@ std::optional<InventoryOwnerOperand> decode_inventory_owner_operand(Decoder& dec
         return InventoryOwnerOperand{*slot};
     if (const auto* result = std::get_if<CommandResultOperand>(&*identity))
         return InventoryOwnerOperand{*result};
+    if (const auto* payload = std::get_if<InterruptPayloadOperand>(&*identity))
+        return InventoryOwnerOperand{*payload};
     decoder.error(k_code_variant, "Operand cannot own an Inventory.", std::string(pointer));
     return std::nullopt;
 }

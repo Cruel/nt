@@ -120,6 +120,8 @@ bool decode_seen_fields(Decoder& decoder, const jsoncons::json& value, std::stri
     }
     return true;
 }
+std::optional<GameplayValueOperand> decode_gameplay_value_operand(Decoder&, const jsoncons::json&,
+                                                                  std::string_view);
 std::optional<Condition> decode_condition_impl(Decoder&, const jsoncons::json&, std::string_view);
 std::optional<Effect> decode_effect_impl(Decoder&, const jsoncons::json&, std::string_view);
 std::optional<GameplayIdentityOperand>

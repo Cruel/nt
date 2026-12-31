@@ -25,6 +25,7 @@ using WaitEvaluation = std::variant<WaitCompleted, WaitBlocked>;
 struct ConditionEvaluationContext {
     std::span<const InteractionSubjectBinding> interaction_bindings;
     std::span<const CommandResultBinding> command_results;
+    std::span<const InterruptPayloadBinding> interrupt_payload = {};
 };
 
 // SharedPrimitiveEvaluator is the JSON-free execution boundary for primitives shared by feature
@@ -53,6 +54,9 @@ public:
     [[nodiscard]] Result<void, Diagnostics> apply_profile(const UnlockProfileEntryCommand&);
     [[nodiscard]] Result<void, Diagnostics> apply_profile(const SetProfilePropertyCommand&);
     [[nodiscard]] Result<void, Diagnostics> apply_profile(const ClearProfilePropertyCommand&);
+    [[nodiscard]] Result<RuntimeValue, Diagnostics>
+    resolve_value(const GameplayValueOperand& operand,
+                  ConditionEvaluationContext context = {}) const;
     [[nodiscard]] Result<GameplayOperandValue, Diagnostics>
     resolve_identity(const GameplayIdentityOperand& operand,
                      ConditionEvaluationContext context = {}) const;

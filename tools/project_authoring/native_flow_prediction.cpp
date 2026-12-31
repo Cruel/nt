@@ -960,7 +960,10 @@ struct PredictionBuilder {
                         const Json index = dp(block_id, "present-segment", sid);
                         if (!index.is_null())
                             slices[index.as<std::size_t>()]["conditionFalseSuccessor"] = next;
-                        control(index, next);
+                        // The return target depends on the runtime Interrupt Continuation.
+                        control(index, str(segment, "kind") == "return-from-interrupt"
+                                           ? Json(nullptr)
+                                           : next);
                     }
                 }
             }

@@ -164,6 +164,14 @@ public:
     [[nodiscard]] Result<void, Diagnostics>
     choose_dialogue_option(const FlowFrameId& owner, const InputFlowBlockerHandle& handle,
                            const DialogueEdgeId& edge);
+    // Leave a waiting Line without completing it. The caller has already selected the route or
+    // destination, so a rejected request reaches neither of these.
+    [[nodiscard]] Result<void, Diagnostics>
+    interrupt_dialogue_line(const FlowFrameId& owner, const InputFlowBlockerHandle& handle,
+                            ActiveDialogueInterrupt interrupt);
+    [[nodiscard]] Result<void, Diagnostics>
+    navigate_dialogue_line(const FlowFrameId& owner, const InputFlowBlockerHandle& handle,
+                           const DialogueSegmentId& destination);
     [[nodiscard]] Result<void, Diagnostics>
     advance_interaction(const InteractionFramePosition& expected_position,
                         InteractionProgramRef next_program, InteractionFramePosition next_position);
@@ -177,7 +185,15 @@ public:
     [[nodiscard]] FlowRunOutcome run_until_blocked(std::size_t instruction_budget);
     [[nodiscard]] Result<void, Diagnostics> discard_fault();
 
+    [[nodiscard]] static bool dialogue_line_waiting(const SessionState& state,
+                                                    const FlowFrameId& owner,
+                                                    const InputFlowBlockerHandle& handle) noexcept;
+
 private:
+    [[nodiscard]] Result<void, Diagnostics>
+    abandon_dialogue_line(const FlowFrameId& owner, const InputFlowBlockerHandle& handle,
+                          DialogueFramePosition position,
+                          std::optional<ActiveDialogueInterrupt> interrupt);
     friend struct FlowExecutorTestAccess;
 
     using ExecutionContext = FlowExecutionContext;

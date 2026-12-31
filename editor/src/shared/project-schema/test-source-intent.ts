@@ -5,6 +5,8 @@ export const testSourceStepPayloads: Partial<
   Record<TestInputType, { readonly key: string; readonly fields: readonly string[] }>
 > = {
   'dialogue-choice': { key: 'dialogueChoice', fields: ['edgeId'] },
+  'line-interrupt': { key: 'lineInterrupt', fields: ['interruptId'] },
+  'statement-navigation': { key: 'statementNavigation', fields: ['direction'] },
   'scene-choice': { key: 'sceneChoice', fields: ['optionId'] },
   'stage-activity-outcome': { key: 'stageActivityOutcome', fields: ['outcome'] },
   navigate: { key: 'navigate', fields: ['exitId'] },

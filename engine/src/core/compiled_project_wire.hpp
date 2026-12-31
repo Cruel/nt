@@ -185,6 +185,8 @@ struct DialogueDefinition {
     DialogueWindowPresentation window = {};
     bool include_choices_in_window = false;
     std::size_t max_window_entries = 100;
+    std::vector<DialogueInterruptDefinition> interrupts = {};
+    bool manual_advance = false;
 };
 struct MapDefinition {
     DefinitionIdentity<MapId> identity;

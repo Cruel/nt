@@ -156,6 +156,12 @@ describe('authoring tests schema', () => {
       input: 'dialogue-choice',
       dialogueChoice: { edgeId: 'choice' },
     });
+    expect(defaultTestStep('line-interrupt')).toMatchObject({
+      lineInterrupt: { interruptId: 'interrupt' },
+    });
+    expect(defaultTestStep('statement-navigation')).toMatchObject({
+      statementNavigation: { direction: 'next' },
+    });
     expect(defaultTestStep('scene-choice')).toMatchObject({
       input: 'scene-choice',
       sceneChoice: { optionId: 'choice' },

@@ -533,6 +533,99 @@ RuntimeSession::Impl::advance_dialogue_reveal(const core::AdvanceDialogueRevealI
     }
     return {};
 }
+core::Diagnostics
+RuntimeSession::Impl::stop_line_voices(const core::FlowFrameId& owner,
+                                       const std::vector<core::AudioOperationId>& operations)
+{
+    core::Diagnostics diagnostics;
+    const auto* frame =
+        m_kernel->state().flow_stack().empty()
+            ? nullptr
+            : std::get_if<core::DialogueFrame>(&m_kernel->state().flow_stack().back());
+    if (frame == nullptr || frame->frame_id != owner)
+        return diagnostics;
+    for (const auto operation : operations) {
+        const core::AudioOperation stop{
+            .id = core::AudioOperationId::from_number(m_next_audio_id++),
+            .action = core::compiled::AudioAction::Stop,
+            .purpose = core::compiled::AudioPurpose::Voice,
+            .audio_owner = core::DialoguePresentationOwner{owner, frame->dialogue},
+            .asset = std::nullopt,
+            .completion_owner = std::nullopt,
+            .completion = std::nullopt,
+            .target = core::AudioPlaybackOperationTarget{operation}};
+        auto accepted = accept_audio(stop);
+        if (!accepted)
+            core::append_diagnostics(diagnostics, std::move(accepted).error());
+    }
+    return diagnostics;
+}
+
+template<class Input>
+void RuntimeSession::Impl::leave_dialogue_line(const Input& input, WorkResult& result)
+{
+    result.disposition = RuntimeInputDisposition::Unhandled;
+    const auto* active = active_blocker<core::InputFlowBlocker>(*m_kernel);
+    if (!active || m_pending_operation_publication || m_dialogue_filter_resume ||
+        m_dialogue_presentation_wait ||
+        !core::FlowExecutor::dialogue_line_waiting(m_kernel->state(), active->owner,
+                                                   active->handle) ||
+        (input.occurrence &&
+         (input.occurrence->frame != active->owner || input.occurrence->wait != active->handle)))
+        return;
+    const bool awaiting_voice = m_dialogue_audio_wait && m_pending_audio &&
+                                m_pending_audio->purpose == core::compiled::AudioPurpose::Voice;
+    if (m_dialogue_audio_wait && !awaiting_voice)
+        return;
+
+    const auto reject = [&result](core::Diagnostics diagnostics) {
+        for (auto& value : diagnostics)
+            value.severity = core::ErrorSeverity::Warning;
+        core::append_diagnostics(result.diagnostics, std::move(diagnostics));
+    };
+    const auto blocker = *active;
+    const auto voices = current_line_voice_operations();
+    const std::vector<core::AudioOperationId> operations{voices.begin(), voices.end()};
+    auto left = core::Result<void, core::Diagnostics>::success();
+    if constexpr (std::is_same_v<Input, core::DialogueInterruptInput>) {
+        auto selected = m_kernel->select_dialogue_interrupt(input.interrupt, input.payload);
+        if (!selected)
+            return reject(std::move(selected).error());
+        if (!*selected.value_if())
+            return;
+        left = m_kernel->flow().interrupt_dialogue_line(
+            blocker.owner, blocker.handle, std::move((*selected.value_if())->interrupt));
+    } else {
+        auto destination = m_kernel->select_statement(input.direction);
+        if (!destination)
+            return reject(std::move(destination).error());
+        if (!*destination.value_if())
+            return;
+        left = m_kernel->flow().navigate_dialogue_line(blocker.owner, blocker.handle,
+                                                       **destination.value_if());
+    }
+    if (!left)
+        return reject(std::move(left).error());
+
+    result.disposition = RuntimeInputDisposition::Handled;
+    if (awaiting_voice) {
+        m_abandoned_audio.push_back(m_pending_audio->id);
+        m_pending_audio.reset();
+    }
+    m_dialogue_audio_wait.reset();
+    m_pending_locale_cue_reconciliation.reset();
+    record_structural_mutation();
+    result.diagnostics = stop_line_voices(blocker.owner, operations);
+    if (!has_blocking_diagnostic(result.diagnostics))
+        core::append_diagnostics(result.diagnostics,
+                                 run_kernel(result.events, result.observations));
+}
+
+template void RuntimeSession::Impl::leave_dialogue_line(const core::DialogueInterruptInput&,
+                                                        WorkResult&);
+template void RuntimeSession::Impl::leave_dialogue_line(const core::StatementNavigationInput&,
+                                                        WorkResult&);
+
 RuntimeDispatchResult RuntimeSession::Impl::commit_locale(std::string locale)
 {
     assert_owner_thread();

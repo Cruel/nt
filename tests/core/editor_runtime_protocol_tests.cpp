@@ -894,6 +894,41 @@ TEST_CASE("editor runtime input protocol decodes only closed typed inputs")
     CHECK(fast_forward.value().holds<FastForwardInput>());
 }
 
+TEST_CASE("editor runtime input protocol decodes Line Interrupts and Statement Navigation")
+{
+    const auto decode = [](std::string_view input) {
+        return decode_editor_runtime_input(
+            jsoncons::json::object({{"schema", runtime_input_schema},
+                                    {"version", 1},
+                                    {"input", jsoncons::json::parse(input)}}));
+    };
+    const auto presented = decode(R"({"type":"line-interrupt","interrupt":"present",
+        "payload":{"item":"key","sure":true}})");
+    REQUIRE(presented);
+    const auto* interrupt = presented.value().get_if<DialogueInterruptInput>();
+    REQUIRE(interrupt);
+    CHECK(interrupt->interrupt.text() == "present");
+    REQUIRE(interrupt->payload.size() == 2);
+    CHECK(interrupt->payload[0].field.text() == "item");
+    CHECK(interrupt->payload[0].value == RuntimeValue{std::string("key")});
+    CHECK(interrupt->payload[1].value == RuntimeValue{true});
+    CHECK_FALSE(interrupt->occurrence);
+
+    const auto previous = decode(R"({"type":"statement-navigation","direction":"previous"})");
+    REQUIRE(previous);
+    CHECK(previous.value().get_if<StatementNavigationInput>()->direction ==
+          StatementNavigationDirection::Previous);
+
+    for (const auto* invalid :
+         {R"({"type":"line-interrupt"})",
+          R"({"type":"line-interrupt","interrupt":"present","payload":[]})",
+          R"({"type":"line-interrupt","interrupt":"present","payload":{"item":null}})",
+          R"({"type":"line-interrupt","interrupt":"present","payload":{"item":{}}})",
+          R"({"type":"statement-navigation","direction":"last"})",
+          R"({"type":"statement-navigation"})"})
+        CHECK_FALSE(decode(invalid));
+}
+
 TEST_CASE("editor runtime input protocol decodes owner-qualified Feature selection")
 {
     auto result = decode_editor_runtime_input(jsoncons::json::object(

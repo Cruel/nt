@@ -15,6 +15,12 @@ export interface ConditionValidationScope {
   commandResults?: readonly string[];
   allowCurrentRoom?: boolean;
   allowPlayerInventory?: boolean;
+  interruptPayload?: readonly InterruptPayloadFieldScope[];
+}
+
+export interface InterruptPayloadFieldScope {
+  id: string;
+  type: 'boolean' | 'integer' | 'number' | 'string' | 'interactable-instance';
 }
 
 export interface ConditionValidationDiagnostic {
@@ -54,6 +60,50 @@ function validateDynamicReference(
         : 'authoring.condition.result-out-of-scope',
     ),
   ];
+}
+
+function validateInterruptPayload(
+  fieldId: string,
+  path: string,
+  scope: ConditionValidationScope,
+  instance = false,
+): ConditionValidationDiagnostic[] {
+  const field = scope.interruptPayload?.find((candidate) => candidate.id === fieldId);
+  if (!field)
+    return [
+      diagnostic(
+        `${path}/fieldId`,
+        `Line Interrupt payload field '${fieldId}' is not in scope here.`,
+        'authoring.condition.interrupt-payload-out-of-scope',
+      ),
+    ];
+  if (instance && field.type !== 'interactable-instance')
+    return [
+      diagnostic(
+        `${path}/fieldId`,
+        `Line Interrupt payload field '${fieldId}' is not an Interactable Instance.`,
+        'authoring.condition.interrupt-payload-type-mismatch',
+      ),
+    ];
+  return [];
+}
+
+function interruptComparisonMatches(
+  type: InterruptPayloadFieldScope['type'],
+  condition: Extract<Condition, { kind: 'interrupt-payload-comparison' }>,
+): boolean {
+  const { operator, value } = condition;
+  if (operator === 'truthy' || operator === 'falsy')
+    return type === 'boolean' && value === undefined;
+  if (value === undefined || value === null) return false;
+  const ordered = operator !== 'equal' && operator !== 'not-equal';
+  if (typeof value === 'object') return type === 'interactable-instance' && !ordered;
+  if (type === 'boolean') return typeof value === 'boolean' && !ordered;
+  if (type === 'string') return typeof value === 'string';
+  return (
+    (type === 'integer' && Number.isInteger(value)) ||
+    (type === 'number' && typeof value === 'number')
+  );
 }
 
 function validateIdentityOperand(
@@ -134,6 +184,8 @@ function validateIdentityOperand(
         `${path}/bindingId`,
         scope,
       );
+    case 'interrupt-payload':
+      return validateInterruptPayload(operand.fieldId, path, scope, true);
   }
 }
 
@@ -143,6 +195,8 @@ function validateLocationSubject(
   path: string,
   scope: ConditionValidationScope,
 ): ConditionValidationDiagnostic[] {
+  if (operand.kind === 'interrupt-payload')
+    return validateInterruptPayload(operand.fieldId, path, scope, true);
   if (operand.kind === 'interaction-slot')
     return validateDynamicReference('interaction-slot', operand.slotId, `${path}/slotId`, scope);
   if (operand.kind === 'command-result')
@@ -180,6 +234,8 @@ function validateInventoryOwnerOperand(
   scope: ConditionValidationScope,
 ): ConditionValidationDiagnostic[] {
   if (owner.kind === 'project') return [];
+  if (owner.kind === 'interrupt-payload')
+    return validateInterruptPayload(owner.fieldId, path, scope, true);
   if (owner.kind === 'interaction-slot')
     return validateDynamicReference('interaction-slot', owner.slotId, `${path}/slotId`, scope);
   if (owner.kind === 'command-result')
@@ -340,6 +396,33 @@ export function validateCondition(
         ...validateIdentityOperand(project, condition.owner, `${path}/owner`, scope),
       );
       return diagnostics;
+    case 'interrupt-payload-comparison': {
+      const missing = validateInterruptPayload(condition.fieldId, path, scope);
+      if (missing.length > 0) return missing;
+      const field = scope.interruptPayload!.find((item) => item.id === condition.fieldId)!;
+      if (!interruptComparisonMatches(field.type, condition))
+        diagnostics.push(
+          diagnostic(
+            `${path}/value`,
+            `Comparison does not match Line Interrupt payload type '${field.type}'.`,
+            'authoring.condition.interrupt-payload-type-mismatch',
+          ),
+        );
+      const { value } = condition;
+      if (
+        typeof value === 'object' &&
+        value !== null &&
+        !project.interactableInstances[value.interactable.$ref.id]
+      )
+        diagnostics.push(
+          diagnostic(
+            `${path}/value/interactable/$ref`,
+            `Missing Interactable Instance '${value.interactable.$ref.id}'.`,
+            'authoring.condition.interactable-missing',
+          ),
+        );
+      return diagnostics;
+    }
     case 'trait-presence':
       diagnostics.push(
         ...validateIdentityOperand(project, condition.owner, `${path}/owner`, scope),

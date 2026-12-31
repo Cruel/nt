@@ -518,6 +518,17 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
     OWNER,
   ],
   [/^\/dialogues\/\*\/data\/edges\/\*\/(?:seenTracking|seenKey)(?:\/|$)/, OWNER],
+  // The Line Interrupt payload operand is shared by every Condition and Gameplay Command host.
+  [/\/fieldId$/, OWNER],
+  [/\/value\/(?:kind|interactable\/\$ref\/(?:registry|id))$/, OWNER],
+  [/^\/dialogues\/\*\/data\/(?:.*\/)?interrupts\/.*\/source$/, SOURCE],
+  // Line Interrupts, Statement Navigation and Interrupt Continuations change the owning Dialogue's
+  // program. Layout and gameplay references inside them keep their reference metadata.
+  [
+    /^\/dialogues\/\*\/data\/(?:blocks\/\*\/(?:segments\/\*\/)?)?(?:interrupts|manualAdvance|statementNavigation|interruptContinuations|position)(?:\/|$)/,
+    OWNER,
+  ],
+  [/^\/dialogues\/\*\/data\/edges\/\*\/interruptContinuations$/, OWNER],
   [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:options\/\*\/)?(?:seenTracking|seenKey)$/, OWNER],
   [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/blockRollback$/, OWNER],
   [/^\/dialogues\/\*\/data\/blocks\/\*\/segments\/\*\/cues(?:\/|$)/, OWNER],
@@ -541,6 +552,8 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   [/^\/tests\/\*\/data\/steps\/\*\/verifyClickable$/, NONE],
   // #754 mocks assert evaluated inputs and outcomes but do not contribute runtime dependencies.
   [/^\/tests\/\*\/data\/steps\/\*\/stageActivityOutcome(?:\/|$)/, NONE],
+  // Semantic Dialogue inputs address the running Dialogue and add no Project dependency.
+  [/^\/tests\/\*\/data\/steps\/\*\/(?:lineInterrupt|statementNavigation)(?:\/|$)/, NONE],
   // Phase 5A Test inputs exercise the admitted runtime and isolated Profile;
   // they do not change the Project dependency graph.
   [
@@ -1958,38 +1971,38 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     assets: '7f7bef8e',
     bootstrapModule: 'd01eb484',
     characters: 'cb6c4bd2',
-    compositions: 'c837cbf4',
-    dialogues: 'a012245c',
+    compositions: '10994de0',
+    dialogues: '4d8cd91f',
     entrypoint: 'a61673d4',
     export: 'a3c1d6b3',
     inputActions: '3b0ea2c1',
     interactableInstances: '4d9d8687',
-    interactables: '30e1069f',
-    interactions: 'eaef4ff5',
+    interactables: '585e15f9',
+    interactions: '054a7182',
     inventories: 'a8c38dae',
     layouts: '33d0beca',
     localization: '3cedd4cb',
-    maps: '2d104694',
+    maps: '59135af0',
     materials: '8b139328',
     'motion-tracks': '66e7771e',
     prefetchHints: 'b985056c',
     profileProperties: '7610ba84',
     profiles: '1bd1be66',
     project: 'da3be83d',
-    rooms: 'a9a47cb0',
-    scenes: 'cb1996c2',
+    rooms: '091c9ea6',
+    scenes: '36fec1dc',
     schema: '63fb9bb9',
     scripts: 'ed763f32',
     sessionStages: '664fb502',
     settings: '9abfe215',
-    stages: '727d5254',
-    tests: 'e24b04c2',
+    stages: '24e18b18',
+    tests: '776de8de',
     traits: '371bbceb',
     typography: 'c0ee9914',
-    undefinedInteractionProgram: '7a8863e6',
+    undefinedInteractionProgram: '0eb01142',
     unlocks: '394b72ce',
     variables: 'b023a11b',
-    verbs: '713f6f2a',
+    verbs: 'f43195ce',
   });
 
 function patternSegmentMatches(pattern: string, actual: string): boolean {

@@ -443,8 +443,14 @@ void RuntimeCheckpointService::capture_rollback(const core::SessionState& sessio
     const auto boundary = rollback_boundary(session);
     if (!m_seed_loaded_rollback && (!boundary || boundary == m_last_rollback_boundary))
         return;
-    m_seed_loaded_rollback = false;
+    const bool seeded = std::exchange(m_seed_loaded_rollback, false);
     m_last_rollback_boundary = boundary;
+    // A barrier hid this Line's entry. Its later cue or reveal state is not a Rollback target.
+    if (!seeded && !session.flow_stack().empty())
+        if (const auto* dialogue = std::get_if<core::DialogueFrame>(&session.flow_stack().back());
+            dialogue && dialogue->position.segment &&
+            (dialogue->position.next_cue != 0 || dialogue->position.reveal_progress > 0.0))
+            return;
     if (!projection) {
         auto projected = core::make_save_state(m_project, session);
         if (!projected)

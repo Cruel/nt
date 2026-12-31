@@ -84,7 +84,9 @@ struct DialogueFramePosition {
         PresentChoices,
         ApplyChoiceEffects,
         FollowEdge,
-        Complete
+        Complete,
+        // block and segment keep naming the interrupted Line.
+        ApplyInterruptEffects
     } stage = Stage::EnterBlock;
     std::size_t next_effect = 0;
     bool awaiting_completion = false;
@@ -290,6 +292,8 @@ struct DialogueFrame {
     ReturnDestination destination;
     std::vector<CommandResultBinding> command_results;
     DialogueWindow window = {};
+    std::vector<InterruptContinuation> interrupt_continuations = {};
+    std::optional<ActiveDialogueInterrupt> active_interrupt = std::nullopt;
 };
 struct InteractionFrame {
     FlowFrameId frame_id;

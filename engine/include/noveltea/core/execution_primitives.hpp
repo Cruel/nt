@@ -107,6 +107,20 @@ struct LocationComparisonCondition {
     LocationOperand location;
     bool operator==(const LocationComparisonCondition&) const = default;
 };
+using InterruptPayloadConstant = std::variant<RuntimeValue, InteractableInstanceId>;
+struct InterruptPayloadValueComparison {
+    DialogueInterruptFieldId field;
+    ValueComparisonOperator operation = ValueComparisonOperator::Equal;
+    InterruptPayloadConstant value;
+    bool operator==(const InterruptPayloadValueComparison&) const = default;
+};
+struct InterruptPayloadTruthiness {
+    DialogueInterruptFieldId field;
+    TruthinessOperator operation = TruthinessOperator::Truthy;
+    bool operator==(const InterruptPayloadTruthiness&) const = default;
+};
+using InterruptPayloadComparison =
+    std::variant<InterruptPayloadValueComparison, InterruptPayloadTruthiness>;
 struct InventoryQuantityComparisonCondition {
     InventoryOperand inventory;
     ConditionInteractableMatcher matcher;
@@ -134,7 +148,8 @@ struct Condition {
         std::variant<Always, AllCondition, AnyCondition, NotCondition, GlobalPropertyComparison,
                      IdentityPropertyComparison, TraitPresenceCondition,
                      LocationComparisonCondition, InventoryQuantityComparisonCondition,
-                     LuaPredicate, ProfileUnlockedCondition, ProfilePropertyComparison>;
+                     LuaPredicate, ProfileUnlockedCondition, ProfilePropertyComparison,
+                     InterruptPayloadComparison>;
 
     Condition();
     template<class T> Condition(T item) : value(std::move(item)) {}
@@ -162,9 +177,11 @@ struct GameplayConfigurationSource {
     std::variant<ArchetypeId, GameplayIdentityOperand> source;
 };
 
+using GameplayValueOperand = std::variant<RuntimeValue, InterruptPayloadOperand>;
+
 struct SetGlobalPropertyCommand {
     PropertyId property;
-    RuntimeValue value;
+    GameplayValueOperand value;
 };
 struct UnsetGlobalPropertyCommand {
     PropertyId property;
@@ -182,7 +199,7 @@ struct ClearProfilePropertyCommand {
 struct SetPropertyCommand {
     GameplayIdentityOperand owner;
     PropertyId property;
-    RuntimeValue value;
+    GameplayValueOperand value;
 };
 struct UnsetPropertyCommand {
     GameplayIdentityOperand owner;

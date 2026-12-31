@@ -44,6 +44,8 @@ Disabled steps are kept but do not run.
 | `continue`                | `continue`           | none                                             |
 | `fast-forward`            | `fast-forward`       | none                                             |
 | `dialogue-choice`         | `dialogue-choice`    | exact `dialogueChoice.edgeId`                    |
+| `line-interrupt`          | same                 | `lineInterrupt`: interruptId, optional typed payload |
+| `statement-navigation`    | same                 | `statementNavigation.direction`: `previous` or `next` |
 | `scene-choice`            | `scene-choice`       | exact `sceneChoice.optionId`                     |
 | `navigate`                | `navigate`           | exact `navigate.exitId`                          |
 | `select-subjects`         | `select-subjects`    | `selectSubjects.subjects`                        |
