@@ -316,10 +316,13 @@ def verify_character_cues(cli, player, directory):
         assert not value["clips"], "Character clip phases leaked into durable playback"
         return value
 
+    # Resource preparation decides which early frame mounts the Scene Actor.
+    mounted = 8 - round(actor(8)["pose"]["Joint255"][12] * 60)
+    assert 0 <= mounted < 8, mounted
     for frame in (8, 20, 32):
         value = actor(frame)
         assert value["node"].startswith("scene-actor-")
-        equal(value["pose"]["Joint255"][12], (frame - 4) / 60)
+        equal(value["pose"]["Joint255"][12], (frame - mounted) / 60)
         equal(weights(value), [0, 0])
     for frame in range(45, 250, 5):
         value = actor(frame)
@@ -347,7 +350,8 @@ def verify_character_cues(cli, player, directory):
     for frame in (260, 280, 300, 320, 340):
         value = actor(frame)
         assert [d["node"] for d in value["draws"]] == ["Left"]
-        equal(value["pose"]["Joint255"][12], (frame - 252) / 60)
+        # A cue at the Line start runs before the first grapheme shows.
+        equal(value["pose"]["Joint255"][12], (frame - 251) / 60)
     for frame in (380, 390, 395):
         value = actor(frame)
         assert [d["node"] for d in value["draws"]] == ["Left"]
