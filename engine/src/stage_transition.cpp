@@ -1017,8 +1017,18 @@ core::Result<bool, core::Diagnostics> StageTransitionBackend::accumulate_transfo
         owned.rotation = eased.rotation;
     if (owns(core::StageNodeChannel::Scale))
         owned.scale = eased.scale;
+    bool lens_changed = false;
+    if (ease.from_lens && owns(core::StageNodeChannel::Lens))
+        if (const auto* camera = core::stage_camera(bound->attachments)) {
+            auto lens = core::camera_lens(camera->projection);
+            if (lens.kind == ease.from_lens->kind) {
+                lens.value = std::lerp(ease.from_lens->value, lens.value, progress);
+                samples.eval.lens_finite.insert_or_assign(bound->occurrence, lens);
+                lens_changed = true;
+            }
+        }
     if (owned == core::TransformOverride{})
-        return Result::success(false);
+        return Result::success(lens_changed);
     // No channel names the pivot, but a request can still replace it.
     if (from.pivot != to.pivot)
         owned.pivot = eased.pivot;
@@ -1099,6 +1109,13 @@ StageTransitionBackend::prepare_transform_ease(const RealizedStageFrame& source,
     if (!displayed)
         return invalid();
     effect.from = displayed->local;
+    if (write.names(core::StageNodeChannel::Lens))
+        if (const auto* camera = core::stage_camera(previous->attachments)) {
+            const auto eased = samples.eval.lens_finite.find(previous->occurrence);
+            effect.from_lens = eased == samples.eval.lens_finite.end()
+                                   ? core::camera_lens(camera->projection)
+                                   : eased->second;
+        }
 
     auto landing = effect.to;
     if (!write.clear.empty()) {

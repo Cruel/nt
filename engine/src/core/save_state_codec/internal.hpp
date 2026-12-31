@@ -159,6 +159,7 @@ struct SavedPresentationRecords {
     std::vector<SavedCinematic> cinematics;
     SavedInheritedStageCameras inherited_stage_cameras;
     SavedStageCameraSelections stage_cameras;
+    SavedStageCameraLensState stage_camera_lenses;
 };
 
 jsoncons::json encode_presentation_records(const CompiledProject& project, const SaveState& save);

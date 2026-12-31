@@ -5773,13 +5773,16 @@ private:
         std::optional<Diagnostics> rejected;
         bool found = false;
         for (const auto& id : stages) {
-            if (!find_mounted_stage_node(*m_input.spatial, RoomStageMount{cue.target.slot, id},
-                                         cue.target.address))
+            const auto* node = find_mounted_stage_node(
+                *m_input.spatial, RoomStageMount{cue.target.slot, id}, cue.target.address);
+            if (!node)
                 continue;
             found = true;
             // One Stage that accepts the cue is enough. The runtime checks the mounted one.
             auto valid = validate_stage_transform_change(
                 cue.change, m_input.spatial->stages.find(id)->second.space);
+            if (valid)
+                valid = validate_stage_lens_change(cue.change, node->attachments);
             if (valid)
                 return;
             rejected = std::move(valid).error();

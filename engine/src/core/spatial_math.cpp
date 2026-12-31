@@ -344,6 +344,56 @@ evaluate_transform(const Transform& authored, const TransformOverride& desired,
     return EvaluatedTransform{local, world};
 }
 
+std::string_view camera_lens_name(CameraLensKind kind) noexcept
+{
+    switch (kind) {
+    case CameraLensKind::Zoom:
+        return "zoom";
+    case CameraLensKind::FovDeg:
+        return "fovDeg";
+    case CameraLensKind::VerticalSize:
+        return "verticalSize";
+    }
+    return {};
+}
+
+std::optional<CameraLensKind> camera_lens_kind(std::string_view name) noexcept
+{
+    for (const auto kind :
+         {CameraLensKind::Zoom, CameraLensKind::FovDeg, CameraLensKind::VerticalSize})
+        if (camera_lens_name(kind) == name)
+            return kind;
+    return std::nullopt;
+}
+
+bool valid_camera_lens(const CameraLens& lens) noexcept
+{
+    return !camera_lens_name(lens.kind).empty() && std::isfinite(lens.value) && lens.value > 0 &&
+           (lens.kind != CameraLensKind::FovDeg || lens.value < 180);
+}
+
+CameraLens camera_lens(const CameraProjection& projection) noexcept
+{
+    if (const auto* canvas = std::get_if<Canvas2D>(&projection))
+        return {CameraLensKind::Zoom, canvas->zoom};
+    if (const auto* perspective = std::get_if<Perspective3D>(&projection))
+        return {CameraLensKind::FovDeg, perspective->vertical_fov_degrees};
+    return {CameraLensKind::VerticalSize, std::get_if<Orthographic3D>(&projection)->vertical_size};
+}
+
+bool set_camera_lens(CameraProjection& projection, const CameraLens& lens) noexcept
+{
+    if (camera_lens(projection).kind != lens.kind)
+        return false;
+    if (auto* canvas = std::get_if<Canvas2D>(&projection))
+        canvas->zoom = lens.value;
+    else if (auto* perspective = std::get_if<Perspective3D>(&projection))
+        perspective->vertical_fov_degrees = lens.value;
+    else
+        std::get_if<Orthographic3D>(&projection)->vertical_size = lens.value;
+    return true;
+}
+
 bool valid_projection(const CameraProjection& projection)
 {
     return std::visit(

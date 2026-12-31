@@ -94,6 +94,8 @@ private:
         // Absent when no predecessor picture shows the Node.
         std::optional<core::Transform> from = std::nullopt;
         core::Transform to = {};
+        // Set when the write names the lens. The ease lands on the live lens of the Camera.
+        std::optional<core::CameraLens> from_lens = std::nullopt;
     };
     struct RoomCameraEffect {
         core::RetainedRoomCamera selection;

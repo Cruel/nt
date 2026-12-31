@@ -104,6 +104,7 @@ export const sceneStepTypeValues = [
   'stage-motion',
   'set-composition-inputs',
   'set-stage-transform',
+  'set-camera-lens',
   'set-stage-camera',
   'set-stage-light',
   'set-stage-parameters',
@@ -724,7 +725,24 @@ const stageTransformVectorSchema = z.tuple([
   z.number().finite(),
   z.number().finite(),
 ]);
-export const stageTransformClearValues = ['position', 'rotation', 'scale'] as const;
+export const stageTransformClearValues = ['position', 'rotation', 'scale', 'lens'] as const;
+export const cameraLensFields = ['zoom', 'fovDeg', 'verticalSize'] as const;
+export type CameraLensField = (typeof cameraLensFields)[number];
+const cameraLensSchema = strict({
+  zoom: z.number().finite().positive().optional().describe('Canvas Camera zoom.'),
+  fovDeg: z
+    .number()
+    .positive()
+    .lt(180)
+    .optional()
+    .describe('Vertical field of view of a perspective Camera, in degrees.'),
+  verticalSize: z
+    .number()
+    .finite()
+    .positive()
+    .optional()
+    .describe('Vertical size of an orthographic Camera, in meters.'),
+}).describe('Exactly one value, the one that the Camera projection uses.');
 const setStageTransformStepSchema = nativeOperation(
   'scene.stage-transform-change',
   strict({
@@ -744,14 +762,15 @@ const setStageTransformStepSchema = nativeOperation(
         .describe('YXZ degrees. A Canvas Node requires [0, 0, z].')
         .optional(),
       scale: stageTransformVectorSchema.optional(),
+      lens: cameraLensSchema.optional(),
     })
       .default({})
-      .describe('Complete vectors relative to the parent Node.'),
+      .describe('Complete vectors relative to the parent Node, and the lens of a Camera.'),
     clear: z.array(z.enum(stageTransformClearValues)).default([]),
     resetAll: z
       .boolean()
       .default(false)
-      .describe('Clears position, rotation and scale before the other changes.'),
+      .describe('Clears position, rotation and scale before the other changes. It keeps the lens.'),
     durationMs: z
       .number()
       .int()
@@ -770,6 +789,12 @@ const setStageTransformStepSchema = nativeOperation(
         path: ['set'],
         message: 'Set, clear or reset at least one transform channel.',
       });
+    if (value.set.lens && Object.keys(value.set.lens).length !== 1)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['set', 'lens'],
+        message: 'Set exactly one of zoom, fovDeg or verticalSize.',
+      });
     value.clear.forEach((channel, index) => {
       if (value.clear.indexOf(channel) !== index)
         ctx.addIssue({
@@ -784,6 +809,46 @@ const setStageTransformStepSchema = nativeOperation(
           message: `Transform channel ${channel} cannot be both set and cleared.`,
         });
     });
+  }),
+);
+const setCameraLensStepSchema = nativeOperation(
+  'scene.camera-lens-change',
+  strict({
+    ...commonRuntimeStep,
+    type: z.literal('set-camera-lens'),
+    owner: z.enum(scenePresentationOwnerValues),
+    target: strict({
+      slotId: entityIdSchema,
+      address: strict({
+        compositionInstances: z.array(z.array(entityIdSchema).min(1)).max(0),
+        terminal: z.array(entityIdSchema).min(1).max(128),
+      }),
+    }).describe('A public Camera Node of the mounted Stage. No output needs to show it.'),
+    set: cameraLensSchema.optional(),
+    clear: z.literal(true).optional().describe('Removes the saved lens.'),
+    durationMs: z
+      .number()
+      .int()
+      .nonnegative()
+      .default(0)
+      .describe('Eases the picture from the displayed lens. The new value is saved at once.'),
+    easing: z.enum(sceneMaterialEasingValues).default('linear'),
+    clock: z.enum(['gameplay', 'unscaled']).default('gameplay'),
+    skippable: z.boolean().default(true),
+    await: z.boolean().default(false).describe('Waits until the easing ends.'),
+  }).superRefine((value, ctx) => {
+    if ((value.set === undefined) === (value.clear === undefined))
+      ctx.addIssue({
+        code: 'custom',
+        path: [value.set ? 'clear' : 'set'],
+        message: 'Set one lens value or clear the lens.',
+      });
+    if (value.set && Object.keys(value.set).length !== 1)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['set'],
+        message: 'Set exactly one of zoom, fovDeg or verticalSize.',
+      });
   }),
 );
 export const cameraSelectionOwnerValues = [
@@ -1034,6 +1099,7 @@ export const sceneStepDataSchema = z.discriminatedUnion('type', [
   stageMotionStepSchema,
   setCompositionInputsStepSchema,
   setStageTransformStepSchema,
+  setCameraLensStepSchema,
   setStageCameraStepSchema,
   setStageLightStepSchema,
   setStageParametersStepSchema,
@@ -1389,6 +1455,19 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
         set: { position: [0, 0, 0] },
         clear: [],
         resetAll: false,
+        durationMs: 0,
+        easing: 'linear',
+        clock: 'gameplay',
+        skippable: true,
+        await: false,
+      };
+    case 'set-camera-lens':
+      return {
+        ...common,
+        type,
+        owner: 'active-room',
+        target: { slotId: 'default', address: { compositionInstances: [], terminal: ['camera'] } },
+        clear: true,
         durationMs: 0,
         easing: 'linear',
         clock: 'gameplay',

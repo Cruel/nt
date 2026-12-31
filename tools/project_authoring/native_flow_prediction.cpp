@@ -282,7 +282,8 @@ std::string scene_frontier(const Json& instruction)
         return json_access::value_or(instruction, "durationMs", 0) <= 2000 ? "short-wait"
                                                                            : "strong-wait";
     }
-    if (kind == "set-composition-inputs" || kind == "set-stage-transform") {
+    if (kind == "set-composition-inputs" || kind == "set-stage-transform" ||
+        kind == "set-camera-lens") {
         const auto duration = json_access::value_or(instruction, "durationMs", 0);
         if (!json_access::value_or(instruction, "await", false) || duration == 0)
             return "normal";

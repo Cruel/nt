@@ -213,6 +213,22 @@
       "clipNeedsIsolation": "This turns a child clip away from the axes. Flatten the Node that owns the clip and give it bounds."
     }
   },
+  "cameraLens": {
+    "title": "Set Camera lens",
+    "add": "Add Camera lens",
+    "target": "Camera",
+    "lens": "Camera lens",
+    "field": "Lens value",
+    "zoom": "Zoom",
+    "fovDeg": "Vertical field of view (degrees)",
+    "verticalSize": "Vertical size (meters)",
+    "previewUnavailable": "No preview: the target is not one known Camera with a valid lens.",
+    "issues": {
+      "notCamera": "This Node has no Camera, so it has no lens.",
+      "projection": "This Camera's projection does not use this value. Use: {{fields}}.",
+      "range": "The value must be greater than 0. A field of view must also be less than 180."
+    }
+  },
   "stageCamera": {
     "title": "Set Stage Camera",
     "add": "Add Stage Camera",

@@ -1289,6 +1289,8 @@ void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) 
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_stage_audio,
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
+    std::erase_if(m_stage_camera_lenses,
+                  [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_stage_particle_emitting,
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_stage_audio_triggers,
@@ -1376,6 +1378,8 @@ Result<void, Diagnostics> SessionState::remove_mounted_stage(const StageMountKey
     std::erase_if(m_stage_lights, [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_stage_parameters, [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_stage_audio, [&](const auto& entry) { return entry.first.mount == key; });
+    std::erase_if(m_stage_camera_lenses,
+                  [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_stage_particle_emitting,
                   [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_stage_audio_triggers,
@@ -1426,6 +1430,8 @@ Result<void, Diagnostics> SessionState::upsert_mounted_stage(const CompiledProje
             std::erase_if(m_stage_parameters,
                           [&](const auto& entry) { return entry.first.mount == key; });
             std::erase_if(m_stage_audio,
+                          [&](const auto& entry) { return entry.first.mount == key; });
+            std::erase_if(m_stage_camera_lenses,
                           [&](const auto& entry) { return entry.first.mount == key; });
             std::erase_if(m_stage_particle_emitting,
                           [&](const auto& entry) { return entry.first.mount == key; });
@@ -1797,6 +1803,29 @@ Result<void, Diagnostics> SessionState::set_stage_node_audio(const CompiledProje
     return Result<void, Diagnostics>::success();
 }
 
+Result<void, Diagnostics> SessionState::set_stage_camera_lens(const CompiledProject& project,
+                                                              StageNodeKey key,
+                                                              std::optional<CameraLens> lens)
+{
+    auto owner = validate_presentation_owner(project, key.mount.owner);
+    if (!owner)
+        return owner;
+    auto target = resolve_bound_node(project, *this, key);
+    if (!target)
+        return Result<void, Diagnostics>::failure(target.error());
+    const auto* camera =
+        *target.value_if() ? stage_camera((*target.value_if())->attachments) : nullptr;
+    if (!key.address.composition_instances.empty() || !camera ||
+        (lens && (!valid_camera_lens(*lens) || camera_lens(camera->projection).kind != lens->kind)))
+        return Result<void, Diagnostics>::failure(feature_error(
+            "spatial.invalid_desired_camera_lens", "Invalid Camera lens override target or value"));
+    if (!lens)
+        m_stage_camera_lenses.erase(key);
+    else
+        m_stage_camera_lenses.insert_or_assign(std::move(key), *lens);
+    return Result<void, Diagnostics>::success();
+}
+
 Result<void, Diagnostics>
 SessionState::set_stage_node_particle_emitting(const CompiledProject& project, StageNodeKey key,
                                                std::optional<bool> emitting)
@@ -2093,9 +2122,12 @@ SessionState::change_stage_node_transform(const CompiledProject& project, const 
     using Result = core::Result<StageDirectWrite, Diagnostics>;
     const auto stage = resolve_authored_stage(project, *this, key);
     // Only authored public Nodes: Composition internals and generated Nodes stay out.
-    if (!stage || !key.address.composition_instances.empty() ||
-        !find_mounted_stage_node(*project.spatial(), RoomStageMount{key.mount.slot, *stage},
-                                 key.address))
+    const auto* node =
+        stage && key.address.composition_instances.empty()
+            ? find_mounted_stage_node(*project.spatial(), RoomStageMount{key.mount.slot, *stage},
+                                      key.address)
+            : nullptr;
+    if (!node)
         return Result::failure(
             feature_error("spatial.invalid_transform_target",
                           "A direct transform requires a public Node of a mounted Stage"));
@@ -2103,18 +2135,24 @@ SessionState::change_stage_node_transform(const CompiledProject& project, const 
             change, project.spatial()->stages.find(*stage)->second.space);
         !valid)
         return Result::failure(std::move(valid).error());
+    if (auto valid = validate_stage_lens_change(change, node->attachments); !valid)
+        return Result::failure(std::move(valid).error());
     const auto existing = m_stage_desired.find(key);
     auto value = apply_stage_transform_change(
         existing == m_stage_desired.end() ? TransformOverride{} : existing->second, change);
     if (auto changed = set_stage_node_transform(project, key, std::move(value), true); !changed)
         return Result::failure(std::move(changed).error());
+    // Validated above, so the transform and the lens change together.
+    if (change.lens)
+        m_stage_camera_lenses.insert_or_assign(key, *change.lens);
+    else if (change.clears(StageNodeChannel::Lens))
+        m_stage_camera_lenses.erase(key);
     StageDirectWrite write;
     std::set<StageNodeChannel> named;
-    for (const auto channel :
-         {StageNodeChannel::Position, StageNodeChannel::Rotation, StageNodeChannel::Scale}) {
+    for (const auto channel : stage_node_channels) {
         if (change.sets(channel))
             write.set.insert(channel);
-        else if (change.reset_all || change.clear.contains(channel))
+        else if (change.clears(channel))
             write.clear.insert(channel);
         else
             continue;

@@ -144,6 +144,17 @@ draft:set_node_transform('rig/witness', {
 - Any other field or argument is rejected, including timing, waiting and ownership. A rejected call
   changes nothing. `set_node_position` sets only the position and always takes the slot.
 
+## Camera lenses in resolve hooks
+
+`noveltea.stage_presentation.set_camera_lens([slot,] path, patch)` sets the lens of one public Camera Node in
+the draft, for example `draft:set_camera_lens('rig/close', {fov_deg = 28})`.
+
+- The patch holds exactly one of `zoom` (Canvas), `fov_deg` (perspective) or `vertical_size`
+  (orthographic), the one that the Camera projection uses. The
+  [ranges](../engine/SCENE.md#setting-a-camera-lens) match the Scene step.
+- Slots, layers and rejected options work as for node transforms. Without a slot, the path must match one
+  Camera in the draft.
+
 ## Camera Selection in resolve hooks
 
 `noveltea.stage_presentation.set_camera([slot,] camera_path, options)` chooses the Camera of one

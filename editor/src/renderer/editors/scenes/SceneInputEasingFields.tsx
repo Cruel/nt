@@ -8,7 +8,10 @@ import {
   type SceneStepData,
 } from '../../../shared/project-schema/authoring-scenes';
 
-type Step = Extract<SceneStepData, { type: 'set-composition-inputs' | 'set-stage-transform' }>;
+type Step = Extract<
+  SceneStepData,
+  { type: 'set-composition-inputs' | 'set-stage-transform' | 'set-camera-lens' }
+>;
 
 export function SceneInputEasingFields<T extends Step>({
   sceneId,

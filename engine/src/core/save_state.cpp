@@ -485,6 +485,18 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
                       .message = "Duplicate saved Audio Source key"}});
         }
     }
+    for (const auto& [key, lens] : session.m_stage_camera_lenses) {
+        auto owner = save_presentation_owner(session, frame_ids, key.mount.owner);
+        if (!owner)
+            return Result<SaveState, Diagnostics>::failure(owner.error());
+        if (*owner.value_if()) {
+            SavedStageNodeKey saved_key{**owner.value_if(), key.mount.slot, key.address};
+            if (!save.stage_camera_lenses.emplace(std::move(saved_key), lens).second)
+                return Result<SaveState, Diagnostics>::failure(
+                    {{.code = "spatial.duplicate_saved_key",
+                      .message = "Duplicate saved Camera lens key"}});
+        }
+    }
     for (const auto& [key, emitting] : session.m_stage_particle_emitting) {
         auto owner = save_presentation_owner(session, frame_ids, key.mount.owner);
         if (!owner)

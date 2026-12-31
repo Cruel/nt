@@ -39,6 +39,8 @@ struct StageNodeResolveFields {
     std::optional<Quaternion> rotation = std::nullopt;
     std::optional<Vec3> scale = std::nullopt;
     std::optional<Light> light = std::nullopt;
+    // Present exactly for a Camera. It starts with the authored value.
+    std::optional<CameraLens> camera_lens = std::nullopt;
     // The declaration, and one layer per hook, so clearing a Room value shows the Stage value.
     std::shared_ptr<const AudioSource> audio_source = {};
     StageAudioOverride stage_audio = {};

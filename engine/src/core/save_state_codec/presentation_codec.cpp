@@ -3315,6 +3315,33 @@ std::optional<StageAudioOverride> decode_stage_audio(Decoder& d, const jsoncons:
     return result;
 }
 
+jsoncons::json encode_camera_lens(const CameraLens& lens)
+{
+    auto result = jsoncons::json::object();
+    result.insert_or_assign(std::string(camera_lens_name(lens.kind)),
+                            static_cast<double>(lens.value));
+    return result;
+}
+
+std::optional<CameraLens> decode_camera_lens(Decoder& d, const jsoncons::json& value,
+                                             std::string_view path)
+{
+    if (!d.object(value, path, {"zoom", "fovDeg", "verticalSize"}))
+        return std::nullopt;
+    if (value.size() == 1) {
+        const auto field = value.object_range().begin();
+        const auto name = std::string(field->key());
+        const auto number = d.finite_number(field->value(), child(path, name));
+        if (!number)
+            return std::nullopt;
+        const CameraLens lens{*camera_lens_kind(name), static_cast<float>(*number)};
+        if (valid_camera_lens(lens))
+            return lens;
+    }
+    d.error(k_value, "A saved Camera lens needs exactly one valid lens value.", std::string(path));
+    return std::nullopt;
+}
+
 jsoncons::json encode_light_override(const LightOverride& value)
 {
     jsoncons::json result = jsoncons::json::object();
@@ -3631,6 +3658,8 @@ jsoncons::json encode_stage_nodes(const SaveState& save)
         keys.insert(key);
     for (const auto& [key, value] : save.stage_audio)
         keys.insert(key);
+    for (const auto& [key, value] : save.stage_camera_lenses)
+        keys.insert(key);
     for (const auto& [key, value] : save.stage_particle_emitting)
         keys.insert(key);
     for (const auto& [key, value] : save.stage_features)
@@ -3679,6 +3708,9 @@ jsoncons::json encode_stage_nodes(const SaveState& save)
             encode_stage_parameters(record, parameters->second);
         if (const auto audio = save.stage_audio.find(key); audio != save.stage_audio.end())
             record.insert_or_assign("audioPlayback", encode_stage_audio(audio->second));
+        if (const auto lens = save.stage_camera_lenses.find(key);
+            lens != save.stage_camera_lenses.end())
+            record.insert_or_assign("cameraLens", encode_camera_lens(lens->second));
         if (const auto emitting = save.stage_particle_emitting.find(key);
             emitting != save.stage_particle_emitting.end())
             record.insert_or_assign("particleEmitting", emitting->second);
@@ -3707,6 +3739,7 @@ struct SavedStageRecords {
     SavedStageLightState lights;
     SavedStageParameterState parameters;
     SavedStageAudioState audio;
+    SavedStageCameraLensState camera_lenses;
     SavedStageParticleEmittingState particle_emitting;
     SavedControlledStagePlayback controlled;
 };
@@ -3774,7 +3807,7 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
                        "modelPlayback", "modelMotionPhases", "compositionInputs", "light",
                        "audioSource", "audioPlayback", "compositing", "deformation",
                        "particleEmitter", "particleEmitting", "simulationSurface",
-                       "controlledPlayback"}))
+                       "controlledPlayback", "cameraLens"}))
             return std::nullopt;
         const auto* owner_value = d.member(entry, "owner", path);
         const auto* slot_value = d.member(entry, "slot", path);
@@ -3787,6 +3820,7 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
         const auto* phase_value = json_access::member(entry, "modelMotionPhases");
         const auto* light_value = json_access::member(entry, "light");
         const auto* audio_value = json_access::member(entry, "audioPlayback");
+        const auto* lens_value = json_access::member(entry, "cameraLens");
         const auto* particle_emitting_value = json_access::member(entry, "particleEmitting");
         const bool has_parameters =
             std::ranges::any_of(k_parameter_attachments, [&](std::string_view attachment) {
@@ -3805,7 +3839,8 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
         if (!keys.insert(key).second ||
             (transform_value->is_null() && feature_value->is_null() && motion_value->is_null() &&
              !controlled && !playback_value && !phase_value && !light_value && !audio_value &&
-             !particle_emitting_value && !has_parameters && composition_inputs_value->is_null())) {
+             !lens_value && !particle_emitting_value && !has_parameters &&
+             composition_inputs_value->is_null())) {
             d.error(k_value, "Duplicate or empty saved Stage Node record.", path);
             return std::nullopt;
         }
@@ -3861,6 +3896,12 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
             if (!audio)
                 return std::nullopt;
             result.audio.emplace(key, *audio);
+        }
+        if (lens_value) {
+            const auto lens = decode_camera_lens(d, *lens_value, child(path, "cameraLens"));
+            if (!lens)
+                return std::nullopt;
+            result.camera_lenses.emplace(key, *lens);
         }
         if (particle_emitting_value) {
             auto emitting = d.boolean(*particle_emitting_value, child(path, "particleEmitting"));
@@ -4881,7 +4922,8 @@ decode_presentation_records(Decoder& d, const jsoncons::json& value, std::string
                                     std::move(stage_records->controlled),
                                     std::move(*cinematics),
                                     std::move(inherited_cameras),
-                                    std::move(stage_cameras)};
+                                    std::move(stage_cameras),
+                                    std::move(stage_records->camera_lenses)};
 }
 
 } // namespace noveltea::core::save_state_codec

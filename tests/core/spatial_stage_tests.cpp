@@ -8,6 +8,7 @@
 #include "noveltea/core/spatial_region_coverage.hpp"
 #include "noveltea/core/spatial_stage_persistence.hpp"
 #include "noveltea/core/stage_motion.hpp"
+#include "noveltea/core/stage_acoustics.hpp"
 #include "noveltea/vrm/spring_bones.hpp"
 
 #include <catch2/catch_approx.hpp>
@@ -2306,6 +2307,49 @@ TEST_CASE("Continuous Camera inheritance hands one baseline from Room to Room", 
     records.clear();
     REQUIRE(enter(8, {0, 0, 0}, std::nullopt, {2, 2, 2}, RoomVisitInstanceId::from_number(8)));
     CHECK(records.at(stage_id).value == InheritedStageCamera{wide_key.address});
+}
+
+TEST_CASE("An eased lens replaces the native value under the disposable Controller lens",
+          "[spatial][camera]")
+{
+    struct Case {
+        CameraProjection projection;
+        CameraLens eased;
+        StageControllerSample controller;
+        float controlled;
+    };
+    // The Controller zoom of an orthographic Camera multiplies the eased size.
+    const std::array cases{
+        Case{Canvas2D{}, {CameraLensKind::Zoom, 3}, {.camera_zoom = 2.f}, 2},
+        Case{Perspective3D{}, {CameraLensKind::FovDeg, 30}, {.camera_fov = 20.f}, 20},
+        Case{Orthographic3D{}, {CameraLensKind::VerticalSize, 6}, {.camera_zoom = 2.f}, 3}};
+    for (const auto& item : cases) {
+        const bool canvas = std::holds_alternative<Canvas2D>(item.projection);
+        SpatialDefinitions source;
+        const auto stage_id = id<StageId>("world");
+        auto camera = node("camera");
+        camera.attachments.emplace_back(Camera{item.projection});
+        source.stages.emplace(stage_id, Stage{stage_id,
+                                              canvas ? StageSpace::Canvas2D : StageSpace::World3D,
+                                              {camera},
+                                              {{address({"camera"}), ViewportOutput{}}}});
+        StageOccurrences occurrences;
+        REQUIRE(occurrences.recompose(source, {mount(shell(), "main", "world")}));
+        const auto& stage = occurrences.snapshot().stages.front();
+        const auto& output = occurrences.snapshot().outputs.front();
+        StageEvaluationSamples samples;
+        const auto lens = [&] {
+            const auto sampled = sample_camera_lens(stage, output, samples, identity_matrix);
+            REQUIRE(sampled);
+            return camera_lens(sampled->projection);
+        };
+        CHECK(lens() == camera_lens(item.projection));
+        samples.lens_finite[output.camera] = item.eased;
+        CHECK(lens() == item.eased);
+        CHECK(stage_acoustic_inputs(samples).lens_finite == samples.lens_finite);
+        samples.controllers[output.camera] = item.controller;
+        CHECK(lens() == CameraLens{item.eased.kind, item.controlled});
+    }
 }
 
 TEST_CASE("Inherited Camera offset sits between the desired pose and motion", "[spatial][camera]")

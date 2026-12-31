@@ -2138,6 +2138,7 @@ struct SetCompositionInputsInstruction {
     bool skippable = true;
     PresentationInstructionWait wait = ImmediateWait{};
 };
+// Also `set-camera-lens`, which changes only the lens channel.
 struct SetStageTransformInstruction {
     SceneStepId id;
     std::optional<Condition> condition;

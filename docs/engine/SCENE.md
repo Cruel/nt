@@ -22,7 +22,7 @@ A Scene is an ordered sequence of stable semantic Events. `sceneStepTypeValues` 
 - Presentation: `set-background`, `actor-cue`, `set-layout`, `material-parameter`,
   `postprocess-effect`, `transition-group`
 - Stages: `mount-stage`, `unmount-stage`, `run-stage-activity`, `stage-motion`, `stage-playback`,
-  `set-composition-inputs`, `set-stage-transform`, `set-stage-camera`, `set-stage-light`,
+  `set-composition-inputs`, `set-stage-transform`, `set-camera-lens`, `set-stage-camera`, `set-stage-light`,
   `set-stage-parameters`, `set-stage-audio-playing`, `set-stage-audio-loop-range`, `trigger-stage-audio`, `inject-stage-impulse`,
   `model-playback`
   An ambient `stage-motion` step names an [Ambient Motion Entry](MOTION_TRACK.md#live-realization-scene-cues-and-persistence)
@@ -94,9 +94,11 @@ described in [Lua binding behavior](../runtime/LUA_BINDING_REFERENCE.md#composit
   await: true
 ```
 
-- **Order:** `resetAll`, then `clear` (`position`, `rotation`, `scale`), then `set` (`position`,
-  `rotationDeg`, `scale`). `resetAll` clears those three only and never the pivot or billboard. A step
-  needs at least one change, and it cannot both `clear` and `set` a channel.
+- **Order:** `resetAll`, then `clear` (`position`, `rotation`, `scale`, `lens`), then `set` (`position`,
+  `rotationDeg`, `scale`, `lens`). `resetAll` clears the first three only, never the lens, pivot or
+  billboard. A step needs at least one change, and it cannot both `clear` and `set` a channel.
+- **Lens:** a Camera Node also accepts `set: { lens: { fovDeg: 35 } }`, with the values of
+  [Camera lenses](#setting-a-camera-lens). The move and the lens start and end together.
 - **Values:** complete vectors relative to the parent Node. A Canvas Node rotates with `[0, 0, z]`.
 - **Target:** `owner` and `slotId` find the mounted Stage, which keeps the value. In an inherited Scene,
   `invocation` therefore changes the caller's or Room's mount, and the value outlives the Scene. An
@@ -115,6 +117,40 @@ described in [Lua binding behavior](../runtime/LUA_BINDING_REFERENCE.md#composit
 The derived preview samples the step from the authored Node and the earlier `set-stage-transform` steps
 of the Scene. It leaves out resolve hooks, saved overrides and Motion Tracks, and it needs one known
 target.
+
+### Setting a Camera lens
+
+`set-camera-lens` changes the lens of one public Camera Node:
+
+```yaml
+- id: push-in
+  type: set-camera-lens
+  owner: active-room
+  target: { slotId: main, address: { compositionInstances: [], terminal: [rig, close] } }
+  set: { fovDeg: 28 }
+  durationMs: 1200
+  easing: ease-in-out
+```
+
+- **Change:** exactly one of `set`, with the one value that the Camera projection uses, or `clear: true`:
+
+  | Projection | Value | Range |
+  | --- | --- | --- |
+  | `canvas-2d` | `zoom` | above 0 |
+  | `perspective-3d` | `fovDeg`, vertical degrees | above 0, below 180 |
+  | `orthographic-3d` | `verticalSize`, meters | above 0 |
+
+- **Target:** found as for `set-stage-transform`. Every output that uses the Camera shows the change. The
+  Camera need not be selected, so a step can prepare it first.
+- **Timing, saving, takeover and equal values** follow `set-stage-transform`. `lens` is a channel of its own:
+  a later lens change leaves a running move alone, and the reverse.
+- **Refused:** a Node without a Camera (`spatial.invalid_lens_target`), another projection's value
+  (`spatial.camera_lens_projection_mismatch`) and a value out of range (`spatial.invalid_camera_lens`). A
+  refused step changes nothing, including a transform in the same step.
+- The [inherited Camera](../architecture/SPATIAL_STAGE_CONTRACTS.md#inherited-camera) offset stays. A Stage
+  Controller zoom or field of view applies over the lens and is never saved.
+
+The derived preview samples the lens from the authored Camera and the earlier steps of both types.
 
 ### Selecting a Camera
 

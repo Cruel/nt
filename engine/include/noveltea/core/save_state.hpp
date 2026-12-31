@@ -235,6 +235,7 @@ using SavedStageDesiredState = std::map<SavedStageNodeKey, TransformOverride>;
 using SavedStageLightState = std::map<SavedStageNodeKey, LightOverride>;
 using SavedStageParameterState = std::map<SavedStageNodeKey, StageParameterOverride>;
 using SavedStageAudioState = std::map<SavedStageNodeKey, StageAudioOverride>;
+using SavedStageCameraLensState = std::map<SavedStageNodeKey, CameraLens>;
 using SavedStageParticleEmittingState = std::map<SavedStageNodeKey, bool>;
 using SavedControlledStagePlayback = std::map<SavedStageNodeKey, ControlledStagePlayback>;
 using SavedStageMotionState = std::map<SavedStageNodeKey, DesiredAmbientMotion>;
@@ -537,6 +538,7 @@ struct SaveState {
     std::vector<SavedCinematic> cinematics = {};
     SavedInheritedStageCameras inherited_stage_cameras = {};
     SavedStageCameraSelections stage_cameras = {};
+    SavedStageCameraLensState stage_camera_lenses = {};
 };
 
 [[nodiscard]] Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,

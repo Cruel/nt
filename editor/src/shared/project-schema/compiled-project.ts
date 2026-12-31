@@ -1846,6 +1846,12 @@ const compiledStageMotionTrackSchema = z.discriminatedUnion('kind', [
   strict({ kind: z.literal('record'), id }),
   strict({ kind: z.literal('inline'), id }),
 ]);
+// At most one value.
+const compiledCameraLensSchema = strict({
+  zoom: z.number().finite().positive().optional(),
+  fovDeg: z.number().positive().lt(180).optional(),
+  verticalSize: z.number().finite().positive().optional(),
+});
 const sceneInstructionCommon = { condition: compiledConditionSchema.optional(), id };
 const compiledSceneInputBindingSchema = strict({ inputId: id, value: runtimeValueSchema });
 const compiledMaterialOccurrenceTargetSchema = z.discriminatedUnion('kind', [
@@ -2484,9 +2490,30 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
       position: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
       rotationDeg: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
       scale: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
+      lens: compiledCameraLensSchema.optional(),
     }),
-    clear: z.array(z.enum(['position', 'rotation', 'scale'])),
+    clear: z.array(z.enum(['position', 'rotation', 'scale', 'lens'])),
     resetAll: z.boolean(),
+    durationMs: z.number().int().nonnegative(),
+    easing: z.enum(['linear', 'ease-in', 'ease-out', 'ease-in-out']),
+    clock: z.enum(['gameplay', 'unscaled']),
+    skippable: z.boolean(),
+    await: z.boolean(),
+  }),
+  strict({
+    ...sceneInstructionCommon,
+    kind: z.literal('set-camera-lens'),
+    owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+    target: strict({
+      slotId: id,
+      address: strict({
+        compositionInstances: z.array(z.array(id).min(1)).max(0),
+        terminal: z.array(id).min(1).max(128),
+      }),
+    }),
+    // Empty with `clear`.
+    set: compiledCameraLensSchema,
+    clear: z.boolean(),
     durationMs: z.number().int().nonnegative(),
     easing: z.enum(['linear', 'ease-in', 'ease-out', 'ease-in-out']),
     clock: z.enum(['gameplay', 'unscaled']),

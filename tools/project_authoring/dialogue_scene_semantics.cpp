@@ -847,7 +847,8 @@ ValidationResult validate_dialogue_scene_dependencies(
                             break;
                         }
                         if (((type == "stage-motion" && str(&step, "mode") == "once") ||
-                             type == "set-composition-inputs" || type == "set-stage-transform") &&
+                             type == "set-composition-inputs" || type == "set-stage-transform" ||
+                             type == "set-camera-lens") &&
                             field(&step, "await") && step.at("await") == true) {
                             safe = false;
                             break;

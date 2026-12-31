@@ -1182,6 +1182,17 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
                     assert(not draft:set_node_transform('object', {scale={x=1,y=1,z=1}}, {duration_ms=100}))
                     assert(not draft:set_node_transform('object'))
                     assert(not draft:set_node_transform('missing', {scale={x=1,y=1,z=1}}))
+                    assert(draft:set_camera_lens('camera', {fov_deg=40}))
+                    assert(draft.set_camera_lens(ctx.slot, 'camera', {fov_deg=35}))
+                    for _, patch in ipairs({{}, {zoom=2}, {vertical_size=2}, {fov_deg=0}, {fov_deg=180},
+                            {fov_deg=0/0}, {fov_deg='40'}, {fov_deg=40, duration_ms=100},
+                            {fov_deg=40, zoom=1}, {await=true}, {owner='active-room'}}) do
+                        local ok, err = draft:set_camera_lens('camera', patch)
+                        assert(ok == false and type(err) == 'string')
+                    end
+                    assert(not draft:set_camera_lens('camera', {fov_deg=40}, {duration_ms=100}))
+                    assert(not draft:set_camera_lens('camera'))
+                    assert(not draft:set_camera_lens('object', {fov_deg=40}))
                     assert(draft.set_node_visible(ctx.slot, 'object', false))
                     assert(not draft.set_node_visible('not-admitted', 'object', true))
                     assert(draft:set_light('object', {intensity = 2}))
@@ -1218,6 +1229,7 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
                         {scale={x=3,y=3,z=3}}))
                     assert(not noveltea.stage_presentation.set_node_transform('radio',
                         {scale={x=4,y=4,z=4}}), 'two Stages match')
+                    assert(noveltea.stage_presentation.set_camera_lens('first', 'camera', {fov_deg=25}))
                     assert(noveltea.stage_presentation.set_node_visible('first', 'object', true))
                     assert(draft:set_light('first', 'object', {intensity = 3}))
                     local audio = noveltea.stage_presentation
@@ -1300,6 +1312,22 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
     CHECK(occurrences.resolve(key)->visible);
     CHECK(std::get<core::Light>(occurrences.resolve(key)->attachments.front()).intensity == 3);
     CHECK(kernel->state().stage_light_state().empty());
+    const core::StageNodeKey lens_key{key.mount, {{}, {id<core::StageNodeId>("camera")}}};
+    const auto fov = [&](const core::StageNodeKey& camera) {
+        REQUIRE(occurrences.resolve(camera));
+        return core::camera_lens(
+                   core::stage_camera(occurrences.resolve(camera)->attachments)->projection)
+            .value;
+    };
+    CHECK(fov(lens_key) == 25);
+    CHECK(kernel->state().stage_camera_lens_state().empty());
+    REQUIRE(kernel->state().set_stage_camera_lens(
+        project, lens_key, core::CameraLens{core::CameraLensKind::FovDeg, 70}));
+    project_stages();
+    CHECK(fov(lens_key) == 70);
+    REQUIRE(kernel->state().set_stage_camera_lens(project, lens_key, std::nullopt));
+    project_stages();
+    CHECK(fov(lens_key) == 25);
     const core::StageNodeKey radio{key.mount, {{}, {id<core::StageNodeId>("radio")}}};
     const auto radio_source = [&] {
         REQUIRE(occurrences.resolve(radio));
@@ -1352,6 +1380,7 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
     CHECK(occurrences.resolve(staged_key)->authored_transform.position.x == 10);
     CHECK(occurrences.resolve(staged_key)->authored_transform.scale == Vec3{2, 2, 2});
     CHECK_FALSE(occurrences.resolve(staged_key)->visible);
+    CHECK(fov({staged_key.mount, lens_key.address}) == 35);
     CHECK(std::get<core::Light>(occurrences.resolve(staged_key)->attachments.front()).intensity ==
           2);
     const core::StageNodeKey staged_avatar_key{staged_key.mount, avatar_key.address};

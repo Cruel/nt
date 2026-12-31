@@ -2776,6 +2776,14 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
             error("save_codec.invalid_presentation_record",
                   "Audio playback override has a stale owner, target or invalid value.");
     }
+    for (const auto& [key, lens] : save.stage_camera_lenses) {
+        const auto camera = saved_attachment.operator()<Camera>(key);
+        if (!camera || !key.address.composition_instances.empty() || !valid_camera_lens(lens) ||
+            camera_lens(camera->projection).kind != lens.kind ||
+            !valid_saved_stage_key(project, save, key))
+            error("save_codec.invalid_presentation_record",
+                  "Camera lens override has a stale owner, target or invalid value.");
+    }
     for (const auto& [key, _] : save.stage_particle_emitting) {
         auto emitter = saved_attachment.operator()<ParticleEmitter>(key);
         if (!emitter || !valid_saved_stage_key(project, save, key))

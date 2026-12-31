@@ -1156,7 +1156,7 @@ TEST_CASE("Direct transform eases coexist and a taken-over operation ends once a
     CHECK_FALSE(coordinator.accept(ease(3, {3})));
     CHECK_FALSE(coordinator.accept(ease(4, {4, {Position}, {Position}})));
     // The lens is reserved until its own ease exists.
-    CHECK_FALSE(coordinator.accept(ease(5, {5, {Lens}})));
+    CHECK(coordinator.accept(ease(5, {5, {Lens}})));
 }
 
 TEST_CASE("coordinator reflects desired stage motion overrides in reconstructible activity")

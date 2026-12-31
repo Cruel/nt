@@ -747,6 +747,15 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
                 !restored)
                 return Result<SessionState, Diagnostics>::failure(restored.error());
     }
+    state->m_stage_camera_lenses.clear();
+    for (const auto& [key, lens] : save.stage_camera_lenses) {
+        auto owner = restore_presentation_owner(key.owner, frame_ids, *state);
+        if (!owner)
+            return Result<SessionState, Diagnostics>::failure(owner.error());
+        const StageNodeKey target{{std::move(owner).value(), key.slot}, key.address};
+        if (auto restored = state->set_stage_camera_lens(project, target, lens); !restored)
+            return Result<SessionState, Diagnostics>::failure(restored.error());
+    }
     state->m_stage_particle_emitting.clear();
     for (const auto& [key, emitting] : save.stage_particle_emitting) {
         auto owner = restore_presentation_owner(key.owner, frame_ids, *state);

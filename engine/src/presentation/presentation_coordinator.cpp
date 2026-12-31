@@ -159,9 +159,8 @@ normalize(const DirectTransformOperation& operation)
                                         operation.common.clock, operation.common.revisions,
                                         operation.common.easing, true);
     const auto& write = operation.write;
-    // Nothing samples an eased lens yet.
     if (!valid || !operation.target.mount || !valid_stage_node_address(operation.target.address) ||
-        (write.set.empty() && write.clear.empty()) || write.names(StageNodeChannel::Lens) ||
+        (write.set.empty() && write.clear.empty()) ||
         std::ranges::any_of(write.set,
                             [&](const auto channel) { return write.clear.contains(channel); }))
         return Result<PresentationOperationMetadata, Diagnostics>::failure(

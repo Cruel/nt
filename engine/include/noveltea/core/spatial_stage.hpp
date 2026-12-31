@@ -1343,6 +1343,8 @@ struct MountedStageNode {
     std::uint64_t audio_trigger = 0;
     CompositionInputWrites composition_input_writes = {};
     StageChannelWrites channel_writes = {};
+    // The Camera lens under a bound lens override. Its attachment holds the effective value.
+    std::optional<CameraLens> underlying_lens = std::nullopt;
 };
 
 // One binding that reads an animatable Composition Input.
@@ -1645,7 +1647,12 @@ validate_stage_transform_ease(const MountedStage& stage, StageOccurrenceId node,
 [[nodiscard]] Result<void, Diagnostics>
 validate_stage_transform_change(const StageTransformChange& change,
                                 std::optional<StageSpace> space = std::nullopt);
-// The new override. Pivot and billboard stay untouched.
+// Whether the Node accepts the lens part of a change, which needs a Camera with that projection.
+[[nodiscard]] Result<void, Diagnostics>
+validate_stage_lens_change(const StageTransformChange& change,
+                           std::span<const StageAttachment> attachments);
+[[nodiscard]] const Camera* stage_camera(std::span<const StageAttachment> attachments) noexcept;
+// The new transform override, without the lens. Pivot and billboard stay untouched.
 [[nodiscard]] TransformOverride apply_stage_transform_change(TransformOverride current,
                                                              const StageTransformChange& change);
 
@@ -2010,6 +2017,7 @@ struct StageEvaluationSamples {
     // admitted position commit has already consumed.
     std::map<StageOccurrenceId, Vec3> inherited_offset_source = {};
     std::map<StageOccurrenceId, TransformOverride> finite = {};
+    std::map<StageOccurrenceId, CameraLens> lens_finite = {};
     std::map<StageOccurrenceId, TransformOverride> motion_additive = {};
     std::map<StageOccurrenceId, TransformOverride> disposable = {};
     std::map<StageOccurrenceId, bool> visibility = {};
@@ -2453,6 +2461,9 @@ public:
     bind_desired_parameters(const StageParameterState& desired);
     // Writes the overrides into the Audio Sources, so readers see one effective value.
     [[nodiscard]] Result<void, Diagnostics> bind_desired_audio(const StageAudioState& desired);
+    // Writes durable lens overrides into the Cameras.
+    [[nodiscard]] Result<void, Diagnostics>
+    bind_desired_camera_lenses(const StageCameraLensState& desired);
     // Writes durable emitting overrides into the Particle Emitters.
     [[nodiscard]] Result<void, Diagnostics>
     bind_desired_particle_emitting(const StageParticleEmittingState& desired);

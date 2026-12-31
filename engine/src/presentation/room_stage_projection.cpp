@@ -1189,6 +1189,11 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                                         node.transform.rotation = *fields->second.rotation;
                                     if (fields->second.scale)
                                         node.transform.scale = *fields->second.scale;
+                                    if (fields->second.camera_lens)
+                                        for (auto& attachment : node.attachments)
+                                            if (auto* camera = std::get_if<Camera>(&attachment))
+                                                set_camera_lens(camera->projection,
+                                                                *fields->second.camera_lens);
                                     if (fields->second.light)
                                         for (auto& attachment : node.attachments)
                                             if (auto* light = std::get_if<Light>(&attachment))

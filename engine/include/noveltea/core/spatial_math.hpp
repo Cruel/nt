@@ -6,6 +6,7 @@
 
 #include <array>
 #include <optional>
+#include <string_view>
 #include <variant>
 
 namespace noveltea::core {
@@ -96,6 +97,25 @@ struct Perspective3D {
     bool operator==(const Perspective3D&) const = default;
 };
 using CameraProjection = std::variant<Canvas2D, Orthographic3D, Perspective3D>;
+
+// The one native lens parameter of each projection.
+enum class CameraLensKind {
+    Zoom,        // Canvas2D
+    FovDeg,      // Perspective3D, vertical
+    VerticalSize // Orthographic3D
+};
+struct CameraLens {
+    CameraLensKind kind = CameraLensKind::Zoom;
+    float value = 1;
+    bool operator==(const CameraLens&) const = default;
+};
+// `zoom`, `fovDeg` or `verticalSize`, as in documents and saves.
+[[nodiscard]] std::string_view camera_lens_name(CameraLensKind kind) noexcept;
+[[nodiscard]] std::optional<CameraLensKind> camera_lens_kind(std::string_view name) noexcept;
+[[nodiscard]] bool valid_camera_lens(const CameraLens& lens) noexcept;
+[[nodiscard]] CameraLens camera_lens(const CameraProjection& projection) noexcept;
+// Returns false and changes nothing when the projection has another lens parameter.
+bool set_camera_lens(CameraProjection& projection, const CameraLens& lens) noexcept;
 
 // Camera pose is the same orthonormal world basis used by the view matrices,
 // independent of the scale of its authored ancestors.

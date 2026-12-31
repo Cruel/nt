@@ -421,6 +421,112 @@ describe('SceneEditor', () => {
     expect(current()).toMatchObject({ clear: ['rotation'] });
   });
 
+  const renderLensEditor = () => {
+    const project = createAuthoringProject();
+    const stage = defaultStageData();
+    stage.space = 'world-3d';
+    stage.nodes = [
+      { id: 'prop' },
+      { id: 'eye', camera: { projection: 'perspective-3d', fovDeg: 50 } },
+      { id: 'iso', camera: { projection: 'orthographic-3d', verticalSize: 8 } },
+    ];
+    project.stages.wall = { id: 'wall', label: 'Wall', data: stage };
+    project.sessionStages = [
+      { slotId: 'main', stage: { $ref: { collection: 'stages', id: 'wall' } } },
+    ];
+    project.scenes.opening = { id: 'opening', label: 'Opening', data: defaultSceneData('Opening') };
+    admitNativeRendererCommandFixture(project);
+    render(<SceneEditor tab={tab} />);
+    const current = (type: string) =>
+      useProjectStore
+        .getState()
+        .admittedProject?.scenes.opening?.data.events.find((step) => step.type === type);
+    const add = async (name: string) => {
+      await userEvent.click(screen.getByRole('button', { name: 'Add step' }));
+      await userEvent.click(await screen.findByRole('menuitem', { name }));
+    };
+    const choose = async (box: string, option: string) => {
+      (await screen.findByRole('combobox', { name: box })).focus();
+      await userEvent.keyboard('{ArrowDown}');
+      await userEvent.click(await screen.findByRole('option', { name: option }));
+    };
+    const enter = (field: HTMLElement, value: string) => {
+      fireEvent.change(field, { target: { value } });
+      fireEvent.blur(field);
+    };
+    return { current, add, choose, enter };
+  };
+
+  it('authors a Camera lens by projection', async () => {
+    const { current, add, choose, enter } = renderLensEditor();
+    const fov = 'Vertical field of view (degrees)';
+
+    await add('Add Camera lens');
+    await waitFor(() =>
+      expect(current('set-camera-lens')).toMatchObject({
+        target: { address: { terminal: ['eye'] } },
+        set: { fovDeg: 50 },
+      }),
+    );
+    enter(await screen.findByLabelText(fov), '30');
+    await waitFor(() => expect(current('set-camera-lens')).toMatchObject({ set: { fovDeg: 30 } }));
+    enter(screen.getByLabelText('Easing duration (ms)'), '1000');
+    fireEvent.change(await screen.findByLabelText('Preview time (ms)'), {
+      target: { value: '500' },
+    });
+    expect(screen.getByTestId('camera-lens-sample')).toHaveTextContent(fov + ' 40');
+    // Only Cameras are offered, and another projection needs its own value.
+    screen.getByRole('combobox', { name: 'Camera' }).focus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(screen.queryByRole('option', { name: 'main / prop' })).toBeNull();
+    await userEvent.click(await screen.findByRole('option', { name: 'main / iso' }));
+    expect(await screen.findByText(/projection does not use this value/)).toBeInTheDocument();
+    await choose('Lens value', 'Vertical size (meters)');
+    await waitFor(() =>
+      expect(current('set-camera-lens')).toMatchObject({ set: { verticalSize: 8 } }),
+    );
+    expect(screen.queryByText(/projection does not use this value/)).toBeNull();
+    await choose('Camera lens', 'Clear override');
+    await waitFor(() => expect(current('set-camera-lens')).toMatchObject({ clear: true }));
+    expect(current('set-camera-lens')).not.toHaveProperty('set');
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(current('set-camera-lens')).not.toHaveProperty('clear');
+    await act(async () => {
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    });
+    expect(current('set-camera-lens')).toMatchObject({ clear: true });
+  });
+
+  it('authors a lens with a transform only on a Camera', async () => {
+    const { current, add, choose } = renderLensEditor();
+    await add('Add Stage transform');
+    // The first Node has no Camera, so it has no lens.
+    await waitFor(() =>
+      expect(current('set-stage-transform')).toMatchObject({
+        target: { address: { terminal: ['prop'] } },
+      }),
+    );
+    expect(await screen.findByLabelText('Position X')).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Camera lens' })).toBeNull();
+    await choose('Stage Node', 'main / eye');
+    await choose('Camera lens', 'Set');
+    await waitFor(() =>
+      expect(current('set-stage-transform')).toMatchObject({
+        set: { position: [0, 0, 0], lens: { fovDeg: 50 } },
+      }),
+    );
+    expect(screen.queryByRole('combobox', { name: 'Lens value' })).toBeNull();
+    await choose('Stage Node', 'main / prop');
+    expect(await screen.findByText(/has no Camera/)).toBeInTheDocument();
+    await choose('Camera lens', 'Keep');
+    await waitFor(() =>
+      expect(current('set-stage-transform')).toMatchObject({ set: { position: [0, 0, 0] } }),
+    );
+    expect(screen.queryByText(/has no Camera/)).toBeNull();
+  });
+
   it('authors particle steps and impulses on a Particle Emitter', async () => {
     const project = createAuthoringProject();
     const stage = defaultStageData();

@@ -588,6 +588,11 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
         if (!result.contains("resetAll"))
             result["resetAll"] = false;
         lower_stage_ease_timing(result, step);
+    } else if (type == "set-camera-lens") {
+        result.merge_or_update(static_cast<const Json&>(fields(step, {"owner", "target"})));
+        result["set"] = step.contains("set") ? step.at("set") : Json::object();
+        result["clear"] = step.contains("clear") ? step.at("clear") : Json(false);
+        lower_stage_ease_timing(result, step);
     } else if (type == "set-stage-transform") {
         result.merge_or_update(static_cast<const Json&>(fields(step, {"owner", "target"})));
         result["set"] = step.contains("set") ? step.at("set") : Json::object();

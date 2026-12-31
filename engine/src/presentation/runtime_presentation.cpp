@@ -3072,6 +3072,11 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
         if (!desired_audio)
             return Result<PresentationLoweringDraft, Diagnostics>::failure(
                 std::move(desired_audio).error());
+        auto desired_lenses =
+            candidate.value_if()->bind_desired_camera_lenses(state.stage_camera_lens_state());
+        if (!desired_lenses)
+            return Result<PresentationLoweringDraft, Diagnostics>::failure(
+                std::move(desired_lenses).error());
         auto desired_emitting = candidate.value_if()->bind_desired_particle_emitting(
             state.stage_particle_emitting_state());
         if (!desired_emitting)

@@ -4,6 +4,7 @@
 #include "noveltea/core/flow_executor.hpp"
 #include "noveltea/core/json_access.hpp"
 #include "noveltea/core/save_state.hpp"
+#include "noveltea/core/save_state_codec.hpp"
 #include "noveltea/core/session_state.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 
@@ -27,6 +28,8 @@ static jsoncons::json cue(const char* id, const char* fields)
     const auto replaced = parse(fields);
     for (const auto& field : replaced.object_range())
         result[field.key()] = field.value();
+    if (result["kind"] == "set-camera-lens")
+        result.erase("resetAll");
     return result;
 }
 
@@ -239,6 +242,175 @@ TEST_CASE("A transform change keeps pivot, billboard and unnamed channels", "[sp
             "spatial.invalid_canvas_rotation");
 }
 
+namespace stage_transform_tests {
+static jsoncons::json camera_cue(const char* id, const char* kind, const char* slot,
+                                 const char* node, const char* fields)
+{
+    auto result = cue(id, fields);
+    result["kind"] = kind;
+    result["target"]["slotId"] = slot;
+    result["target"]["address"]["terminal"] = jsoncons::json::array({node});
+    if (std::string_view{kind} == "set-camera-lens")
+        result.erase("resetAll");
+    return result;
+}
+static void add_cameras(jsoncons::json& document)
+{
+    document["stages"][0]["nodes"].push_back(parse(
+        R"json({"id":"iso","camera":{"projection":"orthographic-3d","verticalSize":8,"near":0.1,"far":100}})json"));
+    document["stages"][0]["outputs"] = parse(R"json([
+        {"camera":{"compositionInstances":[],"terminal":["camera"]},"target":{"kind":"viewport"}}])json");
+    document["stages"][1]["nodes"].push_back(
+        parse(R"json({"id":"pan","camera":{"projection":"canvas-2d","zoom":1}})json"));
+}
+static const core::MountedStageNode& mounted(const Fixture& fixture, const char* name)
+{
+    return stage_node_named(*fixture.presentation.reconciled_snapshots.back().stages, name);
+}
+static core::CameraLens shown(const Fixture& fixture, const char* name)
+{
+    return core::camera_lens(core::stage_camera(mounted(fixture, name).attachments)->projection);
+}
+using Lens = core::CameraLensKind;
+} // namespace stage_transform_tests
+
+TEST_CASE("Scenes set, clear and ease Camera lenses alone and with a transform",
+          "[spatial][camera][save][runtime]")
+{
+    Fixture fixture("minimal.json", {}, [](auto& document) {
+        stage(document,
+              steps({pause("ready"),
+                     camera_cue("pin", "set-camera-lens", "main", "camera",
+                                R"json({"set":{"fovDeg":50},"clear":false,"durationMs":500,
+                                    "await":true})json"),
+                     pause("pinned"),
+                     camera_cue("dolly", "set-stage-transform", "main", "camera",
+                                R"json({"set":{"position":[0,0,4],"lens":{"fovDeg":30}},
+                                    "durationMs":800,"easing":"ease-in-out","await":true})json"),
+                     pause("moved"),
+                     camera_cue("iso", "set-camera-lens", "main", "iso",
+                                R"json({"set":{"verticalSize":4},"clear":false})json"),
+                     pause("iso-set"),
+                     camera_cue("pan", "set-camera-lens", "paper", "pan",
+                                R"json({"set":{"zoom":2},"clear":false})json"),
+                     pause("pan-set"),
+                     camera_cue("reset", "set-stage-transform", "main", "camera",
+                                R"json({"resetAll":true})json"),
+                     pause("reset-done"),
+                     camera_cue("release", "set-stage-transform", "main", "camera",
+                                R"json({"resetAll":true,"clear":["lens"],"durationMs":300})json"),
+                     pause("released"),
+                     camera_cue("free", "set-camera-lens", "main", "iso",
+                                R"json({"set":{},"clear":true})json"),
+                     pause("last")}));
+        add_cameras(document);
+    });
+    send(fixture, core::StartRuntimeInput{});
+    const auto& state = fixture.session->presentation_state();
+    const auto rows = [&] {
+        const auto save = core::make_save_state(fixture.project, state);
+        REQUIRE(save);
+        auto encoded = core::encode_save_state(fixture.project, save.value());
+        REQUIRE(encoded);
+        return std::move(encoded).value();
+    };
+    const auto camera = mounted(fixture, "camera").key;
+    const auto iso = mounted(fixture, "iso").key;
+    CHECK(rows()["presentation"]["stageNodes"].empty());
+
+    // An equal value is saved as a pin, and nothing eases or waits.
+    proceed(fixture);
+    CHECK(eases(fixture).empty());
+    CHECK(state.stage_camera_lens_state().at(camera) == core::CameraLens{Lens::FovDeg, 50});
+    REQUIRE(rows()["presentation"]["stageNodes"].size() == 1);
+    CHECK(rows()["presentation"]["stageNodes"][0]["cameraLens"] == parse(R"({"fovDeg":50.0})"));
+
+    // One operation carries both channels.
+    proceed(fixture);
+    REQUIRE(eases(fixture).size() == 1);
+    const auto dolly = eases(fixture)[0];
+    CHECK(dolly.write.set == std::set{Channel::Position, Channel::Lens});
+    REQUIRE(dolly.completion);
+    CHECK(shown(fixture, "camera") == core::CameraLens{Lens::FovDeg, 30});
+    CHECK(mounted(fixture, "camera").underlying_lens == core::CameraLens{Lens::FovDeg, 50});
+    const auto& serials = state.stage_channel_writes().at(camera).direct;
+    CHECK(serials[static_cast<std::size_t>(Channel::Lens)] ==
+          serials[static_cast<std::size_t>(Channel::Position)]);
+    send(fixture, core::CompletePresentationInput{dolly.common.id, dolly.completion->owner,
+                                                  dolly.completion->blocker});
+
+    // No output shows these Cameras yet.
+    proceed(fixture);
+    CHECK(shown(fixture, "iso") == core::CameraLens{Lens::VerticalSize, 4});
+    proceed(fixture);
+    CHECK(shown(fixture, "pan") == core::CameraLens{Lens::Zoom, 2});
+
+    const auto valid = rows();
+    const auto load = [&](const jsoncons::json& document) -> std::optional<core::SessionState> {
+        const auto save = core::decode_save_state(fixture.project, document, "lens.json");
+        if (!save)
+            return std::nullopt;
+        auto restored = core::FlowExecutor::restore_session(fixture.project, save.value());
+        return restored ? std::optional{std::move(restored).value()} : std::nullopt;
+    };
+    const auto restored = load(valid);
+    REQUIRE(restored);
+    CHECK(restored->stage_camera_lens_state().size() == 3);
+    for (const char* lens : {"{}", R"({"zoom":2})", R"({"fovDeg":180})", R"({"fovDeg":-1})",
+                             R"({"fovDeg":40,"zoom":2})", R"({"near":1})"}) {
+        CAPTURE(lens);
+        auto broken = valid;
+        for (auto& row : broken["presentation"]["stageNodes"].array_range())
+            if (row["address"]["terminal"][0] == "camera")
+                row["cameraLens"] = parse(lens);
+        CHECK_FALSE(load(broken));
+    }
+
+    // A reset covers the transform only.
+    proceed(fixture);
+    CHECK_FALSE(state.stage_desired_state().contains(camera));
+    CHECK(shown(fixture, "camera") == core::CameraLens{Lens::FovDeg, 30});
+    proceed(fixture);
+    REQUIRE(eases(fixture).size() == 2);
+    CHECK(eases(fixture)[1].write.clear ==
+          std::set{Channel::Position, Channel::Rotation, Channel::Scale, Channel::Lens});
+    CHECK_FALSE(state.stage_camera_lens_state().contains(camera));
+    CHECK(shown(fixture, "camera") == core::CameraLens{Lens::FovDeg, 50});
+    CHECK_FALSE(mounted(fixture, "camera").underlying_lens);
+    proceed(fixture);
+    CHECK_FALSE(state.stage_camera_lens_state().contains(iso));
+    CHECK(shown(fixture, "iso") == core::CameraLens{Lens::VerticalSize, 8});
+}
+
+TEST_CASE("A refused lens change leaves the transform and every channel alone", "[spatial][camera]")
+{
+    Fixture fixture("minimal.json", {}, [](auto& document) {
+        stage(document, steps({pause("ready")}));
+        add_cameras(document);
+    });
+    send(fixture, core::StartRuntimeInput{});
+    auto state = fixture.session->presentation_state();
+    const auto inf = std::numeric_limits<float>::infinity();
+    const auto [node, lens, code] =
+        GENERATE_COPY(table<const char*, core::CameraLens, const char*>({
+            {"arm", {Lens::FovDeg, 40}, "spatial.invalid_lens_target"},
+            {"camera", {Lens::Zoom, 2}, "spatial.camera_lens_projection_mismatch"},
+            {"iso", {Lens::FovDeg, 40}, "spatial.camera_lens_projection_mismatch"},
+            {"pan", {Lens::VerticalSize, 4}, "spatial.camera_lens_projection_mismatch"},
+            {"camera", {Lens::FovDeg, 180}, "spatial.invalid_camera_lens"},
+            {"iso", {Lens::VerticalSize, inf}, "spatial.invalid_camera_lens"},
+            {"pan", {Lens::Zoom, 0}, "spatial.invalid_camera_lens"},
+        }));
+    CAPTURE(node, code);
+    const auto result = state.change_stage_node_transform(
+        fixture.project, mounted(fixture, node).key, {.position = Vec3{9, 9, 0}, .lens = lens});
+    REQUIRE_FALSE(result);
+    CHECK(result.error().front().code == code);
+    CHECK(state.stage_desired_state().empty());
+    CHECK(state.stage_camera_lens_state().empty());
+    CHECK(state.stage_channel_writes().empty());
+}
+
 TEST_CASE("Loading rejects a transform cue that can never run", "[spatial][compiled-project]")
 {
     const auto [fields, code] = GENERATE(table<const char*, const char*>({
@@ -248,7 +420,8 @@ TEST_CASE("Loading rejects a transform cue that can never run", "[spatial][compi
         {R"json({"clear":["scale","scale"]})json", ""},
         {R"json({"set":{"position":[1,2]}})json", ""},
         {R"json({"set":{"pivot":[1,2,3]}})json", ""},
-        {R"json({"clear":["lens"]})json", ""},
+        {R"json({"clear":["lens"]})json", "spatial.invalid_lens_target"},
+        {R"json({"set":{"lens":{"fovDeg":40}}})json", "spatial.invalid_lens_target"},
         {R"json({"resetAll":true,"target":{"slotId":"main","address":
             {"compositionInstances":[["badge"]],"terminal":["inner"]}}})json",
          "spatial.invalid_transform_target"},
@@ -258,6 +431,20 @@ TEST_CASE("Loading rejects a transform cue that can never run", "[spatial][compi
         {R"json({"set":{"rotationDeg":[1,0,0]},"target":{"slotId":"paper","address":
             {"compositionInstances":[],"terminal":["card"]}}})json",
          "spatial.invalid_canvas_rotation"},
+        {R"json({"set":{"lens":{"fovDeg":180}}})json", "spatial.invalid_camera_lens"},
+        {R"json({"set":{"lens":{"zoom":0}}})json", "spatial.invalid_camera_lens"},
+        {R"json({"set":{"lens":{"zoom":1,"fovDeg":40}}})json", ""},
+        {R"json({"set":{"lens":{}}})json", ""},
+        {R"json({"set":{"lens":{"fovDeg":40}},"clear":["lens"]})json",
+         "spatial.conflicting_transform_change"},
+        {R"json({"kind":"set-camera-lens","set":{"zoom":2},"clear":false,"target":{"slotId":"main",
+            "address":{"compositionInstances":[],"terminal":["camera"]}}})json",
+         "spatial.camera_lens_projection_mismatch"},
+        {R"json({"kind":"set-camera-lens","set":{"fovDeg":40},"clear":false})json",
+         "spatial.invalid_lens_target"},
+        {R"json({"kind":"set-camera-lens","set":{},"clear":false})json", ""},
+        {R"json({"kind":"set-camera-lens","set":{"fovDeg":40},"clear":true})json",
+         "spatial.conflicting_transform_change"},
     }));
     CAPTURE(fields);
     auto document = load_document("minimal.json");

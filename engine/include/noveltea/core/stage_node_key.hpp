@@ -107,6 +107,8 @@ using StageCameraSelections = std::map<StageCameraSelectionKey, StageNodeAddress
 using StageLightState = std::map<StageNodeKey, LightOverride>;
 using StageParameterState = std::map<StageNodeKey, StageParameterOverride>;
 using StageAudioState = std::map<StageNodeKey, StageAudioOverride>;
+// Sparse. An entry pins the lens even when it equals the value underneath.
+using StageCameraLensState = std::map<StageNodeKey, CameraLens>;
 // Sparse durable emitting overrides for Particle Emitters.
 using StageParticleEmittingState = std::map<StageNodeKey, bool>;
 // Serial of the latest trigger per one-shot. Disposable, so a Save File has none.
@@ -140,6 +142,9 @@ enum class StageNodeChannel : std::uint8_t {
     Lens
 };
 inline constexpr std::size_t stage_node_channel_count = 4;
+inline constexpr std::array<StageNodeChannel, stage_node_channel_count> stage_node_channels{
+    StageNodeChannel::Position, StageNodeChannel::Rotation, StageNodeChannel::Scale,
+    StageNodeChannel::Lens};
 enum class StageChannelWriter : std::uint8_t {
     Direct,
     Motion
@@ -168,11 +173,13 @@ struct StageChannelWrites {
 using StageNodeChannelWrites = std::map<StageNodeKey, StageChannelWrites>;
 
 // One authored direct change of a public Stage Node. It applies `reset_all`, then `clear`, then the
-// set values. Rotation stays in degrees until admission, which knows the Stage space.
+// set values. Rotation stays in degrees until admission, which knows the Stage space. `reset_all`
+// covers position, rotation and scale, never the lens.
 struct StageTransformChange {
     std::optional<Vec3> position = std::nullopt;
     std::optional<Vec3> rotation_deg = std::nullopt;
     std::optional<Vec3> scale = std::nullopt;
+    std::optional<CameraLens> lens = std::nullopt;
     std::set<StageNodeChannel> clear = {};
     bool reset_all = false;
     [[nodiscard]] bool sets(StageNodeChannel channel) const noexcept
@@ -180,7 +187,15 @@ struct StageTransformChange {
         return channel == StageNodeChannel::Position   ? position.has_value()
                : channel == StageNodeChannel::Rotation ? rotation_deg.has_value()
                : channel == StageNodeChannel::Scale    ? scale.has_value()
-                                                       : false;
+                                                       : lens.has_value();
+    }
+    [[nodiscard]] bool clears(StageNodeChannel channel) const
+    {
+        return clear.contains(channel) || (reset_all && channel != StageNodeChannel::Lens);
+    }
+    [[nodiscard]] bool names(StageNodeChannel channel) const
+    {
+        return sets(channel) || clears(channel);
     }
     bool operator==(const StageTransformChange&) const = default;
 };

@@ -585,6 +585,10 @@
       "onCommit": 1,
       "onValueChange": 3
     },
+    "scenes/StageLensFields.tsx": {
+      "onChange": 3,
+      "onValueChange": 2
+    },
     "scenes/StageMotionFields.tsx": {
       "onChange": 2,
       "onCheckedChange": 1,

@@ -170,6 +170,7 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "material.texture-override",
                                                    "scene.material-value",
                                                    "scene.stage-transform-change",
+                                                   "scene.camera-lens-change",
                                                    "scene.stage-camera-selection",
                                                    "spatial.camera-id",
                                                    "spatial.model-node-visibility-count",
@@ -1389,6 +1390,10 @@ class Validator {
             if (!sets && !clears && !(reset && reset->is_bool() && reset->as<bool>()))
                 issue(errors, path + "/set", "semantic." + id,
                       "Set, clear or reset at least one transform channel.");
+            if (sets && set->contains("lens") && set->at("lens").is_object() &&
+                set->at("lens").size() != 1)
+                issue(errors, path + "/set/lens", "semantic." + id,
+                      "Set exactly one of zoom, fovDeg or verticalSize.");
             if (!clears)
                 return;
             std::set<std::string> cleared;
@@ -1404,6 +1409,16 @@ class Validator {
                     issue(errors, at, "semantic." + id,
                           "Transform channel " + channel + " cannot be both set and cleared.");
             }
+        } else if (id == "scene.camera-lens-change") {
+            if (!value || !value->is_object())
+                return;
+            const bool sets = value->contains("set");
+            if (sets == value->contains("clear"))
+                issue(errors, path + (sets ? "/clear" : "/set"), "semantic." + id,
+                      "Set one lens value or clear the lens.");
+            if (sets && value->at("set").is_object() && value->at("set").size() != 1)
+                issue(errors, path + "/set", "semantic." + id,
+                      "Set exactly one of zoom, fovDeg or verticalSize.");
         } else if (id == "scene.stage-camera-selection") {
             if (!value || !value->is_object())
                 return;

@@ -120,8 +120,8 @@ operations nobody waits for, so that steps in a Scene do not merge.
 
 ### Channel ownership
 
-`position`, `rotation` and `scale` of a mounted Stage Node each belong to their latest writer. `lens` is
-reserved. `SessionState` holds the serial of each write. It rolls back with a failed admission and is
+`position`, `rotation` and `scale` of a mounted Stage Node, and the `lens` of a Camera, each belong to their
+latest writer. No track writes the lens. `SessionState` holds the serial of each write. It rolls back with a failed admission and is
 never saved.
 
 - A direct change takes over the channels that it sets or clears. It can be instant or a

@@ -223,6 +223,8 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
                         for (const auto& attachment : node.attachments)
                             if (const auto* light = std::get_if<Light>(&attachment))
                                 fields.light = *light;
+                            else if (const auto* camera = std::get_if<Camera>(&attachment))
+                                fields.camera_lens = camera_lens(camera->projection);
                             else if (const auto* source = std::get_if<AudioSource>(&attachment))
                                 fields.audio_source = std::make_shared<const AudioSource>(*source);
                             else if (std::holds_alternative<ParticleEmitter>(attachment))

@@ -671,7 +671,10 @@ struct ChannelTakeoverFixture {
     StageNodeKey actor{mount, {{}, {id<StageNodeId>("actor")}}};
     StageNodeKey limb{mount, {{}, {id<StageNodeId>("actor"), id<StageNodeId>("limb")}}};
     StageOccurrences occurrences;
+    StageNodeKey lens{mount, {{}, {id<StageNodeId>("camera")}}};
+    SpatialDefinitions defs;
     StageDesiredState desired;
+    StageCameraLensState lenses;
     StageNodeChannelWrites writes;
     std::uint64_t revision = 0;
     std::uint64_t serial = 0;
@@ -703,19 +706,19 @@ struct ChannelTakeoverFixture {
         auto body = sprite("actor");
         body.children = {sprite("limb")};
         const auto stage_id = id<StageId>("stage");
-        SpatialDefinitions defs;
         defs.stages.emplace(stage_id, Stage{stage_id,
                                             StageSpace::Canvas2D,
                                             {camera, body},
                                             {{{{}, {camera.id}}, ViewportOutput{}}}});
-        REQUIRE(occurrences.recompose(defs, {{mount, stage_id}}));
         publish();
         advance(0);
     }
 
     bool publish(const StagePresentationBackend::Admission& admit = {})
     {
+        REQUIRE(occurrences.recompose(defs, {{mount, id<StageId>("stage")}}));
         REQUIRE(occurrences.bind_desired(desired));
+        REQUIRE(occurrences.bind_desired_camera_lenses(lenses));
         occurrences.bind_stage_channel_writes(writes);
         const auto result = stages.reconcile(
             std::make_shared<const StageSnapshot>(occurrences.snapshot()),
@@ -897,6 +900,57 @@ TEST_CASE("Direct transform eases start at the picture and yield single channels
     fixture.advance(1000);
     CHECK(fixture.picture().actor == near_value(0));
     CHECK(fixture.ended() == Ended{{4, "completed"}});
+}
+
+TEST_CASE("A lens eases with the transform, yields alone and lands on the live lens",
+          "[stage-transition][stage-presentation]")
+{
+    ChannelTakeoverFixture fixture;
+    using enum StageNodeChannel;
+    auto& authored =
+        std::get<Camera>(fixture.defs.stages.begin()->second.nodes.front().attachments.front());
+    const auto view = [&] {
+        const auto outputs = fixture.transitions.compose(
+            PresentationSnapshotRevision::from_number(fixture.revision));
+        REQUIRE(outputs);
+        const auto& geometry = outputs.value().front().geometry;
+        return std::pair{geometry.projection.zoom, geometry.camera_world[12]};
+    };
+    const auto shows = [&](float zoom, float x) {
+        const auto [actual_zoom, actual_x] = view();
+        CHECK(actual_zoom == Catch::Approx(zoom).margin(0.01f));
+        CHECK(actual_x == near_value(x));
+    };
+
+    fixture.lenses[fixture.lens] = {CameraLensKind::Zoom, 3};
+    fixture.ease(fixture.lens, {.position = Vec3{100, 0, 0}}, {Position, Lens});
+    shows(1, 0);
+    fixture.advance(500);
+    shows(2, 50);
+
+    // A lens change takes only the lens, from the interrupted picture.
+    fixture.lenses[fixture.lens] = {CameraLensKind::Zoom, 1};
+    fixture.ease(fixture.lens, {.position = Vec3{100, 0, 0}}, {Lens});
+    shows(2, 50);
+    fixture.advance(250);
+    shows(1.75f, 75);
+    CHECK(fixture.ended().empty());
+    fixture.advance(250);
+    CHECK(fixture.ended() == Ended{{1, "completed"}});
+    shows(1.5f, 100);
+
+    // A cleared lens follows the value underneath, which changes on the way.
+    fixture.lenses.clear();
+    fixture.ease(fixture.lens, {.position = Vec3{100, 0, 0}}, {}, {Lens});
+    CHECK(fixture.ended() == Ended{{2, "replaced"}});
+    fixture.advance(500);
+    shows(1.25f, 100);
+    std::get<Canvas2D>(authored.projection).zoom = 2;
+    REQUIRE(fixture.publish());
+    shows(1.75f, 100);
+    fixture.advance(500);
+    shows(2, 100);
+    CHECK(fixture.ended() == Ended{{3, "completed"}});
 }
 
 TEST_CASE("A direct change takes single channels from a committed track and keeps its markers",

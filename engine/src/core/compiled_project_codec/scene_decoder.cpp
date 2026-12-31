@@ -549,6 +549,35 @@ decode_stage_ease_timing(Decoder& decoder, const jsoncons::json& value, std::str
     return timing;
 }
 
+static std::optional<CameraLens> decode_camera_lens(Decoder& decoder, const jsoncons::json& value,
+                                                    std::string_view pointer)
+{
+    if (value.is_object() && value.size() == 1) {
+        const auto field = value.object_range().begin();
+        const auto name = std::string(field->key());
+        if (const auto kind = camera_lens_kind(name)) {
+            const auto number = decoder.finite_number(field->value(), pointer_child(pointer, name));
+            if (!number)
+                return std::nullopt;
+            return CameraLens{*kind, static_cast<float>(*number)};
+        }
+    }
+    decoder.error(k_code_type,
+                  "A lens change requires exactly one of zoom, fovDeg or verticalSize.",
+                  std::string(pointer));
+    return std::nullopt;
+}
+
+static bool admit_stage_transform_change(Decoder& decoder, const StageTransformChange& change,
+                                         std::string_view pointer)
+{
+    const auto valid = validate_stage_transform_change(change);
+    if (!valid)
+        for (const auto& problem : valid.error())
+            decoder.error(problem.code, problem.message, std::string(pointer));
+    return static_cast<bool>(valid);
+}
+
 static std::optional<StageTransformChange>
 decode_stage_transform_change(Decoder& decoder, const jsoncons::json& value,
                               std::string_view pointer)
@@ -567,6 +596,12 @@ decode_stage_transform_change(Decoder& decoder, const jsoncons::json& value,
     for (const auto& entry : set_value->object_range()) {
         const auto name = std::string(entry.key());
         const auto path = pointer_child(set_path, name);
+        if (name == "lens") {
+            change.lens = decode_camera_lens(decoder, entry.value(), path);
+            if (!change.lens)
+                return std::nullopt;
+            continue;
+        }
         auto* channel = name == "position"      ? &change.position
                         : name == "rotationDeg" ? &change.rotation_deg
                         : name == "scale"       ? &change.scale
@@ -593,7 +628,8 @@ decode_stage_transform_change(Decoder& decoder, const jsoncons::json& value,
             return decoder.enumeration<StageNodeChannel>(entry, entry_path,
                                                          {{"position", StageNodeChannel::Position},
                                                           {"rotation", StageNodeChannel::Rotation},
-                                                          {"scale", StageNodeChannel::Scale}});
+                                                          {"scale", StageNodeChannel::Scale},
+                                                          {"lens", StageNodeChannel::Lens}});
         });
     const auto reset = decoder.boolean(*reset_value, pointer_child(pointer, "resetAll"));
     if (!clear || !reset)
@@ -604,11 +640,32 @@ decode_stage_transform_change(Decoder& decoder, const jsoncons::json& value,
             return std::nullopt;
         }
     change.reset_all = *reset;
-    if (const auto valid = validate_stage_transform_change(change); !valid) {
-        for (const auto& problem : valid.error())
-            decoder.error(problem.code, problem.message, std::string(pointer));
+    if (!admit_stage_transform_change(decoder, change, pointer))
         return std::nullopt;
+    return change;
+}
+
+// `set` holds one native lens value, or is empty with `clear`. The step shares the lens channel of
+// a transform change.
+static std::optional<StageTransformChange>
+decode_stage_lens_change(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
+{
+    const auto* set_value = decoder.member(value, "set", pointer);
+    const auto* clear_value = decoder.member(value, "clear", pointer);
+    const auto clear =
+        clear_value ? decoder.boolean(*clear_value, pointer_child(pointer, "clear")) : std::nullopt;
+    if (!set_value || !clear)
+        return std::nullopt;
+    StageTransformChange change;
+    if (*clear)
+        change.clear.insert(StageNodeChannel::Lens);
+    if (!*clear || !set_value->is_object() || !set_value->empty()) {
+        change.lens = decode_camera_lens(decoder, *set_value, pointer_child(pointer, "set"));
+        if (!change.lens)
+            return std::nullopt;
     }
+    if (!admit_stage_transform_change(decoder, change, pointer))
+        return std::nullopt;
     return change;
 }
 
@@ -3111,9 +3168,12 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                                                                 timing->skippable,
                                                                 timing->wait}};
     }
-    if (*kind == "set-stage-transform") {
-        if (!SCENE_FIELDS("await", "clear", "clock", "durationMs", "easing", "owner", "resetAll",
-                          "set", "skippable", "target"))
+    if (*kind == "set-stage-transform" || *kind == "set-camera-lens") {
+        const bool lens_only = *kind == "set-camera-lens";
+        if (lens_only ? !SCENE_FIELDS("await", "clear", "clock", "durationMs", "easing", "owner",
+                                      "set", "skippable", "target")
+                      : !SCENE_FIELDS("await", "clear", "clock", "durationMs", "easing", "owner",
+                                      "resetAll", "set", "skippable", "target"))
             return std::nullopt;
         const auto* owner_value = decoder.member(value, "owner", pointer);
         auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
@@ -3126,7 +3186,8 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                           pointer_child(pointer, "target"));
             return std::nullopt;
         }
-        auto change = decode_stage_transform_change(decoder, value, pointer);
+        auto change = lens_only ? decode_stage_lens_change(decoder, value, pointer)
+                                : decode_stage_transform_change(decoder, value, pointer);
         const auto timing = decode_stage_ease_timing(decoder, value, pointer);
         if (!owner || !target || !change || !timing)
             return std::nullopt;

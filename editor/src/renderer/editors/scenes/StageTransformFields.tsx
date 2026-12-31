@@ -7,7 +7,9 @@ import { Select, SelectItem } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { SemanticNumberInput } from '../scene-dialogue-fields';
 import { SceneInputEasingFields } from './SceneInputEasingFields';
+import { StageLensControls } from './StageLensFields';
 import { StageTargetSelect } from './StagePlaybackFields';
+import { sampleStageLens, stageLensEndpoints } from './stage-lens-preview';
 import {
   clearName,
   coveringAmbientEntries,
@@ -46,6 +48,9 @@ export function StageTransformFields({
   const issues = context && endpoints ? stageTransformIssues(context, step, endpoints) : [];
   const covered = context ? coveringAmbientEntries(project, context, step) : null;
   const time = Math.min(timeMs, step.durationMs);
+  const lensEndpoints = stageLensEndpoints(project, scene, step);
+  const lens = lensEndpoints && sampleStageLens(lensEndpoints, step, time);
+  const only = !step.resetAll && Object.keys(step.set).length + step.clear.length === 1;
   const sample = endpoints && sampleStageTransform(endpoints, step, time);
 
   const change = (channel: StageTransformChannel, action: string | null) => {
@@ -85,7 +90,6 @@ export function StageTransformFields({
         const name = t(`stageTransform.${channel}`);
         const value = step.set[channel];
         const entry = covered?.get(channel);
-        const only = !step.resetAll && Object.keys(step.set).length + step.clear.length === 1;
         const action = value ? 'set' : step.clear.includes(clearName(channel)) ? 'clear' : 'keep';
         return (
           <div key={channel} className="space-y-1">
@@ -144,6 +148,22 @@ export function StageTransformFields({
           </div>
         );
       })}
+      <StageLensControls
+        project={project}
+        scene={scene}
+        sceneId={sceneId}
+        step={step}
+        canKeep={!only}
+        change={(action, next) => {
+          const { lens: _lens, ...set } = step.set;
+          const clear = step.clear.filter((name) => name !== 'lens');
+          replace({
+            ...step,
+            set: next ? { ...set, lens: { [next.field]: next.value } } : set,
+            clear: action === 'clear' ? [...clear, 'lens'] : clear,
+          });
+        }}
+      />
       <SceneInputEasingFields sceneId={sceneId} step={step} replace={replace} />
       {sample ? (
         <div className="space-y-1 text-xs text-muted-foreground">
@@ -166,6 +186,12 @@ export function StageTransformFields({
                 <dd>{readout(sample[channel])}</dd>
               </div>
             ))}
+            {lens && (
+              <div className="flex gap-2">
+                <dt>{t(`cameraLens.${lens.field}`)}</dt>
+                <dd>{readout([lens.value])}</dd>
+              </div>
+            )}
           </dl>
         </div>
       ) : (

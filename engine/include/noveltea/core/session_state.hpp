@@ -154,6 +154,7 @@ protected:
     std::set<StageId> m_continuous_stages;
     InheritedStageCameraState m_inherited_stage_cameras;
     StageCameraSelections m_stage_cameras;
+    StageCameraLensState m_stage_camera_lenses;
     std::optional<RoomVisitInstanceId> m_continuous_reset;
     StageFeatureState m_stage_features;
     StageMotionState m_stage_motion;
@@ -454,6 +455,14 @@ public:
     [[nodiscard]] Result<void, Diagnostics> set_stage_node_audio(const CompiledProject& project,
                                                                  StageNodeKey key,
                                                                  const StageAudioWrite& write);
+    [[nodiscard]] const StageCameraLensState& stage_camera_lens_state() const noexcept
+    {
+        return m_stage_camera_lenses;
+    }
+    // Sets or clears the lens override of a Camera Node. It takes no channel over.
+    [[nodiscard]] Result<void, Diagnostics> set_stage_camera_lens(const CompiledProject& project,
+                                                                  StageNodeKey key,
+                                                                  std::optional<CameraLens> lens);
     [[nodiscard]] const StageParticleEmittingState& stage_particle_emitting_state() const noexcept
     {
         return m_stage_particle_emitting;
@@ -519,7 +528,8 @@ public:
     write_stage_node_transform(const CompiledProject& project, const StageNodeKey& key,
                                const TransformOverride& value);
     // Changes and takes over only the channels that the change names, on a public Node of a live
-    // mount. A named position consumes the inherited Camera offset. A failure changes nothing.
+    // mount, including the lens of a Camera. A named position consumes the inherited Camera offset.
+    // A failure changes nothing.
     [[nodiscard]] Result<StageDirectWrite, Diagnostics>
     change_stage_node_transform(const CompiledProject& project, const StageNodeKey& key,
                                 const StageTransformChange& change);

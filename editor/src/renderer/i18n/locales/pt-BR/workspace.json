@@ -213,6 +213,22 @@
       "clipNeedsIsolation": "Isto gira um recorte filho para fora dos eixos. Ative Flatten no Node dono do recorte e defina seus limites."
     }
   },
+  "cameraLens": {
+    "title": "Definir lente da Camera",
+    "add": "Adicionar lente da Camera",
+    "target": "Camera",
+    "lens": "Lente da Camera",
+    "field": "Valor da lente",
+    "zoom": "Zoom",
+    "fovDeg": "Campo de visão vertical (graus)",
+    "verticalSize": "Tamanho vertical (metros)",
+    "previewUnavailable": "Sem prévia: o destino não é uma única Camera conhecida com uma lente válida.",
+    "issues": {
+      "notCamera": "Este Node não tem Camera, então não tem lente.",
+      "projection": "A projeção desta Camera não usa este valor. Use: {{fields}}.",
+      "range": "O valor deve ser maior que 0. Um campo de visão também deve ser menor que 180."
+    }
+  },
   "stageCamera": {
     "title": "Definir Camera do Stage",
     "add": "Adicionar Camera do Stage",

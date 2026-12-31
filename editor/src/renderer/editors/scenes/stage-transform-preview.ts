@@ -150,7 +150,7 @@ function turn(from: Rotation, to: Rotation, fraction: number): Rotation {
   return from.map((value, index) => value * a + to[index]! * b) as Rotation;
 }
 
-const curves: Record<StageTransformStep['easing'], (t: number) => number> = {
+export const easingCurves: Record<StageTransformStep['easing'], (t: number) => number> = {
   linear: (t) => t,
   'ease-in': (t) => t * t,
   'ease-out': (t) => t * (2 - t),
@@ -165,7 +165,7 @@ export function sampleStageTransform(
 ): StageTransformValue {
   if (step.durationMs <= 0 || timeMs >= step.durationMs) return to;
   if (timeMs <= 0) return from;
-  const progress = curves[step.easing](timeMs / step.durationMs);
+  const progress = easingCurves[step.easing](timeMs / step.durationMs);
   const mix = (a: Vector, b: Vector) =>
     a.map((value, index) => value + (b[index]! - value) * progress) as Vector;
   return {

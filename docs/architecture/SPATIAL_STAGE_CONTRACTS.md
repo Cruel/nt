@@ -117,6 +117,10 @@ Each layer changes only the channels it writes:
 8. Parent transform
 9. Reactive Drivers, for drawing only
 
+A Camera lens (`CameraLens`) has fewer layers: the authored or resolved value, the desired override (saved),
+a finite operation, then the Stage Controller. `bind_desired_camera_lenses()` writes the override into the
+mounted Camera, so readers see one committed value, and keeps the value under it in `underlying_lens`.
+
 Additive samples add positions, multiply rotations base-then-delta, and multiply scale. Pivot and
 visibility only replace. Layers 4 to 9 are never saved, except terminal values an operation commits
 and the exceptions in [Motion Track](../engine/MOTION_TRACK.md#live-realization-scene-cues-and-persistence).
@@ -662,13 +666,15 @@ style.
 The save stores desired state per Node, in `stageNodes`, keyed by the durable key:
 
 - a row has `owner`, `slot`, `address`, `transform`, `feature`, `motion` and `compositionInputs`, plus
-  optional `light`, `audioSource`, `audioPlayback`, `compositing`, `deformation`, `simulationSurface`, `modelPlayback`, `modelMotionPhases` and
+  optional `cameraLens`, `light`, `audioSource`, `audioPlayback`, `compositing`, `deformation`, `simulationSurface`, `modelPlayback`, `modelMotionPhases` and
   `controlledPlayback`. At least one value must be set.
 - `motion` and `modelMotionPhases` are nonempty objects keyed by
   [Ambient Motion Entry](../engine/MOTION_TRACK.md#live-realization-scene-cues-and-persistence) ID.
 - `audioSource`, `compositing`, `deformation` and `simulationSurface` hold saved parameter overrides, keyed by the path inside the
   attachment, such as `{"mask.cutoff": 0.2, "emission.tint": [0.1, 0.2, 0.9]}` or `{"timeScale": 0.5}`. Empty objects, unknown paths and Nodes that cannot carry
   the parameter are rejected.
+- `cameraLens` holds exactly one of `zoom`, `fovDeg` or `verticalSize`. It must match the projection of the
+  Camera on that Node. A value equal to the authored one is kept, because it pins the lens.
 - `audioPlayback` holds the discrete [Audio Source](../runtime/AUDIO_PLAYBACK.md#audio-sources) overrides,
   `playing` and `loopRange`. A cleared field is left out, and an empty object is rejected.
 - After restore, a key missing from a mounted owner is dropped with a diagnostic. Keys of an owner

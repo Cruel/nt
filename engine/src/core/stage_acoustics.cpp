@@ -168,6 +168,7 @@ StageEvaluationSamples stage_acoustic_inputs(const StageEvaluationSamples& sampl
     StageEvaluationSamples result;
     result.motion_replace = samples.motion_replace;
     result.finite = samples.finite;
+    result.lens_finite = samples.lens_finite;
     result.motion_additive = samples.motion_additive;
     result.disposable = samples.disposable;
     result.inputs = samples.inputs;

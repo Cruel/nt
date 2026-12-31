@@ -1032,6 +1032,33 @@ parse_stage_transform_patch(const sol::table& table)
     return Result::success(result);
 }
 
+// Exactly one native lens value: `{ zoom = ... }`, `{ fov_deg = ... }` or `{ vertical_size = ...
+// }`.
+core::Result<core::CameraLens, core::Diagnostics> parse_camera_lens_patch(const sol::table& table)
+{
+    using Result = core::Result<core::CameraLens, core::Diagnostics>;
+    std::optional<core::CameraLens> result;
+    for (const auto& [key, value] : table) {
+        const auto name =
+            key.get_type() == sol::type::string ? key.as<std::string>() : std::string{};
+        const auto kind = name == "zoom"      ? std::optional{core::CameraLensKind::Zoom}
+                          : name == "fov_deg" ? std::optional{core::CameraLensKind::FovDeg}
+                          : name == "vertical_size"
+                              ? std::optional{core::CameraLensKind::VerticalSize}
+                              : std::nullopt;
+        if (!kind || result || value.get_type() != sol::type::number)
+            return Result::failure(
+                invalid("spatial.invalid_lens_patch",
+                        "A lens patch requires exactly one of zoom, fov_deg or vertical_size"));
+        result = core::CameraLens{*kind, static_cast<float>(value.as<double>())};
+    }
+    if (!result || !core::valid_camera_lens(*result))
+        return Result::failure(
+            invalid("spatial.invalid_lens_patch",
+                    "A lens value must be positive and finite, and fov_deg less than 180"));
+    return Result::success(*result);
+}
+
 // Keys are canonical paths. Pairs are `{ x = ..., y = ... }`.
 // Colors are `{ r = ..., g = ..., b = ... }`.
 core::Result<core::StageParameterOverride, core::Diagnostics>
@@ -2499,38 +2526,56 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                     return draft->set_stage_node_position(*parsed.value_if(), path, {x, y, z});
                 }));
         });
+    const auto draft_change = [binding](sol::this_state state, sol::variadic_args args,
+                                        const char* code, const auto& parse) -> MutationResult {
+        sol::state_view view(state);
+        using Result = core::Result<void, core::Diagnostics>;
+        // Draft methods pass the draft itself first.
+        const int first = args.size() > 0 && args.get_type(0) == sol::type::table ? 1 : 0;
+        const int count = static_cast<int>(args.size()) - first;
+        const int names = count > 1 && args.get_type(first + 1) == sol::type::string ? 2 : 1;
+        if (count != names + 1 || args.get_type(first) != sol::type::string ||
+            args.get_type(first + names) != sol::type::table)
+            return mutation(view, Result::failure(invalid(code, "Expected ([slot,] path, patch)")));
+        std::optional<core::StageMountSlotId> slot;
+        if (names == 2) {
+            auto id = parse_id<core::StageMountSlotId>(args[first].as<std::string>());
+            if (!id)
+                return mutation(view, Result::failure(id.error()));
+            slot = *id.value_if();
+        }
+        const auto path = args[first + names - 1].as<std::string>();
+        auto patch = parse(args[first + names].as<sol::table>());
+        if (!patch)
+            return mutation(view, Result::failure(patch.error()));
+        return mutation(view,
+                        with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                            auto* draft = caps.room_composition_draft();
+                            if (!draft)
+                                return Result::failure(invalid("stage_resolve.draft_closed",
+                                                               "Stage draft is unavailable"));
+                            return draft->set_stage_node_transform(slot, path, *patch.value_if());
+                        }));
+    };
     stage_presentation.set_function(
         "set_node_transform",
-        [binding](sol::this_state state, sol::variadic_args args) -> MutationResult {
-            sol::state_view view(state);
-            using Result = core::Result<void, core::Diagnostics>;
-            // Draft methods pass the draft itself first.
-            const int first = args.size() > 0 && args.get_type(0) == sol::type::table ? 1 : 0;
-            const int count = static_cast<int>(args.size()) - first;
-            const int names = count > 1 && args.get_type(first + 1) == sol::type::string ? 2 : 1;
-            if (count != names + 1 || args.get_type(first) != sol::type::string ||
-                args.get_type(first + names) != sol::type::table)
-                return mutation(view, Result::failure(invalid("stage_resolve.invalid_transform",
-                                                              "Expected ([slot,] path, patch)")));
-            std::optional<core::StageMountSlotId> slot;
-            if (names == 2) {
-                auto id = parse_id<core::StageMountSlotId>(args[first].as<std::string>());
-                if (!id)
-                    return mutation(view, Result::failure(id.error()));
-                slot = *id.value_if();
-            }
-            const auto path = args[first + names - 1].as<std::string>();
-            auto patch = parse_stage_transform_patch(args[first + names].as<sol::table>());
-            if (!patch)
-                return mutation(view, Result::failure(patch.error()));
-            return mutation(
-                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
-                    auto* draft = caps.room_composition_draft();
-                    if (!draft)
-                        return Result::failure(
-                            invalid("stage_resolve.draft_closed", "Stage draft is unavailable"));
-                    return draft->set_stage_node_transform(slot, path, *patch.value_if());
-                }));
+        [draft_change](sol::this_state state, sol::variadic_args args) -> MutationResult {
+            return draft_change(state, args, "stage_resolve.invalid_transform",
+                                parse_stage_transform_patch);
+        });
+    stage_presentation.set_function(
+        "set_camera_lens",
+        [draft_change](sol::this_state state, sol::variadic_args args) -> MutationResult {
+            return draft_change(
+                state, args, "stage_resolve.invalid_camera_lens", [](const sol::table& table) {
+                    using Change = core::Result<core::StageTransformChange, core::Diagnostics>;
+                    auto lens = parse_camera_lens_patch(table);
+                    if (!lens)
+                        return Change::failure(lens.error());
+                    core::StageTransformChange change;
+                    change.lens = *lens.value_if();
+                    return Change::success(std::move(change));
+                });
         });
     const auto draft_light = [binding](std::optional<std::string> slot, std::string path,
                                        sol::table patch, sol::this_state state) -> MutationResult {

@@ -1272,6 +1272,27 @@
       },
       "methods": []
     },
+    "StageCameraLensPatch": {
+      "description": "Exactly one native lens value, chosen by the Camera projection. Example: {fov_deg=35}.",
+      "fields": {
+        "zoom": {
+          "type": "number",
+          "description": "Canvas Camera zoom. Positive and finite.",
+          "optional": true
+        },
+        "fov_deg": {
+          "type": "number",
+          "description": "Vertical field of view of a perspective Camera in degrees, greater than 0 and less than 180.",
+          "optional": true
+        },
+        "vertical_size": {
+          "type": "number",
+          "description": "Vertical size of an orthographic Camera in meters. Positive and finite.",
+          "optional": true
+        }
+      },
+      "methods": []
+    },
     "CompositionInputOptions": {
       "description": "Options for saved input changes. Example: {duration_ms=3000, easing=\"ease-out\", clear={\"wind\"}}.",
       "fields": {
@@ -4406,6 +4427,44 @@
             "RoomComposition"
           ],
           "description": "Sets derived local transform channels of one public Stage Node of the admitted Room/Stage draft: ([slot,] path, patch). A Room hook overrides a Stage hook, and a saved override wins over both. A Canvas Node rotates around Z only. The change applies at once and is not saved."
+        },
+        {
+          "name": "noveltea.stage_presentation.set_camera_lens",
+          "kind": "function",
+          "vm": "runtime",
+          "binding": "live",
+          "access": "draft",
+          "yields": false,
+          "returnConvention": "mutation",
+          "params": [
+            {
+              "name": "slot_or_path",
+              "type": "string"
+            },
+            {
+              "name": "path_or_patch",
+              "type": "string|StageCameraLensPatch"
+            },
+            {
+              "name": "patch",
+              "type": "StageCameraLensPatch",
+              "optional": true
+            }
+          ],
+          "returns": [
+            {
+              "name": "ok",
+              "type": "boolean"
+            },
+            {
+              "name": "err",
+              "type": "string|nil"
+            }
+          ],
+          "profiles": [
+            "RoomComposition"
+          ],
+          "description": "Sets the native lens of one public Camera Node of the admitted Room/Stage draft: ([slot,] path, patch). A Room hook overrides a Stage hook, and a saved override wins over both. The patch names the one field of the Camera projection. Timing, waiting and ownership options are rejected. The change applies at once and is not saved."
         },
         {
           "name": "noveltea.stage_presentation.set_light",

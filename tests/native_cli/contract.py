@@ -820,6 +820,35 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
         assert old in transform_scene
         composition_scene.write_text(transform_scene.replace(old, new))
         assert envelope('--project', str(spatial), 'validate', code=4)['diagnostics'], new
+    lens_scene = (
+        'id: composition-cue\nlabel: Composition Cue\ndata:\n  displayName: Composition Cue\n'
+        '  stage:\n    kind: inherited\n  events:\n'
+        '    - id: zoom\n      type: set-camera-lens\n      owner: active-room\n'
+        '      target: {slotId: world, address: {compositionInstances: [], terminal: [camera]}}\n'
+        '      set: {fovDeg: 35}\n'
+        '  terminal:\n    kind: return\n    outcome: null\n')
+    dolly_scene = lens_scene.replace('type: set-camera-lens', 'type: set-stage-transform').replace(
+        'set: {fovDeg: 35}', 'set: {position: [1, 2, 3], lens: {fovDeg: 35}}')
+    for scene in (lens_scene.replace('set: {fovDeg: 35}', 'clear: true'), dolly_scene, lens_scene):
+        composition_scene.write_text(scene)
+        envelope('--project', str(spatial), 'validate')
+    envelope('--project', str(spatial), 'fmt')
+    for name in ('clear', 'durationMs', 'easing', 'clock', 'skippable', 'await'):
+        assert name not in composition_scene.read_text(), composition_scene.read_text()
+    for scene, old, new in [
+        (lens_scene, 'fovDeg: 35', 'zoom: 2'),
+        (lens_scene, 'fovDeg: 35', 'fovDeg: 180'),
+        (lens_scene, 'fovDeg: 35', 'fovDeg: 35, zoom: 2'),
+        (lens_scene, 'set: {fovDeg: 35}', 'set: {}'),
+        (lens_scene, 'set: {fovDeg: 35}', 'set: {fovDeg: 35}\n      clear: true'),
+        (lens_scene, '      set: {fovDeg: 35}\n', ''),
+        (lens_scene, 'terminal: [camera]', 'terminal: [prop]'),
+        (dolly_scene, 'fovDeg: 35', 'verticalSize: 2'),
+        (dolly_scene, 'lens: {fovDeg: 35}}', 'lens: {fovDeg: 35}}\n      clear: [lens]'),
+    ]:
+        assert old in scene
+        composition_scene.write_text(scene.replace(old, new))
+        assert envelope('--project', str(spatial), 'validate', code=4)['diagnostics'], new
     camera_scene = (
         'id: composition-cue\nlabel: Composition Cue\ndata:\n  displayName: Composition Cue\n'
         '  stage:\n    kind: inherited\n  events:\n'

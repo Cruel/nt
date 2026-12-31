@@ -1121,6 +1121,8 @@ resolve_focused_room(const core::editor::TypedEditorRoomPreviewDocument& documen
                         for (const auto& attachment : node.attachments)
                             if (const auto* light = std::get_if<core::Light>(&attachment))
                                 fields.light = *light;
+                            else if (const auto* camera = std::get_if<core::Camera>(&attachment))
+                                fields.camera_lens = core::camera_lens(camera->projection);
                             else if (const auto* source =
                                          std::get_if<core::AudioSource>(&attachment))
                                 fields.audio_source =

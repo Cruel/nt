@@ -209,7 +209,8 @@ core::Result<void, core::Diagnostics> RoomCompositionDraftAccess::set_stage_node
     for (const auto& stage : m_draft->stage_drafts) {
         if ((selected && stage.slot != *selected) ||
             (m_stage_slot && stage.slot != *m_stage_slot) ||
-            !resolve_draft_node(m_draft, stage.slot, path))
+            !resolve_draft_node(m_draft, stage.slot, path) ||
+            (change.lens && !resolve_draft_node(m_draft, stage.slot, path)->camera_lens))
             continue;
         if (target)
             return Result::failure(gateway_error("stage_resolve.ambiguous_target",
@@ -218,12 +219,20 @@ core::Result<void, core::Diagnostics> RoomCompositionDraftAccess::set_stage_node
     }
     const auto stage = target ? spatial->stages.find(target->stage) : spatial->stages.end();
     if (stage == spatial->stages.end())
-        return Result::failure(gateway_error(
-            "stage_resolve.invalid_target", "Stage resolve requires an admitted public node path"));
+        return Result::failure(
+            gateway_error("stage_resolve.invalid_target",
+                          change.lens ? "A lens change requires an admitted public Camera Node path"
+                                      : "Stage resolve requires an admitted public node path"));
     if (auto valid = core::validate_stage_transform_change(change, stage->second.space); !valid)
         return valid;
     const auto value = core::apply_stage_transform_change({}, change);
     auto& node = *resolve_draft_node(m_draft, target->slot, path);
+    if (change.lens) {
+        if (change.lens->kind != node.camera_lens->kind)
+            return Result::failure(gateway_error("stage_resolve.camera_lens_projection_mismatch",
+                                                 "This Camera projection uses another lens field"));
+        node.camera_lens = change.lens;
+    }
     if (value.position)
         node.position = value.position;
     if (value.rotation)
@@ -2327,20 +2336,20 @@ bool RuntimeCommandGateway::stage_transform_change_visible(
         case core::StageNodeChannel::Scale:
             return landing.scale.value_or(authored.scale) != before.scale;
         case core::StageNodeChannel::Lens:
+            if (const auto* camera = core::stage_camera(node->attachments)) {
+                const auto lens = core::camera_lens(camera->projection);
+                return change.lens.value_or(node->underlying_lens.value_or(lens)) != lens;
+            }
             break;
         }
         return false;
     };
-    return std::ranges::any_of(
-        std::array{core::StageNodeChannel::Position, core::StageNodeChannel::Rotation,
-                   core::StageNodeChannel::Scale},
-        [&](const auto channel) {
-            const bool named =
-                change.sets(channel) || change.reset_all || change.clear.contains(channel);
-            return named && (differs(channel) ||
-                             m_services->stage_channel_write_active(
-                                 node->channel_writes.latest[static_cast<std::size_t>(channel)]));
-        });
+    return std::ranges::any_of(core::stage_node_channels, [&](const auto channel) {
+        return change.names(channel) &&
+               (differs(channel) ||
+                m_services->stage_channel_write_active(
+                    node->channel_writes.latest[static_cast<std::size_t>(channel)]));
+    });
 }
 
 core::Result<bool, core::Diagnostics>

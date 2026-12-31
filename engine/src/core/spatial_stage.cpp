@@ -4933,14 +4933,11 @@ bool valid_continuous_stage_node(const SpatialDefinitions& spatial, const StageN
 Result<void, Diagnostics> validate_stage_transform_change(const StageTransformChange& change,
                                                           std::optional<StageSpace> space)
 {
-    if (!change.position && !change.rotation_deg && !change.scale && change.clear.empty() &&
-        !change.reset_all)
+    if (std::ranges::none_of(stage_node_channels,
+                             [&](const auto channel) { return change.names(channel); }))
         return fail<void>("spatial.empty_transform_change",
                           "Set, clear or reset at least one transform channel.");
     for (const auto channel : change.clear) {
-        if (channel == StageNodeChannel::Lens)
-            return fail<void>("spatial.invalid_transform_change",
-                              "A transform change clears position, rotation or scale.");
         if (change.sets(channel))
             return fail<void>("spatial.conflicting_transform_change",
                               "One transform channel cannot be both set and cleared.");
@@ -4949,18 +4946,46 @@ Result<void, Diagnostics> validate_stage_transform_change(const StageTransformCh
         (change.rotation_deg->x != 0 || change.rotation_deg->y != 0))
         return fail<void>("spatial.invalid_canvas_rotation",
                           "A Canvas Node rotates around Z only. Use [0, 0, z].");
+    if (change.lens && !valid_camera_lens(*change.lens))
+        return fail<void>("spatial.invalid_camera_lens",
+                          change.lens->kind == CameraLensKind::FovDeg
+                              ? "fovDeg must be greater than 0 and less than 180."
+                              : "A Camera lens value must be positive and finite.");
     if (!valid_stage_transform_override(apply_stage_transform_change({}, change)))
         return fail<void>("spatial.invalid_desired_transform",
                           "A transform change requires finite vectors within the valid range.");
     return Result<void, Diagnostics>::success();
 }
 
+const Camera* stage_camera(std::span<const StageAttachment> attachments) noexcept
+{
+    for (const auto& attachment : attachments)
+        if (const auto* camera = std::get_if<Camera>(&attachment))
+            return camera;
+    return nullptr;
+}
+
+Result<void, Diagnostics> validate_stage_lens_change(const StageTransformChange& change,
+                                                     std::span<const StageAttachment> attachments)
+{
+    if (!change.names(StageNodeChannel::Lens))
+        return Result<void, Diagnostics>::success();
+    const auto* camera = stage_camera(attachments);
+    if (!camera)
+        return fail<void>("spatial.invalid_lens_target",
+                          "A lens change requires a Node with a Camera.");
+    const auto kind = camera_lens(camera->projection).kind;
+    if (change.lens && change.lens->kind != kind)
+        return fail<void>("spatial.camera_lens_projection_mismatch",
+                          "This Camera projection uses " + std::string(camera_lens_name(kind)) +
+                              ", not " + std::string(camera_lens_name(change.lens->kind)) + ".");
+    return Result<void, Diagnostics>::success();
+}
+
 TransformOverride apply_stage_transform_change(TransformOverride current,
                                                const StageTransformChange& change)
 {
-    const auto cleared = [&](StageNodeChannel channel) {
-        return change.reset_all || change.clear.contains(channel);
-    };
+    const auto cleared = [&](StageNodeChannel channel) { return change.clears(channel); };
     if (cleared(StageNodeChannel::Position))
         current.position.reset();
     if (cleared(StageNodeChannel::Rotation))
@@ -5714,6 +5739,37 @@ Result<void, Diagnostics> StageOccurrences::bind_desired_audio(const StageAudioS
                 for (auto& attachment : node.attachments)
                     if (auto* source = std::get_if<AudioSource>(&attachment))
                         static_cast<void>(apply_stage_audio(*source, found->second));
+    return Result<void, Diagnostics>::success();
+}
+
+Result<void, Diagnostics>
+StageOccurrences::bind_desired_camera_lenses(const StageCameraLensState& desired)
+{
+    const auto camera_of = [&](const StageNodeKey& key) -> Camera* {
+        const auto* node = resolve(key);
+        if (!node || node->transient)
+            return nullptr;
+        const auto [stage, index] = m_indices.find(node->occurrence)->second;
+        for (auto& attachment : m_snapshot.stages[stage].nodes[index].attachments)
+            if (auto* camera = std::get_if<Camera>(&attachment))
+                return camera;
+        return nullptr;
+    };
+    // Validate the whole candidate before publishing any lens.
+    for (const auto& [key, lens] : desired)
+        if (resolve(key)) {
+            const auto* camera = camera_of(key);
+            if (!camera || !valid_camera_lens(lens) ||
+                camera_lens(camera->projection).kind != lens.kind)
+                return fail<void>("spatial.invalid_desired_camera_lens",
+                                  "Invalid Camera lens override target or value");
+        }
+    for (const auto& [key, lens] : desired)
+        if (auto* camera = camera_of(key)) {
+            const auto [stage, index] = m_indices.find(resolve(key)->occurrence)->second;
+            m_snapshot.stages[stage].nodes[index].underlying_lens = camera_lens(camera->projection);
+            set_camera_lens(camera->projection, lens);
+        }
     return Result<void, Diagnostics>::success();
 }
 
@@ -6532,6 +6588,8 @@ namespace {
 CameraProjection sampled_projection_of(CameraProjection projection, StageOccurrenceId camera,
                                        const StageEvaluationSamples& samples)
 {
+    if (const auto eased = samples.lens_finite.find(camera); eased != samples.lens_finite.end())
+        set_camera_lens(projection, eased->second);
     const auto found = samples.controllers.find(camera);
     if (found == samples.controllers.end())
         return projection;
