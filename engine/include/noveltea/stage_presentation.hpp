@@ -323,24 +323,48 @@ struct RealizedStageFrame {
         core::CharacterSpeechMorphState speech_morph = {};
         core::CharacterSpeechClipState speech_clip = {};
         std::optional<std::chrono::microseconds> automatic_sampled_at = std::nullopt;
+        struct MaterialSmoothingChannel {
+            core::MaterialId material;
+            core::compiled::MaterialParameterValue from;
+            core::compiled::MaterialParameterValue to;
+            core::compiled::MaterialParameterValue current;
+            std::array<double, 4> velocity = {};
+        };
+        using MaterialSmoothingKey = std::pair<std::uint32_t, std::string>;
         std::optional<core::ModelMorphPose> expression_from = std::nullopt;
         double expression_fade_elapsed = 0;
         // Set while a span boundary, not the authored Expression fade, times the ease.
         std::optional<core::ExpressionTransition> expression_transition = std::nullopt;
         std::map<std::string, float> expression_weights_from = {};
+        // Compatible numeric material parameter overrides smoothed alongside expressions.
+        std::map<MaterialSmoothingKey, MaterialSmoothingChannel> expression_materials = {};
+        // Strictly disposable Twink reactive filter state for Profile.expressionSmoothing.
+        bool expression_reactive_active = false;
+        std::map<core::ModelMorphChannel, core::ReactiveScalarChannel> expression_morph_filters =
+            {};
+        std::map<std::string, core::ReactiveScalarChannel> expression_weight_filters = {};
         [[nodiscard]] double expression_fade_ms() const noexcept
         {
-            return static_cast<double>(expression_transition ? expression_transition->duration_ms
-                                                             : semantic.expression_fade_ms);
+            return static_cast<double>(expression_transition
+                                           ? expression_transition->duration_ms
+                                           : semantic.expression_fade_ms.value_or(0));
         }
-        // One when settled.
+        // One when settled (timed ease path only).
         [[nodiscard]] double expression_fade_progress() const noexcept;
+        [[nodiscard]] bool expression_smoothing_active() const noexcept
+        {
+            return expression_reactive_active || expression_fade_progress() < 1.0;
+        }
         void settle_expression() noexcept
         {
             expression_from.reset();
             expression_fade_elapsed = 0;
             expression_transition.reset();
             expression_weights_from.clear();
+            expression_materials.clear();
+            expression_reactive_active = false;
+            expression_morph_filters.clear();
+            expression_weight_filters.clear();
         }
         std::optional<core::ModelGesturePlayback> preview_gesture = std::nullopt;
     };
@@ -355,6 +379,8 @@ struct RealizedStageFrame {
     struct ModelDampingState {
         std::shared_ptr<const core::PreparedModel> model;
         core::ModelDampingValues values;
+        // Disposable 4D quaternion / scalar velocities for Twink SmoothDamp.
+        std::map<core::ModelDampingKey, std::variant<std::array<float, 4>, float>> velocities;
         std::optional<std::chrono::microseconds> sampled_at;
         core::LayoutClockDomain clock = core::LayoutClockDomain::Gameplay;
         bool pending = false;

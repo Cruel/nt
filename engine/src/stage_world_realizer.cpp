@@ -8,18 +8,292 @@
 
 namespace noveltea {
 
+namespace {
+using MaterialParam = core::compiled::MaterialParameterValue;
+
+bool extract_numeric_material_param(const MaterialParam& value, std::array<double, 4>& out) noexcept
+{
+    if (const auto* s = std::get_if<double>(&value)) {
+        out = {*s, 0.0, 0.0, 0.0};
+        return true;
+    }
+    if (const auto* v2 = std::get_if<std::array<double, 2>>(&value)) {
+        out = {(*v2)[0], (*v2)[1], 0.0, 0.0};
+        return true;
+    }
+    if (const auto* v3 = std::get_if<std::array<double, 3>>(&value)) {
+        out = {(*v3)[0], (*v3)[1], (*v3)[2], 0.0};
+        return true;
+    }
+    if (const auto* v4 = std::get_if<std::array<double, 4>>(&value)) {
+        out = *v4;
+        return true;
+    }
+    if (const auto* color = std::get_if<core::compiled::MaterialColorValue>(&value)) {
+        out = {color->r, color->g, color->b, color->a};
+        return true;
+    }
+    return false;
+}
+
+MaterialParam rebuild_numeric_material_param(const MaterialParam& archetype,
+                                             const std::array<double, 4>& values) noexcept
+{
+    if (std::holds_alternative<double>(archetype))
+        return values[0];
+    if (std::holds_alternative<std::array<double, 2>>(archetype))
+        return std::array<double, 2>{values[0], values[1]};
+    if (std::holds_alternative<std::array<double, 3>>(archetype))
+        return std::array<double, 3>{values[0], values[1], values[2]};
+    if (std::holds_alternative<std::array<double, 4>>(archetype))
+        return values;
+    if (std::holds_alternative<core::compiled::MaterialColorValue>(archetype))
+        return core::compiled::MaterialColorValue{values[0], values[1], values[2], values[3]};
+    return archetype;
+}
+
+MaterialParam blend_numeric_material_param(const MaterialParam& from, const MaterialParam& to,
+                                           double weight) noexcept
+{
+    std::array<double, 4> a{}, b{}, blended{};
+    if (from.index() != to.index() || !extract_numeric_material_param(from, a) ||
+        !extract_numeric_material_param(to, b))
+        return weight >= core::compiled::discrete_expression_threshold ? to : from;
+    for (std::size_t i = 0; i < 4; ++i)
+        blended[i] = std::lerp(a[i], b[i], weight);
+    return rebuild_numeric_material_param(to, blended);
+}
+
+bool step_reactive_scalar(core::ReactiveScalarChannel& channel, float target,
+                          const core::compiled::CharacterExpressionSmoothing& cfg,
+                          double dt_seconds) noexcept
+{
+    if (cfg.mode == core::compiled::CharacterExpressionSmoothingMode::Spring)
+        return core::step_spring_scalar(channel, target, cfg.stiffness, cfg.damping_ratio,
+                                        dt_seconds);
+    return core::step_smooth_damp_scalar(channel, target, static_cast<double>(cfg.smooth_time_ms),
+                                         dt_seconds);
+}
+
+bool step_reactive_vec4(core::ReactiveVec4Channel& channel, const std::array<double, 4>& target,
+                        const core::compiled::CharacterExpressionSmoothing& cfg,
+                        double dt_seconds) noexcept
+{
+    if (cfg.mode == core::compiled::CharacterExpressionSmoothingMode::Spring)
+        return core::step_spring_vec4(channel, target, cfg.stiffness, cfg.damping_ratio,
+                                      dt_seconds);
+    return core::step_smooth_damp_vec4(channel, target, static_cast<double>(cfg.smooth_time_ms),
+                                       dt_seconds);
+}
+} // namespace
+
 double RealizedStageFrame::CharacterModelPlayback::expression_fade_progress() const noexcept
 {
     const auto duration = expression_fade_ms();
-    if (!expression_from || duration <= 0)
+    if (expression_reactive_active ||
+        (!expression_from && expression_weights_from.empty() && expression_materials.empty()) ||
+        duration <= 0)
         return 1;
     const auto progress = std::clamp(expression_fade_elapsed * 1000 / duration, 0.0, 1.0);
-    return expression_transition
-               ? core::compiled::ease_transition(expression_transition->easing, progress)
-               : progress;
+    const auto easing = expression_transition ? expression_transition->easing
+                                              : core::compiled::TransitionEasing::EaseInOut;
+    return core::ease_twink_transition(easing, progress);
 }
 
 namespace stage_detail {
+
+bool compatible_character_materials_differ(
+    const decltype(PreparedStageModel::materials)* old_materials,
+    const decltype(PreparedStageModel::materials)& new_materials)
+{
+    if (!old_materials)
+        return false;
+    for (const auto& [slot, incoming] : new_materials) {
+        const auto prior = old_materials->find(slot);
+        if (prior == old_materials->end() ||
+            prior->second.application.material != incoming.application.material)
+            continue;
+        for (const auto& param : incoming.application.parameters) {
+            const auto* to_lit =
+                std::get_if<core::compiled::MaterialApplicationLiteralSource>(&param.source);
+            if (!to_lit)
+                continue;
+            const auto match =
+                std::ranges::find(prior->second.application.parameters, param.name,
+                                  &core::compiled::MaterialApplicationParameterOverride::name);
+            if (match == prior->second.application.parameters.end())
+                continue;
+            const auto* from_lit =
+                std::get_if<core::compiled::MaterialApplicationLiteralSource>(&match->source);
+            std::array<double, 4> a{}, b{};
+            if (from_lit && from_lit->value.index() == to_lit->value.index() &&
+                extract_numeric_material_param(from_lit->value, a) &&
+                extract_numeric_material_param(to_lit->value, b) && a != b)
+                return true;
+        }
+    }
+    return false;
+}
+
+void capture_character_material_smoothing(
+    RealizedStageFrame::CharacterModelPlayback& next,
+    const RealizedStageFrame::CharacterModelPlayback& previous,
+    const decltype(PreparedStageModel::materials)* old_materials,
+    const decltype(PreparedStageModel::materials)& new_materials, bool preserve_velocity)
+{
+    next.expression_materials.clear();
+    if (!old_materials)
+        return;
+    for (const auto& [slot, incoming] : new_materials) {
+        const auto prior = old_materials->find(slot);
+        if (prior == old_materials->end() ||
+            prior->second.application.material != incoming.application.material)
+            continue;
+        for (const auto& param : incoming.application.parameters) {
+            const auto* to_lit =
+                std::get_if<core::compiled::MaterialApplicationLiteralSource>(&param.source);
+            if (!to_lit)
+                continue;
+            const auto match =
+                std::ranges::find(prior->second.application.parameters, param.name,
+                                  &core::compiled::MaterialApplicationParameterOverride::name);
+            if (match == prior->second.application.parameters.end())
+                continue;
+            const auto* from_lit =
+                std::get_if<core::compiled::MaterialApplicationLiteralSource>(&match->source);
+            std::array<double, 4> a{}, b{};
+            if (!from_lit || from_lit->value.index() != to_lit->value.index() ||
+                !extract_numeric_material_param(from_lit->value, a) ||
+                !extract_numeric_material_param(to_lit->value, b))
+                continue;
+            const RealizedStageFrame::CharacterModelPlayback::MaterialSmoothingKey key{slot,
+                                                                                       param.name};
+            auto from_val = from_lit->value;
+            std::array<double, 4> vel{};
+            if (const auto active = previous.expression_materials.find(key);
+                active != previous.expression_materials.end() &&
+                active->second.material == incoming.application.material &&
+                active->second.current.index() == to_lit->value.index()) {
+                from_val = active->second.current;
+                if (preserve_velocity && previous.expression_reactive_active)
+                    vel = active->second.velocity;
+            }
+            if (from_val == to_lit->value && vel == std::array<double, 4>{})
+                continue;
+            next.expression_materials.emplace(
+                key, RealizedStageFrame::CharacterModelPlayback::MaterialSmoothingChannel{
+                         incoming.application.material, from_val, to_lit->value, from_val, vel});
+        }
+    }
+}
+
+bool step_character_expression_smoothing(RealizedStageFrame::CharacterModelPlayback& state,
+                                         const core::ModelPoseInputs& inputs,
+                                         const core::Model* model, double dt_seconds)
+{
+    if (!state.expression_reactive_active) {
+        if (!state.expression_from && state.expression_weights_from.empty() &&
+            state.expression_materials.empty())
+            return true;
+        state.expression_fade_elapsed += dt_seconds;
+        const auto duration = state.expression_fade_ms();
+        if (duration <= 0 || state.expression_fade_elapsed * 1000 >= duration) {
+            state.settle_expression();
+            return true;
+        }
+        const auto progress = state.expression_fade_progress();
+        for (auto& [_, channel] : state.expression_materials)
+            channel.current = blend_numeric_material_param(channel.from, channel.to, progress);
+        return true;
+    }
+
+    const auto& cfg = state.semantic.expression_smoothing;
+    if (cfg.mode == core::compiled::CharacterExpressionSmoothingMode::SmoothDamp &&
+        cfg.smooth_time_ms == 0) {
+        state.settle_expression();
+        return true;
+    }
+
+    bool all_settled = true;
+    if (inputs.model) {
+        const auto tracks =
+            inputs.morph_tracks
+                ? std::span<const std::vector<core::ModelMorphTrack>>(*inputs.morph_tracks)
+                : std::span<const std::vector<core::ModelMorphTrack>>{};
+        const core::ModelPlaybackSampleSource source{*inputs.model,
+                                                     inputs.evaluator,
+                                                     tracks,
+                                                     inputs.morph_defaults,
+                                                     {},
+                                                     inputs.animation_libraries};
+        if (!state.expression_morph_filters.empty() || !state.semantic.expression.morphs.empty()) {
+            const std::array<core::ModelPoseCompositionStep, 3> lower_steps{
+                core::ModelPoseLayerStep{1}, state.semantic.pose, core::ModelPoseLayerStep{2}};
+            const auto lower = state.playback.compose_steps(source, lower_steps, true);
+            if (!lower)
+                return false;
+            std::set<core::ModelMorphChannel> channels;
+            for (const auto& [ch, _] : state.expression_morph_filters)
+                channels.insert(ch);
+            for (const auto& [ch, _] : state.semantic.expression.morphs)
+                channels.insert(ch);
+            for (const auto ch : channels) {
+                const auto rest = inputs.morph_defaults.find(ch);
+                if (rest == inputs.morph_defaults.end())
+                    return false;
+                const auto beneath = lower->morphs.find(ch);
+                const float base = beneath == lower->morphs.end() ? rest->second : beneath->second;
+                const auto to = state.semantic.expression.morphs.find(ch);
+                float target = to == state.semantic.expression.morphs.end() ? base : to->second;
+                if (const auto blend = state.semantic.expression.morph_blends.find(ch);
+                    blend != state.semantic.expression.morph_blends.end())
+                    target = std::lerp(base, target, blend->second);
+                auto [it, inserted] = state.expression_morph_filters.try_emplace(
+                    ch, core::ReactiveScalarChannel{base, 0.f});
+                if (!step_reactive_scalar(it->second, target, cfg, dt_seconds))
+                    all_settled = false;
+            }
+        }
+        if (model && inputs.model->vrm &&
+            (!state.expression_weight_filters.empty() || !model->expression_weights.empty())) {
+            auto probe = inputs;
+            if (!core::sample_character_model_playback_inputs(probe, state.semantic, state.playback,
+                                                              false))
+                return false;
+            const auto& beneath = probe.humanoid.expressions;
+            const auto targets = core::character_expression_weights(beneath, *model, std::nullopt);
+            std::set<std::string> names;
+            for (const auto& [name, _] : state.expression_weight_filters)
+                names.insert(name);
+            for (const auto& [name, _] : targets)
+                names.insert(name);
+            for (const auto& name : names) {
+                const auto base_it = beneath.find(name);
+                const float base = base_it == beneath.end() ? 0.f : base_it->second;
+                const auto target_it = targets.find(name);
+                const float target = target_it == targets.end() ? base : target_it->second;
+                auto [it, inserted] = state.expression_weight_filters.try_emplace(
+                    name, core::ReactiveScalarChannel{base, 0.f});
+                if (!step_reactive_scalar(it->second, target, cfg, dt_seconds))
+                    all_settled = false;
+            }
+        }
+    }
+    for (auto& [_, channel] : state.expression_materials) {
+        std::array<double, 4> cur{}, dst{};
+        if (!extract_numeric_material_param(channel.current, cur) ||
+            !extract_numeric_material_param(channel.to, dst))
+            continue;
+        core::ReactiveVec4Channel vec{cur, channel.velocity};
+        if (!step_reactive_vec4(vec, dst, cfg, dt_seconds))
+            all_settled = false;
+        channel.current = rebuild_numeric_material_param(channel.to, vec.value);
+        channel.velocity = vec.velocity;
+    }
+    if (all_settled)
+        state.settle_expression();
+    return true;
+}
 
 std::optional<core::CharacterModelPresentation>
 displayed_character_model_semantics(const core::ModelPlaybackSampleSource& source,
@@ -27,9 +301,16 @@ displayed_character_model_semantics(const core::ModelPlaybackSampleSource& sourc
                                     const core::ModelPlayback& playback)
 {
     auto semantic = state.semantic;
+    if (state.expression_reactive_active) {
+        auto& weights = semantic.expression.morphs;
+        for (const auto& [channel, filter] : state.expression_morph_filters)
+            weights.insert_or_assign(channel, filter.value);
+        semantic.expression.morph_blends.clear();
+        return semantic;
+    }
     const auto progress = state.expression_fade_progress();
-    const bool fading = progress < 1;
-    if (progress >= 1 && semantic.expression.morph_blends.empty())
+    const bool fading = progress < 1 && state.expression_from.has_value();
+    if (!fading && semantic.expression.morph_blends.empty())
         return semantic;
     const std::array<core::ModelPoseCompositionStep, 3> lower_steps{
         core::ModelPoseLayerStep{1}, state.semantic.pose, core::ModelPoseLayerStep{2}};
@@ -72,13 +353,52 @@ bool sample_realized_character_model_pose(core::ModelPoseInputs& inputs,
 {
     if (!core::sample_character_model_playback_inputs(inputs, state.semantic, playback, visual))
         return false;
-    const auto progress = state.expression_fade_progress();
     inputs.character_expression_fade.reset();
-    if (!visual || progress >= 1)
+    if (!visual)
         return true;
-    if (state.expression_transition)
-        inputs.character_expression_fade.emplace(state.expression_weights_from,
-                                                 static_cast<float>(progress));
+    if (state.expression_reactive_active) {
+        if (!state.expression_weight_filters.empty()) {
+            std::map<std::string, float> smoothed;
+            for (const auto& [name, filter] : state.expression_weight_filters)
+                smoothed.emplace(name, filter.value);
+            inputs.character_expression_fade.emplace(
+                core::CharacterExpressionFade{{}, 1.f, std::move(smoothed)});
+        }
+        if (state.expression_morph_filters.empty())
+            return true;
+        const auto tracks =
+            inputs.morph_tracks
+                ? std::span<const std::vector<core::ModelMorphTrack>>(*inputs.morph_tracks)
+                : std::span<const std::vector<core::ModelMorphTrack>>{};
+        const core::ModelPlaybackSampleSource source{*inputs.model,
+                                                     inputs.evaluator,
+                                                     tracks,
+                                                     inputs.morph_defaults,
+                                                     {},
+                                                     inputs.animation_libraries};
+        auto semantic = displayed_character_model_semantics(source, state, playback);
+        if (!semantic)
+            return false;
+        auto displayed = inputs;
+        if (!core::sample_character_model_playback_inputs(displayed, *semantic, playback, true))
+            return false;
+        inputs.visual_clips = displayed.visual_clips ? std::move(*displayed.visual_clips)
+                                                     : std::move(displayed.clips);
+        inputs.visual_clip_morphs = displayed.visual_clip_morphs
+                                        ? std::move(*displayed.visual_clip_morphs)
+                                        : std::move(displayed.clip_morphs);
+        inputs.visual_humanoid = displayed.visual_humanoid ? std::move(*displayed.visual_humanoid)
+                                                           : std::move(displayed.humanoid);
+        return true;
+    }
+    const auto progress = state.expression_fade_progress();
+    if (progress >= 1)
+        return true;
+    if (state.expression_transition || !state.expression_weights_from.empty())
+        inputs.character_expression_fade.emplace(core::CharacterExpressionFade{
+            state.expression_weights_from, static_cast<float>(progress), std::nullopt});
+    if (!state.expression_from)
+        return true;
     const auto tracks =
         inputs.morph_tracks
             ? std::span<const std::vector<core::ModelMorphTrack>>(*inputs.morph_tracks)
@@ -357,7 +677,8 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                    SurfacePasses& materials, const Clock& clock,
                    const StageMotionNodeSamples* motion, core::StageMaterialReadback* readback,
                    core::Diagnostics* diagnostics, bool sample_media,
-                   const core::MountedStage* stage)
+                   const core::MountedStage* stage,
+                   const decltype(RealizedStageFrame::character_model_playbacks)* character_models)
 {
     auto& world = *output.world;
     auto& batch = std::get<WorldMeshBatch>(world.pass.content);
@@ -476,15 +797,26 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                 const auto& app = custom->second.application;
                 binding.material = MaterialId(app.material.text());
                 binding.material_texture_overrides = custom->second.texture_bindings;
+                const auto character_model = character_models ? character_models->find(draw.node)
+                                                              : decltype(character_models->end()){};
                 for (const auto& parameter : app.parameters) {
                     std::optional<ShaderUniformValue> value;
                     if (const auto* literal =
                             std::get_if<core::compiled::MaterialApplicationLiteralSource>(
-                                &parameter.source))
-                        value = render_material_parameter_value(literal->value);
-                    else if (const auto* standard = std::get_if<
-                                 core::compiled::MaterialApplicationStandardFacetSource>(
-                                 &parameter.source)) {
+                                &parameter.source)) {
+                        const core::compiled::MaterialParameterValue* effective = &literal->value;
+                        if (character_models && character_model != character_models->end() &&
+                            index) {
+                            const auto smoothed = character_model->second.expression_materials.find(
+                                {*index, parameter.name});
+                            if (smoothed != character_model->second.expression_materials.end() &&
+                                smoothed->second.material == app.material)
+                                effective = &smoothed->second.current;
+                        }
+                        value = render_material_parameter_value(*effective);
+                    } else if (const auto* standard = std::get_if<
+                                   core::compiled::MaterialApplicationStandardFacetSource>(
+                                   &parameter.source)) {
                         using Facet = core::compiled::MaterialApplicationStandardFacet;
                         float scalar = 0;
                         switch (standard->facet) {

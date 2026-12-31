@@ -297,6 +297,9 @@ public:
             state.sampled_at = now;
             if (const auto values = m_damped.find(id); values != m_damped.end())
                 state.values = values->second;
+            if (const auto velocities = m_damped_velocities.find(id);
+                velocities != m_damped_velocities.end())
+                state.velocities = velocities->second;
             state.pending = m_pending.contains(id);
         }
         frame.model_damping = std::move(next);
@@ -313,7 +316,12 @@ private:
         auto& values = m_damped[occurrence];
         if (const auto found = values.find(key); found != values.end())
             return found->second;
+        auto& velocities = m_damped_velocities[occurrence];
         auto result = desired;
+        std::variant<std::array<float, 4>, float> vel_result =
+            std::holds_alternative<core::Quaternion>(desired)
+                ? std::variant<std::array<float, 4>, float>{std::array<float, 4>{}}
+                : std::variant<std::array<float, 4>, float>{0.f};
         const auto previous = m_frame.model_damping.find(occurrence);
         if (smooth && *smooth && previous != m_frame.model_damping.end()) {
             const auto domain_now = domain(occurrence);
@@ -322,36 +330,42 @@ private:
             const auto& state = previous->second;
             if (state.clock == domain_now &&
                 (!now || !state.sampled_at || *now >= *state.sampled_at)) {
-                const double elapsed =
+                const double elapsed_s =
                     m_advance && now && state.sampled_at
-                        ? std::chrono::duration<double, std::milli>(*now - *state.sampled_at)
-                              .count()
+                        ? std::chrono::duration<double>(*now - *state.sampled_at).count()
                         : 0.;
-                const float alpha = static_cast<float>(-std::expm1(-elapsed / *smooth));
                 const auto prior = state.values.find(key);
+                const auto prior_vel = state.velocities.find(key);
                 if (const auto* rotation = std::get_if<core::Quaternion>(&desired)) {
                     const auto base = prior == state.values.end()
                                           ? core::Quaternion{}
                                           : std::get<core::Quaternion>(prior->second);
-                    const auto sample = core::slerp(base, *rotation, alpha);
-                    const auto dot = sample.x * rotation->x + sample.y * rotation->y +
-                                     sample.z * rotation->z + sample.w * rotation->w;
-                    if (std::abs(dot) < 1.f - 1e-7f) {
-                        result = sample;
+                    const auto base_vel = prior_vel == state.velocities.end()
+                                              ? std::array<float, 4>{}
+                                              : std::get<std::array<float, 4>>(prior_vel->second);
+                    core::ReactiveQuatChannel channel{base, base_vel};
+                    if (!core::step_smooth_damp_quaternion(channel, *rotation,
+                                                           static_cast<double>(*smooth), elapsed_s))
                         m_pending.insert(occurrence);
-                    }
+                    result = channel.value;
+                    vel_result = channel.velocity;
                 } else {
                     const auto target = std::get<float>(desired);
                     const auto base =
                         prior == state.values.end() ? 0.f : std::get<float>(prior->second);
-                    const auto sample = std::lerp(base, target, alpha);
-                    if (std::abs(sample - target) > 1e-5f) {
-                        result = sample;
+                    const auto base_vel = prior_vel == state.velocities.end()
+                                              ? 0.f
+                                              : std::get<float>(prior_vel->second);
+                    core::ReactiveScalarChannel channel{base, base_vel};
+                    if (!core::step_smooth_damp_scalar(channel, target,
+                                                       static_cast<double>(*smooth), elapsed_s))
                         m_pending.insert(occurrence);
-                    }
+                    result = channel.value;
+                    vel_result = channel.velocity;
                 }
             }
         }
+        velocities.emplace(key, vel_result);
         return values.emplace(key, result).first->second;
     }
 
@@ -446,6 +460,9 @@ private:
     std::map<core::StageOccurrenceId, RealizedStageFrame::ModelSpringState> m_states;
     std::map<core::StageOccurrenceId, core::ModelSpringRotations> m_rotations;
     std::map<core::StageOccurrenceId, core::ModelDampingValues> m_damped;
+    std::map<core::StageOccurrenceId,
+             std::map<core::ModelDampingKey, std::variant<std::array<float, 4>, float>>>
+        m_damped_velocities;
     std::set<core::StageOccurrenceId> m_unscaled;
     std::set<core::StageOccurrenceId> m_pending;
 };
@@ -492,9 +509,11 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
             character.settle_expression();
             character.reset = false;
         }
+        const core::Model* model = character_model(*frame.snapshot, occurrence);
         if (focused && !frame.focused_model_sample_clips) {
             character.playback = character.initial;
             character.sampled_at.reset();
+            character.settle_expression();
         } else if (clock) {
             const auto dt = std::chrono::duration<double>(
                                 elapsed_since(clock->gameplay_time, character.sampled_at))
@@ -502,10 +521,11 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
             if (!character.playback.advance(dt, 0))
                 return Result::failure(
                     {{"model.character_pose_invalid", "Invalid Character Model clock."}});
-            if (character.expression_from) {
-                character.expression_fade_elapsed += dt;
-                if (character.expression_fade_elapsed * 1000 >= character.expression_fade_ms())
-                    character.settle_expression();
+            if (character.expression_smoothing_active()) {
+                if (!step_character_expression_smoothing(character, *input->second, model, dt))
+                    return Result::failure(
+                        {{"model.character_pose_invalid",
+                          "Invalid Character Model expression smoothing state."}});
             }
             if (initialize_epochs || character.sampled_at)
                 character.sampled_at = clock->gameplay_time;
@@ -530,13 +550,6 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
                            0.0, 1.0);
             // The initial request already validated the mask and selected clip.
             // Use the mounted catalog for the per-sample layer weight.
-            const core::Model* model = nullptr;
-            for (const auto& stage : frame.snapshot->stages)
-                for (const auto& node : stage.nodes)
-                    if (node.occurrence == occurrence)
-                        for (const auto& attachment : node.attachments)
-                            if (const auto* candidate = std::get_if<core::Model>(&attachment))
-                                model = candidate;
             if (!model || !model->playback_catalog ||
                 !character.playback.set_layer(
                     *model->playback_catalog, 4,
@@ -1166,9 +1179,41 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                     return old->second.playback.compose_steps(
                                         source, std::span(steps).first(2 * layer - 1), true);
                                 };
+                                const auto* outgoing =
+                                    character_model(*previous->snapshot, node.occurrence);
+                                const auto old_model_it = previous->models.find(node.occurrence);
+                                const auto* old_materials = old_model_it == previous->models.end()
+                                                                ? nullptr
+                                                                : &old_model_it->second.materials;
+                                const auto capture_vrm_weights = [&]() {
+                                    if (!outgoing)
+                                        return std::map<std::string, float>{};
+                                    return core::character_expression_weights(
+                                        (old_input->second->visual_humanoid
+                                             ? *old_input->second->visual_humanoid
+                                             : old_input->second->humanoid)
+                                            .expressions,
+                                        *outgoing, old_input->second->character_expression_fade);
+                                };
+                                const bool expression_changed =
+                                    old->second.semantic.expression !=
+                                        character.semantic.expression ||
+                                    old->second.semantic.expression_id !=
+                                        character.semantic.expression_id ||
+                                    old->second.semantic.expression_blends !=
+                                        character.semantic.expression_blends ||
+                                    (outgoing &&
+                                     outgoing->expression_weights != model->expression_weights) ||
+                                    compatible_character_materials_differ(
+                                        old_materials, resource.value().materials);
                                 const auto transition = core::expression_transition(
                                     old->second.semantic.expression_channel,
                                     character.semantic.expression_channel);
+                                // Exact precedence:
+                                // 1. per-cue fadeInMs/fadeOutMs/easing (#1057)
+                                // 2. explicit Expression.fadeMs (including 0 = instant cut)
+                                // 3. Profile.expressionSmoothing (SmoothDamp / Spring)
+                                // 4. instant (0)
                                 if (transition && transition->duration_ms) {
                                     if (!capture_displayed())
                                         return failure<std::shared_ptr<RealizedStageFrame>>(
@@ -1176,20 +1221,13 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                             "Unable to sample outgoing Character Model semantics.");
                                     character.expression_from = displayed->expression.morphs;
                                     character.expression_transition = transition;
-                                    if (const auto* outgoing =
-                                            character_model(*previous->snapshot, node.occurrence))
-                                        character.expression_weights_from =
-                                            core::character_expression_weights(
-                                                (old_input->second->visual_humanoid
-                                                     ? *old_input->second->visual_humanoid
-                                                     : old_input->second->humanoid)
-                                                    .expressions,
-                                                *outgoing,
-                                                old_input->second->character_expression_fade);
+                                    character.expression_weights_from = capture_vrm_weights();
+                                    capture_character_material_smoothing(
+                                        character, old->second, old_materials,
+                                        resource.value().materials, false);
                                 } else if (transition) {
-                                    // A span without a fade cuts, whatever the Expression authors.
-                                } else if (old->second.semantic.expression ==
-                                           character.semantic.expression) {
+                                    // A span without a fade cuts instantaneously.
+                                } else if (!expression_changed) {
                                     character.expression_from = old->second.expression_from;
                                     character.expression_fade_elapsed =
                                         old->second.expression_fade_elapsed;
@@ -1197,12 +1235,123 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                         old->second.expression_transition;
                                     character.expression_weights_from =
                                         old->second.expression_weights_from;
+                                    character.expression_materials =
+                                        old->second.expression_materials;
+                                    character.expression_reactive_active =
+                                        old->second.expression_reactive_active;
+                                    character.expression_morph_filters =
+                                        old->second.expression_morph_filters;
+                                    character.expression_weight_filters =
+                                        old->second.expression_weight_filters;
                                 } else if (character.semantic.expression_fade_ms) {
-                                    if (!capture_displayed())
-                                        return failure<std::shared_ptr<RealizedStageFrame>>(
-                                            "model.character_pose_invalid",
-                                            "Unable to sample outgoing Character Model semantics.");
-                                    character.expression_from = displayed->expression.morphs;
+                                    if (*character.semantic.expression_fade_ms > 0) {
+                                        if (!capture_displayed())
+                                            return failure<std::shared_ptr<RealizedStageFrame>>(
+                                                "model.character_pose_invalid",
+                                                "Unable to sample outgoing Character Model "
+                                                "semantics.");
+                                        character.expression_from = displayed->expression.morphs;
+                                        character.expression_weights_from = capture_vrm_weights();
+                                        capture_character_material_smoothing(
+                                            character, old->second, old_materials,
+                                            resource.value().materials, false);
+                                    }
+                                    // Explicit fadeMs: 0 cuts instantaneously, overriding Profile.
+                                } else {
+                                    const auto& smoothing = character.semantic.expression_smoothing;
+                                    const bool instant =
+                                        smoothing.mode ==
+                                            core::compiled::CharacterExpressionSmoothingMode::
+                                                SmoothDamp &&
+                                        smoothing.smooth_time_ms == 0;
+                                    if (!instant) {
+                                        if (!capture_displayed())
+                                            return failure<std::shared_ptr<RealizedStageFrame>>(
+                                                "model.character_pose_invalid",
+                                                "Unable to sample outgoing Character Model "
+                                                "semantics.");
+                                        const std::array<core::ModelPoseCompositionStep, 3>
+                                            lower_steps{core::ModelPoseLayerStep{1},
+                                                        character.semantic.pose,
+                                                        core::ModelPoseLayerStep{2}};
+                                        const auto lower = character.playback.compose_steps(
+                                            source, lower_steps, true);
+                                        if (!lower)
+                                            return failure<std::shared_ptr<RealizedStageFrame>>(
+                                                "model.character_pose_invalid",
+                                                "Unable to compose lower Character Model pose.");
+                                        std::set<core::ModelMorphChannel> morph_channels;
+                                        for (const auto& [ch, _] : displayed->expression.morphs)
+                                            morph_channels.insert(ch);
+                                        for (const auto& [ch, _] :
+                                             character.semantic.expression.morphs)
+                                            morph_channels.insert(ch);
+                                        for (const auto ch : morph_channels) {
+                                            const auto rest = source.morph_defaults.find(ch);
+                                            if (rest == source.morph_defaults.end())
+                                                continue;
+                                            const auto beneath = lower->morphs.find(ch);
+                                            const float base = beneath == lower->morphs.end()
+                                                                   ? rest->second
+                                                                   : beneath->second;
+                                            const auto from_it =
+                                                displayed->expression.morphs.find(ch);
+                                            const float start =
+                                                from_it == displayed->expression.morphs.end()
+                                                    ? base
+                                                    : from_it->second;
+                                            float vel = 0.f;
+                                            if (old->second.expression_reactive_active)
+                                                if (const auto pv =
+                                                        old->second.expression_morph_filters.find(
+                                                            ch);
+                                                    pv !=
+                                                    old->second.expression_morph_filters.end())
+                                                    vel = pv->second.velocity;
+                                            character.expression_morph_filters.emplace(
+                                                ch, core::ReactiveScalarChannel{start, vel});
+                                        }
+                                        if (asset.model.vrm) {
+                                            const auto prev_weights = capture_vrm_weights();
+                                            const auto& beneath =
+                                                (old_input->second->visual_humanoid
+                                                     ? *old_input->second->visual_humanoid
+                                                     : old_input->second->humanoid)
+                                                    .expressions;
+                                            std::set<std::string> weight_names;
+                                            for (const auto& [name, _] : prev_weights)
+                                                weight_names.insert(name);
+                                            for (const auto& [name, _] : model->expression_weights)
+                                                weight_names.insert(name);
+                                            for (const auto& name : weight_names) {
+                                                const auto base_it = beneath.find(name);
+                                                const float base = base_it == beneath.end()
+                                                                       ? 0.f
+                                                                       : base_it->second;
+                                                const auto from_it = prev_weights.find(name);
+                                                const float start = from_it == prev_weights.end()
+                                                                        ? base
+                                                                        : from_it->second;
+                                                float vel = 0.f;
+                                                if (old->second.expression_reactive_active)
+                                                    if (const auto pv =
+                                                            old->second.expression_weight_filters
+                                                                .find(name);
+                                                        pv !=
+                                                        old->second.expression_weight_filters.end())
+                                                        vel = pv->second.velocity;
+                                                character.expression_weight_filters.emplace(
+                                                    name, core::ReactiveScalarChannel{start, vel});
+                                            }
+                                        }
+                                        capture_character_material_smoothing(
+                                            character, old->second, old_materials,
+                                            resource.value().materials, true);
+                                        if (!character.expression_morph_filters.empty() ||
+                                            !character.expression_weight_filters.empty() ||
+                                            !character.expression_materials.empty())
+                                            character.expression_reactive_active = true;
+                                    }
                                 }
                                 if (old->second.semantic.blink == character.semantic.blink &&
                                     old->second.semantic.speaking == character.semantic.speaking) {
@@ -1212,6 +1361,22 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                     character.automatic_sampled_at =
                                         old->second.automatic_sampled_at;
                                 }
+                                const auto effective_expression_clip_fade_ms =
+                                    [&]() -> std::uint64_t {
+                                    if (character.semantic.expression_fade_ms)
+                                        return *character.semantic.expression_fade_ms;
+                                    const auto& smoothing = character.semantic.expression_smoothing;
+                                    if (smoothing.mode ==
+                                        core::compiled::CharacterExpressionSmoothingMode::
+                                            SmoothDamp)
+                                        return smoothing.smooth_time_ms;
+                                    const double denom =
+                                        smoothing.damping_ratio * std::sqrt(smoothing.stiffness);
+                                    if (!std::isfinite(denom) || denom <= 0)
+                                        return 0;
+                                    return static_cast<std::uint64_t>(
+                                        std::clamp(std::lround(1000.0 / denom), 1L, 10000L));
+                                };
                                 const auto catalog = model->effective_playback_catalog();
                                 for (std::uint8_t layer = 1; layer <= 3; ++layer) {
                                     const auto before =
@@ -1224,7 +1389,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                     const auto fade = layer == 1  ? character.semantic.pose_fade_ms
                                                       : span_fade ? span_fade->duration_ms
                                                       : layer == 3
-                                                          ? character.semantic.expression_fade_ms
+                                                          ? effective_expression_clip_fade_ms()
                                                           : 0;
                                     if (after == character.semantic.clips.end()) {
                                         if (before != old->second.semantic.clips.end())
@@ -2436,7 +2601,8 @@ void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool s
                 frame.snapshot->stages, output.world->geometry.stage, &core::MountedStage::key);
             rebuild_world(output, frame.sprites, frame.texts, frame.models, frame.layout_surfaces,
                           frame.layout_surface_materials, m_clock, motion, readback, &m_diagnostics,
-                          sample_media, stage == frame.snapshot->stages.end() ? nullptr : &*stage);
+                          sample_media, stage == frame.snapshot->stages.end() ? nullptr : &*stage,
+                          &frame.character_model_playbacks);
         } else
             rebuild_canvas(output, frame.sprites, frame.texts, frame.viewport, m_clock,
                            m_diagnostics, sample_media, motion, readback);
@@ -3076,6 +3242,8 @@ bool StagePresentationBackend::set_focused_preview_sample_time(
     reset_reactive();
     reset_simulations();
     reset_speech();
+    frame.model_damping.clear();
+    frame.ambient_samples.eval.model_damping.clear();
     m_fixed_sample = false;
     for (auto& output : frame.outputs)
         if (output.world) {

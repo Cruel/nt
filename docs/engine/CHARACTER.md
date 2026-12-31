@@ -117,8 +117,18 @@ to a compatible VRMA library. External library identity is retained independentl
 name, and the selected Character playback and eligible Gesture libraries are resident before
 the occurrence is published.
 
-Profiles may configure `gaze`, `ik` (at most four chains), and `springWind` (a finite
-world-space three-vector). Gaze intents accept optional sparse `headWeight` (default `1.0`),
+Profiles may configure `gaze`, `ik` (at most four chains), `springWind` (a finite
+world-space three-vector), and optional `expressionSmoothing` (default critically-damped
+`smooth-damp` at `120 ms`, `0` = instant, or opt-in `spring` mode with bounded `stiffness` in
+`[1, 2000]` and `dampingRatio` in `[0.1, 2.0]`). On `model-3d` Expression overrides, `fadeMs` is
+genuinely optional and preserved in sparse YAML and `sc2:` Save Contract projections: omitting
+`fadeMs` inherits `Profile.expressionSmoothing`, explicit `fadeMs: 0` cuts instantaneously
+(overriding Profile smoothing), and explicit positive `fadeMs` runs a Twink-eased timed fade.
+Expression transitions follow exact precedence: per-cue `fadeInMs`/`fadeOutMs`/`easing` >
+explicit `Expression.fadeMs` > `Profile.expressionSmoothing` > instant (`0`). Morphs, VRM
+expression weights, and compatible numeric material parameter overrides smooth together while
+facial clips remain on Model clip layer fades, and VRM `isBinary` (`>= 0.5`) evaluates after
+smoothing. Gaze intents accept optional sparse `headWeight` (default `1.0`),
 `neckWeight` (default `0.35`), and `chestWeight` (default `0.35`) in `[0, 1]` plus additive
 `eyeOffsetDeg` (`{ yaw, pitch }` in `[-60, 60]` degrees, applied inside `vrm::evaluate_look_at()`
 before asymmetric VRM `RangeMap` limits; when `target: none` supplies `eyeOffsetDeg`, it composes
@@ -148,8 +158,11 @@ and Gesture, interleaving the sparse static Pose, Expression and Appearance over
 Motion Tracks. Pose, Idle and Expression playback uses occurrence-local clocks reconstructed from
 semantic selections rather than saved Model clip phases. Non-persisted clip ancestry cannot
 drive joint-tracked gameplay regions. Model Gestures use a finite layer 4 sample and share the
-layered Character cue-crossing path. Static Expression morphs fade against the prior settled
-Expression or the underlying Pose/Idle channels; procedural World idle motion uses local space.
+layered Character cue-crossing path. Static Expression morphs, VRM expression weights, and
+compatible numeric material overrides smooth via strictly disposable Twink primitives
+(`SmoothDamp`, `EasingPreset`, or opt-in `Spring`) against the prior displayed Expression or the
+underlying Pose/Idle channels (untouched on passive Save; settled with zero residual velocity on
+Load, Rollback, Semantic Skip, and static scrub); procedural World idle motion uses local space.
 Model blink and speech use the shared occurrence-local
 evaluators after picking; their sparse TRS and morph writes are visual-only, after Motion Tracks,
 with speech taking precedence over blink.

@@ -816,4 +816,102 @@ describe('CharacterEditor', () => {
       await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
     expect(readCharacter()).toEqual(afterMappings);
   }, 15_000);
+
+  it('authors model-3d expressionSmoothing and preserves optional Expression fadeMs override', async () => {
+    const project = createAuthoringProject();
+    const data = defaultCharacterData('Iris');
+    const profile = createCharacterProfile('world', 'World', 'model-3d', 'hero');
+    if (profile.kind !== 'model-3d') throw new Error('Expected Model profile');
+    project.characters.iris = {
+      id: 'iris',
+      label: 'Iris',
+      data: {
+        ...data,
+        profiles: [...data.profiles, profile],
+      },
+    };
+    project.assets.hero = {
+      id: 'hero',
+      label: 'hero',
+      data: {
+        kind: 'model',
+        source: { type: 'project-file', path: 'assets/hero.vrm' },
+        aliases: [],
+        imageMetadata: null,
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<CharacterEditor tab={tab} />);
+    const pane = within(
+      document.querySelector<HTMLElement>('[data-workbench-anchor="character.profile.world"]')!,
+    );
+    const readProfile = () => {
+      const current = parseCharacterData(
+        useProjectStore.getState().admittedProject!.characters.iris!.data,
+      )!.profiles.find((p) => p.id === 'world')!;
+      if (current.kind !== 'model-3d') throw new Error('Expected Model profile');
+      return current;
+    };
+    const readExpression = () =>
+      parseCharacterData(
+        useProjectStore.getState().admittedProject!.characters.iris!.data,
+      )!.expressions[0]!.profiles.find((p) => p.profileId === 'world') as
+        | { fadeMs?: number }
+        | undefined;
+    const flush = async (path: string) => {
+      await act(async () => {
+        projectEdits.endFieldSession(path);
+        await projectEdits.flushField(path);
+      });
+    };
+
+    // Profile expressionSmoothing: default smooth-damp 120 ms -> custom 0 ms -> spring mode.
+    const smoothTimeInput = pane.getByLabelText('Smooth time (ms)');
+    fireEvent.change(smoothTimeInput, { target: { value: '0' } });
+    fireEvent.blur(smoothTimeInput);
+    await waitFor(() =>
+      expect(readProfile().expressionSmoothing).toEqual({ mode: 'smooth-damp', smoothTimeMs: 0 }),
+    );
+    await flush('/characters/iris/data/profiles');
+
+    fireEvent.change(pane.getByLabelText('Smoothing mode'), { target: { value: 'spring' } });
+    await waitFor(() => expect(readProfile().expressionSmoothing).toEqual({ mode: 'spring' }));
+    const stiffnessInput = pane.getByLabelText('Stiffness');
+    fireEvent.change(stiffnessInput, { target: { value: '240' } });
+    fireEvent.blur(stiffnessInput);
+    await waitFor(() =>
+      expect(readProfile().expressionSmoothing).toEqual({ mode: 'spring', stiffness: 240 }),
+    );
+    const dampingInput = pane.getByLabelText('Damping ratio');
+    fireEvent.change(dampingInput, { target: { value: '0.6' } });
+    fireEvent.blur(dampingInput);
+    await waitFor(() =>
+      expect(readProfile().expressionSmoothing).toEqual({
+        mode: 'spring',
+        stiffness: 240,
+        dampingRatio: 0.6,
+      }),
+    );
+    await flush('/characters/iris/data/profiles');
+
+    // Expression optional fadeMs: omitted -> explicit 0 (instant cut) -> 250 -> clear back to inherit.
+    const expression = within(
+      document.querySelector<HTMLElement>(
+        '[data-workbench-anchor="character.expression.neutral"]',
+      )!,
+    );
+    const fadeInput = expression.getByLabelText('Fade override (ms)');
+    expect((fadeInput as HTMLInputElement).value).toBe('');
+    fireEvent.change(fadeInput, { target: { value: '0' } });
+    await waitFor(() => expect(readExpression()?.fadeMs).toBe(0));
+    await flush('/characters/iris/data/expressions');
+
+    fireEvent.change(fadeInput, { target: { value: '250' } });
+    await waitFor(() => expect(readExpression()?.fadeMs).toBe(250));
+    await flush('/characters/iris/data/expressions');
+
+    fireEvent.click(expression.getByRole('button', { name: 'Inherit profile' }));
+    await waitFor(() => expect(readExpression()?.fadeMs).toBeUndefined());
+    await flush('/characters/iris/data/expressions');
+  }, 15_000);
 });

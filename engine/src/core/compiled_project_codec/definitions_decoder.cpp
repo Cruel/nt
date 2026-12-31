@@ -618,6 +618,13 @@ struct CharacterModelWireReader {
         }
         return fallback;
     }
+    [[nodiscard]] std::optional<std::uint64_t>
+    optional_milliseconds(const char* name, std::uint64_t min = 0, std::uint64_t max = 10000)
+    {
+        if (!field(name))
+            return std::nullopt;
+        return milliseconds(name, 0, min, max);
+    }
     [[nodiscard]] bool boolean(const char* name, bool fallback)
     {
         const auto* raw = field(name);
@@ -864,7 +871,8 @@ decode_character_model_profile(Decoder& decoder, const jsoncons::json& value,
     if (!decoder.object(value, path,
                         {"kind", "id", "asset", "scene", "roots", "transform", "materialOverrides",
                          "layerMasks", "castShadows", "receiveShadows", "defaultPoseId", "poses",
-                         "automaticAnimations", "gaze", "gazeBinding", "ik", "springWind"}))
+                         "automaticAnimations", "gaze", "gazeBinding", "ik", "springWind",
+                         "expressionSmoothing"}))
         return std::nullopt;
     const auto* id_value = decoder.member(value, "id", path);
     const auto* asset_value = decoder.member(value, "asset", path);
@@ -964,6 +972,30 @@ decode_character_model_profile(Decoder& decoder, const jsoncons::json& value,
             if (x && y && z)
                 model.spring_wind =
                     Vec3{static_cast<float>(*x), static_cast<float>(*y), static_cast<float>(*z)};
+        }
+    }
+    if (const auto* smoothing = r.field("expressionSmoothing")) {
+        const auto p = pointer_child(path, "expressionSmoothing");
+        if (!smoothing->is_object()) {
+            decoder.error(k_code_type, "Expression smoothing requires an object.", p);
+        } else {
+            CharacterModelWireReader s{decoder, *smoothing, p};
+            const bool spring = s.mode("mode", "smooth-damp", "spring");
+            if (spring) {
+                if (decoder.object(*smoothing, p, {"mode", "stiffness", "dampingRatio"})) {
+                    model.expression_smoothing.mode = CharacterExpressionSmoothingMode::Spring;
+                    model.expression_smoothing.stiffness =
+                        s.number("stiffness", 180.0, 1.0, 2000.0);
+                    model.expression_smoothing.damping_ratio =
+                        s.number("dampingRatio", 0.7, 0.1, 2.0);
+                }
+            } else {
+                if (decoder.object(*smoothing, p, {"mode", "smoothTimeMs"})) {
+                    model.expression_smoothing.mode = CharacterExpressionSmoothingMode::SmoothDamp;
+                    model.expression_smoothing.smooth_time_ms =
+                        static_cast<std::uint32_t>(s.milliseconds("smoothTimeMs", 120, 0, 10000));
+                }
+            }
         }
     }
     if (const auto* automatic = r.field("automaticAnimations")) {
@@ -1731,7 +1763,7 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const json
                 model.clip = r.selector("clip");
                 model.clip_asset = r.clip_asset();
                 model.layer_mask = r.selector("layerMask");
-                model.fade_ms = r.milliseconds("fadeMs", 0);
+                model.fade_ms = r.optional_milliseconds("fadeMs");
                 if (const auto* policy = r.field("blinkPolicy"))
                     model.blink_policy =
                         decoder

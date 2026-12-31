@@ -4,8 +4,10 @@
 
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/motion_policy.hpp"
+#include "noveltea/core/spatial_math.hpp"
 #include "noveltea/core/speech_sync_mode.hpp"
 #include "noveltea/core/stage_node_key.hpp"
+#include "noveltea/core/transition_easing.hpp"
 
 #include <array>
 #include <cstddef>
@@ -155,6 +157,38 @@ void kick_reactive_spring(const ReactiveDriver& driver, ReactiveFilterState& sta
 step_reactive_driver(const ReactiveDriver& driver, ReactiveFilterState& state,
                      const ReactiveValue& target, Vec2 normalized_pointer, double dt_seconds,
                      std::uint64_t seed, bool static_scrub = false, SpeechSignalSample speech = {});
+
+// Strictly disposable Twink reactive primitives for expression and gaze/IK smoothing.
+struct ReactiveScalarChannel {
+    float value = 0;
+    float velocity = 0;
+    bool operator==(const ReactiveScalarChannel&) const = default;
+};
+struct ReactiveVec4Channel {
+    std::array<double, 4> value{};
+    std::array<double, 4> velocity{};
+    bool operator==(const ReactiveVec4Channel&) const = default;
+};
+struct ReactiveQuatChannel {
+    Quaternion value{};
+    std::array<float, 4> velocity{};
+    bool operator==(const ReactiveQuatChannel&) const = default;
+};
+
+[[nodiscard]] double ease_twink_transition(compiled::TransitionEasing easing, double t) noexcept;
+// Each step returns true once settled within tolerance (snapping velocity to zero).
+[[nodiscard]] bool step_smooth_damp_scalar(ReactiveScalarChannel& state, float target,
+                                           double smooth_time_ms, double dt_seconds) noexcept;
+[[nodiscard]] bool step_spring_scalar(ReactiveScalarChannel& state, float target, double stiffness,
+                                      double damping_ratio, double dt_seconds) noexcept;
+[[nodiscard]] bool step_smooth_damp_vec4(ReactiveVec4Channel& state,
+                                         const std::array<double, 4>& target, double smooth_time_ms,
+                                         double dt_seconds) noexcept;
+[[nodiscard]] bool step_spring_vec4(ReactiveVec4Channel& state, const std::array<double, 4>& target,
+                                    double stiffness, double damping_ratio,
+                                    double dt_seconds) noexcept;
+[[nodiscard]] bool step_smooth_damp_quaternion(ReactiveQuatChannel& state, Quaternion target,
+                                               double smooth_time_ms, double dt_seconds) noexcept;
 
 } // namespace noveltea::core
 

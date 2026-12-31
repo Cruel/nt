@@ -870,6 +870,17 @@ struct CharacterModelIkIntent {
     std::optional<std::array<std::string, 3>> nodes;
     bool operator==(const CharacterModelIkIntent&) const = default;
 };
+enum class CharacterExpressionSmoothingMode : std::uint8_t {
+    SmoothDamp,
+    Spring
+};
+struct CharacterExpressionSmoothing {
+    CharacterExpressionSmoothingMode mode = CharacterExpressionSmoothingMode::SmoothDamp;
+    std::uint32_t smooth_time_ms = 120;
+    double stiffness = 180.0;
+    double damping_ratio = 0.7;
+    bool operator==(const CharacterExpressionSmoothing&) const = default;
+};
 struct CharacterModelProfile {
     AssetId asset;
     std::optional<std::string> scene = std::nullopt;
@@ -885,6 +896,7 @@ struct CharacterModelProfile {
     std::vector<CharacterModelIkIntent> ik = {};
     std::optional<Vec3> spring_wind = std::nullopt;
     std::optional<CharacterModelGazeBinding> gaze_binding = std::nullopt;
+    CharacterExpressionSmoothing expression_smoothing = {};
     bool operator==(const CharacterModelProfile&) const = default;
 };
 enum class CharacterProfileKind : std::uint8_t {
@@ -935,7 +947,7 @@ struct CharacterProfileLayerOverrides {
         std::optional<std::string> layer_mask;
         CharacterModelMaterials material_overrides;
         std::map<std::string, bool> node_visibility;
-        std::uint64_t fade_ms = 0;
+        std::optional<std::uint64_t> fade_ms = std::nullopt;
         std::map<std::string, double> expression_weights = {};
         std::optional<AssetId> clip_asset = std::nullopt;
         CharacterExpressionBlinkPolicy blink_policy = CharacterExpressionBlinkPolicy::Inherit;

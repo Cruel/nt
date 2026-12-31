@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <twink/math/easing.hpp>
 #include <twink/math/reactive.hpp>
 
 namespace noveltea::core {
@@ -482,5 +483,257 @@ ReactiveValue step_reactive_driver(const ReactiveDriver& driver, ReactiveFilterS
         return Vec2{static_cast<float>(offset[0]), static_cast<float>(offset[1])};
     return Vec3{static_cast<float>(offset[0]), static_cast<float>(offset[1]),
                 static_cast<float>(offset[2])};
+}
+
+double ease_twink_transition(compiled::TransitionEasing easing, double t) noexcept
+{
+    const auto clamped = std::isfinite(t) ? std::clamp(t, 0.0, 1.0) : 1.0;
+    auto preset = twink::EasingPreset::Linear;
+    switch (easing) {
+    case compiled::TransitionEasing::Linear:
+        preset = twink::EasingPreset::Linear;
+        break;
+    case compiled::TransitionEasing::EaseIn:
+        preset = twink::EasingPreset::QuadIn;
+        break;
+    case compiled::TransitionEasing::EaseOut:
+        preset = twink::EasingPreset::QuadOut;
+        break;
+    case compiled::TransitionEasing::EaseInOut:
+        preset = twink::EasingPreset::QuadInOut;
+        break;
+    }
+    return twink::ease(preset, clamped);
+}
+
+namespace {
+constexpr twink::SettlingTolerance k_reactive_settling{1e-4, 1e-3};
+
+double smooth_damp_tau_seconds(double smooth_time_ms) noexcept
+{
+    // Critical damping omega = 2 / smoothTime => tau = smoothTime / 2 (~59% at smoothTime).
+    return std::max(1e-6, (smooth_time_ms / 1000.0) * 0.5);
+}
+
+std::array<float, 4> normalize_quat_array(Quaternion q) noexcept
+{
+    const float norm = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+    if (!std::isfinite(norm) || norm <= 1e-6f)
+        return {0.f, 0.f, 0.f, 1.f};
+    return {q.x / norm, q.y / norm, q.z / norm, q.w / norm};
+}
+} // namespace
+
+bool step_smooth_damp_scalar(ReactiveScalarChannel& state, float target, double smooth_time_ms,
+                             double dt_seconds) noexcept
+{
+    if (!std::isfinite(target))
+        target = 0.f;
+    if (!std::isfinite(state.value) || !std::isfinite(state.velocity) ||
+        !std::isfinite(smooth_time_ms) || smooth_time_ms <= 0) {
+        state = {target, 0.f};
+        return true;
+    }
+    if (!std::isfinite(dt_seconds) || dt_seconds <= 0) {
+        if (std::abs(state.value - target) <= k_reactive_settling.position &&
+            std::abs(state.velocity) <= k_reactive_settling.velocity) {
+            state = {target, 0.f};
+            return true;
+        }
+        return false;
+    }
+    const auto delta = twink::Time::from_seconds(dt_seconds);
+    auto solver = twink::SmoothDamp<float>::create(
+        state.value, smooth_damp_tau_seconds(smooth_time_ms), std::nullopt, k_reactive_settling);
+    if (!delta || !solver || !solver.value().replace_state({state.value, state.velocity}) ||
+        !solver.value().update(target, delta.value())) {
+        state = {target, 0.f};
+        return true;
+    }
+    state = {solver.value().value(), solver.value().velocity()};
+    return std::abs(state.value - target) <= k_reactive_settling.position &&
+           std::abs(state.velocity) <= k_reactive_settling.velocity;
+}
+
+bool step_spring_scalar(ReactiveScalarChannel& state, float target, double stiffness,
+                        double damping_ratio, double dt_seconds) noexcept
+{
+    if (!std::isfinite(target))
+        target = 0.f;
+    if (!std::isfinite(state.value) || !std::isfinite(state.velocity) ||
+        !std::isfinite(stiffness) || stiffness <= 0 || !std::isfinite(damping_ratio) ||
+        damping_ratio <= 0) {
+        state = {target, 0.f};
+        return true;
+    }
+    if (!std::isfinite(dt_seconds) || dt_seconds <= 0) {
+        if (std::abs(state.value - target) <= k_reactive_settling.position &&
+            std::abs(state.velocity) <= k_reactive_settling.velocity) {
+            state = {target, 0.f};
+            return true;
+        }
+        return false;
+    }
+    const auto delta = twink::Time::from_seconds(dt_seconds);
+    auto solver = twink::Spring<float>::from_stiffness(state.value, stiffness, damping_ratio,
+                                                       k_reactive_settling);
+    if (!delta || !solver || !solver.value().replace_state({state.value, state.velocity}) ||
+        !solver.value().update(target, delta.value())) {
+        state = {target, 0.f};
+        return true;
+    }
+    state = {solver.value().value(), solver.value().velocity()};
+    return std::abs(state.value - target) <= k_reactive_settling.position &&
+           std::abs(state.velocity) <= k_reactive_settling.velocity;
+}
+
+bool step_smooth_damp_vec4(ReactiveVec4Channel& state, const std::array<double, 4>& target,
+                           double smooth_time_ms, double dt_seconds) noexcept
+{
+    const auto finite4 = [](const std::array<double, 4>& v) {
+        return std::ranges::all_of(v, [](double x) { return std::isfinite(x); });
+    };
+    if (!finite4(target)) {
+        state = {};
+        return true;
+    }
+    if (!finite4(state.value) || !finite4(state.velocity) || !std::isfinite(smooth_time_ms) ||
+        smooth_time_ms <= 0) {
+        state = {target, {}};
+        return true;
+    }
+    const auto settled = [&] {
+        double dist_sq = 0, vel_sq = 0;
+        for (std::size_t i = 0; i < 4; ++i) {
+            const double d = state.value[i] - target[i];
+            dist_sq += d * d;
+            vel_sq += state.velocity[i] * state.velocity[i];
+        }
+        return std::sqrt(dist_sq) <= k_reactive_settling.position &&
+               std::sqrt(vel_sq) <= k_reactive_settling.velocity;
+    };
+    if (!std::isfinite(dt_seconds) || dt_seconds <= 0) {
+        if (settled()) {
+            state = {target, {}};
+            return true;
+        }
+        return false;
+    }
+    const auto delta = twink::Time::from_seconds(dt_seconds);
+    auto solver = twink::SmoothDamp<std::array<double, 4>>::create(
+        state.value, smooth_damp_tau_seconds(smooth_time_ms), std::nullopt, k_reactive_settling);
+    if (!delta || !solver || !solver.value().replace_state({state.value, state.velocity}) ||
+        !solver.value().update(target, delta.value())) {
+        state = {target, {}};
+        return true;
+    }
+    state = {solver.value().value(), solver.value().velocity()};
+    return settled();
+}
+
+bool step_spring_vec4(ReactiveVec4Channel& state, const std::array<double, 4>& target,
+                      double stiffness, double damping_ratio, double dt_seconds) noexcept
+{
+    const auto finite4 = [](const std::array<double, 4>& v) {
+        return std::ranges::all_of(v, [](double x) { return std::isfinite(x); });
+    };
+    if (!finite4(target)) {
+        state = {};
+        return true;
+    }
+    if (!finite4(state.value) || !finite4(state.velocity) || !std::isfinite(stiffness) ||
+        stiffness <= 0 || !std::isfinite(damping_ratio) || damping_ratio <= 0) {
+        state = {target, {}};
+        return true;
+    }
+    const auto settled = [&] {
+        double dist_sq = 0, vel_sq = 0;
+        for (std::size_t i = 0; i < 4; ++i) {
+            const double d = state.value[i] - target[i];
+            dist_sq += d * d;
+            vel_sq += state.velocity[i] * state.velocity[i];
+        }
+        return std::sqrt(dist_sq) <= k_reactive_settling.position &&
+               std::sqrt(vel_sq) <= k_reactive_settling.velocity;
+    };
+    if (!std::isfinite(dt_seconds) || dt_seconds <= 0) {
+        if (settled()) {
+            state = {target, {}};
+            return true;
+        }
+        return false;
+    }
+    const auto delta = twink::Time::from_seconds(dt_seconds);
+    auto solver = twink::Spring<std::array<double, 4>>::from_stiffness(
+        state.value, stiffness, damping_ratio, k_reactive_settling);
+    if (!delta || !solver || !solver.value().replace_state({state.value, state.velocity}) ||
+        !solver.value().update(target, delta.value())) {
+        state = {target, {}};
+        return true;
+    }
+    state = {solver.value().value(), solver.value().velocity()};
+    return settled();
+}
+
+bool step_smooth_damp_quaternion(ReactiveQuatChannel& state, Quaternion target,
+                                 double smooth_time_ms, double dt_seconds) noexcept
+{
+    auto q_target = normalize_quat_array(target);
+    auto q_base = normalize_quat_array(state.value);
+    const auto finite_vel =
+        std::ranges::all_of(state.velocity, [](float x) { return std::isfinite(x); });
+    if (!finite_vel || !std::isfinite(smooth_time_ms) || smooth_time_ms <= 0) {
+        state = {{q_target[0], q_target[1], q_target[2], q_target[3]}, {}};
+        return true;
+    }
+    // Align target into the same hemisphere as current state for shortest-path continuity.
+    const float dot_bt = q_base[0] * q_target[0] + q_base[1] * q_target[1] +
+                         q_base[2] * q_target[2] + q_base[3] * q_target[3];
+    if (dot_bt < 0.f)
+        for (float& c : q_target)
+            c = -c;
+    const auto is_settled = [&](const std::array<float, 4>& q, const std::array<float, 4>& v) {
+        const float d =
+            q[0] * q_target[0] + q[1] * q_target[1] + q[2] * q_target[2] + q[3] * q_target[3];
+        const float v_norm = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2] + v[3] * v[3]);
+        return std::abs(d) >= 1.f - 1e-7f && v_norm <= 1e-3f;
+    };
+    if (!std::isfinite(dt_seconds) || dt_seconds <= 0) {
+        if (is_settled(q_base, state.velocity)) {
+            state = {{q_target[0], q_target[1], q_target[2], q_target[3]}, {}};
+            return true;
+        }
+        state.value = {q_base[0], q_base[1], q_base[2], q_base[3]};
+        return false;
+    }
+    const auto delta = twink::Time::from_seconds(dt_seconds);
+    auto solver = twink::SmoothDamp<std::array<float, 4>>::create(
+        q_base, smooth_damp_tau_seconds(smooth_time_ms), std::nullopt, k_reactive_settling);
+    if (!delta || !solver || !solver.value().replace_state({q_base, state.velocity}) ||
+        !solver.value().update(q_target, delta.value())) {
+        state = {{q_target[0], q_target[1], q_target[2], q_target[3]}, {}};
+        return true;
+    }
+    const auto raw = solver.value().value();
+    const auto raw_vel = solver.value().velocity();
+    const float norm =
+        std::sqrt(raw[0] * raw[0] + raw[1] * raw[1] + raw[2] * raw[2] + raw[3] * raw[3]);
+    if (!std::isfinite(norm) || norm <= 1e-6f) {
+        state = {{q_target[0], q_target[1], q_target[2], q_target[3]}, {}};
+        return true;
+    }
+    const std::array<float, 4> q{raw[0] / norm, raw[1] / norm, raw[2] / norm, raw[3] / norm};
+    // Project velocity onto the tangent space of S^3: dq/dt = (dr/dt - (q . dr/dt) * q) / ||r||.
+    const float radial =
+        q[0] * raw_vel[0] + q[1] * raw_vel[1] + q[2] * raw_vel[2] + q[3] * raw_vel[3];
+    const std::array<float, 4> vel{
+        (raw_vel[0] - radial * q[0]) / norm, (raw_vel[1] - radial * q[1]) / norm,
+        (raw_vel[2] - radial * q[2]) / norm, (raw_vel[3] - radial * q[3]) / norm};
+    if (is_settled(q, vel)) {
+        state = {{q_target[0], q_target[1], q_target[2], q_target[3]}, {}};
+        return true;
+    }
+    state = {{q[0], q[1], q[2], q[3]}, vel};
+    return false;
 }
 } // namespace noveltea::core

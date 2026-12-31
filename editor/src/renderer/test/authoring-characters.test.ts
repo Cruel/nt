@@ -544,4 +544,93 @@ describe('authoring characters schema', () => {
       blinkPolicy: 'block',
     });
   });
+
+  it('validates expressionSmoothing modes/bounds and preserves all three fadeMs states in sparse YAML', () => {
+    const baseProfile = {
+      id: 'world',
+      label: 'World',
+      kind: 'model-3d' as const,
+      asset: characterAssetRef('hero-model'),
+      defaultPoseId: 'idle',
+      poses: [{ id: 'idle', label: 'Idle' }],
+      automaticAnimations: { blink: null, speaking: null },
+    };
+    expect(
+      characterPresentationProfileDataSchema.safeParse({
+        ...baseProfile,
+        expressionSmoothing: { mode: 'smooth-damp', smoothTimeMs: 0 },
+      }).success,
+    ).toBe(true);
+    expect(
+      characterPresentationProfileDataSchema.safeParse({
+        ...baseProfile,
+        expressionSmoothing: { mode: 'spring', stiffness: 250, dampingRatio: 0.6 },
+      }).success,
+    ).toBe(true);
+    for (const bad of [
+      { mode: 'smooth-damp', smoothTimeMs: -1 },
+      { mode: 'smooth-damp', smoothTimeMs: 10001 },
+      { mode: 'smooth-damp', stiffness: 180 },
+      { mode: 'spring', stiffness: 0 },
+      { mode: 'spring', stiffness: 2001 },
+      { mode: 'spring', dampingRatio: 0.05 },
+      { mode: 'spring', dampingRatio: 2.5 },
+      { mode: 'spring', smoothTimeMs: 120 },
+    ])
+      expect(
+        characterPresentationProfileDataSchema.safeParse({
+          ...baseProfile,
+          expressionSmoothing: bad,
+        }).success,
+      ).toBe(false);
+
+    const record = {
+      id: 'iris',
+      label: 'Iris',
+      data: {
+        ...defaultCharacterData('Iris'),
+        profiles: [
+          ...defaultCharacterData('Iris').profiles,
+          {
+            ...baseProfile,
+            expressionSmoothing: { mode: 'spring' as const, stiffness: 240, dampingRatio: 0.65 },
+          },
+        ],
+        expressions: [
+          {
+            id: 'inherit-expr',
+            label: 'Inherit',
+            profiles: [{ profileId: 'world', morphWeights: { smile: 0.5 } }],
+          },
+          {
+            id: 'instant-expr',
+            label: 'Instant',
+            profiles: [{ profileId: 'world', morphWeights: { smile: 1 }, fadeMs: 0 }],
+          },
+          {
+            id: 'timed-expr',
+            label: 'Timed',
+            profiles: [{ profileId: 'world', morphWeights: { smile: 0.8 }, fadeMs: 250 }],
+          },
+        ],
+      },
+    };
+    const yaml = encodeSparseRecordYaml('characters', record);
+    expect(yaml).toContain('fadeMs: 0');
+    expect(yaml).toContain('fadeMs: 250');
+    expect(yaml).toContain('mode: spring');
+    const decoded = decodeSparseRecordYaml('characters', yaml) as typeof record;
+    const byId = (id: string) => decoded.data.expressions.find((e) => e.id === id)!.profiles[0]!;
+    expect((byId('inherit-expr') as { fadeMs?: number }).fadeMs).toBeUndefined();
+    expect((byId('instant-expr') as { fadeMs?: number }).fadeMs).toBe(0);
+    expect((byId('timed-expr') as { fadeMs?: number }).fadeMs).toBe(250);
+    const decodedModelProfile = decoded.data.profiles.find((p) => p.id === 'world');
+    expect(
+      decodedModelProfile?.kind === 'model-3d' ? decodedModelProfile.expressionSmoothing : null,
+    ).toEqual({
+      mode: 'spring',
+      stiffness: 240,
+      dampingRatio: 0.65,
+    });
+  });
 });

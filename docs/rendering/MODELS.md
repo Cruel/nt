@@ -94,6 +94,11 @@ source, the affected constraints are recomputed for drawing only.
   `eyeOffsetDeg` (`{ yaw, pitch }` clamped to `[-60, 60]` degrees inside `vrm::evaluate_look_at()`
   before VRM `RangeMap` limits). With `target: none`, `eyeOffsetDeg` composes additively over
   active VRMA `lookAt` or neutral.
+- Gaze and IK smoothing uses hemisphere-aligned 4D Twink `SmoothDamp` with unit-sphere
+  renormalization and tangent velocity projection so 180° flips take the shortest path without
+  wrap-around spin or norm drift. All expression and gaze/IK Twink velocity state is strictly
+  disposable outside `SessionState` and Save V1: passive Save leaves live velocity untouched, while
+  Load, Rollback, Semantic Skip, and static scrub settle immediately with zero residual velocity.
 - Keep separate writable surfaces per transition revision, so both ends of a transition can hold
   different poses.
 

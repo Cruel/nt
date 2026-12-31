@@ -175,6 +175,17 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
 bool sample_realized_character_model_pose(core::ModelPoseInputs& inputs,
                                           const RealizedStageFrame::CharacterModelPlayback& state,
                                           const core::ModelPlayback& playback, bool visual = true);
+bool step_character_expression_smoothing(RealizedStageFrame::CharacterModelPlayback& state,
+                                         const core::ModelPoseInputs& inputs,
+                                         const core::Model* model, double dt_seconds);
+void capture_character_material_smoothing(
+    RealizedStageFrame::CharacterModelPlayback& next,
+    const RealizedStageFrame::CharacterModelPlayback& previous,
+    const decltype(PreparedStageModel::materials)* old_materials,
+    const decltype(PreparedStageModel::materials)& new_materials, bool preserve_velocity);
+[[nodiscard]] bool
+compatible_character_materials_differ(const decltype(PreparedStageModel::materials)* old_materials,
+                                      const decltype(PreparedStageModel::materials)& new_materials);
 std::optional<core::CharacterModelPresentation>
 displayed_character_model_semantics(const core::ModelPlaybackSampleSource& source,
                                     const RealizedStageFrame::CharacterModelPlayback& state,
@@ -278,13 +289,13 @@ core::Result<void, core::Diagnostics> prepare_world(RealizedStageOutput& realize
                                                     core::WorldStageOutputFrame geometry,
                                                     const core::StageOutputSnapshot& output,
                                                     const SurfaceAllocator& depth_surfaces);
-void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const StageTexts& texts,
-                   const decltype(RealizedStageFrame::models)& models, const SurfacePasses& panels,
-                   SurfacePasses& materials, const Clock& clock,
-                   const StageMotionNodeSamples* motion = nullptr,
-                   core::StageMaterialReadback* readback = nullptr,
-                   core::Diagnostics* diagnostics = nullptr, bool sample_media = false,
-                   const core::MountedStage* stage = nullptr);
+void rebuild_world(
+    RealizedStageOutput& output, const Sprites& sprites, const StageTexts& texts,
+    const decltype(RealizedStageFrame::models)& models, const SurfacePasses& panels,
+    SurfacePasses& materials, const Clock& clock, const StageMotionNodeSamples* motion = nullptr,
+    core::StageMaterialReadback* readback = nullptr, core::Diagnostics* diagnostics = nullptr,
+    bool sample_media = false, const core::MountedStage* stage = nullptr,
+    const decltype(RealizedStageFrame::character_model_playbacks)* character_models = nullptr);
 core::Result<void, core::Diagnostics>
 prepare_layout_surface(SurfacePasses& panels, SurfacePasses& materials, const core::WorldDraw& draw,
                        Rect viewport, core::PresentationSnapshotRevision revision,

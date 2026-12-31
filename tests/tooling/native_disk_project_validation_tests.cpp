@@ -670,8 +670,8 @@ TEST_CASE("Character Profile kind and blink defaults preserve the native and edi
     model["poses"][0]["rate"] = 1;
     model["poses"][0]["fadeMs"] = 0;
     model["poses"][0]["nodeOverrides"]["Head"]["mode"] = "replace";
-    (character["expressions"][0]["profiles"])
-        .at((character["expressions"][0]["profiles"]).size() - 1)["fadeMs"] = 0;
+    model["expressionSmoothing"] =
+        noveltea::core::json_access::parse(R"({"mode":"smooth-damp","smoothTimeMs":120})").value();
     character["gestures"][0]["profiles"][0]["fadeInMs"] = 0;
     character["gestures"][0]["profiles"][0]["fadeOutMs"] = 0;
     character["idles"][0]["profiles"][0]["mode"] = "override";
@@ -686,6 +686,15 @@ TEST_CASE("Character Profile kind and blink defaults preserve the native and edi
     model["automaticAnimations"]["speaking"]["releaseMs"] = 120;
     model["automaticAnimations"]["speaking"]["gain"] = 1;
     CHECK(noveltea::cli::compiled_project_save_contract(document) == model_hash);
+    // Explicit fadeMs: 0 on an Expression overrides Profile smoothing and is distinct from omitted.
+    auto& expr_mapping = (character["expressions"][0]["profiles"])
+                             .at((character["expressions"][0]["profiles"]).size() - 1);
+    expr_mapping["fadeMs"] = 0;
+    const auto fade_zero_hash = noveltea::cli::compiled_project_save_contract(document);
+    CHECK(fade_zero_hash != model_hash);
+    expr_mapping["fadeMs"] = 100;
+    CHECK(noveltea::cli::compiled_project_save_contract(document) != fade_zero_hash);
+    expr_mapping.erase("fadeMs");
     model["automaticAnimations"]["speaking"]["gain"] = 2;
     CHECK(noveltea::cli::compiled_project_save_contract(document) != model_hash);
 }

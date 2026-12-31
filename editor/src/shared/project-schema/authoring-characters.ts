@@ -264,6 +264,21 @@ export const model3dPoseSchema = z
     fadeMs,
   })
   .strict();
+export const model3dExpressionSmoothingSchema = z.union([
+  z
+    .object({
+      mode: z.literal('smooth-damp').optional(),
+      smoothTimeMs: z.number().int().min(0).max(10000).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      mode: z.literal('spring'),
+      stiffness: z.number().finite().min(1).max(2000).optional(),
+      dampingRatio: z.number().finite().min(0.1).max(2).optional(),
+    })
+    .strict(),
+]);
 export const model3dProfileSchema = z
   .object({
     id: entityIdSchema,
@@ -282,6 +297,7 @@ export const model3dProfileSchema = z
       .optional(),
     ik: z.array(modelIkIntentSchema).max(4).optional(),
     springWind: vec3.optional(),
+    expressionSmoothing: model3dExpressionSmoothingSchema.optional(),
     castShadows: z.boolean().optional(),
     receiveShadows: z.boolean().optional(),
     defaultPoseId: entityIdSchema,

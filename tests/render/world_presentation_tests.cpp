@@ -185,7 +185,7 @@ public:
         }
         return result;
     }
-    Result<PreparedStageModel, Diagnostics> resolve_model(const Model&) override
+    Result<PreparedStageModel, Diagnostics> resolve_model(const Model& request) override
     {
         if (!model)
             return Result<PreparedStageModel, Diagnostics>::failure(
@@ -200,8 +200,24 @@ public:
                            ? shared_model
                            : std::make_shared<TestLeaseControl<assets::ModelAsset>>(*model);
         control->retain_pin_on_owner();
-        return Result<PreparedStageModel, Diagnostics>::success(
-            {assets::AssetLease<assets::ModelAsset>::adopt_existing_pin_on_owner(control), {}});
+        PreparedStageModel prepared{
+            assets::AssetLease<assets::ModelAsset>::adopt_existing_pin_on_owner(control), {}};
+        for (const auto& [slot, override] : request.material_overrides)
+            if (override.application) {
+                auto mat_control = std::make_shared<TestLeaseControl<assets::MaterialAsset>>(
+                    assets::MaterialAsset{});
+                mat_control->retain_pin_on_owner();
+                prepared.materials.emplace(
+                    slot,
+                    PreparedModelSlotMaterial{
+                        *override.application,
+                        assets::AssetLease<assets::MaterialAsset>::adopt_existing_pin_on_owner(
+                            mat_control),
+                        {},
+                        {},
+                        std::nullopt});
+            }
+        return Result<PreparedStageModel, Diagnostics>::success(std::move(prepared));
     }
     Result<PreparedStageText, Diagnostics> resolve_stage_text(const StageText& text,
                                                               std::string_view) override
@@ -2008,6 +2024,298 @@ TEST_CASE("Dynamic zero-mesh VRMA failure preserves committed Model pixels picki
     check_audition(.75f, 0);
     REQUIRE(backend.set_focused_preview_sample_time(250));
     check_audition(.25f, 1);
+}
+
+TEST_CASE("Model Character Twink expression smoothing enforces precedence, material/binary sync, "
+          "180-deg gaze, and disposable settling",
+          "[character][vrm][stage-backend]")
+{
+    using namespace std::chrono_literals;
+    FakeWorldResources resources;
+    auto& asset = resources.model.emplace();
+    asset.path = "project:/assets/.prepared-models/twink-hero/model.ntpm";
+    asset.model.scenes = {{"Scene", {0}}};
+    asset.model.nodes.resize(2);
+    asset.model.nodes[0].name = "root";
+    asset.model.nodes[1].name = "head";
+    asset.model.nodes[0].children = {1};
+    asset.model.nodes[0].rest_trs = Transform{};
+    asset.model.nodes[1].rest_trs = Transform{};
+    asset.model.nodes[1].mesh = 0;
+    asset.model.materials.push_back(PreparedModelMaterial{.base_color = {1, 1, 1, 1}});
+    PreparedModelPrimitive primitive{.material = 0};
+    primitive.vertices = {{{-.1f, -.1f, 0}}, {{.1f, -.1f, 0}}, {{0, .1f, 0}}};
+    primitive.indices = {0, 1, 2};
+    primitive.morph_deltas = {{{2, {0, .1f, 0}}}, {{2, {0, .2f, 0}}}};
+    asset.model.meshes.push_back({{primitive}, {{.name = "smile"}, {.name = "wink_morph"}}});
+    auto& vrm = asset.model.vrm.emplace();
+    vrm.humanoid.bones.emplace("head", PreparedHumanoidBone{1, {}, {}});
+    vrm.expressions["happy"] = PreparedVrmExpression{
+        .is_binary = false, .color_binds = {{0, ModelExpressionColor::Color, {1, 0, 0, 1}}}};
+    vrm.expressions["wink"] =
+        PreparedVrmExpression{.is_binary = true, .morph_binds = {{1, 1, 1.f}}};
+    asset.mesh_bounds = prepared_model_geometry_bounds(asset.model);
+    REQUIRE(asset.mesh_bounds.size() == 1);
+    asset.buffers = {{{10, 12}}};
+    asset.buffers[0][0].bounds = prepared_model_primitive_bounds(primitive);
+    resources.shared_model = std::make_shared<TestLeaseControl<assets::ModelAsset>>(asset);
+
+    Model model{id<AssetId>("twink-hero"), {.scene = 0}, {}, {}};
+    model.active_node_count = 2;
+    model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true, true}};
+    model.playback_catalog->parents = std::vector<std::optional<std::uint32_t>>{std::nullopt, 0};
+    model.playback_catalog->morph_channels = {{1, 0}, {1, 1}};
+    model.playback_catalog->morph_keys = {{"smile", {{1, 0}}}, {"wink_morph", {{1, 1}}}};
+    model.playback_catalog->vrm_expression_keys = std::set<std::string>{"happy", "wink"};
+    model.node_keys = {{"root", 0}, {"head", 1}};
+    model.character = CharacterModelPresentation{id<CharacterId>("hero"),
+                                                 id<CharacterPresentationProfileId>("world")};
+
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    StageNode actor{.id = id<StageNodeId>("actor")};
+    actor.transform.position = {0, 0, -4};
+    const auto stage = id<StageId>("world");
+    const PresentationOwner owner = SessionPresentationOwner{PresentationSessionId::from_number(1)};
+    const StageMount mount{{owner, id<StageMountSlotId>("world")}, stage};
+    StageOccurrences occurrences;
+    StagePresentationBackend backend(resources, {}, [](Rect) {
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{{1, 1}, {100, 100}}));
+    });
+
+    const auto set_blush = [&](double level) {
+        compiled::MaterialApplication app{id<core::MaterialId>("blush-mat"),
+                                          {compiled::MaterialApplicationParameterOverride{
+                                              "u_blush", compiled::MaterialParameterType::Float,
+                                              compiled::MaterialApplicationLiteralSource{level}}},
+                                          {}};
+        model.material_overrides[0] = ModelMaterialOverride{.application = std::move(app)};
+    };
+    const auto publish = [&](std::uint64_t rev, bool snap = false) {
+        actor.attachments = {model};
+        SpatialDefinitions spatial;
+        spatial.stages.emplace(stage, Stage{stage,
+                                            StageSpace::World3D,
+                                            {camera, actor},
+                                            {{{{}, {camera.id}}, ViewportOutput{}}}});
+        REQUIRE(occurrences.recompose(spatial, {mount}));
+        RuntimePresentationSnapshot snapshot;
+        snapshot.revision = PresentationSnapshotRevision::from_number(rev);
+        snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+        snapshot.snap_audio_filters = snap;
+        REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    };
+    const auto tick = [&](std::chrono::milliseconds t) {
+        backend.realize(RuntimeClockUpdate{.unscaled_presentation_time = t, .gameplay_time = t});
+        REQUIRE(backend.take_diagnostics().empty());
+    };
+    const auto command = [&]() -> const WorldMeshCommand& {
+        return std::get<WorldMeshBatch>(backend.frame()->outputs.front().world->pass.content)
+            .commands.front();
+    };
+    const auto morph = [&](std::uint32_t target) {
+        const auto& weights = command().model->morph_weights;
+        const auto it = weights.find(target);
+        return it == weights.end() ? 0.f : it->second;
+    };
+    const auto blush = [&]() {
+        REQUIRE(command().material_binding);
+        for (const auto& [name, val] : command().material_binding->material_uniform_overrides)
+            if (name == "u_blush")
+                return std::get<float>(val);
+        return -1.f;
+    };
+    const auto actor_occ = [&] {
+        return backend.frame()->snapshot->stages.front().nodes[1].occurrence;
+    };
+
+    // Baseline neutral expression at t = 0.
+    model.character->expression_id = id<CharacterExpressionId>("neutral");
+    model.character->expression.morphs = {{{1, 0}, 0.f}};
+    model.expression_weights = {{"happy", 0.0}, {"wink", 0.0}};
+    set_blush(0.0);
+    publish(1);
+    tick(0ms);
+    CHECK(morph(0) == Catch::Approx(0.f));
+    CHECK(morph(1) == Catch::Approx(0.f));
+    CHECK(command().color.g == Catch::Approx(1.f));
+    CHECK(blush() == Catch::Approx(0.f));
+
+    // 1. Omitted fadeMs inherits Profile.expressionSmoothing (default SmoothDamp 120 ms).
+    // Morph, VRM continuous weight, compatible material override smooth together,
+    // and VRM isBinary ("wink") evaluates AFTER smoothing (>= 0.5).
+    model.character->expression_id = id<CharacterExpressionId>("joy");
+    model.character->expression_fade_ms = std::nullopt;
+    model.character->expression.morphs = {{{1, 0}, 1.f}};
+    model.expression_weights = {{"happy", 1.0}, {"wink", 1.0}};
+    set_blush(1.0);
+    publish(2);
+    // At t=0 before advance: still at outgoing neutral, reactive filter active.
+    CHECK(morph(0) == Catch::Approx(0.f));
+    CHECK(morph(1) == Catch::Approx(0.f));
+    CHECK(command().color.g == Catch::Approx(1.f));
+    CHECK(blush() == Catch::Approx(0.f));
+
+    // At +40 ms: smoothed weight < 0.5 => morph/color/blush moved partway, isBinary "wink" still 0!
+    tick(40ms);
+    const float early_morph = morph(0);
+    const float early_happy = 1.f - command().color.g;
+    const float early_blush = blush();
+    CHECK(early_morph > 0.05f);
+    CHECK(early_morph < 0.45f);
+    CHECK(early_happy == Catch::Approx(early_morph).margin(1e-3));
+    CHECK(early_blush == Catch::Approx(early_morph).margin(1e-3));
+    CHECK(morph(1) == Catch::Approx(0.f)); // isBinary stays 0 until smoothed weight >= 0.5!
+
+    // Passive inspection / authoritative pose leaves live velocity strictly untouched!
+    const auto live_playback = backend.frame()->character_model_playbacks.at(actor_occ());
+    REQUIRE(live_playback.expression_reactive_active);
+    const float live_vel = live_playback.expression_morph_filters.at({1, 0}).velocity;
+    CHECK(live_vel > 0.f);
+    {
+        auto auth_inputs = *backend.frame()->ambient_samples.eval.model_pose_inputs.at(actor_occ());
+        REQUIRE(stage_detail::sample_realized_character_model_pose(auth_inputs, live_playback,
+                                                                   live_playback.playback, false));
+        CHECK(auth_inputs.clip_morphs.at({1, 0}) == Catch::Approx(1.f));
+        CHECK_FALSE(auth_inputs.visual_clip_morphs);
+    }
+    CHECK(backend.frame()
+              ->character_model_playbacks.at(actor_occ())
+              .expression_morph_filters.at({1, 0})
+              .velocity == Catch::Approx(live_vel));
+
+    // At +140 ms (total 140 ms > 120 ms): smoothed weight > 0.5 => isBinary "wink" flips to 1!
+    tick(140ms);
+    CHECK(morph(0) > 0.55f);
+    CHECK(morph(1) == Catch::Approx(1.f));
+    CHECK(blush() > 0.55f);
+
+    // 2. Explicit fadeMs: 0 cuts instantaneously, overriding Profile smoothing!
+    model.character->expression_id = id<CharacterExpressionId>("cut-neutral");
+    model.character->expression_fade_ms = 0;
+    model.character->expression.morphs = {{{1, 0}, 0.f}};
+    model.expression_weights = {{"happy", 0.0}, {"wink", 0.0}};
+    set_blush(0.0);
+    publish(3);
+    CHECK(morph(0) == Catch::Approx(0.f));
+    CHECK(morph(1) == Catch::Approx(0.f));
+    CHECK(command().color.g == Catch::Approx(1.f));
+    CHECK(blush() == Catch::Approx(0.f));
+    CHECK_FALSE(
+        backend.frame()->character_model_playbacks.at(actor_occ()).expression_smoothing_active());
+
+    // 3. Explicit positive fadeMs runs a Twink-eased timed fade (QuadInOut: 0.125 at t=0.25).
+    model.character->expression_id = id<CharacterExpressionId>("timed");
+    model.character->expression_fade_ms = 200;
+    model.character->expression.morphs = {{{1, 0}, 1.f}};
+    model.expression_weights = {{"happy", 1.0}, {"wink", 0.0}};
+    set_blush(1.0);
+    publish(4);
+    tick(190ms); // +50 ms = 0.25 progress => QuadInOut(0.25) = 0.125 (not linear 0.25!)
+    CHECK(morph(0) == Catch::Approx(0.125f).margin(1e-3));
+    CHECK(1.f - command().color.g == Catch::Approx(0.125f).margin(1e-3));
+    CHECK(blush() == Catch::Approx(0.125f).margin(1e-3));
+    tick(340ms); // settled
+    CHECK(morph(0) == Catch::Approx(1.f));
+
+    // 4. Per-cue span precedence: span with fadeInMs=0 cuts even when Expression.fadeMs=200!
+    model.character->expression_id = id<CharacterExpressionId>("span-cut");
+    model.character->expression_fade_ms = 200;
+    model.character->expression.morphs = {{{1, 0}, 0.f}};
+    model.expression_weights = {{"happy", 0.0}, {"wink", 0.0}};
+    set_blush(0.0);
+    model.character->expression_channel = ExpressionChannel{ExpressionSpanPresentation{
+        id<DialogueCueId>("instant-cue"), {0, 0, compiled::TransitionEasing::Linear}}};
+    publish(5);
+    CHECK(morph(0) == Catch::Approx(0.f));
+    CHECK(blush() == Catch::Approx(0.f));
+
+    // Per-cue span with EaseIn (200 ms) overrides explicit Expression.fadeMs: 0!
+    model.character->expression_id = id<CharacterExpressionId>("span-eased");
+    model.character->expression_fade_ms = 0;
+    model.character->expression.morphs = {{{1, 0}, 1.f}};
+    model.expression_weights = {{"happy", 1.0}, {"wink", 0.0}};
+    set_blush(1.0);
+    model.character->expression_channel = ExpressionChannel{ExpressionSpanPresentation{
+        id<DialogueCueId>("eased-cue"), {200, 100, compiled::TransitionEasing::EaseIn}}};
+    publish(6);
+    tick(440ms); // +100 ms = 0.5 progress => EaseIn(0.5) = 0.25
+    CHECK(morph(0) == Catch::Approx(0.25f).margin(1e-3));
+    CHECK(blush() == Catch::Approx(0.25f).margin(1e-3));
+
+    // 5. Profile opt-in spring mode overshoots raw morph target before settling!
+    model.character->expression_channel.reset();
+    model.character->expression_fade_ms = std::nullopt;
+    model.character->expression_smoothing = compiled::CharacterExpressionSmoothing{
+        .mode = compiled::CharacterExpressionSmoothingMode::Spring,
+        .stiffness = 180.0,
+        .damping_ratio = 0.35};
+    model.character->expression_id = id<CharacterExpressionId>("spring-base");
+    model.character->expression.morphs = {{{1, 0}, 0.f}};
+    publish(7, true); // snap cleanly to 0
+    model.character->expression_id = id<CharacterExpressionId>("spring-go");
+    model.character->expression.morphs = {{{1, 0}, 1.f}};
+    publish(8);
+    float peak_spring_morph = 0.f;
+    for (int step = 1; step <= 40; ++step) {
+        tick(440ms + std::chrono::milliseconds(step * 15));
+        peak_spring_morph = std::max(peak_spring_morph, morph(0));
+    }
+    CHECK(peak_spring_morph > 1.15f);
+
+    // 6. Disposable reset boundaries: Load (snap_springs=true), Semantic Skip
+    // (snap_disposable_model_state), and static scrub settle immediately with ZERO velocity!
+    model.character->expression_smoothing = compiled::CharacterExpressionSmoothing{
+        .mode = compiled::CharacterExpressionSmoothingMode::SmoothDamp, .smooth_time_ms = 200};
+    model.character->expression_id = id<CharacterExpressionId>("reset-check");
+    model.character->expression.morphs = {{{1, 0}, 0.f}};
+    model.gaze = ModelGazeIntent{ModelWorldPointTarget{{2, 0, -3}}, 200};
+    publish(9);
+    tick(1100ms);
+    // Mid-flight: both expression and gaze damping have live velocity.
+    REQUIRE(backend.frame()->character_model_playbacks.at(actor_occ()).expression_reactive_active);
+    REQUIRE(backend.frame()->model_damping.contains(actor_occ()));
+    // Semantic Skip / Rollback settles immediately with zero velocity.
+    StageTransitionBackend transitions(backend);
+    transitions.snap_disposable_model_state();
+    CHECK_FALSE(
+        backend.frame()->character_model_playbacks.at(actor_occ()).expression_smoothing_active());
+    CHECK(backend.frame()->model_damping.empty());
+    // Load (snap_springs=true) also settles immediately with zero velocity.
+    model.character->expression_id = id<CharacterExpressionId>("load-snap");
+    model.character->expression.morphs = {{{1, 0}, 1.f}};
+    publish(10, true);
+    CHECK(morph(0) == Catch::Approx(1.f));
+    CHECK_FALSE(
+        backend.frame()->character_model_playbacks.at(actor_occ()).expression_smoothing_active());
+    // Static scrub (focused preview sample time) settles immediately with zero velocity.
+    model.character->expression_id = id<CharacterExpressionId>("scrub-snap");
+    model.character->expression.morphs = {{{1, 0}, 0.25f}};
+    publish(11);
+    tick(1150ms);
+    REQUIRE(backend.frame()->character_model_playbacks.at(actor_occ()).expression_reactive_active);
+    {
+        RuntimePresentationSnapshot focused_snapshot;
+        focused_snapshot.revision = PresentationSnapshotRevision::from_number(12);
+        focused_snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+        auto prepared = backend.prepare_replacement(resources, focused_snapshot, {100, 100}, {}, 0);
+        REQUIRE(prepared);
+        backend.adopt_replacement(*prepared.value());
+        REQUIRE(backend.set_focused_preview_sample_time(0));
+    }
+    CHECK_FALSE(
+        backend.frame()->character_model_playbacks.at(actor_occ()).expression_smoothing_active());
+    if (const auto damped = backend.frame()->model_damping.find(actor_occ());
+        damped != backend.frame()->model_damping.end()) {
+        CHECK_FALSE(damped->second.pending);
+        for (const auto& [_, vel] : damped->second.velocities)
+            if (const auto* qv = std::get_if<std::array<float, 4>>(&vel))
+                CHECK(*qv == std::array<float, 4>{0.f, 0.f, 0.f, 0.f});
+            else
+                CHECK(std::get<float>(vel) == 0.f);
+    }
+    CHECK(morph(0) == Catch::Approx(0.25f));
 }
 
 TEST_CASE("Retained humanoid damping precedes weighted constraints and never changes picking",

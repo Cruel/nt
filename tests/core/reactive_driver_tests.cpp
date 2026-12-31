@@ -648,3 +648,86 @@ TEST_CASE("Reactive filters validate and step StageParameter scalar and vector2 
     CHECK(scrubbed == Vec2{0, 0});
     CHECK_FALSE(state.initialized);
 }
+
+TEST_CASE("Twink expression smoothing and 4D hemisphere quaternion damping obey continuity and "
+          "settling",
+          "[reactive-driver]")
+{
+    using noveltea::core::compiled::TransitionEasing;
+    // Easing presets match endpoints and produce smooth non-linear EaseInOut curves.
+    CHECK(ease_twink_transition(TransitionEasing::Linear, 0.25) == Approx(0.25));
+    CHECK(ease_twink_transition(TransitionEasing::EaseIn, 0.5) == Approx(0.25));
+    CHECK(ease_twink_transition(TransitionEasing::EaseOut, 0.5) == Approx(0.75));
+    CHECK(ease_twink_transition(TransitionEasing::EaseInOut, 0.25) == Approx(0.125));
+    CHECK(ease_twink_transition(TransitionEasing::EaseInOut, 0.5) == Approx(0.5));
+    CHECK(ease_twink_transition(TransitionEasing::EaseInOut, 1.0) == Approx(1.0));
+
+    // Critically-damped smooth-damp: 0 ms is instant, positive ms preserves velocity across flips.
+    ReactiveScalarChannel scalar{0.f, 0.f};
+    CHECK(step_smooth_damp_scalar(scalar, 1.f, 0.0, 0.016));
+    CHECK(scalar.value == Approx(1.f));
+    CHECK(scalar.velocity == 0.f);
+
+    scalar = {0.f, 0.f};
+    CHECK_FALSE(step_smooth_damp_scalar(scalar, 1.f, 120.0, 0.06));
+    CHECK(scalar.value > 0.1f);
+    CHECK(scalar.value < 0.9f);
+    CHECK(scalar.velocity > 0.f);
+    // Mid-flight target reversal preserves positive incoming velocity momentarily before turning.
+    const float peak_vel = scalar.velocity;
+    CHECK_FALSE(step_smooth_damp_scalar(scalar, 0.f, 120.0, 0.005));
+    CHECK(scalar.velocity < peak_vel);
+    bool settled = false;
+    for (int i = 0; i < 120 && !settled; ++i)
+        settled = step_smooth_damp_scalar(scalar, 0.f, 120.0, 0.016);
+    CHECK(settled);
+    CHECK(scalar.value == Approx(0.f).margin(1e-4));
+    CHECK(scalar.velocity == Approx(0.f).margin(1e-3));
+
+    // Underdamped spring overshoots its target before settling with zero velocity.
+    ReactiveScalarChannel spring{0.f, 0.f};
+    float max_val = 0.f;
+    settled = false;
+    for (int i = 0; i < 200 && !settled; ++i) {
+        settled = step_spring_scalar(spring, 1.f, 180.0, 0.35, 0.01);
+        max_val = std::max(max_val, spring.value);
+    }
+    CHECK(max_val > 1.15f);
+    CHECK(settled);
+    CHECK(spring.value == Approx(1.f).margin(1e-4));
+    CHECK(spring.velocity == Approx(0.f).margin(1e-3));
+
+    // 4D hemisphere-aligned SmoothDamp: double-cover sign flip q -> -q causes zero spin.
+    constexpr float pi = 3.14159265358979323846f;
+    const auto yaw_q = [&](float deg) {
+        const float half = (deg * pi / 180.f) * 0.5f;
+        return Quaternion{0.f, std::sin(half), 0.f, std::cos(half)};
+    };
+    const Quaternion plus_170 = yaw_q(170.f);
+    const Quaternion flipped{-plus_170.x, -plus_170.y, -plus_170.z, -plus_170.w};
+    ReactiveQuatChannel q_same{plus_170, {}};
+    CHECK(step_smooth_damp_quaternion(q_same, flipped, 120.0, 0.016));
+    CHECK(std::abs(q_same.value.x * plus_170.x + q_same.value.y * plus_170.y +
+                   q_same.value.z * plus_170.z + q_same.value.w * plus_170.w) ==
+          Approx(1.f).margin(1e-5));
+
+    // 180-degree shortest-path test: +170 deg -> -170 deg is a 20 deg arc across 180 deg,
+    // never wrapping around 0 deg, with unit norm and zero drift at every step.
+    const Quaternion minus_170 = yaw_q(-170.f);
+    ReactiveQuatChannel q_arc{plus_170, {}};
+    settled = false;
+    const float min_abs_y = std::sin(85.f * pi / 180.f) - 1e-4f;
+    for (int i = 0; i < 120 && !settled; ++i) {
+        settled = step_smooth_damp_quaternion(q_arc, minus_170, 100.0, 0.016);
+        const float norm = std::sqrt(q_arc.value.x * q_arc.value.x + q_arc.value.y * q_arc.value.y +
+                                     q_arc.value.z * q_arc.value.z + q_arc.value.w * q_arc.value.w);
+        CHECK(norm == Approx(1.f).margin(1e-5));
+        // Staying within the 20-degree arc across 180 deg means |y| stays >= sin(85 deg).
+        CHECK(std::abs(q_arc.value.y) >= min_abs_y);
+    }
+    CHECK(settled);
+    const float final_dot = q_arc.value.x * minus_170.x + q_arc.value.y * minus_170.y +
+                            q_arc.value.z * minus_170.z + q_arc.value.w * minus_170.w;
+    CHECK(std::abs(final_dot) == Approx(1.f).margin(1e-5));
+    CHECK(q_arc.velocity == std::array<float, 4>{0.f, 0.f, 0.f, 0.f});
+}

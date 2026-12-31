@@ -656,6 +656,7 @@ std::optional<PresentationActorModel> resolve_actor_model(
         CharacterModelPresentation{.character = character.identity.id,
                                    .profile = profile.id,
                                    .pose_fade_ms = pose->model->fade_ms,
+                                   .expression_smoothing = header.expression_smoothing,
                                    .blink = header.blink,
                                    .speaking = header.speaking,
                                    .actor_speaking = speaking,

@@ -602,8 +602,6 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
         if (character.contains("expressions"))
             for (auto& expression : character.at("expressions").array_range())
                 for (auto& mapping : expression.at("profiles").array_range()) {
-                    if (!mapping.contains("layers") && field_or(mapping, "fadeMs", 0u) == 0)
-                        mapping.erase("fadeMs");
                     if (!mapping.contains("layers") &&
                         field_or(mapping, "blinkPolicy", "inherit") == "inherit")
                         mapping.erase("blinkPolicy");
@@ -672,6 +670,22 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                 if (profile.contains("springWind") &&
                     profile.at("springWind") == Json::array({0, 0, 0}))
                     profile.erase("springWind");
+                if (profile.contains("expressionSmoothing") &&
+                    profile.at("expressionSmoothing").is_object()) {
+                    auto& smoothing = profile.at("expressionSmoothing");
+                    if (field_or(smoothing, "mode", "smooth-damp") == "smooth-damp") {
+                        smoothing.erase("mode");
+                        if (field_or(smoothing, "smoothTimeMs", 120u) == 120)
+                            smoothing.erase("smoothTimeMs");
+                        if (smoothing.empty())
+                            profile.erase("expressionSmoothing");
+                    } else {
+                        if (field_or(smoothing, "stiffness", 180.0) == 180.0)
+                            smoothing.erase("stiffness");
+                        if (field_or(smoothing, "dampingRatio", 0.7) == 0.7)
+                            smoothing.erase("dampingRatio");
+                    }
+                }
                 for (auto& pose : profile.at("poses").array_range()) {
                     if (field_or(pose, "loopMode", "loop") == "loop")
                         pose.erase("loopMode");

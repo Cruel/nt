@@ -215,7 +215,8 @@ struct CharacterModelPresentation {
     ModelPoseOverrideStep appearance = {};
     std::map<std::string, std::set<std::uint32_t>> masks = {};
     std::uint64_t pose_fade_ms = 0;
-    std::uint64_t expression_fade_ms = 0;
+    std::optional<std::uint64_t> expression_fade_ms = std::nullopt;
+    compiled::CharacterExpressionSmoothing expression_smoothing = {};
     std::optional<compiled::CharacterModelBlink> blink = std::nullopt;
     std::optional<compiled::CharacterModelSpeaking> speaking = std::nullopt;
     CharacterExpressionBlinkPolicy blink_policy = CharacterExpressionBlinkPolicy::Inherit;
@@ -1765,10 +1766,12 @@ model_shadow_participation(const Model& model, bool blended, bool unlit) noexcep
     return {model.cast_shadows && !blended && !unlit, model.receive_shadows && !unlit};
 }
 
-// A disposable ease of named VRM weights. `from` is absolute.
+// A disposable ease or reactive smoothing of named VRM weights.
+// When `smoothed` is set, reactive Twink filter weights override `from`/`progress`.
 struct CharacterExpressionFade {
     std::map<std::string, float> from = {};
     float progress = 1;
+    std::optional<std::map<std::string, float>> smoothed = std::nullopt;
     bool operator==(const CharacterExpressionFade&) const = default;
 };
 // The authored weights of `model` over the clip expressions `beneath` them.

@@ -1100,8 +1100,66 @@ TEST_CASE(
     CHECK(profile.model->speaking->sync_mode == SpeechSyncMode::Auto);
     REQUIRE(profile.poses.front().model);
     CHECK(profile.poses.front().model->rate == 1);
+    CHECK(profile.model->expression_smoothing.mode == CharacterExpressionSmoothingMode::SmoothDamp);
+    CHECK(profile.model->expression_smoothing.smooth_time_ms == 120);
     REQUIRE(character->expressions.front().profiles.back().model);
-    CHECK(character->expressions.front().profiles.back().model->fade_ms == 100);
+    CHECK(character->expressions.front().profiles.back().model->fade_ms ==
+          std::optional<std::uint64_t>{100});
+
+    // Optional fadeMs distinguishes omitted (inherit Profile), explicit 0 (instant), and positive.
+    {
+        auto doc_omitted = document;
+        auto& omit_profiles =
+            doc_omitted["definitions"]["characters"][0]["expressions"][0]["profiles"];
+        omit_profiles.at(omit_profiles.size() - 1).erase("fadeMs");
+        auto dec_omitted = decode_compiled_project(doc_omitted);
+        REQUIRE(dec_omitted);
+        const auto* ch = dec_omitted.value().find_character(CharacterId::create("hero").value());
+        REQUIRE(ch);
+        CHECK_FALSE(ch->expressions.front().profiles.back().model->fade_ms.has_value());
+
+        auto doc_zero = document;
+        auto& zero_profiles =
+            doc_zero["definitions"]["characters"][0]["expressions"][0]["profiles"];
+        zero_profiles.at(zero_profiles.size() - 1)["fadeMs"] = 0;
+        auto dec_zero = decode_compiled_project(doc_zero);
+        REQUIRE(dec_zero);
+        const auto* ch_zero = dec_zero.value().find_character(CharacterId::create("hero").value());
+        REQUIRE(ch_zero);
+        CHECK(ch_zero->expressions.front().profiles.back().model->fade_ms ==
+              std::optional<std::uint64_t>{0});
+    }
+    // expressionSmoothing supports smooth-damp (including 0 = instant) and bounded spring mode.
+    {
+        auto doc_instant = document;
+        auto& instant_profiles = doc_instant["definitions"]["characters"][0]["profiles"];
+        instant_profiles.at(instant_profiles.size() - 1)["expressionSmoothing"] =
+            jsoncons::json::object({{"smoothTimeMs", 0}});
+        auto dec_instant = decode_compiled_project(doc_instant);
+        REQUIRE(dec_instant);
+        const auto& sm = dec_instant.value()
+                             .find_character(CharacterId::create("hero").value())
+                             ->profiles.back()
+                             .model->expression_smoothing;
+        CHECK(sm.mode == CharacterExpressionSmoothingMode::SmoothDamp);
+        CHECK(sm.smooth_time_ms == 0);
+
+        auto doc_spring = document;
+        auto& spring_profiles = doc_spring["definitions"]["characters"][0]["profiles"];
+        spring_profiles.at(spring_profiles.size() - 1)["expressionSmoothing"] =
+            jsoncons::json::object(
+                {{"mode", "spring"}, {"stiffness", 250.0}, {"dampingRatio", 0.6}});
+        auto dec_spring = decode_compiled_project(doc_spring);
+        REQUIRE(dec_spring);
+        const auto& sp = dec_spring.value()
+                             .find_character(CharacterId::create("hero").value())
+                             ->profiles.back()
+                             .model->expression_smoothing;
+        CHECK(sp.mode == CharacterExpressionSmoothingMode::Spring);
+        CHECK(sp.stiffness == Catch::Approx(250.0));
+        CHECK(sp.damping_ratio == Catch::Approx(0.6));
+    }
+
     auto& wire_profile = (hero["profiles"]).at((hero["profiles"]).size() - 1);
     SECTION("Mixed blink targets")
     {
@@ -1119,6 +1177,21 @@ TEST_CASE(
     SECTION("Layered fields in a Model Profile")
     {
         wire_profile["layers"] = jsoncons::json::array();
+    }
+    SECTION("Invalid expressionSmoothing stiffness")
+    {
+        wire_profile["expressionSmoothing"] =
+            jsoncons::json::object({{"mode", "spring"}, {"stiffness", 2500.0}});
+    }
+    SECTION("Invalid expressionSmoothing dampingRatio")
+    {
+        wire_profile["expressionSmoothing"] =
+            jsoncons::json::object({{"mode", "spring"}, {"dampingRatio", 0.05}});
+    }
+    SECTION("Mismatched expressionSmoothing fields")
+    {
+        wire_profile["expressionSmoothing"] =
+            jsoncons::json::object({{"mode", "smooth-damp"}, {"stiffness", 180.0}});
     }
     CHECK_FALSE(decode_compiled_project(document));
 }

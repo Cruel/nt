@@ -517,6 +517,113 @@ function LayerMasks({
     </fieldset>
   );
 }
+function ExpressionSmoothingFields({
+  value,
+  onChange,
+}: {
+  value: Profile['expressionSmoothing'];
+  onChange: (value: Profile['expressionSmoothing']) => void;
+}) {
+  const { t } = useTranslation('workspace');
+  const mode = value?.mode === 'spring' ? 'spring' : 'smooth-damp';
+  const smoothTimeMs = value?.mode === 'spring' ? 120 : (value?.smoothTimeMs ?? 120);
+  const stiffness = value?.mode === 'spring' ? (value.stiffness ?? 180) : 180;
+  const dampingRatio = value?.mode === 'spring' ? (value.dampingRatio ?? 0.7) : 0.7;
+  const emitSmoothDamp = (ms: number) =>
+    onChange(ms === 120 ? undefined : { mode: 'smooth-damp', smoothTimeMs: ms });
+  const emitSpring = (nextStiffness: number, nextDampingRatio: number) =>
+    onChange({
+      mode: 'spring',
+      stiffness: nextStiffness === 180 ? undefined : nextStiffness,
+      dampingRatio: nextDampingRatio === 0.7 ? undefined : nextDampingRatio,
+    });
+  return (
+    <fieldset className="space-y-2 rounded border p-2">
+      <legend className="text-xs">{t('humanoidModel.expressionSmoothing')}</legend>
+      <Choice
+        label={t('humanoidModel.expressionSmoothingMode')}
+        required
+        value={mode}
+        options={[
+          { key: 'smooth-damp', label: t('humanoidModel.expressionSmoothingSmoothDamp') },
+          { key: 'spring', label: t('humanoidModel.expressionSmoothingSpring') },
+        ]}
+        onChange={(nextMode) => {
+          if (nextMode === 'spring') emitSpring(stiffness, dampingRatio);
+          else emitSmoothDamp(smoothTimeMs);
+        }}
+      />
+      {mode === 'smooth-damp' ? (
+        <NumberField
+          label={t('humanoidModel.expressionSmoothingSmoothTimeMs')}
+          value={smoothTimeMs}
+          min={0}
+          max={10000}
+          step={1}
+          onChange={emitSmoothDamp}
+        />
+      ) : (
+        <div className="grid grid-cols-2 gap-1">
+          <NumberField
+            label={t('humanoidModel.expressionSmoothingStiffness')}
+            value={stiffness}
+            min={1}
+            max={2000}
+            step="any"
+            onChange={(nextStiffness) => emitSpring(nextStiffness, dampingRatio)}
+          />
+          <NumberField
+            label={t('humanoidModel.expressionSmoothingDampingRatio')}
+            value={dampingRatio}
+            min={0.1}
+            max={2}
+            step="any"
+            onChange={(nextDampingRatio) => emitSpring(stiffness, nextDampingRatio)}
+          />
+        </div>
+      )}
+    </fieldset>
+  );
+}
+function ExpressionFadeOverrideField({
+  value,
+  onChange,
+}: {
+  value: number | undefined;
+  onChange: (value: number | undefined) => void;
+}) {
+  const { t } = useTranslation('workspace');
+  return (
+    <label className="block text-xs">
+      {t('humanoidModel.expressionFadeOverride')}
+      <div className="flex items-center gap-1">
+        <input
+          className={field}
+          type="number"
+          min={0}
+          max={10000}
+          step={1}
+          placeholder={t('humanoidModel.inheritProfileSmoothing')}
+          value={value ?? ''}
+          onChange={(e) => {
+            const raw = e.currentTarget.value.trim();
+            if (raw === '') {
+              onChange(undefined);
+              return;
+            }
+            const parsed = Number(raw);
+            if (Number.isFinite(parsed)) onChange(Math.min(10000, Math.max(0, Math.round(parsed))));
+          }}
+        />
+        {value !== undefined && (
+          <button className={button} type="button" onClick={() => onChange(undefined)}>
+            {t('humanoidModel.inheritProfileSmoothing')}
+          </button>
+        )}
+      </div>
+    </label>
+  );
+}
 function Automatic({
   profile,
   opts,
@@ -871,6 +978,10 @@ export function ModelCharacterProfileFields({
           onChange={(springWind) => onChange({ springWind })}
         />
       )}
+      <ExpressionSmoothingFields
+        value={profile.expressionSmoothing}
+        onChange={(expressionSmoothing) => onChange({ expressionSmoothing })}
+      />
       <fieldset className="space-y-2">
         <legend className="text-xs">Poses</legend>
         <button
@@ -1084,14 +1195,7 @@ export function ModelExpressionFields({
           onChange={(layerMask) => next({ layerMask })}
         />
       )}
-      <NumberField
-        label="Fade (ms)"
-        value={value?.fadeMs ?? 0}
-        min={0}
-        max={10000}
-        step={1}
-        onChange={(fadeMs) => next({ fadeMs: fadeMs || undefined })}
-      />
+      <ExpressionFadeOverrideField value={value?.fadeMs} onChange={(fadeMs) => next({ fadeMs })} />
       <Materials
         project={project}
         slots={opts?.textures ?? []}

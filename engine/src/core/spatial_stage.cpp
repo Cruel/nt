@@ -4660,7 +4660,9 @@ std::optional<Model> select_stage_cast_model(const CompiledProject& project,
         return std::nullopt;
     auto model = std::move(selected).value();
     model.character.emplace(
-        CharacterModelPresentation{.character = character.identity.id, .profile = profile->id});
+        CharacterModelPresentation{.character = character.identity.id,
+                                   .profile = profile->id,
+                                   .expression_smoothing = header.expression_smoothing});
     if (!apply_character_model_humanoid_profile(model, header))
         return std::nullopt;
     return model;
@@ -6541,6 +6543,11 @@ character_expression_weights(const std::map<std::string, float, std::less<>>& be
     }
     if (!fade)
         return result;
+    if (fade->smoothed) {
+        for (const auto& [name, value] : *fade->smoothed)
+            result.insert_or_assign(name, value);
+        return result;
+    }
     for (const auto& [name, _] : fade->from)
         result.try_emplace(name, base(name));
     for (auto& [name, value] : result) {
