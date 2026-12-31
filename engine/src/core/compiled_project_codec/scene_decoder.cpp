@@ -1,5 +1,6 @@
 #include "internal.hpp"
 #include "../audio_loop_codec.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/model_playback.hpp"
 #include "noveltea/core/particle_spawner.hpp"
 #include "noveltea/core/prepared_model.hpp"
@@ -479,6 +480,116 @@ decode_playback_target(Decoder& decoder, const jsoncons::json& value, std::strin
         }
     }
     return target;
+}
+
+// The timing fields that every eased Stage change shares.
+struct StageEaseTiming {
+    std::uint64_t duration_ms = 0;
+    TransitionEasing easing = TransitionEasing::Linear;
+    LayoutClockDomain clock = LayoutClockDomain::Gameplay;
+    bool skippable = true;
+    PresentationInstructionWait wait = ImmediateWait{};
+};
+
+static std::optional<StageEaseTiming>
+decode_stage_ease_timing(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
+{
+    const auto* duration_value = decoder.member(value, "durationMs", pointer);
+    const auto* easing_value = decoder.member(value, "easing", pointer);
+    const auto* clock_value = decoder.member(value, "clock", pointer);
+    const auto* skippable_value = decoder.member(value, "skippable", pointer);
+    const auto* await_value = decoder.member(value, "await", pointer);
+    const auto duration = duration_value
+                              ? decoder.unsigned_integer<std::uint64_t>(
+                                    *duration_value, pointer_child(pointer, "durationMs"))
+                              : std::nullopt;
+    const auto easing =
+        easing_value
+            ? decoder.enumeration<TransitionEasing>(*easing_value, pointer_child(pointer, "easing"),
+                                                    {{"linear", TransitionEasing::Linear},
+                                                     {"ease-in", TransitionEasing::EaseIn},
+                                                     {"ease-out", TransitionEasing::EaseOut},
+                                                     {"ease-in-out", TransitionEasing::EaseInOut}})
+            : std::nullopt;
+    const auto clock = clock_value ? decoder.enumeration<LayoutClockDomain>(
+                                         *clock_value, pointer_child(pointer, "clock"),
+                                         {{"gameplay", LayoutClockDomain::Gameplay},
+                                          {"unscaled", LayoutClockDomain::UnscaledPresentation}})
+                                   : std::nullopt;
+    const auto skippable =
+        skippable_value ? decoder.boolean(*skippable_value, pointer_child(pointer, "skippable"))
+                        : std::nullopt;
+    const auto await_flag =
+        await_value ? decoder.boolean(*await_value, pointer_child(pointer, "await")) : std::nullopt;
+    if (!duration || !easing || !clock || !skippable || !await_flag)
+        return std::nullopt;
+    StageEaseTiming timing{*duration, *easing, *clock, *skippable, ImmediateWait{}};
+    if (*await_flag)
+        timing.wait = PresentationCompletionWait{};
+    return timing;
+}
+
+static std::optional<StageTransformChange>
+decode_stage_transform_change(Decoder& decoder, const jsoncons::json& value,
+                              std::string_view pointer)
+{
+    const auto* set_value = decoder.member(value, "set", pointer);
+    const auto* clear_value = decoder.member(value, "clear", pointer);
+    const auto* reset_value = decoder.member(value, "resetAll", pointer);
+    const auto set_path = pointer_child(pointer, "set");
+    if (!set_value || !clear_value || !reset_value)
+        return std::nullopt;
+    if (!set_value->is_object()) {
+        decoder.error(k_code_type, "Expected a map of transform channels.", set_path);
+        return std::nullopt;
+    }
+    StageTransformChange change;
+    for (const auto& entry : set_value->object_range()) {
+        const auto name = std::string(entry.key());
+        const auto path = pointer_child(set_path, name);
+        auto* channel = name == "position"      ? &change.position
+                        : name == "rotationDeg" ? &change.rotation_deg
+                        : name == "scale"       ? &change.scale
+                                                : nullptr;
+        if (!channel) {
+            decoder.error(k_code_type, "Unknown transform channel.", path);
+            return std::nullopt;
+        }
+        const auto numbers = decoder.array<double>(
+            entry.value(), path, [&](const auto& number, const auto& number_path) {
+                return decoder.finite_number(number, number_path);
+            });
+        if (!numbers || numbers->size() != 3) {
+            decoder.error(k_code_type, "A transform channel requires a complete [x, y, z] vector.",
+                          path);
+            return std::nullopt;
+        }
+        *channel = Vec3{static_cast<float>(numbers->at(0)), static_cast<float>(numbers->at(1)),
+                        static_cast<float>(numbers->at(2))};
+    }
+    const auto clear_path = pointer_child(pointer, "clear");
+    const auto clear = decoder.array<StageNodeChannel>(
+        *clear_value, clear_path, [&](const auto& entry, const auto& entry_path) {
+            return decoder.enumeration<StageNodeChannel>(entry, entry_path,
+                                                         {{"position", StageNodeChannel::Position},
+                                                          {"rotation", StageNodeChannel::Rotation},
+                                                          {"scale", StageNodeChannel::Scale}});
+        });
+    const auto reset = decoder.boolean(*reset_value, pointer_child(pointer, "resetAll"));
+    if (!clear || !reset)
+        return std::nullopt;
+    for (const auto channel : *clear)
+        if (!change.clear.insert(channel).second) {
+            decoder.error(k_code_type, "A transform channel is cleared twice.", clear_path);
+            return std::nullopt;
+        }
+    change.reset_all = *reset;
+    if (const auto valid = validate_stage_transform_change(change); !valid) {
+        for (const auto& problem : valid.error())
+            decoder.error(problem.code, problem.message, std::string(pointer));
+        return std::nullopt;
+    }
+    return change;
 }
 
 static std::optional<StageMotionControl>
@@ -2964,40 +3075,9 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                 return std::nullopt;
             set.emplace(name, std::move(*decoded));
         }
-        const auto* duration_value = decoder.member(value, "durationMs", pointer);
-        const auto* easing_value = decoder.member(value, "easing", pointer);
-        const auto* clock_value = decoder.member(value, "clock", pointer);
-        const auto* skippable_value = decoder.member(value, "skippable", pointer);
-        const auto* await_value = decoder.member(value, "await", pointer);
-        const auto duration = duration_value
-                                  ? decoder.unsigned_integer<std::uint64_t>(
-                                        *duration_value, pointer_child(pointer, "durationMs"))
-                                  : std::nullopt;
-        const auto easing = easing_value ? decoder.enumeration<TransitionEasing>(
-                                               *easing_value, pointer_child(pointer, "easing"),
-                                               {{"linear", TransitionEasing::Linear},
-                                                {"ease-in", TransitionEasing::EaseIn},
-                                                {"ease-out", TransitionEasing::EaseOut},
-                                                {"ease-in-out", TransitionEasing::EaseInOut}})
-                                         : std::nullopt;
-        const auto clock = clock_value
-                               ? decoder.enumeration<LayoutClockDomain>(
-                                     *clock_value, pointer_child(pointer, "clock"),
-                                     {{"gameplay", LayoutClockDomain::Gameplay},
-                                      {"unscaled", LayoutClockDomain::UnscaledPresentation}})
-                               : std::nullopt;
-        const auto skippable =
-            skippable_value ? decoder.boolean(*skippable_value, pointer_child(pointer, "skippable"))
-                            : std::nullopt;
-        const auto await_flag = await_value
-                                    ? decoder.boolean(*await_value, pointer_child(pointer, "await"))
-                                    : std::nullopt;
-        if (!owner || !slot || !path || !clear || !reset || !duration || !easing || !clock ||
-            !skippable || !await_flag)
+        const auto timing = decode_stage_ease_timing(decoder, value, pointer);
+        if (!owner || !slot || !path || !clear || !reset || !timing)
             return std::nullopt;
-        PresentationInstructionWait wait = ImmediateWait{};
-        if (*await_flag)
-            wait = PresentationCompletionWait{};
         return SceneInstruction{SetCompositionInputsInstruction{std::move(*id),
                                                                 std::move(condition),
                                                                 *owner,
@@ -3005,11 +3085,34 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                                                                 std::move(set),
                                                                 std::move(*clear),
                                                                 *reset,
-                                                                *duration,
-                                                                *easing,
-                                                                *clock,
-                                                                *skippable,
-                                                                wait}};
+                                                                timing->duration_ms,
+                                                                timing->easing,
+                                                                timing->clock,
+                                                                timing->skippable,
+                                                                timing->wait}};
+    }
+    if (*kind == "set-stage-transform") {
+        if (!SCENE_FIELDS("await", "clear", "clock", "durationMs", "easing", "owner", "resetAll",
+                          "set", "skippable", "target"))
+            return std::nullopt;
+        const auto* owner_value = decoder.member(value, "owner", pointer);
+        auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
+                                                                   pointer_child(pointer, "owner"))
+                                 : std::nullopt;
+        auto target = decode_playback_target(decoder, value, pointer);
+        if (target && !target->address.composition_instances.empty()) {
+            decoder.error("spatial.invalid_transform_target",
+                          "A direct transform requires a public Stage Node.",
+                          pointer_child(pointer, "target"));
+            return std::nullopt;
+        }
+        auto change = decode_stage_transform_change(decoder, value, pointer);
+        const auto timing = decode_stage_ease_timing(decoder, value, pointer);
+        if (!owner || !target || !change || !timing)
+            return std::nullopt;
+        return SceneInstruction{SetStageTransformInstruction{
+            std::move(*id), std::move(condition), *owner, std::move(*target), std::move(*change),
+            timing->duration_ms, timing->easing, timing->clock, timing->skippable, timing->wait}};
     }
     if (*kind == "stage-motion") {
         const auto* mode_value = decoder.member(value, "mode", pointer);

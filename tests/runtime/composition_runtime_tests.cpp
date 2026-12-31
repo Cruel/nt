@@ -1140,7 +1140,7 @@ TEST_CASE("Validation warns when an easing returns to an ambient replace track",
             for (const auto& item : decoded.error())
                 UNSCOPED_INFO(item.json_pointer << ": " << item.message);
         REQUIRE(decoded);
-        return eased_input_diagnostics(*decoded.value().spatial(), decoded.value().scenes());
+        return eased_change_diagnostics(*decoded.value().spatial(), decoded.value().scenes());
     };
     CHECK(warnings(0).empty());
     const auto found = warnings(1000);

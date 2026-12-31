@@ -36,6 +36,8 @@ struct Model;
 struct StageNodeResolveFields {
     std::optional<bool> visible;
     std::optional<Vec3> position;
+    std::optional<Quaternion> rotation = std::nullopt;
+    std::optional<Vec3> scale = std::nullopt;
     std::optional<Light> light = std::nullopt;
     // The declaration, and one layer per hook, so clearing a Room value shows the Stage value.
     std::shared_ptr<const AudioSource> audio_source = {};

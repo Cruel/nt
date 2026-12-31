@@ -141,6 +141,24 @@ struct StageChannelWrites {
     bool operator==(const StageChannelWrites&) const = default;
 };
 using StageNodeChannelWrites = std::map<StageNodeKey, StageChannelWrites>;
+
+// One authored direct change of a public Stage Node. It applies `reset_all`, then `clear`, then the
+// set values. Rotation stays in degrees until admission, which knows the Stage space.
+struct StageTransformChange {
+    std::optional<Vec3> position = std::nullopt;
+    std::optional<Vec3> rotation_deg = std::nullopt;
+    std::optional<Vec3> scale = std::nullopt;
+    std::set<StageNodeChannel> clear = {};
+    bool reset_all = false;
+    [[nodiscard]] bool sets(StageNodeChannel channel) const noexcept
+    {
+        return channel == StageNodeChannel::Position   ? position.has_value()
+               : channel == StageNodeChannel::Rotation ? rotation_deg.has_value()
+               : channel == StageNodeChannel::Scale    ? scale.has_value()
+                                                       : false;
+    }
+    bool operator==(const StageTransformChange&) const = default;
+};
 // The channels that one direct change names, and the serial that it wrote them with.
 struct StageDirectWrite {
     std::uint64_t serial = 0;

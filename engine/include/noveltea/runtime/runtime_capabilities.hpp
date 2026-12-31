@@ -99,6 +99,10 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_stage_node_position(const core::StageMountSlotId& slot, std::string_view path,
                             Vec3 position);
+    // Sets the given channels. Without a slot, the path must match one Node of the draft.
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_stage_node_transform(const std::optional<core::StageMountSlotId>& slot,
+                             std::string_view path, const core::StageTransformChange& change);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_stage_node_light(const std::optional<core::StageMountSlotId>& slot, std::string_view path,
                          const core::LightOverride& patch);

@@ -136,6 +136,10 @@ public:
     seek_audio(core::AudioSeekTarget target, std::uint64_t time_ms) = 0;
     [[nodiscard]] virtual const core::TypedRuntimeUIViewState& current_view() const noexcept = 0;
     [[nodiscard]] virtual const core::StageSnapshot& controller_stage_snapshot() const noexcept = 0;
+    [[nodiscard]] virtual bool stage_channel_write_active(std::uint64_t) const noexcept
+    {
+        return false;
+    }
     [[nodiscard]] virtual std::shared_ptr<const core::ModelPoseInputs>
     model_playback_source(const core::StageNodeKey&) const
     {
@@ -170,6 +174,11 @@ public:
 
     [[nodiscard]] const core::CompositionInputs*
     published_composition_inputs(const core::StageNodeKey& key) const;
+    // Whether easing this change would show anything: the picture still moves on a named channel,
+    // or lands somewhere else. Call before the change is saved.
+    [[nodiscard]] bool
+    stage_transform_change_visible(const core::StageNodeKey& key,
+                                   const core::StageTransformChange& change) const;
     void bind_services(RuntimeCommandGatewayServices* services) noexcept { m_services = services; }
     void bind_profile(RuntimeProfileProgression& profile) noexcept { m_profile = &profile; }
     void set_controller_precommit(bool active) noexcept { m_controller_precommit = active; }

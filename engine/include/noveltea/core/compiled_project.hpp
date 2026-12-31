@@ -24,6 +24,7 @@
 #include "noveltea/core/spatial_math.hpp"
 #include "noveltea/core/stage_audio.hpp"
 #include "noveltea/core/stage_light.hpp"
+#include "noveltea/core/stage_node_key.hpp"
 #include "noveltea/core/stage_parameter.hpp"
 #include "noveltea/core/audio_filter_parameters.hpp"
 #include "noveltea/core/composition_value.hpp"
@@ -2137,6 +2138,18 @@ struct SetCompositionInputsInstruction {
     bool skippable = true;
     PresentationInstructionWait wait = ImmediateWait{};
 };
+struct SetStageTransformInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    ScenePresentationOwner owner = ScenePresentationOwner::Invocation;
+    StageMotionInstructionTarget target;
+    StageTransformChange change;
+    std::uint64_t duration_ms = 0;
+    TransitionEasing easing = TransitionEasing::Linear;
+    LayoutClockDomain clock = LayoutClockDomain::Gameplay;
+    bool skippable = true;
+    PresentationInstructionWait wait = ImmediateWait{};
+};
 struct SetStageLightInstruction {
     SceneStepId id;
     std::optional<Condition> condition;
@@ -2365,22 +2378,24 @@ struct RunStageActivityInstruction {
     std::optional<SceneStepId> on_cancel;
     std::optional<SceneStepId> on_fault;
 };
-using SceneInstruction = std::variant<
-    SetBackgroundInstruction, ActorCueInstruction, CallSceneSceneInstruction,
-    StartDetachedSceneInstruction, CallDialogueSceneInstruction, ResumeDialogueSceneInstruction,
-    ShowTextInstruction, AudioCueInstruction, GameplayEffectBatchSceneInstruction,
-    RuntimeWorldTransactionSceneInstruction, DirectedRoomChangeSceneInstruction,
-    NavigationAttemptSceneInstruction, CallInteractionSceneInstruction, RunLuaSceneInstruction,
-    WaitDurationInstruction, WaitInputInstruction, WaitConditionInstruction,
-    WaitOperationInstruction, WaitAudioInstruction, WaitLayoutSignalInstruction,
-    ConditionalBranchInstruction, ChoiceSceneInstruction, SetLayoutInstruction,
-    MaterialParameterInstruction, PostprocessEffectInstruction, StageMotionInstruction,
-    TransitionGroupInstruction, SetCompositionInputsInstruction, WaitCompositionSignalInstruction,
-    MountStageInstruction, UnmountStageInstruction, RunStageActivityInstruction,
-    AudioFilterInstruction, StagePlaybackInstruction, VideoPlaybackInstruction,
-    WaitPlaybackInstruction, ModelPlaybackInstruction, SetStageLightInstruction,
-    SetStageParametersInstruction, SetStageAudioInstruction, SetParticleEmittingInstruction,
-    TriggerParticleBurstInstruction, InjectStageImpulseInstruction, PlayVideoInstruction>;
+using SceneInstruction =
+    std::variant<SetBackgroundInstruction, ActorCueInstruction, CallSceneSceneInstruction,
+                 StartDetachedSceneInstruction, CallDialogueSceneInstruction,
+                 ResumeDialogueSceneInstruction, ShowTextInstruction, AudioCueInstruction,
+                 GameplayEffectBatchSceneInstruction, RuntimeWorldTransactionSceneInstruction,
+                 DirectedRoomChangeSceneInstruction, NavigationAttemptSceneInstruction,
+                 CallInteractionSceneInstruction, RunLuaSceneInstruction, WaitDurationInstruction,
+                 WaitInputInstruction, WaitConditionInstruction, WaitOperationInstruction,
+                 WaitAudioInstruction, WaitLayoutSignalInstruction, ConditionalBranchInstruction,
+                 ChoiceSceneInstruction, SetLayoutInstruction, MaterialParameterInstruction,
+                 PostprocessEffectInstruction, StageMotionInstruction, TransitionGroupInstruction,
+                 SetCompositionInputsInstruction, WaitCompositionSignalInstruction,
+                 MountStageInstruction, UnmountStageInstruction, RunStageActivityInstruction,
+                 AudioFilterInstruction, StagePlaybackInstruction, VideoPlaybackInstruction,
+                 WaitPlaybackInstruction, ModelPlaybackInstruction, SetStageTransformInstruction,
+                 SetStageLightInstruction, SetStageParametersInstruction, SetStageAudioInstruction,
+                 SetParticleEmittingInstruction, TriggerParticleBurstInstruction,
+                 InjectStageImpulseInstruction, PlayVideoInstruction>;
 struct SceneEventTimeline {
     std::string track_id;
     std::uint64_t start_ms = 0;

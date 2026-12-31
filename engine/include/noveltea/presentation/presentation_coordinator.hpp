@@ -140,6 +140,8 @@ public:
     [[nodiscard]] const PresentationCheckpointStatus& checkpoint_status() const noexcept;
     [[nodiscard]] std::optional<RuntimePresentationSnapshot> desired_snapshot() const;
     [[nodiscard]] bool has_active_visual_operation() const noexcept;
+    // Whether the operation that made this Stage channel write still runs.
+    [[nodiscard]] bool stage_channel_write_active(std::uint64_t serial) const noexcept;
 
 private:
     struct Record {

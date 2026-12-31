@@ -765,7 +765,7 @@ Json compile_native_compiled_project(const Json& project, const Json* source_rev
         const auto& spatial = *decoded.value().spatial();
         core::append_diagnostics(*warnings, core::hidden_binding_diagnostics(spatial));
         core::append_diagnostics(*warnings,
-                                 core::eased_input_diagnostics(spatial, decoded.value().scenes()));
+                                 core::eased_change_diagnostics(spatial, decoded.value().scenes()));
     }
     if (effective_materials && warnings && decoded.value().feature_contract())
         core::append_diagnostics(*warnings,

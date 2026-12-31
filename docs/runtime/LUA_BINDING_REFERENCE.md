@@ -125,6 +125,25 @@ player builds the functions exist and do nothing. New VMs inherit the same Conso
 - **Ranges:** a value outside the range of a parameter that it reaches is rejected. `min` and `max` of an
   input are Editor hints and are not checked.
 
+## Node transforms in resolve hooks
+
+`noveltea.stage_presentation.set_node_transform([slot,] path, patch)` sets local transform channels of one
+public Node in the draft:
+
+```lua
+draft:set_node_transform('rig/witness', {
+    position = {x = 0, y = 0, z = 2},
+    rotation_deg = {x = 0, y = 30, z = 0},
+})
+```
+
+- A Stage hook leaves out `slot`. A Room hook names it. Without it, the path must match one Node in the
+  draft.
+- Each vector needs `x`, `y` and `z`. A Canvas Node needs zero `x` and `y` in `rotation_deg`.
+- The Room layer applies over the Stage layer, one channel at a time. A saved override wins over both.
+- Any other field or argument is rejected, including timing, waiting and ownership. A rejected call
+  changes nothing. `set_node_position` sets only the position and always takes the slot.
+
 ## Camera Selection in resolve hooks
 
 `noveltea.stage_presentation.set_camera([slot,] camera_path, options)` chooses the Camera of one

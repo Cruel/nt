@@ -192,6 +192,27 @@
     "ease-out": "⟦Ease out⟧",
     "ease-in-out": "⟦Ease in/out⟧"
   },
+  "stageTransform": {
+    "title": "⟦Set Stage transform⟧",
+    "add": "⟦Add Stage transform⟧",
+    "target": "⟦Stage Node⟧",
+    "resetAll": "⟦Reset position, rotation and scale first⟧",
+    "keep": "⟦Keep⟧",
+    "set": "⟦Set⟧",
+    "clear": "⟦Clear override⟧",
+    "position": "⟦Position⟧",
+    "rotationDeg": "⟦Rotation (degrees)⟧",
+    "scale": "⟦Scale⟧",
+    "axis": "⟦{{channel}} {{axis}}⟧",
+    "preview": "⟦Preview time (ms)⟧",
+    "previewUnavailable": "⟦No preview: the target is not one known Node.⟧",
+    "returnsToAmbient": "⟦Ambient Motion Entry \"{{entry}}\" replaces this channel, so the picture returns to its track when the easing ends.⟧",
+    "issues": {
+      "canvasAxis": "⟦A Canvas Node rotates around Z only. Set X and Y to 0.⟧",
+      "scaleCrossesZero": "⟦An eased scale cannot reach or cross zero. Use a duration of 0 to change its sign.⟧",
+      "clipNeedsIsolation": "⟦This turns a child clip away from the axes. Flatten the Node that owns the clip and give it bounds.⟧"
+    }
+  },
   "stageImpulse": {
     "title": "⟦Inject Stage impulse⟧",
     "add": "⟦Add Stage impulse⟧",

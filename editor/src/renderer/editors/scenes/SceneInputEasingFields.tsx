@@ -8,16 +8,16 @@ import {
   type SceneStepData,
 } from '../../../shared/project-schema/authoring-scenes';
 
-type Step = Extract<SceneStepData, { type: 'set-composition-inputs' }>;
+type Step = Extract<SceneStepData, { type: 'set-composition-inputs' | 'set-stage-transform' }>;
 
-export function SceneInputEasingFields({
+export function SceneInputEasingFields<T extends Step>({
   sceneId,
   step,
   replace,
 }: {
   sceneId: string;
-  step: Step;
-  replace: (step: Step) => void;
+  step: T;
+  replace: (step: T) => void;
 }) {
   const { t } = useTranslation('workspace');
   const instant = step.durationMs === 0;

@@ -1251,6 +1251,27 @@
       },
       "methods": []
     },
+    "StageTransformDraftPatch": {
+      "description": "Local transform channels to set in a resolve hook. Example: {position={x=1, y=0, z=0}, scale={x=2, y=2, z=2}}.",
+      "fields": {
+        "position": {
+          "type": "{x: number, y: number, z: number}",
+          "description": "Complete position relative to the parent Node.",
+          "optional": true
+        },
+        "rotation_deg": {
+          "type": "{x: number, y: number, z: number}",
+          "description": "Complete YXZ rotation in degrees. A Canvas Node requires zero x and y.",
+          "optional": true
+        },
+        "scale": {
+          "type": "{x: number, y: number, z: number}",
+          "description": "Complete scale.",
+          "optional": true
+        }
+      },
+      "methods": []
+    },
     "CompositionInputOptions": {
       "description": "Options for saved input changes. Example: {duration_ms=3000, easing=\"ease-out\", clear={\"wind\"}}.",
       "fields": {
@@ -4347,6 +4368,44 @@
             "RoomComposition"
           ],
           "description": "Sets derived Stage Node local position on the mounted slot draft."
+        },
+        {
+          "name": "noveltea.stage_presentation.set_node_transform",
+          "kind": "function",
+          "vm": "runtime",
+          "binding": "live",
+          "access": "draft",
+          "yields": false,
+          "returnConvention": "mutation",
+          "params": [
+            {
+              "name": "slot_or_path",
+              "type": "string"
+            },
+            {
+              "name": "path_or_patch",
+              "type": "string|StageTransformDraftPatch"
+            },
+            {
+              "name": "patch",
+              "type": "StageTransformDraftPatch",
+              "optional": true
+            }
+          ],
+          "returns": [
+            {
+              "name": "ok",
+              "type": "boolean"
+            },
+            {
+              "name": "err",
+              "type": "string|nil"
+            }
+          ],
+          "profiles": [
+            "RoomComposition"
+          ],
+          "description": "Sets derived local transform channels of one public Stage Node of the admitted Room/Stage draft: ([slot,] path, patch). A Room hook overrides a Stage hook, and a saved override wins over both. A Canvas Node rotates around Z only. The change applies at once and is not saved."
         },
         {
           "name": "noveltea.stage_presentation.set_light",

@@ -1045,6 +1045,37 @@ resolved_node_position(const std::optional<core::RoomPresentationResolution>& ro
     return node == draft->nodes.end() ? std::nullopt : node->second.position;
 }
 
+// An inherited Scene's committed track covers the mount with its own layer. A later direct write of
+// the mount must show, so the layers give up the channels that it names.
+core::Result<void, core::Diagnostics>
+uncover_scene_transform_layers(const core::CompiledProject& project, core::SessionState& state,
+                               const core::StageNodeKey& key, const core::StageDirectWrite& write)
+{
+    std::vector<std::pair<core::StageNodeKey, core::TransformOverride>> layers;
+    for (const auto& [layer, value] : state.stage_desired_state()) {
+        if (layer.mount == key.mount || layer.address != key.address ||
+            !std::holds_alternative<core::ScenePresentationOwner>(layer.mount.owner))
+            continue;
+        const auto mount =
+            resolve_model_playback_mount(project, state, layer.mount.owner, layer.mount.slot);
+        if (!mount || mount->key != key.mount)
+            continue;
+        auto kept = value;
+        if (write.names(core::StageNodeChannel::Position))
+            kept.position.reset();
+        if (write.names(core::StageNodeChannel::Rotation))
+            kept.rotation.reset();
+        if (write.names(core::StageNodeChannel::Scale))
+            kept.scale.reset();
+        if (kept != value)
+            layers.emplace_back(layer, kept);
+    }
+    for (auto& [layer, kept] : layers)
+        if (auto changed = state.set_stage_node_transform(project, layer, kept, true); !changed)
+            return changed;
+    return core::Result<void, core::Diagnostics>::success();
+}
+
 std::optional<core::MotionTrack> resolve_stage_motion_track(const core::SpatialDefinitions* spatial,
                                                             const core::Stage* stage,
                                                             const core::StageNodeAddress& address,
@@ -3203,6 +3234,66 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     stage_pending_presentation(PendingSpatialCutOperation{}, source_state,
                                                source_room);
                     return core::FlowPresentationBoundaryOutcome{};
+                } else if constexpr (std::is_same_v<T,
+                                                    core::compiled::SetStageTransformInstruction>) {
+                    auto owner = resolve_scene_presentation_owner(m_state, *frame, value.owner);
+                    if (!owner)
+                        return fault(owner.error());
+                    const auto mount = resolve_model_playback_mount(
+                        m_project, m_state, *owner.value_if(), value.target.slot);
+                    if (!mount)
+                        return fault(execution_error("spatial.invalid_transform_target",
+                                                     "Target Stage mount is unavailable."));
+                    if (enclosing_isolated_scene(m_project, m_state) &&
+                        std::holds_alternative<core::ContinuousStagePresentationOwner>(
+                            mount->key.owner))
+                        return fault(execution_error(
+                            "execution.scene_continuous_stage_isolated",
+                            "An isolated Scene cannot mutate the Current Room's continuous Stage"));
+                    const core::StageNodeKey key{mount->key, value.target.address};
+                    const bool eases = value.duration_ms != 0 &&
+                                       !(fast_forward && value.skippable) &&
+                                       m_gateway.stage_transform_change_visible(key, value.change);
+                    const core::SessionState source_state = m_state;
+                    const auto source_room = m_room_presentation;
+                    auto written =
+                        m_state.change_stage_node_transform(m_project, key, value.change);
+                    if (!written)
+                        return fault(written.error());
+                    if (auto uncovered = uncover_scene_transform_layers(m_project, m_state, key,
+                                                                        *written.value_if());
+                        !uncovered) {
+                        m_state = source_state;
+                        return fault(uncovered.error());
+                    }
+                    if (!eases) {
+                        if (auto advanced =
+                                commit(frame->scene, step, {sequential, core::SceneStepReady{}})) {
+                            m_state = source_state;
+                            return advanced;
+                        }
+                        stage_pending_presentation(PendingSpatialCutOperation{}, source_state,
+                                                   source_room);
+                        return core::FlowPresentationBoundaryOutcome{};
+                    }
+                    auto completion =
+                        advance_scene_for_presentation(frame->scene, step, sequential, value.wait);
+                    if (!completion) {
+                        m_state = source_state;
+                        return fault(completion.error());
+                    }
+                    stage_pending_presentation(
+                        PendingDirectTransformOperation{
+                            core::StageNodeOperationTarget{key.address, key.mount},
+                            std::move(written).value(),
+                            std::chrono::milliseconds{value.duration_ms}, value.skippable,
+                            value.clock, value.easing, *completion.value_if()},
+                        source_state, source_room);
+                    return completion.value_if()->has_value()
+                               ? std::optional<core::FlowRunOutcome>{core::FlowBlockedOutcome{
+                                     *m_state.blocker()}}
+                               : std::optional<core::FlowRunOutcome>{
+                                     core::FlowPresentationBoundaryOutcome{}};
                 } else if constexpr (std::is_same_v<T, core::compiled::PlayVideoInstruction>) {
                     auto resolved_owner =
                         resolve_scene_presentation_owner(m_state, *frame, value.owner);

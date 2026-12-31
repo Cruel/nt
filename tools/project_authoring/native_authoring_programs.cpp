@@ -368,6 +368,15 @@ Json typed_parameter(const Json& interfaces, const Json& source)
     return Json::object({{"type", type}, {"value", normalized}});
 }
 
+void lower_stage_ease_timing(Json& result, const Json& step)
+{
+    for (const auto& [name, fallback] :
+         {std::pair{"durationMs", Json(0)}, std::pair{"easing", Json("linear")},
+          std::pair{"clock", Json("gameplay")}, std::pair{"skippable", Json(true)},
+          std::pair{"await", Json(false)}})
+        result[name] = step.contains(name) ? step.at(name) : fallback;
+}
+
 Json scene_step(const Json& project, const NativeMessageProjection& messages,
                 const Json& material_interfaces, const Json& step, const std::string& path)
 {
@@ -578,11 +587,13 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
             result["clear"] = Json::array();
         if (!result.contains("resetAll"))
             result["resetAll"] = false;
-        for (const auto& [name, fallback] :
-             {std::pair{"durationMs", Json(0)}, std::pair{"easing", Json("linear")},
-              std::pair{"clock", Json("gameplay")}, std::pair{"skippable", Json(true)},
-              std::pair{"await", Json(false)}})
-            result[name] = step.contains(name) ? step.at(name) : fallback;
+        lower_stage_ease_timing(result, step);
+    } else if (type == "set-stage-transform") {
+        result.merge_or_update(static_cast<const Json&>(fields(step, {"owner", "target"})));
+        result["set"] = step.contains("set") ? step.at("set") : Json::object();
+        result["clear"] = step.contains("clear") ? step.at("clear") : Json::array();
+        result["resetAll"] = step.contains("resetAll") ? step.at("resetAll") : Json(false);
+        lower_stage_ease_timing(result, step);
     } else if (type == "stage-motion") {
         result["owner"] = step.at("owner");
         result["target"] = step.at("target");

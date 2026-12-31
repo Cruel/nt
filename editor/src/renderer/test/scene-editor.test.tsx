@@ -221,6 +221,117 @@ describe('SceneEditor', () => {
     await waitFor(() => expect(current()).toMatchObject({ durationMs: 3000, await: true }));
   });
 
+  it('authors a direct Stage transform with diagnostics, a preview and Undo', async () => {
+    const project = createAuthoringProject();
+    const stage = defaultStageData();
+    stage.space = 'canvas-2d';
+    stage.motionTracks = [
+      {
+        id: 'sway',
+        durationMs: 100,
+        loop: 'loop',
+        blend: 'replace',
+        root: {
+          type: 'keyframes',
+          durationMs: 100,
+          target: 'self',
+          property: 'position',
+          frames: [
+            { timeMs: 0, value: [0, 0, 0] },
+            { timeMs: 100, value: [1, 0, 0] },
+          ],
+        },
+      },
+    ] as unknown as typeof stage.motionTracks;
+    stage.nodes = [
+      {
+        id: 'rig',
+        children: [
+          {
+            id: 'card',
+            transform: { position: [10, 0, 0] },
+            motion: [{ id: 'breeze', track: { kind: 'inline', id: 'sway' } }],
+            compositing: { clip: [0, 0, 5, 5] as never },
+          },
+        ],
+      },
+      { id: 'badge', composition: { $ref: { collection: 'compositions', id: 'badge' } } },
+    ];
+    project.compositions.badge = {
+      id: 'badge',
+      label: 'Badge',
+      data: { nodes: [{ id: 'inner' }] } as never,
+    };
+    project.stages.wall = { id: 'wall', label: 'Wall', data: stage };
+    project.sessionStages = [
+      { slotId: 'main', stage: { $ref: { collection: 'stages', id: 'wall' } } },
+    ];
+    project.scenes.opening = { id: 'opening', label: 'Opening', data: defaultSceneData('Opening') };
+    admitNativeRendererCommandFixture(project);
+    render(<SceneEditor tab={tab} />);
+    const current = () =>
+      useProjectStore
+        .getState()
+        .admittedProject?.scenes.opening?.data.events.find(
+          (step) => step.type === 'set-stage-transform',
+        );
+    const choose = async (box: string, option: string) => {
+      (await screen.findByRole('combobox', { name: box })).focus();
+      await userEvent.keyboard('{ArrowDown}');
+      await userEvent.click(await screen.findByRole('option', { name: option }));
+    };
+    const enter = (field: HTMLElement, value: string) => {
+      fireEvent.change(field, { target: { value } });
+      fireEvent.blur(field);
+    };
+
+    await userEvent.click(screen.getByRole('button', { name: 'Add step' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Add Stage transform' }));
+    await waitFor(() =>
+      expect(current()).toMatchObject({
+        owner: 'runtime-session',
+        target: { slotId: 'main', address: { compositionInstances: [], terminal: ['rig'] } },
+      }),
+    );
+    // Composition internals are private.
+    screen.getByRole('combobox', { name: 'Stage Node' }).focus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(await screen.findByRole('option', { name: 'main / badge' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /inner/ })).toBeNull();
+    await userEvent.click(screen.getByRole('option', { name: 'main / rig/card' }));
+    await waitFor(() =>
+      expect(current()).toMatchObject({ target: { address: { terminal: ['rig', 'card'] } } }),
+    );
+
+    enter(await screen.findByLabelText('Position X'), '30');
+    await waitFor(() => expect(current()).toMatchObject({ set: { position: [30, 0, 0] } }));
+    expect(screen.queryByText(/breeze/)).toBeNull();
+    enter(screen.getByLabelText('Easing duration (ms)'), '1000');
+    expect(await screen.findByText(/breeze.*replaces this channel/)).toBeInTheDocument();
+
+    fireEvent.change(await screen.findByLabelText('Preview time (ms)'), {
+      target: { value: '250' },
+    });
+    expect(screen.getByTestId('stage-transform-sample')).toHaveTextContent('15, 0, 0');
+
+    await choose('Rotation (degrees)', 'Set');
+    expect(await screen.findByLabelText('Rotation (degrees) X')).toBeDisabled();
+    enter(screen.getByLabelText('Rotation (degrees) Z'), '30');
+    expect(await screen.findByText(/turns a child clip/)).toBeInTheDocument();
+    await choose('Rotation (degrees)', 'Clear override');
+    await waitFor(() =>
+      expect(current()).toMatchObject({ set: { position: [30, 0, 0] }, clear: ['rotation'] }),
+    );
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(current()).not.toMatchObject({ clear: ['rotation'] });
+    await act(async () => {
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    });
+    expect(current()).toMatchObject({ clear: ['rotation'] });
+  });
+
   it('authors particle steps and impulses on a Particle Emitter', async () => {
     const project = createAuthoringProject();
     const stage = defaultStageData();

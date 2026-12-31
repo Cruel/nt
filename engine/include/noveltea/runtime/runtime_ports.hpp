@@ -367,6 +367,11 @@ public:
     [[nodiscard]] virtual const core::PresentationCheckpointStatus&
     checkpoint_status() const noexcept = 0;
     [[nodiscard]] virtual bool has_active_visual_operation() const noexcept { return false; }
+    // Whether the operation that made this Stage channel write still runs.
+    [[nodiscard]] virtual bool stage_channel_write_active(std::uint64_t) const noexcept
+    {
+        return false;
+    }
     [[nodiscard]] virtual bool
     presentation_operation_active(core::PresentationOperationId) const noexcept
     {

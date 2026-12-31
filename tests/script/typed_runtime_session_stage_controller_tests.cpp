@@ -7,6 +7,8 @@
 #include "noveltea/core/save_state_text_codec.hpp"
 #include "noveltea/runtime/runtime_command_gateway.hpp"
 #include "noveltea/script/stage_controller_context.hpp"
+#include <catch2/catch_approx.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 namespace noveltea::script::test {
 using namespace runtime_session_fixture;
@@ -645,6 +647,47 @@ TEST_CASE("Inherited Camera offset survives Load and Rollback and one position w
             scene["terminal"] = parse(R"json({"kind":"return","outcome":null})json");
             document["definitions"]["scenes"].push_back(std::move(scene));
         }
+        const auto cue_scene = [&](const char* id, const char* cues) {
+            auto scene = document["definitions"]["scenes"][0];
+            scene["id"] = id;
+            scene["stage"] = parse(R"json({"kind":"inherited"})json");
+            auto steps = parse(cues);
+            for (auto& cue : steps.array_range()) {
+                if (cue["kind"] == "wait-input")
+                    continue;
+                cue["target"] = parse(R"json({"slotId":"shared",
+                    "address":{"compositionInstances":[],"terminal":["rig","wide"]}})json");
+                cue["skippable"] = true;
+                cue["await"] = false;
+                cue["clock"] = "gameplay";
+                if (cue["kind"] != "set-stage-transform")
+                    continue;
+                for (const auto& [name, fallback] : {std::pair{"set", "{}"},
+                                                     {"clear", "[]"},
+                                                     {"resetAll", "false"},
+                                                     {"durationMs", "0"},
+                                                     {"easing", "\"linear\""}})
+                    if (!cue.contains(name))
+                        cue[name] = parse(fallback);
+            }
+            scene["program"]["events"] = scene_events(std::move(steps));
+            scene["terminal"] = parse(R"json({"kind":"return","outcome":null})json");
+            document["definitions"]["scenes"].push_back(std::move(scene));
+        };
+        cue_scene("aim", R"json([{"id":"a","kind":"set-stage-transform","owner":"active-room",
+            "set":{"rotationDeg":[0,10,0]}}])json");
+        cue_scene("land", R"json([{"id":"a","kind":"set-stage-transform","owner":"active-room",
+            "set":{"position":[2,0,0]}}])json");
+        cue_scene("release", R"json([{"id":"a","kind":"set-stage-transform","owner":"active-room",
+            "clear":["position"]}])json");
+        cue_scene("reset", R"json([{"id":"a","kind":"set-stage-transform","owner":"active-room",
+            "resetAll":true}])json");
+        cue_scene("cover", R"json([
+            {"id":"track","kind":"stage-motion","mode":"once","owner":"invocation",
+             "track":{"kind":"record","id":"turn"},"persistence":"commit","playbackRate":1},
+            {"id":"a","kind":"set-stage-transform","owner":"invocation",
+             "set":{"rotationDeg":[0,10,0]}},
+            {"id":"hold","kind":"wait-input","skippable":true}])json");
         document["flowPrediction"] = nullptr;
         document["resources"]["scripts"].push_back(parse(
             R"json({"id":"rig-controller","source":{"kind":"inline-lua","source":"return {}"}})json"));
@@ -724,6 +767,12 @@ TEST_CASE("Inherited Camera offset survives Load and Rollback and one position w
             rig,
             {core::ControllerTransition{
                 core::ControllerStartTransient{make_id<core::SceneIdTag>(scene)}}}});
+    };
+    // Each change publishes before the Scene goes on or returns to the Room.
+    const auto play_out = [&](const char* scene) {
+        play(scene);
+        for (int i = 0; i < 4; ++i)
+            send(core::AdvanceTimeInput{std::chrono::milliseconds{1}});
     };
     const auto navigate = [](const char* exit) {
         return core::NavigateRoomInput{make_id<core::RoomExitIdTag>(exit)};
@@ -883,6 +932,31 @@ TEST_CASE("Inherited Camera offset survives Load and Rollback and one position w
         commit(wide, {.position = Vec3{2, 0, 0}});
         CHECK(offset() == Vec3{});
         near(pose(*published, wide).local.position, {2, 0, 0});
+    }
+    SECTION("a Scene transform keeps the offset unless it names the position")
+    {
+        play_out("aim");
+        CHECK(offset() == inherited);
+        near(world(wide), held);
+        // Clearing a position that no override holds still consumes the offset.
+        const auto* consumer = GENERATE("land", "release", "reset");
+        CAPTURE(consumer);
+        play_out(consumer);
+        CHECK(offset() == Vec3{});
+        near(pose(*published, wide).local.position,
+             std::string_view{consumer} == "land" ? Vec3{2, 0, 0} : Vec3{});
+    }
+    SECTION("a Scene transform shows over the track layer that its invocation committed")
+    {
+        play_out("cover");
+        const auto shown = pose(*published, wide).local.rotation;
+        const auto wanted = core::euler_yxz_degrees({0, 10, 0});
+        CHECK(shown.y == Catch::Approx(wanted.y));
+        CHECK(shown.w == Catch::Approx(wanted.w));
+        // The mount owns the value, so it outlives the invocation.
+        CHECK(fixture.session->presentation_state().stage_desired_state().at(wide).rotation ==
+              wanted);
+        CHECK(offset() == inherited);
     }
     SECTION("a reset shows the authored position")
     {

@@ -409,6 +409,7 @@ add_executable(noveltea_script_lua_tests
     script/typed_runtime_session_room_interaction_tests.cpp
     script/typed_runtime_session_script_api_tests.cpp
     script/typed_runtime_session_stage_controller_tests.cpp
+    script/typed_runtime_session_stage_transform_tests.cpp
 )
 target_include_directories(noveltea_script_lua_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/engine/src"
@@ -446,6 +447,7 @@ if(NOVELTEA_ENABLE_CI_UNITY_GROUPS)
         script/typed_runtime_session_rollback_lifecycle_tests.cpp
         script/typed_runtime_session_script_api_tests.cpp
         script/typed_runtime_session_stage_controller_tests.cpp
+        script/typed_runtime_session_stage_transform_tests.cpp
         PROPERTIES UNITY_GROUP "typed_runtime_session_tests_a"
     )
     set_source_files_properties(

@@ -2469,6 +2469,30 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     skippable: z.boolean(),
     await: z.boolean(),
   }),
+  strict({
+    ...sceneInstructionCommon,
+    kind: z.literal('set-stage-transform'),
+    owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+    target: strict({
+      slotId: id,
+      address: strict({
+        compositionInstances: z.array(z.array(id).min(1)).max(0),
+        terminal: z.array(id).min(1).max(128),
+      }),
+    }),
+    set: strict({
+      position: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
+      rotationDeg: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
+      scale: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
+    }),
+    clear: z.array(z.enum(['position', 'rotation', 'scale'])),
+    resetAll: z.boolean(),
+    durationMs: z.number().int().nonnegative(),
+    easing: z.enum(['linear', 'ease-in', 'ease-out', 'ease-in-out']),
+    clock: z.enum(['gameplay', 'unscaled']),
+    skippable: z.boolean(),
+    await: z.boolean(),
+  }),
   z.discriminatedUnion('mode', [
     strict({
       ...sceneInstructionCommon,

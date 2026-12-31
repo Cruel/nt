@@ -169,6 +169,7 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "material.parameter-override",
                                                    "material.texture-override",
                                                    "scene.material-value",
+                                                   "scene.stage-transform-change",
                                                    "spatial.camera-id",
                                                    "spatial.model-node-visibility-count",
                                                    "spatial.model-playback-command",
@@ -1373,6 +1374,35 @@ class Validator {
                     issue(errors, path + "/keyframes/" + std::to_string(i) + "/timeMs",
                           "semantic." + id,
                           "Hotspot motion keyframe times must be strictly increasing.");
+        } else if (id == "scene.stage-transform-change") {
+            if (!value || !value->is_object())
+                return;
+            const auto member = [&](const char* name) -> const Json* {
+                return value->contains(name) ? &value->at(name) : nullptr;
+            };
+            const auto* set = member("set");
+            const auto* clear = member("clear");
+            const auto* reset = member("resetAll");
+            const bool sets = set && set->is_object() && !set->empty();
+            const bool clears = clear && clear->is_array() && !clear->empty();
+            if (!sets && !clears && !(reset && reset->is_bool() && reset->as<bool>()))
+                issue(errors, path + "/set", "semantic." + id,
+                      "Set, clear or reset at least one transform channel.");
+            if (!clears)
+                return;
+            std::set<std::string> cleared;
+            for (std::size_t i = 0; i < clear->size(); ++i) {
+                if (!clear->at(i).is_string())
+                    continue;
+                const auto channel = clear->at(i).as<std::string>();
+                const auto at = path + "/clear/" + std::to_string(i);
+                if (!cleared.insert(channel).second)
+                    issue(errors, at, "semantic." + id,
+                          "Transform channel " + channel + " is cleared twice.");
+                if (sets && set->contains(channel == "rotation" ? "rotationDeg" : channel))
+                    issue(errors, at, "semantic." + id,
+                          "Transform channel " + channel + " cannot be both set and cleared.");
+            }
         } else if (id == "spatial.model-playback-command") {
             if (!value || !value->is_object() || !value->contains("action"))
                 return;

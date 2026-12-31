@@ -192,6 +192,27 @@
     "ease-out": "Desaceleração",
     "ease-in-out": "Aceleração/desaceleração"
   },
+  "stageTransform": {
+    "title": "Definir transformação do Stage",
+    "add": "Adicionar transformação do Stage",
+    "target": "Node do Stage",
+    "resetAll": "Redefinir posição, rotação e escala primeiro",
+    "keep": "Manter",
+    "set": "Definir",
+    "clear": "Limpar substituição",
+    "position": "Posição",
+    "rotationDeg": "Rotação (graus)",
+    "scale": "Escala",
+    "axis": "{{channel}} {{axis}}",
+    "preview": "Tempo da prévia (ms)",
+    "previewUnavailable": "Sem prévia: o destino não é um único Node conhecido.",
+    "returnsToAmbient": "A Ambient Motion Entry \"{{entry}}\" substitui este canal, então a imagem volta à sua faixa quando a suavização termina.",
+    "issues": {
+      "canvasAxis": "Um Node de Canvas gira apenas em torno de Z. Defina X e Y como 0.",
+      "scaleCrossesZero": "Uma escala suavizada não pode chegar a zero nem cruzá-lo. Use duração 0 para trocar o sinal.",
+      "clipNeedsIsolation": "Isto gira um recorte filho para fora dos eixos. Ative Flatten no Node dono do recorte e defina seus limites."
+    }
+  },
   "stageImpulse": {
     "title": "Injetar impulso no palco",
     "add": "Adicionar impulso ao palco",

@@ -103,6 +103,7 @@ export const sceneStepTypeValues = [
   'postprocess-effect',
   'stage-motion',
   'set-composition-inputs',
+  'set-stage-transform',
   'set-stage-light',
   'set-stage-parameters',
   'set-stage-audio-playing',
@@ -717,6 +718,73 @@ const setCompositionInputsStepSchema = strict({
   skippable: z.boolean().default(true),
   await: z.boolean().default(false).describe('Waits until the easing ends.'),
 });
+const stageTransformVectorSchema = z.tuple([
+  z.number().finite(),
+  z.number().finite(),
+  z.number().finite(),
+]);
+export const stageTransformClearValues = ['position', 'rotation', 'scale'] as const;
+const setStageTransformStepSchema = nativeOperation(
+  'scene.stage-transform-change',
+  strict({
+    ...commonRuntimeStep,
+    type: z.literal('set-stage-transform'),
+    owner: z.enum(scenePresentationOwnerValues),
+    target: strict({
+      slotId: entityIdSchema,
+      address: strict({
+        compositionInstances: z.array(z.array(entityIdSchema).min(1)).max(0),
+        terminal: z.array(entityIdSchema).min(1).max(128),
+      }),
+    }).describe('A public Node of the mounted Stage. Nodes inside a Composition are private.'),
+    set: strict({
+      position: stageTransformVectorSchema.optional(),
+      rotationDeg: stageTransformVectorSchema
+        .describe('YXZ degrees. A Canvas Node requires [0, 0, z].')
+        .optional(),
+      scale: stageTransformVectorSchema.optional(),
+    })
+      .default({})
+      .describe('Complete vectors relative to the parent Node.'),
+    clear: z.array(z.enum(stageTransformClearValues)).default([]),
+    resetAll: z
+      .boolean()
+      .default(false)
+      .describe('Clears position, rotation and scale before the other changes.'),
+    durationMs: z
+      .number()
+      .int()
+      .nonnegative()
+      .default(0)
+      .describe('Eases the picture from the displayed transform. The new value is saved at once.'),
+    easing: z.enum(sceneMaterialEasingValues).default('linear'),
+    clock: z.enum(['gameplay', 'unscaled']).default('gameplay'),
+    skippable: z.boolean().default(true),
+    await: z.boolean().default(false).describe('Waits until the easing ends.'),
+  }).superRefine((value, ctx) => {
+    const sets = Object.keys(value.set).length > 0;
+    if (!sets && value.clear.length === 0 && !value.resetAll)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['set'],
+        message: 'Set, clear or reset at least one transform channel.',
+      });
+    value.clear.forEach((channel, index) => {
+      if (value.clear.indexOf(channel) !== index)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['clear', index],
+          message: `Transform channel ${channel} is cleared twice.`,
+        });
+      if (value.set[channel === 'rotation' ? 'rotationDeg' : channel])
+        ctx.addIssue({
+          code: 'custom',
+          path: ['clear', index],
+          message: `Transform channel ${channel} cannot be both set and cleared.`,
+        });
+    });
+  }),
+);
 const setStageLightStepSchema = strict({
   ...commonRuntimeStep,
   type: z.literal('set-stage-light'),
@@ -912,6 +980,7 @@ export const sceneStepDataSchema = z.discriminatedUnion('type', [
   postprocessEffectStepSchema,
   stageMotionStepSchema,
   setCompositionInputsStepSchema,
+  setStageTransformStepSchema,
   setStageLightStepSchema,
   setStageParametersStepSchema,
   setStageAudioPlayingStepSchema,
@@ -1251,6 +1320,21 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
         set: {},
         clear: [],
         resetAll: true,
+        durationMs: 0,
+        easing: 'linear',
+        clock: 'gameplay',
+        skippable: true,
+        await: false,
+      };
+    case 'set-stage-transform':
+      return {
+        ...common,
+        type,
+        owner: 'active-room',
+        target: { slotId: 'default', address: { compositionInstances: [], terminal: ['node'] } },
+        set: { position: [0, 0, 0] },
+        clear: [],
+        resetAll: false,
         durationMs: 0,
         easing: 'linear',
         clock: 'gameplay',

@@ -1638,6 +1638,14 @@ validate_stage_transform_ease(const MountedStage& stage, StageOccurrenceId node,
                               const Transform& from, const Transform& to,
                               const StageDirectWrite& write);
 
+// Checks the fields of a direct change. With a Canvas `space`, rotation may only turn around Z.
+[[nodiscard]] Result<void, Diagnostics>
+validate_stage_transform_change(const StageTransformChange& change,
+                                std::optional<StageSpace> space = std::nullopt);
+// The new override. Pivot and billboard stay untouched.
+[[nodiscard]] TransformOverride apply_stage_transform_change(TransformOverride current,
+                                                             const StageTransformChange& change);
+
 struct StageSemanticCounts {
     std::size_t characters = 0;
     std::size_t interactables = 0;
@@ -2375,8 +2383,8 @@ validate_stage_ambient_motion(const SpatialDefinitions& definitions, const Stage
 [[nodiscard]] Diagnostics hidden_binding_diagnostics(const SpatialDefinitions& definitions);
 // Warns about Scene easings of an input that an ambient replace track covers.
 [[nodiscard]] Diagnostics
-eased_input_diagnostics(const SpatialDefinitions& definitions,
-                        std::span<const compiled::SceneDefinition> scenes);
+eased_change_diagnostics(const SpatialDefinitions& definitions,
+                         std::span<const compiled::SceneDefinition> scenes);
 [[nodiscard]] Result<void, Diagnostics>
 validate_stage_definition(const SpatialDefinitions& definitions, const Stage& stage);
 [[nodiscard]] Result<void, Diagnostics> validate_composition_definition(

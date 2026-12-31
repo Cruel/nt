@@ -20,6 +20,7 @@
 #include <string_view>
 
 #include <noveltea/core/json_access.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 namespace noveltea::script::test {
 namespace {
@@ -1168,6 +1169,19 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
                     local ok, err = Game.set_prop('count', 999)
                     assert(not ok, 'Stage resolve must not write gameplay')
                     assert(draft.set_node_position(ctx.slot, 'object', 10, 0, 0))
+                    assert(draft:set_node_transform('object',
+                        {scale={x=2,y=2,z=2}, rotation_deg={x=0,y=90,z=0}}))
+                    assert(draft.set_node_transform(ctx.slot, 'camera', {position={x=0,y=0,z=7}}))
+                    assert(not draft.set_node_transform('not-admitted', 'object', {scale={x=1,y=1,z=1}}))
+                    for _, patch in ipairs({{}, {position={x=1,y=2}}, {position={1,2,3}},
+                            {scale={x=1,y=1,z=1,w=1}}, {scale={x=0/0,y=1,z=1}}, {rotation={x=0,y=0,z=0}},
+                            {position={x=1,y=2,z=3}, duration_ms=100}, {scale=2}, {await=true}}) do
+                        local ok, err = draft:set_node_transform('object', patch)
+                        assert(ok == false and type(err) == 'string')
+                    end
+                    assert(not draft:set_node_transform('object', {scale={x=1,y=1,z=1}}, {duration_ms=100}))
+                    assert(not draft:set_node_transform('object'))
+                    assert(not draft:set_node_transform('missing', {scale={x=1,y=1,z=1}}))
                     assert(draft.set_node_visible(ctx.slot, 'object', false))
                     assert(not draft.set_node_visible('not-admitted', 'object', true))
                     assert(draft:set_light('object', {intensity = 2}))
@@ -1200,6 +1214,10 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
                 end,
                 compose = function(ctx, draft)
                     assert(noveltea.stage_presentation.set_node_position('first', 'object', 20, 0, 0))
+                    assert(noveltea.stage_presentation.set_node_transform('first', 'object',
+                        {scale={x=3,y=3,z=3}}))
+                    assert(not noveltea.stage_presentation.set_node_transform('radio',
+                        {scale={x=4,y=4,z=4}}), 'two Stages match')
                     assert(noveltea.stage_presentation.set_node_visible('first', 'object', true))
                     assert(draft:set_light('first', 'object', {intensity = 3}))
                     local audio = noveltea.stage_presentation
@@ -1238,6 +1256,16 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
           "address":{"compositionInstances":[],"terminal":["object"]}}}}
     ])")
                                         .value();
+    const bool transform_intrudes = GENERATE(false, true);
+    if (transform_intrudes) {
+        auto& cue = intruder["program"]["events"][0]["instruction"];
+        const auto target = cue["target"];
+        cue = noveltea::core::json_access::parse(R"({"id":"mutate","kind":"set-stage-transform",
+          "owner":"active-room","set":{"position":[99,0,0]},"clear":[],"resetAll":false,
+          "durationMs":100,"easing":"linear","clock":"gameplay","skippable":true,"await":false})")
+                  .value();
+        cue["target"] = target;
+    }
     document["definitions"]["scenes"].push_back(std::move(inherited));
     document["definitions"]["scenes"].push_back(std::move(intruder));
     auto project = decode_document(std::move(document), "stage-resolve");
@@ -1265,6 +1293,10 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
     REQUIRE(occurrences.resolve(key));
     const auto live = occurrences.resolve(key)->occurrence;
     CHECK(occurrences.resolve(key)->authored_transform.position.x == 20);
+    // The Room layer applies after the Stage layer, and only for the channels that it names.
+    CHECK(occurrences.resolve(key)->authored_transform.scale == Vec3{3, 3, 3});
+    CHECK(occurrences.resolve(key)->authored_transform.rotation ==
+          core::euler_yxz_degrees({0, 90, 0}));
     CHECK(occurrences.resolve(key)->visible);
     CHECK(std::get<core::Light>(occurrences.resolve(key)->attachments.front()).intensity == 3);
     CHECK(kernel->state().stage_light_state().empty());
@@ -1318,6 +1350,7 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
     REQUIRE(occurrences.resolve(staged_key));
     CHECK(occurrences.resolve(staged_key)->occurrence != live);
     CHECK(occurrences.resolve(staged_key)->authored_transform.position.x == 10);
+    CHECK(occurrences.resolve(staged_key)->authored_transform.scale == Vec3{2, 2, 2});
     CHECK_FALSE(occurrences.resolve(staged_key)->visible);
     CHECK(std::get<core::Light>(occurrences.resolve(staged_key)->attachments.front()).intensity ==
           2);
@@ -1374,6 +1407,7 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
     CHECK(std::ranges::any_of(fault->diagnostics, [](const auto& diagnostic) {
         return diagnostic.code == "execution.scene_continuous_stage_isolated";
     }));
+    CHECK(kernel->state().stage_desired_state().at(key).position == Vec3{30, 0, 0});
     CHECK_FALSE(kernel->state().stage_motion_state().contains(key));
 }
 

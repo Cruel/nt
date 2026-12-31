@@ -593,6 +593,10 @@ struct RuntimeSession::Impl final : RuntimeCommandGatewayServices {
     {
         return m_stage_occurrences.snapshot();
     }
+    [[nodiscard]] bool stage_channel_write_active(std::uint64_t serial) const noexcept override
+    {
+        return m_presentation.stage_channel_write_active(serial);
+    }
     [[nodiscard]] std::shared_ptr<const core::ModelPoseInputs>
     model_playback_source(const core::StageNodeKey& key) const override;
     [[nodiscard]] const core::TypedRuntimeUIViewState& current_view() const noexcept override

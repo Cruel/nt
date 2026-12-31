@@ -227,6 +227,10 @@ public:
     {
         return m_coordinator.has_active_visual_operation();
     }
+    [[nodiscard]] bool stage_channel_write_active(std::uint64_t serial) const noexcept override
+    {
+        return m_coordinator.stage_channel_write_active(serial);
+    }
 
 private:
     StagePlayback m_stage_playback;

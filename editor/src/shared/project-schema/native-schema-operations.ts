@@ -48,6 +48,7 @@ export const nativeOperationCatalog = {
   'property.local-unique': 'refinement',
   'property.local-value': 'refinement',
   'scene.material-value': 'refinement',
+  'scene.stage-transform-change': 'refinement',
   'spatial.camera-id': 'refinement',
   'spatial.model-node-visibility-count': 'refinement',
   'spatial.model-playback-command': 'refinement',

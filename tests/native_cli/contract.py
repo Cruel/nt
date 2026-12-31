@@ -795,6 +795,31 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
             assert game['saveContract'].startswith('sc2:')
     composition_scene.write_text(composition_scene_text.replace('id: stress-image-2', 'id: missing'))
     assert envelope('--project', str(spatial), 'validate', code=4)['diagnostics']
+    transform_scene = (
+        'id: composition-cue\nlabel: Composition Cue\ndata:\n  displayName: Composition Cue\n'
+        '  stage:\n    kind: inherited\n  events:\n'
+        '    - id: move\n      type: set-stage-transform\n      owner: active-room\n'
+        '      target: {slotId: world, address: {compositionInstances: [], terminal: [prop]}}\n'
+        '      set: {position: [1, 2, 3]}\n'
+        '  terminal:\n    kind: return\n    outcome: null\n')
+    composition_scene.write_text(transform_scene)
+    envelope('--project', str(spatial), 'validate')
+    envelope('--project', str(spatial), 'fmt')
+    # Defaults stay out of the canonical file.
+    formatted = composition_scene.read_text()
+    for name in ('resetAll', 'clear', 'durationMs', 'easing', 'clock', 'skippable', 'await'):
+        assert name not in formatted, formatted
+    for old, new in [
+        ('set: {position: [1, 2, 3]}', 'set: {}'),
+        ('set: {position: [1, 2, 3]}', 'set: {position: [1, 2, 3]}\n      clear: [position]'),
+        ('set: {position: [1, 2, 3]}', 'set: {}\n      clear: [scale, scale]'),
+        ('[1, 2, 3]', '[1, 2]'),
+        ('terminal: [prop]', 'terminal: [missing]'),
+        ('compositionInstances: []', 'compositionInstances: [[prop]]'),
+    ]:
+        assert old in transform_scene
+        composition_scene.write_text(transform_scene.replace(old, new))
+        assert envelope('--project', str(spatial), 'validate', code=4)['diagnostics'], new
     composition_scene.unlink()
     scene_asset_record.unlink()
     (spatial / scene_asset).unlink()

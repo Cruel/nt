@@ -195,6 +195,44 @@ RoomCompositionDraftAccess::set_stage_node_position(const core::StageMountSlotId
     return core::Result<void, core::Diagnostics>::success();
 }
 
+core::Result<void, core::Diagnostics> RoomCompositionDraftAccess::set_stage_node_transform(
+    const std::optional<core::StageMountSlotId>& slot, std::string_view path,
+    const core::StageTransformChange& change)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto* spatial = m_project ? m_project->spatial() : m_spatial;
+    if (!m_active || !m_draft || !spatial)
+        return Result::failure(
+            gateway_error("stage_resolve.draft_closed", "Stage draft is unavailable in this hook"));
+    const auto& selected = slot ? slot : m_stage_slot;
+    const core::RoomStageResolveDraft* target = nullptr;
+    for (const auto& stage : m_draft->stage_drafts) {
+        if ((selected && stage.slot != *selected) ||
+            (m_stage_slot && stage.slot != *m_stage_slot) ||
+            !resolve_draft_node(m_draft, stage.slot, path))
+            continue;
+        if (target)
+            return Result::failure(gateway_error("stage_resolve.ambiguous_target",
+                                                 "Node path matches more than one Stage"));
+        target = &stage;
+    }
+    const auto stage = target ? spatial->stages.find(target->stage) : spatial->stages.end();
+    if (stage == spatial->stages.end())
+        return Result::failure(gateway_error(
+            "stage_resolve.invalid_target", "Stage resolve requires an admitted public node path"));
+    if (auto valid = core::validate_stage_transform_change(change, stage->second.space); !valid)
+        return valid;
+    const auto value = core::apply_stage_transform_change({}, change);
+    auto& node = *resolve_draft_node(m_draft, target->slot, path);
+    if (value.position)
+        node.position = value.position;
+    if (value.rotation)
+        node.rotation = value.rotation;
+    if (value.scale)
+        node.scale = value.scale;
+    return Result::success();
+}
+
 core::Result<void, core::Diagnostics>
 RoomCompositionDraftAccess::set_stage_node_light(const std::optional<core::StageMountSlotId>& slot,
                                                  std::string_view path,
@@ -2263,6 +2301,46 @@ RuntimeCommandGateway::published_composition_inputs(const core::StageNodeKey& ke
                            ? core::mounted_stage_node(m_services->controller_stage_snapshot(), key)
                            : nullptr;
     return node ? &node->composition_inputs : nullptr;
+}
+
+bool RuntimeCommandGateway::stage_transform_change_visible(
+    const core::StageNodeKey& key, const core::StageTransformChange& change) const
+{
+    const auto* snapshot = m_services ? &m_services->controller_stage_snapshot() : nullptr;
+    const auto* node = snapshot ? core::mounted_stage_node(*snapshot, key) : nullptr;
+    // Without a published picture, realization decides.
+    if (!node)
+        return true;
+    const auto saved = snapshot->desired.find(node->key);
+    const auto current =
+        saved == snapshot->desired.end() ? core::TransformOverride{} : saved->second;
+    const auto before = core::committed_transform(*node, current, {});
+    const auto landing = core::apply_stage_transform_change(current, change);
+    const auto& authored = node->authored_transform;
+    const auto differs = [&](core::StageNodeChannel channel) {
+        switch (channel) {
+        case core::StageNodeChannel::Position:
+            // A named position also consumes the inherited Camera offset.
+            return landing.position.value_or(authored.position) != before.position;
+        case core::StageNodeChannel::Rotation:
+            return landing.rotation.value_or(authored.rotation) != before.rotation;
+        case core::StageNodeChannel::Scale:
+            return landing.scale.value_or(authored.scale) != before.scale;
+        case core::StageNodeChannel::Lens:
+            break;
+        }
+        return false;
+    };
+    return std::ranges::any_of(
+        std::array{core::StageNodeChannel::Position, core::StageNodeChannel::Rotation,
+                   core::StageNodeChannel::Scale},
+        [&](const auto channel) {
+            const bool named =
+                change.sets(channel) || change.reset_all || change.clear.contains(channel);
+            return named && (differs(channel) ||
+                             m_services->stage_channel_write_active(
+                                 node->channel_writes.latest[static_cast<std::size_t>(channel)]));
+        });
 }
 
 core::Result<bool, core::Diagnostics>

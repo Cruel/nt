@@ -4181,54 +4181,81 @@ ambient_replace_writers(const SpatialDefinitions& definitions, const std::vector
 }
 } // namespace
 
-Diagnostics eased_input_diagnostics(const SpatialDefinitions& definitions,
-                                    std::span<const compiled::SceneDefinition> scenes)
+Diagnostics eased_change_diagnostics(const SpatialDefinitions& definitions,
+                                     std::span<const compiled::SceneDefinition> scenes)
 {
     Diagnostics warnings;
-    for (const auto& scene : scenes)
-        for (const auto& instruction : scene.program.instructions) {
-            const auto* cue = std::get_if<compiled::SetCompositionInputsInstruction>(&instruction);
-            if (!cue || cue->duration_ms == 0 || cue->set.empty())
-                continue;
+    for (const auto& scene : scenes) {
+        const auto check = [&](const SceneStepId& id, compiled::ScenePresentationOwner owner,
+                               const compiled::StageMotionInstructionTarget& target,
+                               const std::vector<std::pair<MotionChannel, std::string>>& channels) {
             std::set<StageId> stages;
             const auto collect = [&](const RoomId& room) {
                 const auto mounts = definitions.room_mounts.find(room);
                 if (mounts == definitions.room_mounts.end())
                     return;
                 for (const auto& mount : mounts->second)
-                    if (mount.slot == cue->target.slot &&
-                        find_public_composition_mount(definitions, room, mount.slot,
-                                                      cue->target.address))
+                    if (mount.slot == target.slot)
                         stages.insert(mount.stage);
             };
-            if (cue->owner == compiled::ScenePresentationOwner::Invocation) {
+            if (owner == compiled::ScenePresentationOwner::Invocation) {
                 if (const auto* staged = std::get_if<compiled::StagedRoomSceneStage>(&scene.stage))
                     collect(staged->room);
+            } else if (owner == compiled::ScenePresentationOwner::RuntimeSession) {
+                for (const auto& mount : definitions.session_stages)
+                    if (mount.slot == target.slot)
+                        stages.insert(mount.stage);
             } else
                 for (const auto& [room, _] : definitions.room_mounts)
                     collect(room);
             std::map<std::string, std::string> covered;
-            for (const auto& id : stages) {
-                const auto stage = definitions.stages.find(id);
+            for (const auto& stage_id : stages) {
+                const auto stage = definitions.stages.find(stage_id);
                 if (stage == definitions.stages.end())
                     continue;
                 const auto writers = ambient_replace_writers(definitions, stage->second.nodes,
                                                              stage->second.motion_tracks);
-                for (const auto& [name, _] : cue->set)
-                    if (const auto writer = writers.find(
-                            {cue->target.address.terminal, MotionProperty::CompositionInput, name});
-                        writer != writers.end())
+                for (const auto& [channel, name] : channels)
+                    if (const auto writer = writers.find(channel); writer != writers.end())
                         covered.try_emplace(name, writer->second);
             }
+            std::string node;
+            for (const auto& part : target.address.terminal)
+                node += (node.empty() ? "" : "/") + part.text();
             for (const auto& [name, entry] : covered)
                 warnings.push_back(
                     {.code = "motion.ease_returns_to_ambient",
-                     .message = "Ambient Motion Entry '" + entry + "' replaces input '" + name +
+                     .message = "Ambient Motion Entry '" + entry + "' replaces " + name +
+                                " of Node '" + node +
                                 "', so the picture returns to its track when the easing ends.",
                      .severity = ErrorSeverity::Warning,
                      .json_pointer =
-                         "/scenes/" + scene.identity.id.text() + "/program/" + cue->id.text()});
+                         "/scenes/" + scene.identity.id.text() + "/program/" + id.text()});
+        };
+        for (const auto& instruction : scene.program.instructions) {
+            std::vector<std::pair<MotionChannel, std::string>> channels;
+            if (const auto* cue =
+                    std::get_if<compiled::SetCompositionInputsInstruction>(&instruction);
+                cue && cue->duration_ms != 0) {
+                for (const auto& [name, _] : cue->set)
+                    channels.push_back(
+                        {{cue->target.address.terminal, MotionProperty::CompositionInput, name},
+                         "input '" + name + "'"});
+                check(cue->id, cue->owner, cue->target, channels);
+            } else if (const auto* change =
+                           std::get_if<compiled::SetStageTransformInstruction>(&instruction);
+                       change && change->duration_ms != 0) {
+                for (const auto& [channel, property, name] :
+                     {std::tuple{StageNodeChannel::Position, MotionProperty::Position, "position"},
+                      std::tuple{StageNodeChannel::Rotation, MotionProperty::Rotation, "rotation"},
+                      std::tuple{StageNodeChannel::Scale, MotionProperty::Scale, "scale"}})
+                    if (change->change.sets(channel))
+                        channels.push_back({{change->target.address.terminal, property, {}},
+                                            "channel '" + std::string(name) + "'"});
+                check(change->id, change->owner, change->target, channels);
+            }
         }
+    }
     return warnings;
 }
 
@@ -4876,6 +4903,52 @@ bool valid_continuous_stage_node(const SpatialDefinitions& spatial, const StageN
         return true;
     const auto* cast = find_stage_cast_model_target(spatial, owner->stage, key.address);
     return cast && stage_cast_model_address(owner->stage, *cast) == key.address;
+}
+
+Result<void, Diagnostics> validate_stage_transform_change(const StageTransformChange& change,
+                                                          std::optional<StageSpace> space)
+{
+    if (!change.position && !change.rotation_deg && !change.scale && change.clear.empty() &&
+        !change.reset_all)
+        return fail<void>("spatial.empty_transform_change",
+                          "Set, clear or reset at least one transform channel.");
+    for (const auto channel : change.clear) {
+        if (channel == StageNodeChannel::Lens)
+            return fail<void>("spatial.invalid_transform_change",
+                              "A transform change clears position, rotation or scale.");
+        if (change.sets(channel))
+            return fail<void>("spatial.conflicting_transform_change",
+                              "One transform channel cannot be both set and cleared.");
+    }
+    if (change.rotation_deg && space == StageSpace::Canvas2D &&
+        (change.rotation_deg->x != 0 || change.rotation_deg->y != 0))
+        return fail<void>("spatial.invalid_canvas_rotation",
+                          "A Canvas Node rotates around Z only. Use [0, 0, z].");
+    if (!valid_stage_transform_override(apply_stage_transform_change({}, change)))
+        return fail<void>("spatial.invalid_desired_transform",
+                          "A transform change requires finite vectors within the valid range.");
+    return Result<void, Diagnostics>::success();
+}
+
+TransformOverride apply_stage_transform_change(TransformOverride current,
+                                               const StageTransformChange& change)
+{
+    const auto cleared = [&](StageNodeChannel channel) {
+        return change.reset_all || change.clear.contains(channel);
+    };
+    if (cleared(StageNodeChannel::Position))
+        current.position.reset();
+    if (cleared(StageNodeChannel::Rotation))
+        current.rotation.reset();
+    if (cleared(StageNodeChannel::Scale))
+        current.scale.reset();
+    if (change.position)
+        current.position = change.position;
+    if (change.rotation_deg)
+        current.rotation = euler_yxz_degrees(*change.rotation_deg);
+    if (change.scale)
+        current.scale = change.scale;
+    return current;
 }
 
 const StageNode* find_public_composition_mount(const SpatialDefinitions& spatial,

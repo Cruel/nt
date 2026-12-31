@@ -167,8 +167,9 @@ replaces. A `number` input also accepts `oscillate` with `kind: compositionInput
   `motion.input_translucent` rejects keys with alpha below 1 when the input reaches an emission tint or
   Light color.
 - **Warnings:** `motion.binding_hidden` reports a binding that an enabled ambient replace track always
-  covers. `motion.ease_returns_to_ambient` reports a Scene easing of an input that such a track covers,
-  because the picture goes back to the track when the easing ends.
+  covers. `motion.ease_returns_to_ambient` reports a Scene easing of an input or a transform
+  channel that such a track covers, because the picture goes back to the track when the easing ends. It
+  names the Node, the input or channel, and the entry.
 
 ## Live realization, Scene cues, and persistence
 

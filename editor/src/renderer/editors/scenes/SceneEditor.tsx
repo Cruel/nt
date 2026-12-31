@@ -2,6 +2,8 @@ import { registerWorkbenchTargetHandler } from '@/workbench/workbench-navigation
 import { initialStageImpulse, StageImpulseFields } from './StageImpulseFields';
 import { SceneInputEasingFields } from './SceneInputEasingFields';
 import { StageMotionFields } from './StageMotionFields';
+import { StageTransformFields } from './StageTransformFields';
+import { stageTransformPreview, stageTransformTargets } from './stage-transform-preview';
 import { particleEmitterTargets, StageParticleFields } from './StageParticleFields';
 import {
   StagePlaybackFields,
@@ -196,6 +198,7 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
       | 'stage-playback'
       | 'stage-motion'
       | 'set-composition-inputs'
+      | 'set-stage-transform'
       | 'set-stage-light'
       | 'set-stage-parameters'
       | 'set-stage-audio-playing'
@@ -219,6 +222,7 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
     step.type === 'stage-playback' ||
     step.type === 'stage-motion' ||
     step.type === 'set-composition-inputs' ||
+    step.type === 'set-stage-transform' ||
     step.type === 'set-stage-light' ||
     step.type === 'set-stage-parameters' ||
     step.type === 'set-stage-audio-playing' ||
@@ -507,7 +511,9 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
       ? t('stageImpulse.title')
       : type === 'set-particle-emitting' || type === 'trigger-particle-burst'
         ? t(`stageParticles.title.${type}`)
-        : title(type);
+        : type === 'set-stage-transform'
+          ? t('stageTransform.title')
+          : title(type);
   const stepForProject = (
     type: SceneStepType,
     label?: string,
@@ -537,6 +543,13 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
     if (step.type === 'set-particle-emitting' || step.type === 'trigger-particle-burst') {
       for (const owner of ['active-room', 'invocation', 'runtime-session'] as const) {
         const target = particleEmitterTargets(project, data, owner).values().next().value;
+        if (target) return { ...step, owner, target };
+      }
+      return step;
+    }
+    if (step.type === 'set-stage-transform') {
+      for (const owner of ['active-room', 'invocation', 'runtime-session'] as const) {
+        const target = stageTransformTargets(project, data, owner).values().next().value;
         if (target) return { ...step, owner, target };
       }
       return step;
@@ -778,7 +791,12 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
     kind: 'scene-preview' as const,
     recordId: sceneId,
     revision,
-    data: buildScenePreviewDocumentData(project, sceneId, selected?.id),
+    data: {
+      ...buildScenePreviewDocumentData(project, sceneId, selected?.id),
+      ...(selected?.type === 'set-stage-transform'
+        ? { stageTransform: stageTransformPreview(project, data, selected) }
+        : {}),
+    },
   };
 
   return (
@@ -805,7 +823,9 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                     ? t('stageImpulse.add')
                     : type === 'set-particle-emitting' || type === 'trigger-particle-burst'
                       ? t(`stageParticles.add.${type}`)
-                      : 'Add ' + stepTitle(type)}
+                      : type === 'set-stage-transform'
+                        ? t('stageTransform.add')
+                        : 'Add ' + stepTitle(type)}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
@@ -1539,6 +1559,16 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
             )}
             {selected.type === 'set-composition-inputs' && (
               <SceneInputEasingFields sceneId={sceneId} step={selected} replace={replaceStep} />
+            )}
+            {selected.type === 'set-stage-transform' && (
+              <StageTransformFields
+                key={selected.id}
+                project={project}
+                scene={data}
+                sceneId={sceneId}
+                step={selected}
+                replace={replaceStep}
+              />
             )}
             {selected.type === 'inject-stage-impulse' && (
               <StageImpulseFields

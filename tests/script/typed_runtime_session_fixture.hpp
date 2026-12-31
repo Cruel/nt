@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <set>
 #include <map>
 #include <memory>
 #include <optional>
@@ -105,6 +106,12 @@ public:
                               const core::StageImpulse& impulse) override
     {
         stage_impulses.emplace_back(key, impulse);
+    }
+    // Write serials of operations that the test keeps running.
+    std::set<std::uint64_t> running_channel_writes;
+    [[nodiscard]] bool stage_channel_write_active(std::uint64_t serial) const noexcept override
+    {
+        return running_channel_writes.contains(serial);
     }
     std::vector<std::pair<core::StageNodeKey, std::uint32_t>> particle_bursts;
     void trigger_particle_burst(const core::StageNodeKey& key, std::uint32_t count) override

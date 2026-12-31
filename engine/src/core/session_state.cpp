@@ -1510,6 +1510,19 @@ void SessionState::seed_outgoing_inherited_camera(const MountedStage& source)
             owner->stage, InheritedStageCameraRecord{*source.inherited_camera, std::nullopt});
 }
 
+void SessionState::consume_inherited_camera_offset(const StageNodeKey& key)
+{
+    const auto* continuous = std::get_if<ContinuousStagePresentationOwner>(&key.mount.owner);
+    if (!continuous)
+        return;
+    const auto found = m_inherited_stage_cameras.find(continuous->stage);
+    if (found == m_inherited_stage_cameras.end() || found->second.value.camera != key.address)
+        return;
+    found->second.value.position_offset.reset();
+    // The new position belongs to this visit, so a handoff must not move it.
+    found->second.visit = m_room_visit_instance;
+}
+
 Result<void, Diagnostics> SessionState::set_stage_node_transform(const CompiledProject& project,
                                                                  StageNodeKey key,
                                                                  TransformOverride value,
@@ -1526,15 +1539,7 @@ Result<void, Diagnostics> SessionState::set_stage_node_transform(const CompiledP
     const bool writes_position = value.position || value == TransformOverride{} ||
                                  (existing != m_stage_desired.end() && existing->second.position);
     if (writes_position && !keep_inherited_offset)
-        if (const auto* continuous =
-                std::get_if<ContinuousStagePresentationOwner>(&key.mount.owner))
-            if (const auto found = m_inherited_stage_cameras.find(continuous->stage);
-                found != m_inherited_stage_cameras.end() &&
-                found->second.value.camera == key.address) {
-                found->second.value.position_offset.reset();
-                // The new position belongs to this visit, so a handoff must not move it.
-                found->second.visit = m_room_visit_instance;
-            }
+        consume_inherited_camera_offset(key);
     if (value == TransformOverride{})
         m_stage_desired.erase(key);
     else
@@ -2064,6 +2069,46 @@ SessionState::write_stage_node_transform(const CompiledProject& project, const S
     name(StageNodeChannel::Scale, value.scale.has_value(), previous.scale.has_value());
     write.serial = mark_stage_channel_writes({{key, std::move(named)}}, StageChannelWriter::Direct);
     return Result<StageDirectWrite, Diagnostics>::success(std::move(write));
+}
+
+Result<StageDirectWrite, Diagnostics>
+SessionState::change_stage_node_transform(const CompiledProject& project, const StageNodeKey& key,
+                                          const StageTransformChange& change)
+{
+    using Result = core::Result<StageDirectWrite, Diagnostics>;
+    const auto stage = resolve_authored_stage(project, *this, key);
+    // Only authored public Nodes: Composition internals and generated Nodes stay out.
+    if (!stage || !key.address.composition_instances.empty() ||
+        !find_mounted_stage_node(*project.spatial(), RoomStageMount{key.mount.slot, *stage},
+                                 key.address))
+        return Result::failure(
+            feature_error("spatial.invalid_transform_target",
+                          "A direct transform requires a public Node of a mounted Stage"));
+    if (auto valid = validate_stage_transform_change(
+            change, project.spatial()->stages.find(*stage)->second.space);
+        !valid)
+        return Result::failure(std::move(valid).error());
+    const auto existing = m_stage_desired.find(key);
+    auto value = apply_stage_transform_change(
+        existing == m_stage_desired.end() ? TransformOverride{} : existing->second, change);
+    if (auto changed = set_stage_node_transform(project, key, std::move(value), true); !changed)
+        return Result::failure(std::move(changed).error());
+    StageDirectWrite write;
+    std::set<StageNodeChannel> named;
+    for (const auto channel :
+         {StageNodeChannel::Position, StageNodeChannel::Rotation, StageNodeChannel::Scale}) {
+        if (change.sets(channel))
+            write.set.insert(channel);
+        else if (change.reset_all || change.clear.contains(channel))
+            write.clear.insert(channel);
+        else
+            continue;
+        named.insert(channel);
+    }
+    if (named.contains(StageNodeChannel::Position))
+        consume_inherited_camera_offset(key);
+    write.serial = mark_stage_channel_writes({{key, std::move(named)}}, StageChannelWriter::Direct);
+    return Result::success(std::move(write));
 }
 
 void SessionState::remove_scene_presentation(const FlowFrame& frame) noexcept

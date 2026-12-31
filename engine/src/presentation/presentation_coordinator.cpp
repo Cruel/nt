@@ -1193,6 +1193,20 @@ bool PresentationCoordinator::has_active_visual_operation() const noexcept
     });
 }
 
+bool PresentationCoordinator::stage_channel_write_active(std::uint64_t serial) const noexcept
+{
+    return serial != 0 && std::ranges::any_of(m_records, [&](const Record& record) {
+               const auto* finite = std::get_if<FinitePresentationOperation>(&record.operation);
+               const auto* node =
+                   finite ? std::get_if<StageNodeFiniteEffect>(&finite->effect) : nullptr;
+               if (!node || terminal(record.lifecycle.state))
+                   return false;
+               const auto* ease = std::get_if<StageDirectWrite>(&node->effect);
+               const auto* track = std::get_if<StageMotionTrackPlayback>(&node->effect);
+               return (ease && ease->serial == serial) || (track && track->serial == serial);
+           });
+}
+
 const PresentationCheckpointStatus& PresentationCoordinator::checkpoint_status() const noexcept
 {
     return m_checkpoint_status;

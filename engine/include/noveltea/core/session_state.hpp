@@ -502,6 +502,11 @@ public:
     [[nodiscard]] Result<StageDirectWrite, Diagnostics>
     write_stage_node_transform(const CompiledProject& project, const StageNodeKey& key,
                                const TransformOverride& value);
+    // Changes and takes over only the channels that the change names, on a public Node of a live
+    // mount. A named position consumes the inherited Camera offset. A failure changes nothing.
+    [[nodiscard]] Result<StageDirectWrite, Diagnostics>
+    change_stage_node_transform(const CompiledProject& project, const StageNodeKey& key,
+                                const StageTransformChange& change);
     [[nodiscard]] const StageCompositionInputWrites& stage_composition_input_writes() const noexcept
     {
         return m_stage_composition_input_writes;
@@ -765,6 +770,7 @@ public:
     void clear_choice() noexcept { m_active_choice.reset(); }
 
 private:
+    void consume_inherited_camera_offset(const StageNodeKey& key);
     friend class FlowExecutor;
     friend class PropertyResolver;
     friend class runtime::RuntimeExecutor;

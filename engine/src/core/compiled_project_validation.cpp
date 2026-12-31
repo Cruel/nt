@@ -5712,6 +5712,83 @@ private:
         }
     }
 
+    // Every Stage that the slot could hold when the cue runs. An inherited Scene can run in any
+    // Room, and a mount Event of any Scene can fill the slot.
+    [[nodiscard]] std::set<StageId> stages_for_cue(const SceneDefinition& scene,
+                                                   ScenePresentationOwner owner,
+                                                   const StageMountSlotId& slot) const
+    {
+        std::set<StageId> stages;
+        const auto collect_room = [&](const RoomId& id) {
+            const auto* mounts = room_configuration_mounts(*m_input.spatial, id, room(id));
+            if (!mounts)
+                return;
+            for (const auto& mount : *mounts)
+                if (mount.slot == slot)
+                    stages.insert(mount.stage);
+        };
+        const auto* staged = owner == ScenePresentationOwner::Invocation
+                                 ? std::get_if<StagedRoomSceneStage>(&scene.stage)
+                                 : nullptr;
+        if (staged)
+            collect_room(staged->room);
+        else if (owner != ScenePresentationOwner::RuntimeSession) {
+            for (const auto& [id, _] : m_input.spatial->room_mounts)
+                collect_room(id);
+            for (const auto& candidate : m_input.rooms)
+                collect_room(candidate.identity.id);
+        }
+        if (owner != ScenePresentationOwner::ActiveRoom)
+            for (const auto& mount : m_input.spatial->session_stages)
+                if (mount.slot == slot)
+                    stages.insert(mount.stage);
+        for (const auto& candidate : m_input.scenes)
+            for (const auto& instruction : candidate.program.instructions)
+                if (const auto* mount = std::get_if<MountStageInstruction>(&instruction);
+                    mount && mount->mount.slot == slot)
+                    stages.insert(mount->mount.stage);
+        return stages;
+    }
+
+    void validate_stage_transform_cue(const SceneDefinition& scene,
+                                      const SetStageTransformInstruction& cue,
+                                      const std::string& path)
+    {
+        const auto report = [&](const Diagnostics& problems) {
+            for (const auto& problem : problems)
+                error(problem.code, problem.message, path);
+        };
+        if (auto valid = validate_stage_transform_change(cue.change); !valid)
+            return report(valid.error());
+        const auto invalid_target = [&](const char* message) {
+            error("spatial.invalid_transform_target", message, path + "/target");
+        };
+        if (!m_input.spatial || !valid_stage_node_address(cue.target.address) ||
+            !cue.target.address.composition_instances.empty())
+            return invalid_target("A direct transform requires a public Stage Node.");
+        const auto stages = stages_for_cue(scene, cue.owner, cue.target.slot);
+        // Lua can still mount one, so the runtime checks the target.
+        if (stages.empty())
+            return;
+        std::optional<Diagnostics> rejected;
+        bool found = false;
+        for (const auto& id : stages) {
+            if (!find_mounted_stage_node(*m_input.spatial, RoomStageMount{cue.target.slot, id},
+                                         cue.target.address))
+                continue;
+            found = true;
+            // One Stage that accepts the cue is enough. The runtime checks the mounted one.
+            auto valid = validate_stage_transform_change(
+                cue.change, m_input.spatial->stages.find(id)->second.space);
+            if (valid)
+                return;
+            rejected = std::move(valid).error();
+        }
+        if (!found)
+            return invalid_target("No Stage in this slot has a public Node at this address.");
+        report(*rejected);
+    }
+
     void validate_scenes()
     {
         const auto scene_input_value_matches = [](SceneInputType type, bool nullable,
@@ -5806,6 +5883,7 @@ private:
                                                std::is_same_v<T, SetLayoutInstruction> ||
                                                std::is_same_v<T, MaterialParameterInstruction> ||
                                                std::is_same_v<T, StageMotionInstruction> ||
+                                               std::is_same_v<T, SetStageTransformInstruction> ||
                                                std::is_same_v<T, TransitionGroupInstruction>)
                                 return std::holds_alternative<ImmediateWait>(value.wait);
                             else if constexpr (std::is_same_v<T, AudioCueInstruction>)
@@ -6676,6 +6754,8 @@ private:
                                       "Play Video targetRect must lie within normalized [0, 1] "
                                       "bounds.",
                                       instruction_path + "/targetRect");
+                        } else if constexpr (std::is_same_v<T, SetStageTransformInstruction>) {
+                            validate_stage_transform_cue(scene, instruction, instruction_path);
                         } else if constexpr (std::is_same_v<T, SetStageLightInstruction>) {
                             if (!m_input.spatial ||
                                 !valid_stage_node_address(instruction.target.address) ||

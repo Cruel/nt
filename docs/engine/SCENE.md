@@ -22,7 +22,7 @@ A Scene is an ordered sequence of stable semantic Events. `sceneStepTypeValues` 
 - Presentation: `set-background`, `actor-cue`, `set-layout`, `material-parameter`,
   `postprocess-effect`, `transition-group`
 - Stages: `mount-stage`, `unmount-stage`, `run-stage-activity`, `stage-motion`, `stage-playback`,
-  `set-composition-inputs`, `set-stage-light`, `set-stage-parameters`,
+  `set-composition-inputs`, `set-stage-transform`, `set-stage-light`, `set-stage-parameters`,
   `set-stage-audio-playing`, `set-stage-audio-loop-range`, `trigger-stage-audio`, `inject-stage-impulse`,
   `model-playback`
   An ambient `stage-motion` step names an [Ambient Motion Entry](MOTION_TRACK.md#live-realization-scene-cues-and-persistence)
@@ -77,6 +77,44 @@ Each change gives its inputs a new serial in `SessionState`. The serials are not
 
 Lua uses the same rules through `noveltea.stages.set_inputs` and `set_inputs_and_wait`. The queueing is
 described in [Lua binding behavior](../runtime/LUA_BINDING_REFERENCE.md#composition-input-changes).
+
+### Moving a Stage Node
+
+`set-stage-transform` changes the local transform of one public Node, at any depth:
+
+```yaml
+- id: step-closer
+  type: set-stage-transform
+  owner: active-room
+  target: { slotId: main, address: { compositionInstances: [], terminal: [rig, witness] } }
+  set: { position: [0, 0, 2], rotationDeg: [0, 30, 0] }
+  clear: [scale]
+  durationMs: 800
+  easing: ease-in-out
+  await: true
+```
+
+- **Order:** `resetAll`, then `clear` (`position`, `rotation`, `scale`), then `set` (`position`,
+  `rotationDeg`, `scale`). `resetAll` clears those three only and never the pivot or billboard. A step
+  needs at least one change, and it cannot both `clear` and `set` a channel.
+- **Values:** complete vectors relative to the parent Node. A Canvas Node rotates with `[0, 0, z]`.
+- **Target:** `owner` and `slotId` find the mounted Stage, which keeps the value. In an inherited Scene,
+  `invocation` therefore changes the caller's or Room's mount, and the value outlives the Scene. An
+  isolated Scene cannot reach a continuous Stage of the Room. Nodes inside a Composition are private.
+- **Timing, saving and takeover** follow the rules above, per channel. Finite `stage-motion` takes part
+  in them too; see
+  [Channel ownership](../rendering/PRESENTATION_STATE_AND_TRANSITION_SPEC.md#channel-ownership).
+- **Equal values:** setting the value that already shows still saves it, so a later change underneath
+  cannot move the Node. It does not ease or wait, unless the picture is still moving.
+- **Inherited Camera:** naming `position` in any way drops the
+  [offset](../architecture/SPATIAL_STAGE_CONTRACTS.md#inherited-camera) that an inherited
+  Camera kept from the last Room.
+- **Refused when easing:** a scale that reaches or crosses zero, and a turn that takes an unisolated
+  child clip off the axes (`spatial.clip_requires_isolation`). A refused step changes nothing.
+
+The derived preview samples the step from the authored Node and the earlier `set-stage-transform` steps
+of the Scene. It leaves out resolve hooks, saved overrides and Motion Tracks, and it needs one known
+target.
 
 ### Stage playback
 
