@@ -236,7 +236,7 @@
         },
         {
           "input": "editor/src/shared/project-workspace/sparse-record-yaml-source.ts",
-          "sha256": "229103a1afded6e480e3828e600cfe8120d76b519d1b63da39e33999ac9438c1"
+          "sha256": "22f028a1d2b3bd9e865bf5107f71156e1d0ce50b784642b54353b00e6f9b74fe"
         }
       ]
     },
@@ -380,7 +380,7 @@
         },
         {
           "input": "editor/src/shared/project-schema/authoring-characters.ts",
-          "sha256": "ea723c1a3b64ae7c34e3df787a4fe768400f18778c3022b93eca9c3a89f49544"
+          "sha256": "5b4fa9144f69dd6ccbceab7017650e95bd31fb71f5c7f941bbd47ba8a92cfbc5"
         },
         {
           "input": "editor/src/shared/project-schema/authoring-dialogues.ts",
@@ -883,7 +883,7 @@
       "watches": [
         {
           "input": "editor/src/shared/project-workspace/",
-          "sha256": "73b82498c9223de595528aee37244caa4ff1d1a5ed1802e68fea7829bb688d54"
+          "sha256": "b1914e3ca662d7384a3cdf1215ecdfa84a49a04e53be75f83a5e880a7af81787"
         },
         {
           "input": "tools/editor_tool/native_cli_help.txt",

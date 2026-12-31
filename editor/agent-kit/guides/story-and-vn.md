@@ -22,6 +22,14 @@ shapes live in [`../reference/records/characters.md`](../reference/records/chara
   `Disposable`) and `Speech Signal` automatic speaking (`syncMode: auto | voice | text | always`;
   see [`audio-and-video.md`](audio-and-video.md)).
 - An Expression's `blinkPolicy` (`inherit`, `block` or `allow`) decides whether blinks play over it.
+- On `model-3d` Profiles, a playing Voice with a prepared Viseme Track moves the mouth through the 15 visemes. The
+  usual morph names (`vrc.v_*`, `viseme_*`, ARKit) and VRM vowels are found automatically. Set
+  `automaticAnimations.speaking.visemes` (`morphWeights` or `expressionWeights` per viseme) only where detection is
+  wrong; it also works on plain `.glb` rigs. `loudnessEmphasis` (default `0.35`) and `visemeSmoothMs` tune the motion.
+- While the Character speaks, an Expression keeps its eyes and brows and gives up its mouth: `mouthPolicy: override`,
+  the default. Use `blend` to add its mouth to the speech instead. `mouthMorphs` lists morphs that yield whole, and
+  `autoMouthMask: false` turns off the automatic mouth mask for a rig it does not suit.
+- To make a Viseme Track, see [`audio-and-video.md`](audio-and-video.md).
 
 ## Dialogues and retained Dialogue Windows
 
