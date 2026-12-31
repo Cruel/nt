@@ -1022,12 +1022,31 @@ export function ModelExpressionFields({
   value,
   onChange,
 }: InspectedProps & { value?: Expression; onChange: (v: Expression) => void }) {
+  const { t } = useTranslation('workspace');
   const opts = selectors({ project, profile, inspection });
   const next = (patch: Partial<Expression>) =>
     onChange({ profileId: profile.id, ...value, ...patch });
   return (
     <div className="space-y-2 rounded border p-2 text-xs">
       <div>{profile.label}</div>
+      <Choice
+        label={t('modelInspector.blinkPolicy')}
+        value={value?.blinkPolicy ?? 'inherit'}
+        options={[
+          { key: 'inherit', label: t('modelInspector.blinkPolicyInherit') },
+          { key: 'block', label: t('modelInspector.blinkPolicyBlock') },
+          { key: 'allow', label: t('modelInspector.blinkPolicyAllow') },
+        ]}
+        required
+        onChange={(blinkPolicy) =>
+          next({
+            blinkPolicy:
+              blinkPolicy === 'inherit'
+                ? undefined
+                : (blinkPolicy as Expression['blinkPolicy']),
+          })
+        }
+      />
       <ModelMorphWeightsFields
         options={opts?.morphs ?? []}
         value={value?.morphWeights ?? {}}

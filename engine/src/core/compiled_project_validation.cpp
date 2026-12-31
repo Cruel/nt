@@ -4073,7 +4073,9 @@ private:
                             if constexpr (std::is_same_v<std::decay_t<decltype(entry)>,
                                                          CharacterAppearance>) {
                                 if (override.clip || override.clip_asset || override.layer_mask ||
-                                    override.fade_ms || !override.expression_weights.empty())
+                                    override.fade_ms || !override.expression_weights.empty() ||
+                                    override.blink_policy !=
+                                        CharacterExpressionBlinkPolicy::Inherit)
                                     error("character.model.override-kind",
                                           "Model Appearance cannot use Expression playback.",
                                           override_path);

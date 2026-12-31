@@ -183,43 +183,49 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
         return true;
     };
     if (const auto& blink = state.semantic.blink) {
-        const auto* name = std::get_if<std::string>(&blink->target);
-        double duration = static_cast<double>(blink->close_ms + blink->hold_ms + blink->open_ms);
-        if (name) {
-            const auto index = model.resolve_clip(*name);
-            if (!index || *index >= catalog.clips.size())
-                return fail();
-            duration = catalog.clips[*index].duration * 1000;
-        }
-        const core::GazeShiftBlinkConfig gaze_config{blink->blink_on_gaze_shift,
-                                                     blink->gaze_shift_threshold_deg,
-                                                     blink->gaze_shift_cooldown_ms};
-        const auto sample = core::step_character_blink(state.blink, blink->timing, duration, key,
-                                                       clock.gameplay_paused ? 0.0 : dt, reset,
-                                                       gaze_config, authoritative_gaze_dir);
-        if (sample.active) {
+        if (state.semantic.blink_policy == core::CharacterExpressionBlinkPolicy::Block) {
+            state.blink = {};
+        } else {
+            const auto* name = std::get_if<std::string>(&blink->target);
+            double duration =
+                static_cast<double>(blink->close_ms + blink->hold_ms + blink->open_ms);
             if (name) {
-                if (!clip(*name, std::nullopt, sample.elapsed_ms / 1000.0,
-                          core::MotionTrackLoop::Once))
+                const auto index = model.resolve_clip(*name);
+                if (!index || *index >= catalog.clips.size())
                     return fail();
-            } else {
-                const auto weight = core::character_blink_weight(sample, blink->close_ms,
-                                                                 blink->hold_ms, blink->open_ms);
-                if (const auto* weights =
-                        std::get_if<core::compiled::CharacterModelMorphWeights>(&blink->target)) {
-                    if (!write_weights(*weights, weight, blink_morphs))
+                duration = catalog.clips[*index].duration * 1000;
+            }
+            const core::GazeShiftBlinkConfig gaze_config{blink->blink_on_gaze_shift,
+                                                         blink->gaze_shift_threshold_deg,
+                                                         blink->gaze_shift_cooldown_ms};
+            const auto sample = core::step_character_blink(
+                state.blink, blink->timing, duration, key, clock.gameplay_paused ? 0.0 : dt, reset,
+                gaze_config, authoritative_gaze_dir);
+            if (sample.active) {
+                if (name) {
+                    if (!clip(*name, std::nullopt, sample.elapsed_ms / 1000.0,
+                              core::MotionTrackLoop::Once))
                         return fail();
                 } else {
-                    const auto& keys = catalog.vrm_expression_keys;
-                    if (!keys)
-                        return fail();
-                    if (keys->contains("blink"))
-                        expressions.emplace("blink", static_cast<float>(weight));
-                    else if (keys->contains("blinkLeft") && keys->contains("blinkRight")) {
-                        expressions.emplace("blinkLeft", static_cast<float>(weight));
-                        expressions.emplace("blinkRight", static_cast<float>(weight));
-                    } else
-                        return fail();
+                    const auto weight = core::character_blink_weight(
+                        sample, blink->close_ms, blink->hold_ms, blink->open_ms);
+                    if (const auto* weights =
+                            std::get_if<core::compiled::CharacterModelMorphWeights>(
+                                &blink->target)) {
+                        if (!write_weights(*weights, weight, blink_morphs))
+                            return fail();
+                    } else {
+                        const auto& keys = catalog.vrm_expression_keys;
+                        if (!keys)
+                            return fail();
+                        if (keys->contains("blink"))
+                            expressions.emplace("blink", static_cast<float>(weight));
+                        else if (keys->contains("blinkLeft") && keys->contains("blinkRight")) {
+                            expressions.emplace("blinkLeft", static_cast<float>(weight));
+                            expressions.emplace("blinkRight", static_cast<float>(weight));
+                        } else
+                            return fail();
+                    }
                 }
             }
         }

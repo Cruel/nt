@@ -1690,13 +1690,13 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const json
             bool appearance) -> std::optional<CharacterProfileLayerOverrides> {
         if (!json_access::member(profile, "layers")) {
             const bool valid =
-                appearance
-                    ? decoder.object(
-                          profile, profile_pointer,
-                          {"profileId", "morphWeights", "materialOverrides", "nodeVisibility"})
-                    : decoder.object(profile, profile_pointer,
-                                     {"profileId", "morphWeights", "materialOverrides", "clip",
-                                      "clipAsset", "layerMask", "fadeMs", "expressionWeights"});
+                appearance ? decoder.object(profile, profile_pointer,
+                                            {"profileId", "morphWeights", "materialOverrides",
+                                             "nodeVisibility"})
+                           : decoder.object(profile, profile_pointer,
+                                            {"profileId", "morphWeights", "materialOverrides",
+                                             "clip", "clipAsset", "layerMask", "fadeMs",
+                                             "expressionWeights", "blinkPolicy"});
             if (!valid)
                 return std::nullopt;
             const auto* id_value = decoder.member(profile, "profileId", profile_pointer);
@@ -1732,6 +1732,15 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const json
                 model.clip_asset = r.clip_asset();
                 model.layer_mask = r.selector("layerMask");
                 model.fade_ms = r.milliseconds("fadeMs", 0);
+                if (const auto* policy = r.field("blinkPolicy"))
+                    model.blink_policy =
+                        decoder
+                            .enumeration<CharacterExpressionBlinkPolicy>(
+                                *policy, pointer_child(profile_pointer, "blinkPolicy"),
+                                {{"inherit", CharacterExpressionBlinkPolicy::Inherit},
+                                 {"block", CharacterExpressionBlinkPolicy::Block},
+                                 {"allow", CharacterExpressionBlinkPolicy::Allow}})
+                            .value_or(CharacterExpressionBlinkPolicy::Inherit);
             }
             return CharacterProfileLayerOverrides{*id, {}, std::move(model)};
         }

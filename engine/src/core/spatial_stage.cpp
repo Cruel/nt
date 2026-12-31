@@ -8422,7 +8422,10 @@ evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
                     desired.insert_or_assign(name, weight);
             for (const auto& [name, weight] : input.automatic_expressions)
                 desired[name] = std::max(desired[name], weight);
-            const auto expressions = vrm::evaluate_expressions(*input.model->vrm, desired);
+            const auto expressions = vrm::evaluate_expressions(
+                *input.model->vrm, desired,
+                model.character ? model.character->blink_policy
+                                : CharacterExpressionBlinkPolicy::Inherit);
             if (materials) {
                 auto sampled = vrm::sample_expression_materials(*input.model, expressions);
                 if (!sampled)

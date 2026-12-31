@@ -250,6 +250,28 @@ TEST_CASE("Gaze-shift blink triggers frame-rate-independently with cooldown and 
     }
 }
 
+TEST_CASE("Triggered Character blink enters Primary once and resets waiting timer",
+          "[reactive-driver]")
+{
+    const CharacterBlinkTiming timing{.interval_ms = 1000};
+    CharacterBlinkSchedule schedule;
+    CHECK_FALSE(trigger_character_blink(schedule, timing, 0, 7));
+    CHECK_FALSE(step_character_blink(schedule, timing, 200, 7, .85).active);
+    REQUIRE(trigger_character_blink(schedule, timing, 200, 7));
+    auto first = step_character_blink(schedule, timing, 200, 7, .05);
+    REQUIRE(first.active);
+    CHECK(first.elapsed_ms == Approx(50));
+    // Re-triggering during an active Primary blink is a clean no-op.
+    REQUIRE(trigger_character_blink(schedule, timing, 200, 7));
+    auto continued = step_character_blink(schedule, timing, 200, 7, .05);
+    REQUIRE(continued.active);
+    CHECK(continued.elapsed_ms == Approx(100));
+    // Finishing the triggered blink resets the waiting timer to a full interval.
+    CHECK_FALSE(step_character_blink(schedule, timing, 200, 7, .15).active);
+    CHECK_FALSE(step_character_blink(schedule, timing, 200, 7, .9).active);
+    CHECK(step_character_blink(schedule, timing, 200, 7, .1).active);
+}
+
 TEST_CASE("Character speech morphs respect source, pause and disposable resets",
           "[reactive-driver]")
 {

@@ -604,6 +604,9 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                 for (auto& mapping : expression.at("profiles").array_range()) {
                     if (!mapping.contains("layers") && field_or(mapping, "fadeMs", 0u) == 0)
                         mapping.erase("fadeMs");
+                    if (!mapping.contains("layers") &&
+                        field_or(mapping, "blinkPolicy", "inherit") == "inherit")
+                        mapping.erase("blinkPolicy");
                     if (mapping.contains("expressionWeights") &&
                         mapping.at("expressionWeights").empty())
                         mapping.erase("expressionWeights");

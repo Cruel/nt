@@ -68,13 +68,18 @@ Profiles may configure automatic `blink` and `speaking` behavior. Each names an 
 
 The backend-neutral automatic-motion foundation in `character_automatic_motion.hpp` provides
 occurrence-local fixed-interval and random-range blink schedules, deterministic double blinks,
-blink morph composition, and speech-driven morph envelopes and clip gating. The evaluator owns
+manual blink triggers (resetting the waiting timer cleanly and treating an active blink as a
+no-op), blink morph composition, and speech-driven morph envelopes and clip gating. The evaluator owns
 only disposable state and shares the speech envelope implementation with reactive drivers. The
 caller supplies the occurrence seed, clock delta, and reset signal; no gameplay RNG or
 saved state is consumed. Layered 2D Canvas Character sprites sample this schedule after picking,
 with a shared deterministic seed for the layers of each actor occurrence. The schedule continues
 under the higher-priority speaking clip; restore and static focused rendering clear the blink
 sample without remounting the occurrence. Model Characters use the same schedule after picking.
+Stage Controller node handles expose disposable `node:trigger_blink()`, accepting either a lowered
+Character root Stage Node or its unique cast-anchor Stage Node across both `layered-2d` and
+`model-3d` Characters (in Ambient Controllers and modal Stage Activities) without mutating
+`SessionState`, Save, or Replay.
 
 The layered Profile's sparse `kind` defaults to `layered-2d`. Its blink contract defaults to
 `mode: interval` (a positive `intervalMs`); `random-range` instead requires `minIntervalMs` and
@@ -100,8 +105,12 @@ settled or blinked authoritative gaze direction (including `eyeOffsetDeg`), with
 Stage gameplay clock and reset on Load, Rollback, Semantic Skip, and static scrub. The Character
 Editor also provides quick-fill blink cadence presets (`natural`, `alert`, `nervous`) that
 populate standard `random-range` timing fields without adding runtime schema variants.
-Character Expressions can specify
-`expressionWeights` using admitted VRM expression names and weights in `[0, 1]`.
+Character Expressions can specify `expressionWeights` using admitted VRM expression names and
+weights in `[0, 1]`, plus an optional sparse `blinkPolicy` (`inherit` default, `block`, or
+`allow`). `block` suppresses both automatic and triggered blinks even when the underlying VRM
+expression sets `overrideBlink: none`; `allow` permits blinks even when the VRM expression sets
+`overrideBlink: block`; `inherit` preserves VRM `overrideBlink` semantics. Default `inherit` is
+omitted in sparse YAML and Save Contract hashes.
 Named layer masks on VRM Models also accept canonical humanoid bone names. Pose, Idle,
 Expression and Gesture clip selections can pair `clip` with a Model Asset `clipAsset` reference
 to a compatible VRMA library. External library identity is retained independently of the clip

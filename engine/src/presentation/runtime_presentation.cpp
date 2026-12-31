@@ -724,6 +724,7 @@ std::optional<PresentationActorModel> resolve_actor_model(
     if (expr && expr->model) {
         const auto& patch = *expr->model;
         semantic.expression_fade_ms = patch.fade_ms;
+        semantic.blink_policy = patch.blink_policy;
         for (const auto& channel :
              blend_expression_channels(underlying ? &underlying->expression_weights : nullptr,
                                        patch.expression_weights, expression_weight)) {

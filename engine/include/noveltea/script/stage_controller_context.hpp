@@ -32,6 +32,7 @@ using ControllerStageImpulse =
     std::function<void(core::StageOccurrenceId, const core::StageImpulse&)>;
 using ControllerParticleBurst = std::function<void(core::StageOccurrenceId, std::uint32_t)>;
 using ControllerAudioTrigger = std::function<void(core::StageOccurrenceId)>;
+using ControllerCharacterBlinkTrigger = std::function<bool(core::StageOccurrenceId)>;
 
 // One forest per presentation-side controller host. A successful admission is the
 // only operation allowed to change the live forest or its aggregate accounting.
@@ -193,6 +194,11 @@ public:
     // Without a trigger, as in a silent preview, a valid request does nothing.
     void set_audio_trigger(ControllerAudioTrigger trigger) { m_audio_trigger = std::move(trigger); }
     [[nodiscard]] core::Result<void, core::Diagnostics> trigger_audio(core::StageOccurrenceId id);
+    void set_character_blink_trigger(ControllerCharacterBlinkTrigger trigger)
+    {
+        m_character_blink_trigger = std::move(trigger);
+    }
+    [[nodiscard]] core::Result<void, core::Diagnostics> trigger_blink(core::StageOccurrenceId id);
     [[nodiscard]] bool queue_stage_impulse(core::StageOccurrenceId id, core::StageImpulse impulse);
     void flush_stage_impulses(const ControllerStageImpulse& sink);
     [[nodiscard]] bool queue_particle_burst(core::StageOccurrenceId id, std::uint32_t count);
@@ -324,6 +330,7 @@ private:
     ControllerSfx m_sfx;
     ControllerSfxRetire m_retire_sfx;
     ControllerAudioTrigger m_audio_trigger;
+    ControllerCharacterBlinkTrigger m_character_blink_trigger;
     std::vector<std::pair<core::StageOccurrenceId, core::StageImpulse>> m_stage_impulses;
     std::vector<std::pair<core::StageOccurrenceId, std::uint32_t>> m_particle_bursts;
     core::Diagnostics m_diagnostics;

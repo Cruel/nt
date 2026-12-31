@@ -148,6 +148,16 @@ void overrides(ValidationResult& result, const Json& data, std::string_view coll
                 if (const auto* layers = member(entry, "layers"); layers && !layers->empty())
                     add(result, path, "character.model.override-kind",
                         "Model profile cannot use layered overrides.");
+                if (collection == "expressions") {
+                    const auto blink_policy = text(entry, "blinkPolicy");
+                    if (!blink_policy.empty() && blink_policy != "inherit" &&
+                        blink_policy != "block" && blink_policy != "allow")
+                        add(result, path + "/blinkPolicy", "character.model.blink-policy",
+                            "blinkPolicy must be inherit, block, or allow.");
+                } else if (member(entry, "blinkPolicy")) {
+                    add(result, path + "/blinkPolicy", "character.model.override-kind",
+                        "Model Appearance cannot specify blinkPolicy.");
+                }
                 model_mask(result, entry, target, path);
                 continue;
             }

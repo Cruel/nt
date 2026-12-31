@@ -1333,6 +1333,7 @@ nativeIt('normalizes default Model Character semantic-axis policies in sc2', () 
                     clip: 'Smile',
                     ...(explicit ? { expressionWeights: {} } : {}),
                     ...(explicit ? { fadeMs: nondefault ? 100 : 0 } : {}),
+                    ...(explicit ? { blinkPolicy: nondefault ? 'block' : 'inherit' } : {}),
                   },
                 ],
               },

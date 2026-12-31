@@ -5,6 +5,7 @@ import {
   defaultCharacterData,
   characterPresentationProfileDataSchema,
   layered2dBlinkSchema,
+  model3dExpressionOverrideSchema,
   validateCharacterData,
 } from '../../shared/project-schema/authoring-characters';
 import { emptyMaterialApplication } from '../../shared/project-schema/authoring-material-applications';
@@ -500,6 +501,47 @@ describe('authoring characters schema', () => {
         automaticAnimations: { blink: { clipId: 'blink', role: 'face' } },
       },
       gestures: [{ id: 'slam' }],
+    });
+  });
+
+  it('supports sparse blinkPolicy on model-3d expression overrides', () => {
+    for (const value of [undefined, 'inherit', 'block', 'allow'] as const) {
+      expect(
+        model3dExpressionOverrideSchema.safeParse({
+          profileId: 'world',
+          ...(value ? { blinkPolicy: value } : {}),
+        }).success,
+      ).toBe(true);
+    }
+    expect(
+      model3dExpressionOverrideSchema.safeParse({ profileId: 'world', blinkPolicy: 'deny' })
+        .success,
+    ).toBe(false);
+
+    const data = defaultCharacterData('Iris');
+    const withPolicy = (blinkPolicy: 'inherit' | 'block') => ({
+      ...data,
+      expressions: [
+        { ...data.expressions[0]!, profiles: [{ profileId: 'stage', blinkPolicy }] },
+      ],
+    });
+    const yamlDefault = encodeSparseRecordYaml('characters', {
+      id: 'iris',
+      label: 'Iris',
+      data: withPolicy('inherit'),
+    });
+    expect(yamlDefault).not.toContain('blinkPolicy');
+    const yamlBlock = encodeSparseRecordYaml('characters', {
+      id: 'iris',
+      label: 'Iris',
+      data: withPolicy('block'),
+    });
+    expect(yamlBlock).toContain('blinkPolicy: block');
+    const decoded = decodeSparseRecordYaml('characters', yamlBlock) as {
+      data: { expressions: Array<{ profiles: Array<{ blinkPolicy?: string }> }> };
+    };
+    expect(decoded.data.expressions[0]?.profiles[0]).toMatchObject({
+      blinkPolicy: 'block',
     });
   });
 });

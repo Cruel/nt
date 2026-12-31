@@ -584,4 +584,135 @@ TEST_CASE("Stage Controller durable handle methods require Ambient authority",
     }
 }
 
+TEST_CASE("Stage Controller trigger_blink resolves Character roots and unique cast anchors",
+          "[stage-controller-contract]")
+{
+    ControllerStage fixture("controller");
+    auto& stage = fixture.document["stages"][0];
+    auto& child = stage["nodes"][0]["children"][0];
+    child["children"] = jsoncons::json::array({
+        jsoncons::json::object({{"id", "hero-anchor"}}),
+        jsoncons::json::object({{"id", "shared-anchor"}}),
+        jsoncons::json::object({{"id", "plain"}}),
+    });
+    // Minimal character cast entries: one unique anchor, two sharing an anchor.
+    auto parsed_cast = core::json_access::parse(R"([
+        {"id":"hero-cast","node":["camera","child","hero-anchor"],"character":{"kind":"character","id":"hero"},"visible":true,"condition":{"kind":"always"}},
+        {"id":"ambig-a","node":["camera","child","shared-anchor"],"character":{"kind":"character","id":"hero"},"visible":true,"condition":{"kind":"always"}},
+        {"id":"ambig-b","node":["camera","child","shared-anchor"],"character":{"kind":"character","id":"sidekick"},"visible":true,"condition":{"kind":"always"}}
+    ])");
+    REQUIRE(parsed_cast);
+    stage.insert_or_assign("cast", std::move(parsed_cast).value());
+    fixture.document["definitions"]["characters"] = jsoncons::json::array({jsoncons::json::object(
+        {{"id", "hero"},
+         {"displayName",
+          jsoncons::json::object(
+              {{"markup", "plain"},
+               {"source", jsoncons::json::object({{"kind", "message"}, {"id", 1}})}})},
+         {"dialogue", jsoncons::json::object({{"name", "Hero"},
+                                              {"nameColor", nullptr},
+                                              {"textColor", nullptr},
+                                              {"styleClass", ""}})},
+         {"defaults",
+          jsoncons::json::object(
+              {{"appearanceId", nullptr}, {"profileId", "stage"}, {"expressionId", "neutral"}})},
+         {"profiles",
+          jsoncons::json::array({jsoncons::json::object(
+              {{"id", "stage"},
+               {"defaultPoseId", "idle"},
+               {"animationClips", jsoncons::json::array()},
+               {"layers", jsoncons::json::array(
+                              {jsoncons::json::object({{"id", "body"}, {"role", "body"}})})},
+               {"poses",
+                jsoncons::json::array({jsoncons::json::object(
+                    {{"id", "idle"},
+                     {"layers", jsoncons::json::array({jsoncons::json::object(
+                                    {{"layerId", "body"},
+                                     {"visual", nullptr},
+                                     {"material", nullptr},
+                                     {"offset", jsoncons::json::object({{"x", 0}, {"y", 0}})},
+                                     {"scale", 1},
+                                     {"anchor", jsoncons::json::object({{"x", 0.5}, {"y", 1}})},
+                                     {"visible", true}})})}})})}})})},
+         {"expressions", jsoncons::json::array({jsoncons::json::object(
+                             {{"id", "neutral"}, {"profiles", jsoncons::json::array()}})})},
+         {"appearances", jsoncons::json::array()},
+         {"gestures", jsoncons::json::array()},
+         {"initialWorldState",
+          jsoncons::json::object({{"location", jsoncons::json::object({{"kind", "unplaced"}})},
+                                  {"enabled", true},
+                                  {"visible", true}})},
+         {"properties", jsoncons::json::array()},
+         {"propertyAssignments", jsoncons::json::array()},
+         {"traits", jsoncons::json::array()},
+         {"inventories", jsoncons::json::array()}})});
+    auto sidekick = fixture.document["definitions"]["characters"][0];
+    sidekick["id"] = "sidekick";
+    fixture.document["definitions"]["characters"].push_back(std::move(sidekick));
+    add_module(fixture.document, "controller", R"(
+        return {
+            on_mount = function(ctx)
+                local anchor = assert(ctx:node('hero-anchor'))
+                local ok, err = anchor:trigger_blink()
+                assert(ok == true and err == nil)
+                local shared = assert(ctx:node('shared-anchor'))
+                local ok2, err2 = shared:trigger_blink()
+                assert(ok2 == nil and err2 == 'character.blink_unavailable')
+                local plain = assert(ctx:node('plain'))
+                local ok3, err3 = plain:trigger_blink()
+                assert(ok3 == nil and err3 == 'character.blink_unavailable')
+            end,
+        }
+    )");
+    Harness harness(fixture.document);
+    assets::AssetManager sources;
+    StageControllerHost host;
+    REQUIRE(host.initialize(harness.project(), sources));
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(*harness.project().spatial(),
+                                  {controller_mount(harness.state(), fixture.stage_id)}));
+    core::StageSnapshot snapshot = occurrences.snapshot();
+    // Mount the lowered Character child occurrence that a Room/Stage projection produces.
+    const auto& anchor = find_node(snapshot, "hero-anchor");
+    const auto mount_key = anchor.key.mount;
+    const auto stage_id = core::StageId::create(fixture.stage_id).value();
+    const auto cast_id = core::StageCastEntryId::create("hero-cast").value();
+    const auto& stage_def = harness.project().spatial()->stages.at(stage_id);
+    REQUIRE(stage_def.cast.size() == 3);
+    REQUIRE(stage_def.cast.front().id == cast_id);
+    const auto cast_address = core::stage_cast_model_address(stage_id, stage_def.cast.front());
+    const core::StageNodeKey cast_key{mount_key, cast_address};
+    const auto cast_occurrence = core::StageOccurrenceId::from_number(9001);
+    core::MountedStageNode lowered{cast_key,
+                                   core::AuthoredStageNodeId{stage_id, cast_address.terminal},
+                                   cast_occurrence,
+                                   anchor.occurrence,
+                                   {},
+                                   {},
+                                   {},
+                                   true};
+    snapshot.stages.front().nodes.push_back(lowered);
+    snapshot.semantic_bindings.emplace(
+        cast_key, core::StageCharacterBinding{
+                      core::stage_cast_actor_key(stage_id, cast_id),
+                      core::CharacterId::create("hero").value(),
+                      core::CharacterPresentationProfileId::create("stage").value(), std::nullopt});
+    std::vector<core::StageOccurrenceId> triggered;
+    host.set_character_blink_trigger([&](core::StageOccurrenceId id) {
+        triggered.push_back(id);
+        return true;
+    });
+    core::StageEvaluationSamples samples;
+    core::RuntimeClock clock;
+    auto tick = clock.advance(0.016, false, false);
+    REQUIRE(tick);
+    auto frame = host.advance(snapshot, tick.value(), harness.issuer(), samples, false);
+    REQUIRE(frame.diagnostics.size() == 2);
+    for (const auto& diagnostic : frame.diagnostics)
+        CHECK(diagnostic.code == "character.blink_unavailable");
+    REQUIRE(triggered.size() == 1);
+    CHECK(triggered.front() == cast_occurrence);
+    CHECK(frame.batches.empty());
+}
+
 } // namespace noveltea::host

@@ -134,6 +134,26 @@ static bool same_speaking_track(const std::optional<core::SpriteSpeakingTrack>& 
 
 std::uint64_t track_duration(const PreparedSpriteTrack& track);
 
+bool trigger_character_sprite_blink(Sprites& sprites,
+                                    const std::set<core::StageOccurrenceId>& nodes)
+{
+    bool triggered = false;
+    for (auto& [key, sprite] : sprites) {
+        if (!nodes.contains(key.node))
+            continue;
+        const auto& blink = sprite.visual.automatic_track;
+        if (!blink || !blink->blink_timing)
+            continue;
+        const auto track = std::ranges::find(sprite.tracks, blink->track, &PreparedSpriteTrack::id);
+        if (track == sprite.tracks.end())
+            continue;
+        const auto duration = static_cast<double>(track_duration(*track));
+        triggered |= core::trigger_character_blink(sprite.blink_schedule, *blink->blink_timing,
+                                                   duration, sprite.blink_seed);
+    }
+    return triggered;
+}
+
 void reset_character_speech(Sprites& sprites) noexcept
 {
     for (auto& [_, sprite] : sprites) {

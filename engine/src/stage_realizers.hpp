@@ -164,6 +164,8 @@ void seed_fixed_sprite_epochs(Sprites& sprites);
 bool advance_character_speech(Sprites& sprites, const core::RuntimeClockUpdate& clock,
                               const core::SpeechSignalFrame* speech, bool static_scrub,
                               const Sprites* live_sprites = nullptr);
+bool trigger_character_sprite_blink(Sprites& sprites,
+                                    const std::set<core::StageOccurrenceId>& nodes);
 void reset_character_speech(Sprites& sprites) noexcept;
 core::DiagnosticResult<bool> sample_character_model_automatic(
     RealizedStageFrame::CharacterModelPlayback& state, const core::Model& model,

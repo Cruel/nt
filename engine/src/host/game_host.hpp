@@ -125,6 +125,7 @@ public:
         std::function<void(core::StageOccurrenceId, const core::StageImpulse&)>
             controller_stage_impulse = {};
         std::function<void(core::StageOccurrenceId, std::uint32_t)> controller_particle_burst = {};
+        std::function<bool(core::StageOccurrenceId)> controller_character_blink_trigger = {};
     };
 
     explicit GameHost(Dependencies dependencies) noexcept;

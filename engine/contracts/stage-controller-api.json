@@ -755,6 +755,13 @@
           "description": "Fires the one-shot Audio Source of a mounted, non-transient Node. Disposable: it is never saved, replayed or awaited."
         },
         {
+          "name": "trigger_blink",
+          "params": [],
+          "returnConvention": "mutation",
+          "authority": "any",
+          "description": "Triggers a disposable blink on a lowered Character root Node or its unique cast-anchor Stage Node across both layered-2d and model-3d Characters. Respects blinkPolicy and VRM overrideBlink, resets the automatic blink timer cleanly, treats an active blink as a no-op, and rejects nodes without a configured Character blink. Never mutates SessionState, Save, or Replay."
+        },
+        {
           "name": "opacity",
           "params": [],
           "returnConvention": "query",

@@ -196,6 +196,17 @@ TEST_CASE("VRM expression overrides combine before binary conversion", "[vrm-cor
     vrm.expressions["custom"].override_blink = ModelExpressionOverride::Block;
     result = evaluate_expressions(vrm, {{"custom", 0.001f}, {"blink", 1}});
     CHECK(result.weights.at("blink") == 0);
+    // Per-Expression blinkPolicy overrides VRM overrideBlink.
+    CHECK(blink_blocked(vrm, {{"custom", 1}}, CharacterExpressionBlinkPolicy::Inherit));
+    CHECK_FALSE(blink_blocked(vrm, {{"custom", 1}}, CharacterExpressionBlinkPolicy::Allow));
+    CHECK(blink_blocked(vrm, {}, CharacterExpressionBlinkPolicy::Block));
+    CHECK(evaluate_expressions(vrm, {{"custom", 1}, {"blink", 1}},
+                               CharacterExpressionBlinkPolicy::Allow)
+              .weights.at("blink") == 1);
+    vrm.expressions["calm"].override_blink = ModelExpressionOverride::None;
+    CHECK(evaluate_expressions(vrm, {{"calm", 1}, {"blink", 1}},
+                               CharacterExpressionBlinkPolicy::Block)
+              .weights.at("blink") == 0);
 }
 
 TEST_CASE("VRM lookAt uses normalized head axes and asymmetric ranges", "[vrm-core]")

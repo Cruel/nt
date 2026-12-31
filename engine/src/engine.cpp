@@ -546,8 +546,12 @@ Engine::Impl::Impl()
                   m_stage_presentation.inject_stage_impulse(node, impulse,
                                                             m_runtime_clock.current());
               },
-          .controller_particle_burst = [this](core::StageOccurrenceId node, std::uint32_t count) {
-              m_stage_presentation.trigger_particle_burst(node, count);
+          .controller_particle_burst =
+              [this](core::StageOccurrenceId node, std::uint32_t count) {
+                  m_stage_presentation.trigger_particle_burst(node, count);
+              },
+          .controller_character_blink_trigger = [this](core::StageOccurrenceId node) {
+              return m_stage_presentation.trigger_character_blink(node);
           },
       }),
       m_presentation_layouts(m_game_host.runtime_layouts(), m_layout_realizer),

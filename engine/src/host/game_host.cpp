@@ -2228,6 +2228,13 @@ bool GameHost::advance(GameHostAdvanceInput input)
             m_stage_controllers->set_audio_trigger([this](core::StageOccurrenceId source) {
                 m_runtime_audio_adapter.trigger_audio_source(source);
             });
+            m_stage_controllers->set_character_blink_trigger([this](core::StageOccurrenceId node) {
+                if (!m_dependencies.controller_character_blink_trigger)
+                    return true;
+                if (m_running_game && m_running_game->session().controller_replay_active())
+                    return true;
+                return m_dependencies.controller_character_blink_trigger(node);
+            });
             if (!initialized) {
                 report_runtime_diagnostics(HostFrameStage::AdvanceRuntime,
                                            one({.code = "stage.controller_vm_initialization",

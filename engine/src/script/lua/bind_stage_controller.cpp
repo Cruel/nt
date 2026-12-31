@@ -1050,6 +1050,22 @@ int trigger_audio(lua_State* state)
     return 1;
 }
 
+int trigger_blink(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    if (!handle)
+        return rejected(state, "spatial.stale_node");
+    auto result = handle->context->trigger_blink(handle->id);
+    if (!result) {
+        auto diagnostics = std::move(result).error();
+        const auto code = diagnostics.front().code;
+        handle->context->report_rejection(std::move(diagnostics));
+        return rejected(state, code.c_str());
+    }
+    lua_pushboolean(state, true);
+    return 1;
+}
+
 int commit_transform(lua_State* state)
 {
     auto* handle = node_handle(state);
@@ -2691,6 +2707,47 @@ StageControllerContext::trigger_audio(core::StageOccurrenceId id)
     return core::Result<void, core::Diagnostics>::success();
 }
 
+core::Result<void, core::Diagnostics>
+StageControllerContext::trigger_blink(core::StageOccurrenceId id)
+{
+    const auto* node = resolve(id);
+    if (!node)
+        return transient_failure<void>("spatial.stale_node", "Node is no longer mounted");
+    if (node->transient || !m_snapshot)
+        return transient_failure<void>("character.blink_unavailable",
+                                       "Transient nodes cannot trigger Character blinks");
+    const auto is_character_node = [&](const core::StageNodeKey& key) {
+        const auto binding = m_snapshot->semantic_bindings.find(key);
+        return binding != m_snapshot->semantic_bindings.end() &&
+               std::holds_alternative<core::StageCharacterBinding>(binding->second);
+    };
+    core::StageOccurrenceId target = node->occurrence;
+    if (!is_character_node(node->key)) {
+        const auto* spatial = m_project.spatial();
+        const auto mount =
+            std::ranges::find(m_snapshot->stages, node->key.mount, &core::MountedStage::key);
+        const auto* cast =
+            spatial && mount != m_snapshot->stages.end()
+                ? core::find_stage_cast_model_target(*spatial, mount->stage, node->key.address)
+                : nullptr;
+        if (!cast)
+            return transient_failure<void>(
+                "character.blink_unavailable",
+                "Only a Character node or unique cast anchor can trigger a blink");
+        const auto cast_key = core::StageNodeKey{
+            node->key.mount, core::stage_cast_model_address(mount->stage, *cast)};
+        const auto* cast_node = core::mounted_stage_node(*m_snapshot, cast_key);
+        if (!cast_node || !is_character_node(cast_node->key))
+            return transient_failure<void>("character.blink_unavailable",
+                                           "Cast anchor does not resolve to a mounted Character");
+        target = cast_node->occurrence;
+    }
+    if (m_character_blink_trigger && !m_character_blink_trigger(target))
+        return transient_failure<void>("character.blink_unavailable",
+                                       "Target Character has no configured blink");
+    return core::Result<void, core::Diagnostics>::success();
+}
+
 bool StageControllerContext::queue_stage_impulse(core::StageOccurrenceId id,
                                                  core::StageImpulse impulse)
 {
@@ -4039,6 +4096,7 @@ void bind_stage_controller_context(lua_State* state, int environment,
         {"model_clip", model_clip_command<false>},
         {"set_wind", set_model_wind},
         {"trigger_audio", trigger_audio},
+        {"trigger_blink", trigger_blink},
         {"emit_burst", emit_burst},
         {"inject_impulse", inject_impulse},
         {"kick_spring", kick_spring},

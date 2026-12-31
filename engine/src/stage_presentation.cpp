@@ -9,6 +9,7 @@
 #include "model_phase_update.hpp"
 #include "noveltea/presentation/room_stage_projection.hpp"
 #include "noveltea/render/material_parameter_value.hpp"
+#include "noveltea/vrm/humanoid.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -4251,6 +4252,88 @@ void StagePresentationBackend::trigger_particle_burst(core::StageOccurrenceId oc
     if (m_fixed_sample || !current)
         return;
     static_cast<void>(stage_detail::request_particle_burst(*current, occurrence, count));
+}
+
+bool StagePresentationBackend::trigger_character_blink(core::StageOccurrenceId occurrence)
+{
+    if (m_fixed_sample || !m_revision)
+        return true;
+    const auto found_frame = m_frames.find(*m_revision);
+    if (found_frame == m_frames.end() || !found_frame->second->snapshot)
+        return false;
+    auto& target_frame = *found_frame->second;
+    if (const auto playback = target_frame.character_model_playbacks.find(occurrence);
+        playback != target_frame.character_model_playbacks.end()) {
+        const auto& blink = playback->second.semantic.blink;
+        if (!blink)
+            return false;
+        const core::MountedStageNode* found_node = nullptr;
+        for (const auto& stage : target_frame.snapshot->stages) {
+            for (const auto& candidate : stage.nodes) {
+                if (candidate.occurrence == occurrence) {
+                    found_node = &candidate;
+                    break;
+                }
+            }
+            if (found_node)
+                break;
+        }
+        if (!found_node)
+            return false;
+        const auto attachment = std::ranges::find_if(found_node->attachments, [](const auto& item) {
+            const auto* model = std::get_if<core::Model>(&item);
+            return model && model->character;
+        });
+        if (attachment == found_node->attachments.end())
+            return false;
+        const auto& model = std::get<core::Model>(*attachment);
+        double duration = static_cast<double>(blink->close_ms + blink->hold_ms + blink->open_ms);
+        if (const auto* name = std::get_if<std::string>(&blink->target)) {
+            if (!model.playback_catalog)
+                return false;
+            const auto index = model.resolve_clip(*name);
+            if (!index || *index >= model.playback_catalog->clips.size())
+                return false;
+            duration = model.playback_catalog->clips[*index].duration * 1000.0;
+        }
+        const auto policy = playback->second.semantic.blink_policy;
+        if (policy == core::CharacterExpressionBlinkPolicy::Block)
+            return true;
+        if (policy == core::CharacterExpressionBlinkPolicy::Inherit) {
+            const auto input_it =
+                target_frame.ambient_samples.eval.model_pose_inputs.find(occurrence);
+            if (input_it != target_frame.ambient_samples.eval.model_pose_inputs.end() &&
+                input_it->second && input_it->second->model && input_it->second->model->vrm) {
+                const auto& input = *input_it->second;
+                const auto& clip_expressions =
+                    (input.visual_humanoid ? *input.visual_humanoid : input.humanoid).expressions;
+                vrm::ExpressionWeights desired = clip_expressions;
+                for (const auto& [name, weight] : model.expression_weights)
+                    desired.insert_or_assign(name, static_cast<float>(weight));
+                for (const auto& name : input.character_facial_expression_keys)
+                    if (const auto sample = clip_expressions.find(name);
+                        sample != clip_expressions.end())
+                        desired.insert_or_assign(name, sample->second);
+                for (const auto& [name, weight] : input.expression_weights)
+                    desired.insert_or_assign(name, static_cast<float>(weight));
+                if (const auto controller =
+                        target_frame.ambient_samples.eval.controllers.find(occurrence);
+                    controller != target_frame.ambient_samples.eval.controllers.end())
+                    for (const auto& [name, weight] : controller->second.model_humanoid.expressions)
+                        desired.insert_or_assign(name, weight);
+                if (vrm::blink_blocked(*input.model->vrm, desired, policy))
+                    return true;
+            }
+        }
+        return core::trigger_character_blink(playback->second.blink, blink->timing, duration,
+                                             core::reactive_driver_seed(found_node->key, 0));
+    }
+    std::set<core::StageOccurrenceId> nodes{occurrence};
+    for (const auto& stage : target_frame.snapshot->stages)
+        for (const auto& candidate : stage.nodes)
+            if (candidate.parent == occurrence)
+                nodes.insert(candidate.occurrence);
+    return stage_detail::trigger_character_sprite_blink(target_frame.sprites, nodes);
 }
 
 void StagePresentationBackend::inject_stage_impulse(core::StageOccurrenceId occurrence,

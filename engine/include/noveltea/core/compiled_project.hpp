@@ -5,6 +5,7 @@
 #include "noveltea/core/accessibility_settings.hpp"
 #include "noveltea/core/acoustic_evaluator.hpp"
 #include "noveltea/core/compiled_types.hpp"
+#include "noveltea/core/character_blink_policy.hpp"
 #include "noveltea/core/speech_sync_mode.hpp"
 #include "noveltea/core/input_region_mask.hpp"
 #include "noveltea/core/presentation_keys.hpp"
@@ -937,6 +938,7 @@ struct CharacterProfileLayerOverrides {
         std::uint64_t fade_ms = 0;
         std::map<std::string, double> expression_weights = {};
         std::optional<AssetId> clip_asset = std::nullopt;
+        CharacterExpressionBlinkPolicy blink_policy = CharacterExpressionBlinkPolicy::Inherit;
         bool operator==(const ModelOverrides&) const = default;
     };
     std::optional<ModelOverrides> model = std::nullopt;

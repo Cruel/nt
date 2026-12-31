@@ -2,6 +2,7 @@
 #ifndef NOVELTEA_VRM_HUMANOID_HPP
 #define NOVELTEA_VRM_HUMANOID_HPP
 
+#include "noveltea/core/character_blink_policy.hpp"
 #include "noveltea/core/model_humanoid_intent.hpp"
 #include "noveltea/core/prepared_model.hpp"
 
@@ -35,8 +36,13 @@ struct ExpressionResult {
     std::vector<WeightedBind<core::PreparedExpressionColorBind>> colors;
     std::vector<WeightedBind<core::PreparedExpressionTextureBind>> textures;
 };
-[[nodiscard]] ExpressionResult evaluate_expressions(const core::PreparedVrm& vrm,
-                                                    const ExpressionWeights& desired);
+[[nodiscard]] bool blink_blocked(const core::PreparedVrm& vrm, const ExpressionWeights& desired,
+                                 core::CharacterExpressionBlinkPolicy blink_policy =
+                                     core::CharacterExpressionBlinkPolicy::Inherit);
+[[nodiscard]] ExpressionResult
+evaluate_expressions(const core::PreparedVrm& vrm, const ExpressionWeights& desired,
+                     core::CharacterExpressionBlinkPolicy blink_policy =
+                         core::CharacterExpressionBlinkPolicy::Inherit);
 
 // Sum each active bind's delta from the immutable prepared material value.
 [[nodiscard]] std::optional<std::map<std::uint32_t, core::ModelMaterialExpressionSample>>

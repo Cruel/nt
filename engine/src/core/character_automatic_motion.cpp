@@ -66,6 +66,29 @@ bool valid_gaze_shift_blink_config(const GazeShiftBlinkConfig& config)
            config.threshold_deg <= 180.0;
 }
 
+bool trigger_character_blink(CharacterBlinkSchedule& state, const CharacterBlinkTiming& timing,
+                             double duration_ms, std::uint64_t seed)
+{
+    if (!valid_character_blink_timing(timing) || !std::isfinite(duration_ms) || duration_ms <= 0)
+        return false;
+    if (!state.initialized || state.seed != seed || state.timing != timing ||
+        state.duration_ms != duration_ms) {
+        state = {};
+        state.initialized = true;
+        state.seed = state.random_state = seed;
+        state.timing = timing;
+        state.duration_ms = duration_ms;
+        wait_for_primary(state);
+    }
+    using Phase = CharacterBlinkSchedule::Phase;
+    if (state.phase == Phase::Primary || state.phase == Phase::Secondary)
+        return true;
+    state.phase = Phase::Primary;
+    state.remaining_ms = duration_ms;
+    state.double_blink = false;
+    return true;
+}
+
 CharacterBlinkSample step_character_blink(CharacterBlinkSchedule& state,
                                           const CharacterBlinkTiming& timing, double duration_ms,
                                           std::uint64_t seed, double dt, bool reset,

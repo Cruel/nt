@@ -132,7 +132,26 @@ std::optional<NodeOverrides> retarget(const PreparedModel& source, const Prepare
     return result;
 }
 
-ExpressionResult evaluate_expressions(const PreparedVrm& vrm, const ExpressionWeights& desired)
+bool blink_blocked(const PreparedVrm& vrm, const ExpressionWeights& desired,
+                   CharacterExpressionBlinkPolicy blink_policy)
+{
+    if (blink_policy == CharacterExpressionBlinkPolicy::Block)
+        return true;
+    if (blink_policy == CharacterExpressionBlinkPolicy::Allow)
+        return false;
+    for (const auto& [name, expression] : vrm.expressions) {
+        if (expression_group(name) == Group::Blink ||
+            expression.override_blink != ModelExpressionOverride::Block)
+            continue;
+        const auto found = desired.find(name);
+        if (found != desired.end() && weight(found->second) > 0.f)
+            return true;
+    }
+    return false;
+}
+
+ExpressionResult evaluate_expressions(const PreparedVrm& vrm, const ExpressionWeights& desired,
+                                      CharacterExpressionBlinkPolicy blink_policy)
 {
     struct Attenuation {
         float blend = 0;
@@ -147,13 +166,15 @@ ExpressionResult evaluate_expressions(const PreparedVrm& vrm, const ExpressionWe
         float multiplier() const { return blocked ? 0.f : 1.f - weight(blend); }
     };
     std::array<Attenuation, 4> attenuation{};
+    if (blink_policy == CharacterExpressionBlinkPolicy::Block)
+        attenuation[1].blocked = true;
     ExpressionResult result;
     for (const auto& [name, expression] : vrm.expressions) {
         const auto found = desired.find(name);
         const float w = found == desired.end() ? 0.f : weight(found->second);
         result.weights.emplace(name, w);
         const auto group = expression_group(name);
-        if (group != Group::Blink)
+        if (group != Group::Blink && blink_policy == CharacterExpressionBlinkPolicy::Inherit)
             attenuation[1].add(expression.override_blink, w);
         if (group != Group::LookAt)
             attenuation[2].add(expression.override_look_at, w);

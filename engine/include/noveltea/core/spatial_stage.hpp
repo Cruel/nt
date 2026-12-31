@@ -2,6 +2,7 @@
 #ifndef NOVELTEA_CORE_SPATIAL_STAGE_HPP
 #define NOVELTEA_CORE_SPATIAL_STAGE_HPP
 
+#include "noveltea/core/character_blink_policy.hpp"
 #include "noveltea/core/composition_contract.hpp"
 #include "noveltea/core/feature_state.hpp"
 #include "noveltea/core/input_region_mask.hpp"
@@ -217,6 +218,7 @@ struct CharacterModelPresentation {
     std::uint64_t expression_fade_ms = 0;
     std::optional<compiled::CharacterModelBlink> blink = std::nullopt;
     std::optional<compiled::CharacterModelSpeaking> speaking = std::nullopt;
+    CharacterExpressionBlinkPolicy blink_policy = CharacterExpressionBlinkPolicy::Inherit;
     bool actor_speaking = false;
     std::optional<CharacterPoseId> pose_id = std::nullopt;
     std::optional<CharacterExpressionId> expression_id = std::nullopt;

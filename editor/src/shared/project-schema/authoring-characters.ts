@@ -368,6 +368,9 @@ export const characterProfileLayerOverridesDataSchema = z
   })
   .strict();
 
+export const characterExpressionBlinkPolicySchema = z.enum(['inherit', 'block', 'allow']);
+export type CharacterExpressionBlinkPolicy = z.infer<typeof characterExpressionBlinkPolicySchema>;
+
 export const model3dExpressionOverrideSchema = z
   .object({
     profileId: entityIdSchema,
@@ -378,6 +381,7 @@ export const model3dExpressionOverrideSchema = z
     layerMask: selector.optional(),
     materialOverrides: materials.optional(),
     fadeMs,
+    blinkPolicy: characterExpressionBlinkPolicySchema.optional(),
   })
   .strict();
 export const model3dAppearanceOverrideSchema = z

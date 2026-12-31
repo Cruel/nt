@@ -592,6 +592,7 @@ public:
     void inject_stage_impulse(core::StageOccurrenceId occurrence, const core::StageImpulse& impulse,
                               const core::RuntimeClockUpdate& clock);
     void trigger_particle_burst(core::StageOccurrenceId occurrence, std::uint32_t count);
+    [[nodiscard]] bool trigger_character_blink(core::StageOccurrenceId occurrence);
     void reset_reactive() noexcept { m_reactive.clear(); }
     void reset_speech() noexcept;
     void reset_model_springs() noexcept;

@@ -206,6 +206,7 @@ const defaults: Record<ConversionFamily, Readonly<Record<string, unknown>>> = {
     'data.expressions.*.profiles': [],
     'data.expressions.*.profiles.*.layers': [],
     'data.expressions.*.profiles.*.fadeMs': 0,
+    'data.expressions.*.profiles.*.blinkPolicy': 'inherit',
     'data.initialWorldState.location': { kind: 'unplaced' },
     'data.initialWorldState.enabled': true,
     'data.initialWorldState.visible': true,

@@ -46,6 +46,9 @@ struct CharacterBlinkSample {
 
 [[nodiscard]] bool valid_character_blink_timing(const CharacterBlinkTiming& timing);
 [[nodiscard]] bool valid_gaze_shift_blink_config(const GazeShiftBlinkConfig& config);
+[[nodiscard]] bool trigger_character_blink(CharacterBlinkSchedule& state,
+                                           const CharacterBlinkTiming& timing, double duration_ms,
+                                           std::uint64_t seed);
 [[nodiscard]] CharacterBlinkSample
 step_character_blink(CharacterBlinkSchedule& state, const CharacterBlinkTiming& timing,
                      double duration_ms, std::uint64_t seed, double dt_seconds, bool reset = false,

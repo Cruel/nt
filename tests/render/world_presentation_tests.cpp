@@ -1647,6 +1647,94 @@ TEST_CASE("Character VRMA and automatic VRM expressions arbitrate once after pic
     CHECK(inputs.automatic_expressions.empty());
 }
 
+TEST_CASE("Character blinkPolicy and layered sprite blink trigger respect policy and sync layers",
+          "[vrm][stage-backend]")
+{
+    // Layered-2D shared blink trigger across multiple child layer sprites.
+    stage_detail::Sprites sprites;
+    const auto layer_a = StageOccurrenceId::from_number(10);
+    const auto layer_b = StageOccurrenceId::from_number(11);
+    const auto plain = StageOccurrenceId::from_number(12);
+    const CharacterBlinkTiming timing{.interval_ms = 2000};
+    auto make_blink_sprite = [&](std::uint64_t seed) {
+        StageSpriteResource sprite;
+        sprite.blink_seed = seed;
+        sprite.visual.automatic_track = SpriteAutomaticTrack{"blink", 0, timing};
+        PreparedSpriteTrack track;
+        track.id = "blink";
+        track.clock = LayoutClockDomain::Gameplay;
+        track.frames.push_back({{.duration_ms = 200}});
+        sprite.tracks.push_back(std::move(track));
+        return sprite;
+    };
+    sprites.emplace(StageSpriteKey{layer_a, 0}, make_blink_sprite(99));
+    sprites.emplace(StageSpriteKey{layer_b, 0}, make_blink_sprite(99));
+    sprites.emplace(StageSpriteKey{plain, 0}, StageSpriteResource{});
+    CHECK_FALSE(stage_detail::trigger_character_sprite_blink(sprites, {plain}));
+    REQUIRE(stage_detail::trigger_character_sprite_blink(sprites, {layer_a, layer_b}));
+    RuntimeClockUpdate clock;
+    clock.gameplay_time = std::chrono::milliseconds{0};
+    SpeechSignalFrame speech;
+    REQUIRE(stage_detail::advance_character_speech(sprites, clock, &speech, false));
+    clock.gameplay_time = std::chrono::milliseconds{50};
+    REQUIRE(stage_detail::advance_character_speech(sprites, clock, &speech, false));
+    CHECK(sprites.at({layer_a, 0}).blink_sample.active);
+    CHECK(sprites.at({layer_b, 0}).blink_sample.active);
+    CHECK(sprites.at({layer_a, 0}).blink_sample == sprites.at({layer_b, 0}).blink_sample);
+
+    // Model-3D blinkPolicy: Block suppresses automatic blink even with VRM overrideBlink: none;
+    // Allow lets blink through even with VRM overrideBlink: block.
+    Model model{.asset = AssetId::create("avatar").value()};
+    auto& catalog = model.playback_catalog.emplace();
+    catalog.vrm_expression_keys = std::set<std::string>{"calm", "happy", "blink"};
+    CharacterModelPresentation semantic{
+        .character = CharacterId::create("hero").value(),
+        .profile = CharacterPresentationProfileId::create("world").value()};
+    semantic.blink = compiled::CharacterModelBlink{
+        .timing = CharacterBlinkTiming{.interval_ms = 100},
+        .close_ms = 50,
+        .hold_ms = 50,
+        .open_ms = 50,
+        .target = compiled::CharacterModelBlink::VrmDefault::Blink,
+    };
+    semantic.blink_policy = CharacterExpressionBlinkPolicy::Block;
+    model.character = semantic;
+    auto prepared = std::make_shared<PreparedModel>();
+    prepared->nodes.push_back({});
+    auto& vrm = prepared->vrm.emplace();
+    vrm.expressions["calm"].override_blink = ModelExpressionOverride::None;
+    vrm.expressions["happy"].override_blink = ModelExpressionOverride::Block;
+    vrm.expressions["blink"].morph_binds.push_back({0, 0, 1});
+    ModelPoseInputs inputs{
+        prepared, std::make_shared<std::vector<std::optional<PreparedModelBounds>>>(), {}, {}, {}};
+    inputs.morph_defaults = {{{0, 0}, 0}};
+    auto initial = initial_character_model_playback(model);
+    REQUIRE(initial);
+    RealizedStageFrame::CharacterModelPlayback state{semantic, initial.value(), initial.value()};
+    const StageNodeKey key{{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                            id<StageMountSlotId>("main")},
+                           {{}, {id<StageNodeId>("hero")}}};
+    RuntimeClockUpdate model_clock;
+    REQUIRE(stage_detail::sample_character_model_automatic(state, model, key, inputs, model_clock,
+                                                           speech, false));
+    model_clock.gameplay_time = std::chrono::milliseconds{150};
+    REQUIRE(stage_detail::sample_character_model_automatic(state, model, key, inputs, model_clock,
+                                                           speech, false));
+    CHECK(inputs.automatic_expressions.empty());
+
+    // Switching to Allow lets blink evaluate to 1.0 even while happy sets overrideBlink: block.
+    model.character = semantic;
+    model.character->blink_policy = CharacterExpressionBlinkPolicy::Allow;
+    model.expression_weights["happy"] = 1.0;
+    inputs.automatic_expressions["blink"] = 1.0f;
+    const auto occurrence = StageOccurrenceId::from_number(1);
+    StageEvaluationSamples samples;
+    samples.model_pose_inputs.emplace(occurrence, std::make_shared<const ModelPoseInputs>(inputs));
+    const auto visual = evaluate_sampled_model_morphs(model, occurrence, samples, true);
+    REQUIRE(visual);
+    CHECK(visual.value().at({0, 0}) == Catch::Approx(1.0f));
+}
+
 TEST_CASE("Dynamic zero-mesh VRMA failure preserves committed Model pixels picking and leases",
           "[vrm][stage-backend]")
 {
