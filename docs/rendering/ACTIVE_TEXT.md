@@ -9,7 +9,17 @@ For tags and their limits, see the author reference
 
 - `parse_rich_text()` in `engine/src/core/rich_text.cpp` is the only parser. Authors choose
   ActiveText with `markup: active-text`; all other text is escaped before it reaches the parser.
-- Static text (Stage Text, Text Style samples, subtitles) rejects links and pacing tags.
+- Static text (Stage Text, Text Style samples, subtitles) rejects links, pacing tags and `[say="..."]`.
+- `[say="..."]...[/say]` gives a span a spoken pronunciation override in ActiveText only. The operand must
+  be a nonempty double-quoted Unicode string; literal `[` and `]` are allowed inside quotes, and only `\"`
+  and `\\` escapes are accepted. Ordinary inner formatting (`[b]`, `[i]`, `[color]`, `[style]`, `[fx]`,
+  etc.) is allowed; nested or misnested `[say]`, pacing tags (`[pause]`, `[wait]`, `[fast]`, `[nw]`),
+  `[page]` breaks and `[icon]` are rejected inside `[say]`. Display, `strip_rich_text_tags()`, TextLog and
+  Dialogue Window show only the inner displayed text.
+- `extract_spoken_text()` in `engine/include/noveltea/core/rich_text.hpp` projects the spoken string
+  (substituting `[say]` operands and omitting `[icon]` placeholders and non-spoken markup) together with
+  phrase-level mappings from spoken byte/grapheme ranges back to displayed grapheme ranges using
+  `libunibreak`.
 - An inner `[fx=...]` replaces the outer Material completely. It does not add to it.
 - Effects such as wave and shake are Materials that use text shaders. There are no effects in C++.
 - Shaping stops wherever markup starts or ends, so one ligature never covers two styles, links or pauses.

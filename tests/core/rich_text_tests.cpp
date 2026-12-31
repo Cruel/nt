@@ -387,3 +387,151 @@ TEST_CASE("Rich text codec rejects malformed document, run and page cursor field
     REQUIRE(decode_rich_text_document(encoded, output));
     CHECK(output.plain_text == "AB");
 }
+
+TEST_CASE("ActiveText [say] pronunciation tag validates quoting, escapes, nesting, and context")
+{
+    const auto doc = parse_rich_text(
+        R"([b]Hi[/b] [say="Doctor"][b]Dr[/b][i].[/i][/say] [say="a[b]c \"q\" \\s"]X[/say] [say="Doctor"]Dr[/say][say="Doctor"]Dr[/say])");
+    REQUIRE(doc.diagnostics.empty());
+    CHECK(doc.plain_text == "Hi Dr. X DrDr");
+    CHECK(strip_rich_text_tags(doc.source) == "Hi Dr. X DrDr");
+    REQUIRE(doc.runs.size() == 9);
+    REQUIRE(doc.runs[2].pronunciation);
+    REQUIRE(doc.runs[3].pronunciation);
+    CHECK(doc.runs[2].pronunciation->span_id == doc.runs[3].pronunciation->span_id);
+    CHECK(doc.runs[2].pronunciation->text == "Doctor");
+    CHECK((doc.runs[2].style.font_style & FontBold) != 0);
+    CHECK((doc.runs[3].style.font_style & FontItalic) != 0);
+    REQUIRE(doc.runs[5].pronunciation);
+    CHECK(doc.runs[5].pronunciation->text == R"(a[b]c "q" \s)");
+    REQUIRE(doc.runs[7].pronunciation);
+    REQUIRE(doc.runs[8].pronunciation);
+    CHECK(doc.runs[7].pronunciation->span_id != doc.runs[8].pronunciation->span_id);
+
+    // Codec round-trip and strict validation.
+    RichTextDocument decoded;
+    const auto encoded = encode_rich_text_document(doc);
+    REQUIRE(decode_rich_text_document(encoded, decoded));
+    CHECK(decoded.runs[2].pronunciation == doc.runs[2].pronunciation);
+    CHECK(decoded.runs[5].pronunciation == doc.runs[5].pronunciation);
+    for (int step = 0; step < 3; ++step) {
+        auto bad = encoded;
+        if (step == 0)
+            bad["runs"][2]["pronunciation"]["span_id"] = 0;
+        else if (step == 1)
+            bad["runs"][2]["pronunciation"]["text"] = "";
+        else
+            bad["runs"][2]["pronunciation"]["extra"] = true;
+        RichTextDocument unchanged = parse_rich_text("keep");
+        CHECK_FALSE(decode_rich_text_document(bad, unchanged));
+        CHECK(unchanged.plain_text == "keep");
+    }
+
+    // Escaped literal fallback keeps brackets verbatim.
+    const auto escaped = parse_rich_text(escape_rich_text_literal(R"([say="Doctor"]Dr.[/say])"));
+    REQUIRE(escaped.diagnostics.empty());
+    CHECK(escaped.plain_text == R"([say="Doctor"]Dr.[/say])");
+    CHECK_FALSE(escaped.runs.front().pronunciation);
+
+    // Reject malformed syntax, nesting, misnesting, pacing, page breaks, and icons inside [say].
+    for (const auto* invalid_input : {
+             R"([say=""]Dr.[/say])",
+             R"([say=Doctor]Dr.[/say])",
+             R"([say='Doctor']Dr.[/say])",
+             R"([say="Doctor]Dr.[/say])",
+             R"([say="Doctor" ]Dr.[/say])",
+             R"([say="Doctor" extra]Dr.[/say])",
+             R"([say="a\nb"]x[/say])",
+             R"([say="a\tb"]x[/say])",
+             R"([say="a\xb"]x[/say])",
+             R"([say="a\"]x[/say])",
+             R"([say]x[/say])",
+             R"([say ]x[/say])",
+             R"([say="Doctor"]Dr.)",
+             R"(Dr.[/say])",
+             R"([say="a"]x [say="b"]y[/say][/say])",
+             R"([say="a"][b]x[/say][/b])",
+             R"([say="a"]x[pause 200ms]y[/say])",
+             R"([say="a"]x[pause 200ms lock]y[/say])",
+             R"([say="a"]x[wait]y[/say])",
+             R"([say="a"]x[fast]y[/say])",
+             R"([say="a"]x[nw][/say])",
+             R"([say="a"]x[page]y[/say])",
+             R"([say="a"]x[page 1s]y[/say])",
+             R"([say="a"]x[icon=coin]y[/say])",
+             R"([nw][say="a"]x[/say])",
+         }) {
+        CAPTURE(invalid_input);
+        const auto bad = parse_rich_text(invalid_input);
+        CHECK_FALSE(bad.diagnostics.empty());
+        CHECK(bad.plain_text == invalid_input);
+        CHECK_FALSE(bad.runs.front().pronunciation);
+    }
+
+    // Static text rejects [say]; ordinary inner formatting is permitted.
+    CHECK_FALSE(
+        parse_rich_text(R"([say="Doctor"]Dr.[/say])", {.static_text = true}).diagnostics.empty());
+    CHECK_FALSE(
+        parse_rich_text(R"([say="a]b"]x[/say])", {.static_text = true}).diagnostics.empty());
+    CHECK(parse_rich_text(
+              R"([say="Doctor"][color=#f00][style=em][fx=wave]Dr.[/fx][/style][/color][/say])")
+              .diagnostics.empty());
+}
+
+TEST_CASE("extract_spoken_text maps spoken phrases to displayed grapheme ranges")
+{
+    const auto basic = extract_spoken_text(R"(Hello [say="Doctor"]Dr.[/say] Smith!)");
+    CHECK(basic.spoken_text == "Hello Doctor Smith!");
+    CHECK(basic.display_grapheme_count == 16);
+    CHECK(basic.spoken_grapheme_count == 19);
+    REQUIRE(basic.spans.size() == 3);
+    CHECK(basic.spans[0] == SpokenTextSpan{{0, 6}, {0, 6}, {0, 6}, false});
+    CHECK(basic.spans[1] == SpokenTextSpan{{6, 12}, {6, 12}, {6, 9}, true});
+    CHECK(basic.spans[2] == SpokenTextSpan{{12, 19}, {12, 19}, {9, 16}, false});
+
+    // Combining marks, ZWJ emoji, skin-tone emoji, icons, pacing, and multi-run inner formatting.
+    constexpr const char* zwj_family =
+        "\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x91\xA7\xE2\x80\x8D"
+        "\xF0\x9F\x91\xA6";
+    const std::string rich = std::string("e\xCC\x81[icon=coin][b][pause 200ms] ") +
+                             "[say=\"family\"][b]" + zwj_family + "[/b][i]![/i][/say]" +
+                             " \xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD[/b]";
+    const auto unicode = extract_spoken_text(rich);
+    CHECK(unicode.spoken_text == "e\xCC\x81 family \xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD");
+    // Displayed graphemes: é(0), icon(1), space(2), family(3), !(4), space(5), 👍🏽(6) => 7
+    CHECK(unicode.display_grapheme_count == 7);
+    // Spoken graphemes: é(0), space(1), family(2..7), space(8), 👍🏽(9) => 10
+    CHECK(unicode.spoken_grapheme_count == 10);
+    REQUIRE(unicode.spans.size() == 4);
+    CHECK(unicode.spans[0].display_graphemes == SpokenTextRange{0, 1});
+    CHECK(unicode.spans[0].spoken_graphemes == SpokenTextRange{0, 1});
+    CHECK_FALSE(unicode.spans[0].is_override);
+    CHECK(unicode.spans[1].display_graphemes == SpokenTextRange{2, 3});
+    CHECK(unicode.spans[1].spoken_graphemes == SpokenTextRange{1, 2});
+    CHECK(unicode.spans[2].display_graphemes == SpokenTextRange{3, 5});
+    CHECK(unicode.spans[2].spoken_graphemes == SpokenTextRange{2, 8});
+    CHECK(unicode.spans[2].is_override);
+    CHECK(unicode.spoken_text.substr(unicode.spans[2].spoken_bytes.begin,
+                                     unicode.spans[2].spoken_bytes.end -
+                                         unicode.spans[2].spoken_bytes.begin) == "family");
+    CHECK(unicode.spans[3].display_graphemes == SpokenTextRange{5, 7});
+    CHECK(unicode.spans[3].spoken_graphemes == SpokenTextRange{8, 10});
+
+    // Adjacent identical [say] spans remain distinct phrases; empty body keeps zero-width display.
+    const auto adjacent =
+        extract_spoken_text(R"([say="Doctor"]Dr[/say][say="Doctor"]Dr[/say][say="end"][/say])");
+    CHECK(adjacent.spoken_text == "DoctorDoctorend");
+    CHECK(adjacent.display_grapheme_count == 4);
+    CHECK(adjacent.spoken_grapheme_count == 15);
+    REQUIRE(adjacent.spans.size() == 3);
+    CHECK(adjacent.spans[0] == SpokenTextSpan{{0, 6}, {0, 6}, {0, 2}, true});
+    CHECK(adjacent.spans[1] == SpokenTextSpan{{6, 12}, {6, 12}, {2, 4}, true});
+    CHECK(adjacent.spans[2] == SpokenTextSpan{{12, 15}, {12, 15}, {4, 4}, true});
+
+    // Plain literal text preserves literal [say=...] characters untouched.
+    const auto literal =
+        extract_spoken_text(escape_rich_text_literal(R"([say="Doctor"]Dr.[/say])"));
+    CHECK(literal.spoken_text == R"([say="Doctor"]Dr.[/say])");
+    REQUIRE(literal.spans.size() == 1);
+    CHECK_FALSE(literal.spans[0].is_override);
+}

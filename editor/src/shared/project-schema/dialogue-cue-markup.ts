@@ -96,12 +96,94 @@ function parseSemanticToken(
   return { cue: candidate as DialogueLineCue };
 }
 
-export function parseDialogueCueMarkup(source: string): ParsedDialogueCueMarkup {
+const pairedFormattingTags = new Set([
+  'b',
+  'i',
+  'u',
+  's',
+  'font',
+  'style',
+  'obj',
+  'size',
+  'color',
+  'speed',
+  'fx',
+]);
+
+function scanSayTag(
+  source: string,
+  openBracket: number,
+): { endIndex: number; operand?: string; error?: string } {
+  let pos = openBracket + 5; // right after "[say="
+  if (pos >= source.length || source[pos] !== '"') {
+    return { endIndex: source.indexOf(']', pos), error: '[say] operand must be double-quoted.' };
+  }
+  ++pos;
+  let operand = '';
+  let error: string | undefined;
+  while (pos < source.length) {
+    const ch = source[pos];
+    if (ch === '\\') {
+      if (pos + 1 >= source.length) {
+        return { endIndex: -1, error: 'Unclosed quote in [say] tag.' };
+      }
+      const next = source[pos + 1];
+      if (next === '"' || next === '\\') {
+        operand += next;
+      } else {
+        error ??= 'Unknown escape in [say] operand.';
+      }
+      pos += 2;
+      continue;
+    }
+    if (ch === '"') {
+      ++pos;
+      if (pos >= source.length) {
+        return { endIndex: -1, error: 'Unterminated [say] tag.' };
+      }
+      if (source[pos] !== ']') {
+        return {
+          endIndex: source.indexOf(']', pos),
+          error: error ?? 'Unexpected characters after [say] operand.',
+        };
+      }
+      if (error) return { endIndex: pos, error };
+      if (operand.length === 0) {
+        return { endIndex: pos, error: '[say] operand must not be empty.' };
+      }
+      return { endIndex: pos, operand };
+    }
+    operand += ch;
+    ++pos;
+  }
+  return { endIndex: -1, error: 'Unclosed quote in [say] tag.' };
+}
+
+export interface ParseDialogueCueMarkupOptions {
+  staticText?: boolean;
+}
+
+export function parseDialogueCueMarkup(
+  source: string,
+  options: ParseDialogueCueMarkupOptions = {},
+): ParsedDialogueCueMarkup {
   let text = '';
   const cues: DialogueLineCue[] = [];
   const diagnostics: DialogueCueMarkupDiagnostic[] = [];
+  const openTags: string[] = [];
   let plainOffset = 0;
   let order = 0;
+
+  const pushInvalid = (token: string, position: DialogueLineCue['position'], message: string) => {
+    diagnostics.push({ offset: position.offset, message });
+    cues.push({
+      id: `invalid-${position.offset}-${position.order}`,
+      kind: 'invalid-markup',
+      position,
+      token,
+      message,
+    });
+  };
 
   for (let index = 0; index < source.length;) {
     const char = source[index];
@@ -123,44 +205,112 @@ export function parseDialogueCueMarkup(source: string): ParsedDialogueCueMarkup 
       continue;
     }
 
+    if (source.startsWith('say=', index + 1)) {
+      const scanned = scanSayTag(source, index);
+      const token =
+        scanned.endIndex < 0 ? source.slice(index) : source.slice(index, scanned.endIndex + 1);
+      const position = { offset: plainOffset, order: order++ };
+      if (options.staticText) {
+        pushInvalid(token, position, 'Pronunciation tags are not permitted in static text.');
+      } else if (openTags.includes('say')) {
+        pushInvalid(token, position, 'Nested [say] span.');
+      } else if (scanned.error) {
+        pushInvalid(token, position, scanned.error);
+      } else {
+        openTags.push('say');
+        cues.push({
+          id: `text-${plainOffset}-${position.order}`,
+          kind: 'active-text',
+          position,
+          token,
+        });
+      }
+      if (scanned.endIndex < 0) break;
+      index = scanned.endIndex + 1;
+      continue;
+    }
+
     const close = source.indexOf(']', index + 1);
     if (close < 0) {
       const message = 'Unclosed Dialogue/ActiveText markup token.';
-      diagnostics.push({ offset: plainOffset, message });
-      cues.push({
-        id: `invalid-${plainOffset}-${order}`,
-        kind: 'invalid-markup',
-        position: { offset: plainOffset, order },
-        token: source.slice(index),
-        message,
-      });
+      pushInvalid(source.slice(index), { offset: plainOffset, order }, message);
       break;
     }
     const token = source.slice(index, close + 1);
+    const body = token.slice(1, -1);
     const position = { offset: plainOffset, order: order++ };
     if (token.startsWith(semanticPrefix)) {
       const parsed = parseSemanticToken(token, position);
       if (parsed.cue) cues.push(parsed.cue);
-      else {
-        const message = parsed.message ?? 'Malformed semantic cue.';
-        diagnostics.push({ offset: plainOffset, message });
+      else pushInvalid(token, position, parsed.message ?? 'Malformed semantic cue.');
+    } else if (body === 'say' || body.startsWith('say ') || body.startsWith('say\t')) {
+      pushInvalid(
+        token,
+        position,
+        options.staticText
+          ? 'Pronunciation tags are not permitted in static text.'
+          : `Unknown tag or invalid operand: ${body}`,
+      );
+    } else if (body.startsWith('/')) {
+      const closing = body.slice(1);
+      if (closing === 'say') {
+        if (openTags[openTags.length - 1] !== 'say') {
+          pushInvalid(token, position, 'Unmatched or misnested closing [/say] tag.');
+        } else {
+          openTags.pop();
+          cues.push({
+            id: `text-${plainOffset}-${position.order}`,
+            kind: 'active-text',
+            position,
+            token,
+          });
+        }
+      } else if (openTags[openTags.length - 1] === 'say') {
+        pushInvalid(token, position, 'Unmatched or misnested closing tag.');
+      } else {
+        if (openTags[openTags.length - 1] === closing) openTags.pop();
         cues.push({
-          id: `invalid-${plainOffset}-${position.order}`,
-          kind: 'invalid-markup',
+          id: `text-${plainOffset}-${position.order}`,
+          kind: 'active-text',
           position,
           token,
-          message,
         });
       }
     } else {
-      cues.push({
-        id: `text-${plainOffset}-${position.order}`,
-        kind: 'active-text',
-        position,
-        token,
-      });
+      const inSay = openTags.includes('say');
+      if (inSay && body.startsWith('icon=')) {
+        pushInvalid(token, position, '[icon] is not permitted inside [say].');
+      } else if (inSay && (body === 'wait' || body === 'fast' || body === 'nw')) {
+        pushInvalid(token, position, 'Pacing tags are not permitted inside [say].');
+      } else if (
+        inSay &&
+        (body === 'page' || body.startsWith('page ') || body.startsWith('pause '))
+      ) {
+        pushInvalid(
+          token,
+          position,
+          body.startsWith('page')
+            ? '[page] breaks are not permitted inside [say].'
+            : 'Pacing tags are not permitted inside [say].',
+        );
+      } else {
+        const sep = body.search(/[= ]/u);
+        const tagName = sep < 0 ? body : body.slice(0, sep);
+        if (inSay && pairedFormattingTags.has(tagName)) {
+          openTags.push(tagName);
+        }
+        cues.push({
+          id: `text-${plainOffset}-${position.order}`,
+          kind: 'active-text',
+          position,
+          token,
+        });
+      }
     }
     index = close + 1;
+  }
+  if (openTags.includes('say')) {
+    diagnostics.push({ offset: plainOffset, message: 'Unclosed [say] span.' });
   }
   return { text, cues, diagnostics };
 }

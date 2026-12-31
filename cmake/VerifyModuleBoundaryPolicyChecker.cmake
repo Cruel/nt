@@ -132,6 +132,21 @@ expect_rejected(fast-float-public-target cmake
 expect_rejected(fast-float-other-target cmake
     "target_link_libraries(noveltea_runtime PRIVATE FastFloat::fast_float)\n" "" "")
 
+set(unibreak_fixture "${temp_root}/unibreak")
+write_base_fixture("${unibreak_fixture}")
+file(APPEND "${unibreak_fixture}/engine/src/domain.cpp"
+    "#include <graphemebreak.h>\n")
+file(APPEND "${unibreak_fixture}/engine/CMakeLists.txt"
+    "target_link_libraries(noveltea_domain PRIVATE noveltea_text_unibreak)\n")
+run_checker("${unibreak_fixture}" unibreak_result)
+if(NOT unibreak_result EQUAL 0)
+    message(FATAL_ERROR "The module boundary checker rejected private libunibreak grapheme breaking")
+endif()
+expect_rejected(unibreak-public-target cmake
+    "target_link_libraries(noveltea_domain PUBLIC noveltea_text_unibreak)\n" "" "")
+expect_rejected(unibreak-other-target cmake
+    "target_link_libraries(noveltea_runtime PRIVATE noveltea_text_unibreak)\n" "" "")
+
 set(pure_twink_fixture "${temp_root}/pure-twink")
 write_base_fixture("${pure_twink_fixture}")
 file(APPEND "${pure_twink_fixture}/engine/src/domain.cpp"

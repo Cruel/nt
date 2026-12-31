@@ -99,6 +99,9 @@ jsoncons::json encode_run(const RichTextRun& run)
                                                   {"scale", run.icon->scale},
                                                   {"align", run.icon->align},
                                                   {"tint", run.icon->tint}});
+    if (run.pronunciation)
+        encoded["pronunciation"] = jsoncons::json::object(
+            {{"span_id", run.pronunciation->span_id}, {"text", run.pronunciation->text}});
     return encoded;
 }
 
@@ -354,6 +357,19 @@ bool decode_rich_text_document(const jsoncons::json& value, RichTextDocument& ou
                                         .scale = scale,
                                         .align = std::move(align),
                                         .tint = std::move(tint)};
+            }
+            if (const auto* pronunciation_value = json_access::member(run_value, "pronunciation")) {
+                std::uint32_t span_id = 0;
+                std::string text;
+                if (!pronunciation_value->is_object() || pronunciation_value->size() != 2 ||
+                    !read_required(*pronunciation_value, "span_id", span_id) ||
+                    !read_required(*pronunciation_value, "text", text) || span_id == 0 ||
+                    text.empty() || run.beat != RichTextBeat::None || run.icon)
+                    return false;
+                run.pronunciation = RichTextPronunciation{
+                    .span_id = span_id,
+                    .text = std::move(text),
+                };
             }
             document.runs.push_back(std::move(run));
         }

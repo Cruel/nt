@@ -73,6 +73,28 @@ template<class Visitor> void visit_rich_text_references(std::string_view text, V
             i += 2;
             continue;
         }
+        if (text.substr(i + 1).starts_with("say=")) {
+            std::size_t pos = i + 5;
+            if (pos < text.size() && text[pos] == '"') {
+                ++pos;
+                while (pos < text.size()) {
+                    if (text[pos] == '\\' && pos + 1 < text.size()) {
+                        pos += 2;
+                        continue;
+                    }
+                    if (text[pos] == '"') {
+                        ++pos;
+                        break;
+                    }
+                    ++pos;
+                }
+                const auto end = pos < text.size() && text[pos] == ']' ? pos : text.find(']', pos);
+                if (end == std::string_view::npos)
+                    break;
+                i = end + 1;
+                continue;
+            }
+        }
         const auto end = text.find(']', i + 1);
         if (end == std::string_view::npos)
             break;
