@@ -356,8 +356,7 @@ function StyleFields({
         audioAssetIds={audioAssetIds}
         onChange={(next) =>
           onChange({
-            speechBlip:
-              next && !('enabled' in next) ? (next as SpeechBlipConfig) : undefined,
+            speechBlip: next && !('enabled' in next) ? (next as SpeechBlipConfig) : undefined,
           })
         }
       />

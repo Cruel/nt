@@ -527,9 +527,7 @@ describe('authoring characters schema', () => {
     const data = defaultCharacterData('Iris');
     const withPolicy = (blinkPolicy: 'inherit' | 'block') => ({
       ...data,
-      expressions: [
-        { ...data.expressions[0]!, profiles: [{ profileId: 'stage', blinkPolicy }] },
-      ],
+      expressions: [{ ...data.expressions[0]!, profiles: [{ profileId: 'stage', blinkPolicy }] }],
     });
     const yamlDefault = encodeSparseRecordYaml('characters', {
       id: 'iris',

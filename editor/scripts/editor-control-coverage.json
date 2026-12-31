@@ -278,7 +278,7 @@
       "onValueChange": 6
     },
     "characters/CharacterEditor.tsx": {
-      "onChange": 45,
+      "onChange": 47,
       "onClick": 26,
       "onFocus": 1,
       "onShowUsages": 1,
@@ -287,8 +287,8 @@
     },
     "characters/ModelCharacterFields.tsx": {
       "onBlur": 1,
-      "onChange": 67,
-      "onClick": 6
+      "onChange": 87,
+      "onClick": 12
     },
     "comfyui/ComfyUiWorkflowsEditor.tsx": {
       "onChange": 2,
@@ -561,7 +561,7 @@
     },
     "scenes/SceneEditor.tsx": {
       "onBlur": 1,
-      "onChange": 78,
+      "onChange": 80,
       "onCheckedChange": 23,
       "onClick": 22,
       "onCommit": 7,
@@ -673,7 +673,7 @@
       "onKeyDown": 1
     },
     "stages/HumanoidModelFields.tsx": {
-      "onChange": 21,
+      "onChange": 26,
       "onCheckedChange": 1,
       "onClick": 3,
       "onCommit": 2,
@@ -1070,12 +1070,12 @@
     },
     "tests/TestsEditor.tsx": {
       "onBlur": 1,
-      "onChange": 37,
+      "onChange": 38,
       "onCheckedChange": 3,
       "onClick": 12,
       "onCommit": 3,
       "onDelete": 2,
-      "onValueChange": 22
+      "onValueChange": 23
     },
     "tests/TestSuiteEditor.tsx": {
       "onClick": 4
@@ -1093,7 +1093,7 @@
     "typography/TypographyEditor.tsx": {
       "onAdd": 2,
       "onBlur": 1,
-      "onChange": 29,
+      "onChange": 30,
       "onCheckedChange": 2,
       "onClick": 9,
       "onError": 1,
@@ -1135,6 +1135,12 @@
     "dialogues/DialogueCueFields.tsx": {
       "onChange": 2,
       "onValueChange": 2
+    },
+    "dialogues/DialogueInterruptsEditor.tsx": {
+      "onChange": 10,
+      "onCheckedChange": 5,
+      "onClick": 14,
+      "onValueChange": 8
     }
   }
 }

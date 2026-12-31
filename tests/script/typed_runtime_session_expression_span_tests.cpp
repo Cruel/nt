@@ -17,8 +17,8 @@
 
 namespace noveltea::script::test {
 using namespace runtime_session_fixture;
+namespace expression_span_tests {
 
-namespace {
 using Json = jsoncons::json;
 
 Json parse(std::string_view text) { return Json::parse(text); }
@@ -155,7 +155,6 @@ void reveal(TypedRuntimeSession& session, double progress, bool skipping = false
                                                               skipping})
                 .diagnostics.empty());
 }
-} // namespace
 
 TEST_CASE("Expression fades require a span", "[dialogue][expression-span][codec]")
 {
@@ -505,4 +504,5 @@ TEST_CASE("Replayed reveal progress reproduces a Voice-driven Line under other t
     CHECK(play(true, 1) == live);
     CHECK(play(true, 16) == live);
 }
+} // namespace expression_span_tests
 } // namespace noveltea::script::test

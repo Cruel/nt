@@ -10,8 +10,8 @@
 
 namespace noveltea::script::test {
 using namespace runtime_session_fixture;
+namespace dialogue_interrupt_tests {
 
-namespace {
 using Json = jsoncons::json;
 
 Json parse(std::string_view text) { return Json::parse(text); }
@@ -162,7 +162,6 @@ std::uint64_t completed_visits(const Fixture& fixture, std::string_view segment)
         {make_id<core::DialogueIdTag>("intro"),
          make_id<core::DialogueSegmentIdTag>(std::string(segment))});
 }
-} // namespace
 
 TEST_CASE("Line Interrupts nest and return to a fresh visit of the interrupted Line",
           "[dialogue-interrupt]")
@@ -680,4 +679,5 @@ TEST_CASE("Dialogue interrupts settle skippable presentation waits and reject no
     }
 }
 
+} // namespace dialogue_interrupt_tests
 } // namespace noveltea::script::test

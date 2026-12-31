@@ -49,10 +49,11 @@ describe('cue text model', () => {
   it('finds words and labels icons and arguments without markup', () => {
     const units = displayedTextLabels('[b]Hi[/b] {name} [icon=key]', 'active-text');
     expect(units).toEqual(['H', 'i', ' ', '{name}', ' ', '\u25A3']);
-    expect(wordAt([...'one two'], 5)).toEqual({ start: 4, end: 7 });
-    expect(nextWordBoundary([...'one two'], 0, 1)).toBe(3);
-    expect(nextWordBoundary([...'one two'], 3, 1)).toBe(7);
-    expect(nextWordBoundary([...'one two'], 7, -1)).toBe(4);
+    const words = Array.from('one two');
+    expect(wordAt(words, 5)).toEqual({ start: 4, end: 7 });
+    expect(nextWordBoundary(words, 0, 1)).toBe(3);
+    expect(nextWordBoundary(words, 3, 1)).toBe(7);
+    expect(nextWordBoundary(words, 7, -1)).toBe(4);
   });
 });
 
@@ -69,7 +70,7 @@ function Harness({
   return (
     <CueTextEditor
       label="Text"
-      units={[...'Hello brave world']}
+      units={Array.from('Hello brave world')}
       cues={cues}
       issues={[{ cueId: cues[0]!.id, message: 'Broken' }]}
       selection={selection}

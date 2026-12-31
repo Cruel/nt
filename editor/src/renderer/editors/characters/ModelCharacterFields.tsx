@@ -1469,9 +1469,7 @@ export function ModelExpressionFields({
         onChange={(blinkPolicy) =>
           next({
             blinkPolicy:
-              blinkPolicy === 'inherit'
-                ? undefined
-                : (blinkPolicy as Expression['blinkPolicy']),
+              blinkPolicy === 'inherit' ? undefined : (blinkPolicy as Expression['blinkPolicy']),
           })
         }
       />
@@ -1486,9 +1484,7 @@ export function ModelExpressionFields({
         onChange={(mouthPolicy) =>
           next({
             mouthPolicy:
-              mouthPolicy === 'override'
-                ? undefined
-                : (mouthPolicy as Expression['mouthPolicy']),
+              mouthPolicy === 'override' ? undefined : (mouthPolicy as Expression['mouthPolicy']),
           })
         }
       />

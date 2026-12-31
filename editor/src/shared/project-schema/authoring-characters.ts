@@ -254,10 +254,9 @@ export type Model3dVisemeBinding = z.infer<typeof model3dVisemeBindingSchema>;
 
 export const model3dVisemeBindingsSchema = z
   .object(
-    Object.fromEntries(visemeNames.map((name) => [name, model3dVisemeBindingSchema.optional()])) as Record<
-      Viseme,
-      z.ZodOptional<typeof model3dVisemeBindingSchema>
-    >,
+    Object.fromEntries(
+      visemeNames.map((name) => [name, model3dVisemeBindingSchema.optional()]),
+    ) as Record<Viseme, z.ZodOptional<typeof model3dVisemeBindingSchema>>,
   )
   .strict();
 export type Model3dVisemeBindings = z.infer<typeof model3dVisemeBindingsSchema>;

@@ -179,7 +179,8 @@ export function SpeechBlipEditor({
               value={config.pitchJitter}
               onChange={(event) => {
                 const next = Number(event.target.value);
-                if (Number.isFinite(next)) update({ pitchJitter: Math.min(0.5, Math.max(0, next)) });
+                if (Number.isFinite(next))
+                  update({ pitchJitter: Math.min(0.5, Math.max(0, next)) });
               }}
             />
           </label>

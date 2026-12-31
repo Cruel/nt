@@ -238,9 +238,7 @@ function InterruptRoutesEditor({
                 <RecursiveConditionEditor
                   value={route.condition}
                   project={project}
-                  onChange={(condition: DialogueConditionData) =>
-                    updateRoute(index, { condition })
-                  }
+                  onChange={(condition: DialogueConditionData) => updateRoute(index, { condition })}
                 />
                 <Button
                   type="button"
@@ -333,10 +331,7 @@ export function DialogueInterruptDeclarationsSection({
   }
 
   return (
-    <section
-      className="space-y-3 rounded border p-3"
-      data-workbench-anchor="dialogue.interrupts"
-    >
+    <section className="space-y-3 rounded border p-3" data-workbench-anchor="dialogue.interrupts">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-medium">{t('dialogueInterrupts.title')}</h3>
         <div className="flex items-center gap-3">
@@ -478,7 +473,9 @@ export function DialogueInterruptDeclarationsSection({
                         i === fieldIndex
                           ? {
                               ...candidate,
-                              type: String(value) as (typeof dialogueInterruptPayloadTypeValues)[number],
+                              type: String(
+                                value,
+                              ) as (typeof dialogueInterruptPayloadTypeValues)[number],
                             }
                           : candidate,
                       ),
@@ -694,10 +691,7 @@ export function DialogueInterruptOverridesSection({
             size="sm"
             variant="outline"
             onClick={() =>
-              setItems([
-                ...items,
-                { interruptId: unused[0]!.id, disabled: false, routes: [] },
-              ])
+              setItems([...items, { interruptId: unused[0]!.id, disabled: false, routes: [] }])
             }
           >
             {t('dialogueInterrupts.addOverride')}

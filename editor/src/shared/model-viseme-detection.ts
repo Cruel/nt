@@ -76,9 +76,7 @@ const oculusVisemeAliases: Readonly<Record<string, Viseme>> = {
   viseme_ou: 'ou',
 };
 
-const arkitMouthRecipes: Readonly<
-  Partial<Record<Viseme, Readonly<Record<string, number>>>>
-> = {
+const arkitMouthRecipes: Readonly<Partial<Record<Viseme, Readonly<Record<string, number>>>>> = {
   PP: { mouthClose: 0.75, mouthPressLeft: 0.5, mouthPressRight: 0.5 },
   FF: { mouthRollLower: 0.7, mouthClose: 0.2, mouthLowerDownLeft: 0.2, mouthLowerDownRight: 0.2 },
   TH: { jawOpen: 0.2, mouthStretchLeft: 0.25, mouthStretchRight: 0.25, tongueOut: 0.35 },
@@ -290,7 +288,10 @@ export function detectExpressionOverdriveWarnings(
 
   // Check shared underlying morph targets driven by multiple presets/overrides past 1.0.
   const targetToName = new Map<string, string>();
-  const keyToTargets = new Map<string, readonly { readonly node: number; readonly target: number }[]>();
+  const keyToTargets = new Map<
+    string,
+    readonly { readonly node: number; readonly target: number }[]
+  >();
   for (const option of morphOptions) {
     keyToTargets.set(option.key, option.targets);
     for (const ref of option.targets) {

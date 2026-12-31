@@ -393,536 +393,546 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
           {finding.message}
         </p>
       ))}
-      {model && (() => {
-        const morphOptions = (model.meshes ?? []).flatMap((mesh) =>
-          mesh.morphTargets
-            .filter((target) => target.name)
-            .map((target) => ({ key: target.name, targets: [] })),
-        );
-        const detected = detectVisemeRig(model, morphOptions);
-        return (
-        <>
-          <HumanoidAssetMetadata model={model} />
-          {detected.detectedCount > 0 && (
-            <p className="text-xs text-muted-foreground">
-              {t('modelInspector.detectedVisemeRig', {
-                source: visemeSourceLabel(detected.source, t),
-                count: detected.detectedCount,
-              })}
-            </p>
-          )}
-          <Label>{t('modelInspector.scene')}</Label>
-          <Select
-            value={sceneIndex === null ? null : String(sceneIndex)}
-            onValueChange={(value) => {
-              if (value !== null) {
-                setAudition(null);
-                setScene({ index: Number(value), sourceRevision: model.sourceRevision });
-              }
-            }}
-          >
-            {model.scenes.map((item, index) => (
-              <SelectItem key={index} value={String(index)}>
-                {item.name || t('modelInspector.unnamed')} [{index + 1}]
-              </SelectItem>
-            ))}
-          </Select>
-          {sceneIndex !== null && !model.animationOnly && (
-            <ModelClipPreview
-              key={`${assetId}:${model.sourceRevision}:${sceneIndex}`}
-              ownerTabId={ownerTabId}
-              assetId={assetId}
-              sceneIndex={sceneIndex}
-              sourceRevision={model.sourceRevision}
-              clipIndex={clipIndex}
-              overrides={overrides}
-              durationMs={
-                externalClip
-                  ? Math.round(externalClip.durationSeconds * 1000)
-                  : clipIndex === null
-                    ? Math.max(
-                        1,
-                        ...(overrides.layers ?? []).map((layer) => {
-                          const clip = previewOptions?.clips.find(
-                            (item) => item.key === layer.clip,
-                          );
-                          return Math.round(
-                            ((model.clips[clip?.index ?? -1]?.durationSeconds ?? 0) *
-                              (layer.loopMode === 'ping-pong' ? 2000 : 1000)) /
-                              (layer.rate ?? 1),
-                          );
-                        }),
-                      )
-                    : Math.round(model.clips[clipIndex]!.durationSeconds * 1000)
-              }
-              onError={setError}
-            />
-          )}
-          {previewOptions && result.ok && !model.animationOnly && (
-            <details
-              onToggle={(event) => {
-                if (event.currentTarget.open) setAuditionOpened(true);
-              }}
-            >
-              <summary>{t('stageModel.auditionControls')}</summary>
-              {model.expressions?.map((expression) => (
-                <label key={expression.name} className="block text-xs">
-                  {t('modelInspector.expressionWeight', { name: expression.name })}
-                  <input
-                    type="range"
-                    className="block w-full"
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    value={overrides.expressionWeights?.[expression.name] ?? 0}
-                    onChange={(event) =>
-                      setOverrides({
-                        expressionWeights: {
-                          ...overrides.expressionWeights,
-                          [expression.name]: Number(event.currentTarget.value),
-                        },
-                      })
-                    }
-                  />
-                </label>
-              ))}
-              {model.springBones && (
-                <label className="block text-xs">
-                  {t('modelInspector.springBonePreview')}
-                  <select
-                    className="block w-full rounded border bg-background"
-                    value={overrides.springBonePreview ?? 'neutral'}
-                    onChange={(event) =>
-                      setOverrides({
-                        springBonePreview:
-                          event.currentTarget.value === 'live' ? 'live' : 'neutral',
-                      })
-                    }
-                  >
-                    <option value="neutral">{t('modelInspector.springNeutral')}</option>
-                    <option value="live">{t('modelInspector.springLive')}</option>
-                  </select>
-                </label>
+      {model &&
+        (() => {
+          const morphOptions = (model.meshes ?? []).flatMap((mesh) =>
+            mesh.morphTargets
+              .filter((target) => target.name)
+              .map((target) => ({ key: target.name, targets: [] })),
+          );
+          const detected = detectVisemeRig(model, morphOptions);
+          return (
+            <>
+              <HumanoidAssetMetadata model={model} />
+              {detected.detectedCount > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  {t('modelInspector.detectedVisemeRig', {
+                    source: visemeSourceLabel(detected.source, t),
+                    count: detected.detectedCount,
+                  })}
+                </p>
               )}
-              {model.meta && (
-                <label className="block text-xs">
-                  {t('modelInspector.externalVrma')}
-                  <select
-                    className="block w-full rounded border bg-background"
-                    value={overrides.externalVrma ? JSON.stringify(overrides.externalVrma) : ''}
-                    onChange={(event) => {
-                      const option = vrmaClips.find(
-                        (item) =>
-                          JSON.stringify({ assetId: item.assetId, clip: item.clip }) ===
-                          event.currentTarget.value,
-                      );
-                      setAudition(null);
-                      setOverrides({
-                        layers: undefined,
-                        externalVrma: option
-                          ? { assetId: option.assetId, clip: option.clip }
-                          : undefined,
-                      });
-                    }}
-                  >
-                    <option value="">—</option>
-                    {vrmaClips.map((item) => {
-                      const key = JSON.stringify({ assetId: item.assetId, clip: item.clip });
-                      return (
-                        <option key={key} value={key}>
-                          {item.label}
-                        </option>
-                      );
-                    })}
-                  </select>
-                </label>
-              )}
-              {!!overrides.layers?.length && (
-                <p className="text-xs text-muted-foreground">{t('stageModel.layerAuditionHelp')}</p>
-              )}
-              <ModelMorphWeightsFields
-                options={previewOptions.morphs}
-                value={overrides.morphWeights ?? {}}
-                live
-                onChange={(morphWeights) =>
-                  setOverrides({
-                    morphWeights: Object.keys(morphWeights).length ? morphWeights : undefined,
-                  })
-                }
-              />
-              <ModelVisibilityFields
-                options={previewOptions.writable}
-                value={overrides.nodeVisibility ?? {}}
-                onChange={(nodeVisibility) =>
-                  setOverrides({
-                    nodeVisibility: Object.keys(nodeVisibility).length ? nodeVisibility : undefined,
-                  })
-                }
-              />
-              {(overrides.layers ?? []).map((layer, index) => (
-                <ModelPlaybackFields
-                  key={index}
-                  value={layer}
-                  clips={previewOptions!.clips}
-                  nodes={previewOptions!.writable}
-                  disabled={false}
-                  audition
-                  onChange={({ clock: _clock, ...patch }) =>
-                    setOverrides({
-                      layers: overrides.layers!.map((item, i) =>
-                        i === index
-                          ? { ...item, ...patch, layer: patch.layer ?? item.layer }
-                          : item,
-                      ),
-                    })
-                  }
-                  onRemove={() => {
-                    const layers = overrides.layers!.filter((_, i) => i !== index);
-                    setOverrides({ layers: layers.length ? layers : undefined });
-                  }}
-                />
-              ))}
-              <label className="block text-xs">
-                {t('stageModel.addClip')}
-                <select
-                  className="block w-full rounded border bg-background"
-                  value=""
-                  onChange={(event) => {
-                    const clip = event.currentTarget.value;
-                    const layer = Array.from({ length: 8 }, (_, i) => i).find(
-                      (i) => !overrides.layers?.some((item) => item.layer === i),
-                    );
-                    if (!clip || layer === undefined) return;
+              <Label>{t('modelInspector.scene')}</Label>
+              <Select
+                value={sceneIndex === null ? null : String(sceneIndex)}
+                onValueChange={(value) => {
+                  if (value !== null) {
                     setAudition(null);
-                    setOverrides({
-                      externalVrma: undefined,
-                      layers: [...(overrides.layers ?? []), { layer, clip, loopMode: 'loop' }],
-                    });
-                  }}
-                >
-                  <option value="">—</option>
-                  {previewOptions.clips.map((clip) => (
-                    <option key={clip.key} value={clip.key}>
-                      {clip.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  setAudition(null);
-                  setAuditionOverrides(null);
+                    setScene({ index: Number(value), sourceRevision: model.sourceRevision });
+                  }
                 }}
               >
-                {t('stageModel.resetAudition')}
-              </Button>
-            </details>
-          )}
-          {session && revision !== null && sceneIndex !== null && !model.animationOnly && (
-            <ModelStageImportDialog
-              key={`${session}:${revision}:${assetId}:${model.sourceRevision}:${sceneIndex}`}
-              session={session}
-              revision={revision}
-              assetId={assetId}
-              model={model}
-              sceneIndex={sceneIndex}
-            />
-          )}
-          <details open>
-            <summary className="text-sm">{t('modelInspector.hierarchy')}</summary>
-            <div className="max-h-64 overflow-auto text-xs">
-              {targets
-                .filter((target) => target.id.startsWith(`node:${sceneIndex}:`))
-                .map((target) => (
-                  <div
-                    key={target.id}
-                    className="py-1"
-                    style={{
-                      paddingInlineStart:
-                        target.target.kind === 'node' ? (target.target.path.length - 1) * 12 : 0,
-                    }}
-                  >
-                    {target.label}
-                  </div>
+                {model.scenes.map((item, index) => (
+                  <SelectItem key={index} value={String(index)}>
+                    {item.name || t('modelInspector.unnamed')} [{index + 1}]
+                  </SelectItem>
                 ))}
-            </div>
-          </details>
-          {!!model.skins?.length && (
-            <details>
-              <summary>
-                {t('modelInspector.skins')} ({model.skins.length})
-              </summary>
-              {model.skins.map((skin, index) => (
-                <div key={index} className="py-2 text-xs">
-                  <div className="font-medium">
-                    {skin.name || t('modelInspector.unnamed')} ·{' '}
-                    {t('modelInspector.joints', { count: skin.joints.length })}
-                  </div>
-                  {skin.joints.map(({ node }, joint) => (
-                    <div className="text-muted-foreground" key={joint}>
-                      {model.nodes[node]?.name || `#${node}`}
-                    </div>
-                  ))}
-                </div>
-              ))}
-            </details>
-          )}
-          {!!model.meshes?.some((mesh) => mesh.morphTargets.length) && (
-            <details>
-              <summary>{t('modelInspector.morphTargets')}</summary>
-              {model.meshes.map((mesh, index) =>
-                mesh.morphTargets.map((target, ordinal) => (
-                  <div key={index + ':' + ordinal} className="py-1 text-xs">
-                    {t('modelInspector.morphTargetInfo', {
-                      mesh: index + 1,
-                      ordinal: ordinal + 1,
-                      name: target.name || t('modelInspector.unnamed'),
-                      weight: target.defaultWeight,
-                      count: target.sparseDeltaCount,
-                    })}
-                  </div>
-                )),
-              )}
-            </details>
-          )}
-          <details>
-            <summary className="text-sm">
-              {t('modelInspector.clips')} ({model.clips.length})
-            </summary>
-            {model.clips.map((clip, index) => (
-              <div key={index} className="space-y-1 py-2 text-xs">
-                <div className="font-medium">
-                  {clip.name || t('modelInspector.unnamed')} ·{' '}
-                  {t('modelInspector.duration', { seconds: clip.durationSeconds })}
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  aria-pressed={clipIndex === index}
-                  disabled={
-                    sceneIndex === null ||
-                    (!clip.channels.length && !clip.morphChannels?.length) ||
-                    clip.durationSeconds <= 0 ||
-                    !clip.channels.every(
-                      ({ node }) => sceneNodes.has(node) && model.nodes[node]?.decomposable,
-                    ) ||
-                    !(clip.morphChannels ?? []).every(({ node }) => sceneNodes.has(node))
+              </Select>
+              {sceneIndex !== null && !model.animationOnly && (
+                <ModelClipPreview
+                  key={`${assetId}:${model.sourceRevision}:${sceneIndex}`}
+                  ownerTabId={ownerTabId}
+                  assetId={assetId}
+                  sceneIndex={sceneIndex}
+                  sourceRevision={model.sourceRevision}
+                  clipIndex={clipIndex}
+                  overrides={overrides}
+                  durationMs={
+                    externalClip
+                      ? Math.round(externalClip.durationSeconds * 1000)
+                      : clipIndex === null
+                        ? Math.max(
+                            1,
+                            ...(overrides.layers ?? []).map((layer) => {
+                              const clip = previewOptions?.clips.find(
+                                (item) => item.key === layer.clip,
+                              );
+                              return Math.round(
+                                ((model.clips[clip?.index ?? -1]?.durationSeconds ?? 0) *
+                                  (layer.loopMode === 'ping-pong' ? 2000 : 1000)) /
+                                  (layer.rate ?? 1),
+                              );
+                            }),
+                          )
+                        : Math.round(model.clips[clipIndex]!.durationSeconds * 1000)
                   }
-                  onClick={() => {
-                    setOverrides({ layers: undefined, externalVrma: undefined });
-                    setAudition(
-                      clipIndex === index || sceneIndex === null
-                        ? null
-                        : {
-                            index,
-                            scene: sceneIndex,
-                            sourceRevision: model.sourceRevision,
-                          },
-                    );
+                  onError={setError}
+                />
+              )}
+              {previewOptions && result.ok && !model.animationOnly && (
+                <details
+                  onToggle={(event) => {
+                    if (event.currentTarget.open) setAuditionOpened(true);
                   }}
                 >
-                  {t(clipIndex === index ? 'stageModel.stopAudition' : 'stageModel.audition')}
-                </Button>
-                {clip.channels.map((channel, channelIndex) => (
-                  <div key={channelIndex} className="text-muted-foreground">
-                    {model.nodes[channel.node]?.name || `#${channel.node}`} · {channel.path} ·{' '}
-                    {channel.interpolation} ·{' '}
-                    {t('modelInspector.keys', { count: channel.keyCount })}
-                  </div>
-                ))}
-                {clip.morphChannels?.map((channel, channelIndex) => (
-                  <div key={'morph:' + channelIndex} className="text-muted-foreground">
-                    {model.nodes[channel.node]?.name || `#${channel.node}`} ·{' '}
-                    {model.meshes?.[model.nodes[channel.node]?.mesh ?? -1]?.morphTargets[
-                      channel.target
-                    ]?.name || `#${channel.target}`}{' '}
-                    · {channel.interpolation} ·{' '}
-                    {t('modelInspector.keys', { count: channel.keyCount })}
-                  </div>
-                ))}
-              </div>
-            ))}
-          </details>
-          <details open>
-            <summary className="text-sm">
-              {t('modelInspector.materials')} ({model.materials.length})
-            </summary>
-            {model.materials.map((material, index) => {
-              const slot = material.baseColorTexture;
-              const image = slot ? model.images[slot.image] : undefined;
-              const slotBindings = bindings.filter(
-                (binding): binding is Extract<ModelBinding, { kind: 'material' }> =>
-                  binding.kind === 'material' &&
-                  model.bindings.some(
-                    (resolved) =>
-                      resolved.bindingKey === binding.bindingKey &&
-                      resolved.resolvedIndex === index,
-                  ),
-              );
-              // Multiple public aliases can address a slot. Prefer its actual
-              // Image binding so a per-slot edit never creates a second override.
-              const bound =
-                slotBindings.find((binding) => binding.textureOverrides?.baseColor) ??
-                slotBindings.find(
-                  (binding) =>
-                    binding.material || Object.keys(binding.textureOverrides ?? {}).length > 0,
-                ) ??
-                slotBindings[0];
-              return (
-                <div key={index} className="space-y-1 py-2 text-xs">
-                  <div>
-                    {material.name || t('modelInspector.unnamed')} · {material.alphaMode}
-                  </div>
-                  {
-                    <div className="flex items-center justify-between gap-2">
-                      <span>
-                        {t('modelInspector.baseColor')} ·{' '}
-                        {slot
-                          ? image?.name || image?.mimeType || `#${slot.image}`
-                          : t('modelInspector.embedded')}
-                        {bound?.textureOverrides?.baseColor && (
-                          <span className="block text-muted-foreground">
-                            {t('modelInspector.image')}:{' '}
-                            {imageAssets.find(
-                              (asset) => asset.id === bound.textureOverrides?.baseColor?.$ref.id,
-                            )?.label ?? bound.textureOverrides.baseColor.$ref.id}
-                          </span>
-                        )}
-                      </span>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={extracting}
-                        onClick={() =>
-                          setEditing({
-                            key: bound?.bindingKey ?? null,
-                            targetId: `material:${index}`,
+                  <summary>{t('stageModel.auditionControls')}</summary>
+                  {model.expressions?.map((expression) => (
+                    <label key={expression.name} className="block text-xs">
+                      {t('modelInspector.expressionWeight', { name: expression.name })}
+                      <input
+                        type="range"
+                        className="block w-full"
+                        min={0}
+                        max={1}
+                        step={0.01}
+                        value={overrides.expressionWeights?.[expression.name] ?? 0}
+                        onChange={(event) =>
+                          setOverrides({
+                            expressionWeights: {
+                              ...overrides.expressionWeights,
+                              [expression.name]: Number(event.currentTarget.value),
+                            },
+                          })
+                        }
+                      />
+                    </label>
+                  ))}
+                  {model.springBones && (
+                    <label className="block text-xs">
+                      {t('modelInspector.springBonePreview')}
+                      <select
+                        className="block w-full rounded border bg-background"
+                        value={overrides.springBonePreview ?? 'neutral'}
+                        onChange={(event) =>
+                          setOverrides({
+                            springBonePreview:
+                              event.currentTarget.value === 'live' ? 'live' : 'neutral',
                           })
                         }
                       >
-                        {t('modelInspector.bindImage')}
-                      </Button>
-                      {slot && image?.dependency === null && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={extracting}
-                          onClick={() => void extract(index, bound?.bindingKey)}
-                        >
-                          {t('modelInspector.extractTexture')}
-                        </Button>
-                      )}
-                    </div>
-                  }
+                        <option value="neutral">{t('modelInspector.springNeutral')}</option>
+                        <option value="live">{t('modelInspector.springLive')}</option>
+                      </select>
+                    </label>
+                  )}
+                  {model.meta && (
+                    <label className="block text-xs">
+                      {t('modelInspector.externalVrma')}
+                      <select
+                        className="block w-full rounded border bg-background"
+                        value={overrides.externalVrma ? JSON.stringify(overrides.externalVrma) : ''}
+                        onChange={(event) => {
+                          const option = vrmaClips.find(
+                            (item) =>
+                              JSON.stringify({ assetId: item.assetId, clip: item.clip }) ===
+                              event.currentTarget.value,
+                          );
+                          setAudition(null);
+                          setOverrides({
+                            layers: undefined,
+                            externalVrma: option
+                              ? { assetId: option.assetId, clip: option.clip }
+                              : undefined,
+                          });
+                        }}
+                      >
+                        <option value="">—</option>
+                        {vrmaClips.map((item) => {
+                          const key = JSON.stringify({ assetId: item.assetId, clip: item.clip });
+                          return (
+                            <option key={key} value={key}>
+                              {item.label}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </label>
+                  )}
+                  {!!overrides.layers?.length && (
+                    <p className="text-xs text-muted-foreground">
+                      {t('stageModel.layerAuditionHelp')}
+                    </p>
+                  )}
+                  <ModelMorphWeightsFields
+                    options={previewOptions.morphs}
+                    value={overrides.morphWeights ?? {}}
+                    live
+                    onChange={(morphWeights) =>
+                      setOverrides({
+                        morphWeights: Object.keys(morphWeights).length ? morphWeights : undefined,
+                      })
+                    }
+                  />
+                  <ModelVisibilityFields
+                    options={previewOptions.writable}
+                    value={overrides.nodeVisibility ?? {}}
+                    onChange={(nodeVisibility) =>
+                      setOverrides({
+                        nodeVisibility: Object.keys(nodeVisibility).length
+                          ? nodeVisibility
+                          : undefined,
+                      })
+                    }
+                  />
+                  {(overrides.layers ?? []).map((layer, index) => (
+                    <ModelPlaybackFields
+                      key={index}
+                      value={layer}
+                      clips={previewOptions!.clips}
+                      nodes={previewOptions!.writable}
+                      disabled={false}
+                      audition
+                      onChange={({ clock: _clock, ...patch }) =>
+                        setOverrides({
+                          layers: overrides.layers!.map((item, i) =>
+                            i === index
+                              ? { ...item, ...patch, layer: patch.layer ?? item.layer }
+                              : item,
+                          ),
+                        })
+                      }
+                      onRemove={() => {
+                        const layers = overrides.layers!.filter((_, i) => i !== index);
+                        setOverrides({ layers: layers.length ? layers : undefined });
+                      }}
+                    />
+                  ))}
+                  <label className="block text-xs">
+                    {t('stageModel.addClip')}
+                    <select
+                      className="block w-full rounded border bg-background"
+                      value=""
+                      onChange={(event) => {
+                        const clip = event.currentTarget.value;
+                        const layer = Array.from({ length: 8 }, (_, i) => i).find(
+                          (i) => !overrides.layers?.some((item) => item.layer === i),
+                        );
+                        if (!clip || layer === undefined) return;
+                        setAudition(null);
+                        setOverrides({
+                          externalVrma: undefined,
+                          layers: [...(overrides.layers ?? []), { layer, clip, loopMode: 'loop' }],
+                        });
+                      }}
+                    >
+                      <option value="">—</option>
+                      {previewOptions.clips.map((clip) => (
+                        <option key={clip.key} value={clip.key}>
+                          {clip.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setAudition(null);
+                      setAuditionOverrides(null);
+                    }}
+                  >
+                    {t('stageModel.resetAudition')}
+                  </Button>
+                </details>
+              )}
+              {session && revision !== null && sceneIndex !== null && !model.animationOnly && (
+                <ModelStageImportDialog
+                  key={`${session}:${revision}:${assetId}:${model.sourceRevision}:${sceneIndex}`}
+                  session={session}
+                  revision={revision}
+                  assetId={assetId}
+                  model={model}
+                  sceneIndex={sceneIndex}
+                />
+              )}
+              <details open>
+                <summary className="text-sm">{t('modelInspector.hierarchy')}</summary>
+                <div className="max-h-64 overflow-auto text-xs">
+                  {targets
+                    .filter((target) => target.id.startsWith(`node:${sceneIndex}:`))
+                    .map((target) => (
+                      <div
+                        key={target.id}
+                        className="py-1"
+                        style={{
+                          paddingInlineStart:
+                            target.target.kind === 'node'
+                              ? (target.target.path.length - 1) * 12
+                              : 0,
+                        }}
+                      >
+                        {target.label}
+                      </div>
+                    ))}
                 </div>
-              );
-            })}
-          </details>
-          <details>
-            <summary className="text-sm">
-              {t('modelInspector.dependencies')} ({model.dependencies.length})
-            </summary>
-            {model.dependencies.map((dependency) => (
-              <div className="break-all py-1 text-xs" key={dependency.path}>
-                {dependency.path}
-              </div>
-            ))}
-          </details>
-          <div className="flex items-center justify-between gap-2">
-            <h4 className="text-sm font-medium">{t('modelInspector.bindings')}</h4>
-            <Button size="sm" variant="outline" onClick={() => setEditing({ key: null })}>
-              {t('modelInspector.add')}
-            </Button>
-          </div>
-          {bindings.map((binding, index) => {
-            const resolved = model.bindings.find((item) => item.bindingKey === binding.bindingKey);
-            const findings = result.diagnostics.filter(
-              (item) =>
-                item.path.includes(`/modelBindings/${index}`) &&
-                (item.path.endsWith(`/modelBindings/${index}`) ||
-                  item.path.includes(`/modelBindings/${index}/`)),
-            );
-            return (
-              <div key={binding.bindingKey} className="space-y-1 border-t py-2 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono">
-                    {binding.bindingKey} · {binding.kind}
-                  </span>
-                  <div className="flex gap-1">
+              </details>
+              {!!model.skins?.length && (
+                <details>
+                  <summary>
+                    {t('modelInspector.skins')} ({model.skins.length})
+                  </summary>
+                  {model.skins.map((skin, index) => (
+                    <div key={index} className="py-2 text-xs">
+                      <div className="font-medium">
+                        {skin.name || t('modelInspector.unnamed')} ·{' '}
+                        {t('modelInspector.joints', { count: skin.joints.length })}
+                      </div>
+                      {skin.joints.map(({ node }, joint) => (
+                        <div className="text-muted-foreground" key={joint}>
+                          {model.nodes[node]?.name || `#${node}`}
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </details>
+              )}
+              {!!model.meshes?.some((mesh) => mesh.morphTargets.length) && (
+                <details>
+                  <summary>{t('modelInspector.morphTargets')}</summary>
+                  {model.meshes.map((mesh, index) =>
+                    mesh.morphTargets.map((target, ordinal) => (
+                      <div key={index + ':' + ordinal} className="py-1 text-xs">
+                        {t('modelInspector.morphTargetInfo', {
+                          mesh: index + 1,
+                          ordinal: ordinal + 1,
+                          name: target.name || t('modelInspector.unnamed'),
+                          weight: target.defaultWeight,
+                          count: target.sparseDeltaCount,
+                        })}
+                      </div>
+                    )),
+                  )}
+                </details>
+              )}
+              <details>
+                <summary className="text-sm">
+                  {t('modelInspector.clips')} ({model.clips.length})
+                </summary>
+                {model.clips.map((clip, index) => (
+                  <div key={index} className="space-y-1 py-2 text-xs">
+                    <div className="font-medium">
+                      {clip.name || t('modelInspector.unnamed')} ·{' '}
+                      {t('modelInspector.duration', { seconds: clip.durationSeconds })}
+                    </div>
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => setEditing({ key: binding.bindingKey })}
+                      aria-pressed={clipIndex === index}
+                      disabled={
+                        sceneIndex === null ||
+                        (!clip.channels.length && !clip.morphChannels?.length) ||
+                        clip.durationSeconds <= 0 ||
+                        !clip.channels.every(
+                          ({ node }) => sceneNodes.has(node) && model.nodes[node]?.decomposable,
+                        ) ||
+                        !(clip.morphChannels ?? []).every(({ node }) => sceneNodes.has(node))
+                      }
+                      onClick={() => {
+                        setOverrides({ layers: undefined, externalVrma: undefined });
+                        setAudition(
+                          clipIndex === index || sceneIndex === null
+                            ? null
+                            : {
+                                index,
+                                scene: sceneIndex,
+                                sourceRevision: model.sourceRevision,
+                              },
+                        );
+                      }}
                     >
-                      {t('modelInspector.edit')}
+                      {t(clipIndex === index ? 'stageModel.stopAudition' : 'stageModel.audition')}
                     </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => void commit(binding.bindingKey, null)}
-                    >
-                      {t('modelInspector.remove')}
-                    </Button>
+                    {clip.channels.map((channel, channelIndex) => (
+                      <div key={channelIndex} className="text-muted-foreground">
+                        {model.nodes[channel.node]?.name || `#${channel.node}`} · {channel.path} ·{' '}
+                        {channel.interpolation} ·{' '}
+                        {t('modelInspector.keys', { count: channel.keyCount })}
+                      </div>
+                    ))}
+                    {clip.morphChannels?.map((channel, channelIndex) => (
+                      <div key={'morph:' + channelIndex} className="text-muted-foreground">
+                        {model.nodes[channel.node]?.name || `#${channel.node}`} ·{' '}
+                        {model.meshes?.[model.nodes[channel.node]?.mesh ?? -1]?.morphTargets[
+                          channel.target
+                        ]?.name || `#${channel.target}`}{' '}
+                        · {channel.interpolation} ·{' '}
+                        {t('modelInspector.keys', { count: channel.keyCount })}
+                      </div>
+                    ))}
                   </div>
-                </div>
-                <div className="break-all text-muted-foreground">
-                  {binding.kind === 'node'
-                    ? [binding.scene, ...binding.path]
-                        .map(
-                          (part) =>
-                            part.name +
-                            (part.occurrence === undefined ? '' : ` [${part.occurrence + 1}]`),
-                        )
-                        .join(' / ')
-                    : binding.kind === 'clip'
-                      ? binding.clip.name
-                      : binding.kind === 'material'
-                        ? binding.sourceMaterial.name
-                        : 'name' in binding.target
-                          ? binding.target.name
-                          : JSON.stringify(binding.target)}
-                </div>
-                {resolved?.resolvedIndex === undefined &&
-                  !resolved?.resolvedMorphTargets?.length && (
-                    <p className="text-destructive">{t('modelInspector.review')}</p>
-                  )}
-                {findings.map((finding) => (
-                  <p key={finding.code} className="text-destructive">
-                    {finding.message}
-                  </p>
                 ))}
-                {binding.sourceRevision && binding.sourceRevision !== model.sourceRevision && (
-                  <p className="text-muted-foreground">{t('modelInspector.revisionChanged')}</p>
-                )}
+              </details>
+              <details open>
+                <summary className="text-sm">
+                  {t('modelInspector.materials')} ({model.materials.length})
+                </summary>
+                {model.materials.map((material, index) => {
+                  const slot = material.baseColorTexture;
+                  const image = slot ? model.images[slot.image] : undefined;
+                  const slotBindings = bindings.filter(
+                    (binding): binding is Extract<ModelBinding, { kind: 'material' }> =>
+                      binding.kind === 'material' &&
+                      model.bindings.some(
+                        (resolved) =>
+                          resolved.bindingKey === binding.bindingKey &&
+                          resolved.resolvedIndex === index,
+                      ),
+                  );
+                  // Multiple public aliases can address a slot. Prefer its actual
+                  // Image binding so a per-slot edit never creates a second override.
+                  const bound =
+                    slotBindings.find((binding) => binding.textureOverrides?.baseColor) ??
+                    slotBindings.find(
+                      (binding) =>
+                        binding.material || Object.keys(binding.textureOverrides ?? {}).length > 0,
+                    ) ??
+                    slotBindings[0];
+                  return (
+                    <div key={index} className="space-y-1 py-2 text-xs">
+                      <div>
+                        {material.name || t('modelInspector.unnamed')} · {material.alphaMode}
+                      </div>
+                      {
+                        <div className="flex items-center justify-between gap-2">
+                          <span>
+                            {t('modelInspector.baseColor')} ·{' '}
+                            {slot
+                              ? image?.name || image?.mimeType || `#${slot.image}`
+                              : t('modelInspector.embedded')}
+                            {bound?.textureOverrides?.baseColor && (
+                              <span className="block text-muted-foreground">
+                                {t('modelInspector.image')}:{' '}
+                                {imageAssets.find(
+                                  (asset) =>
+                                    asset.id === bound.textureOverrides?.baseColor?.$ref.id,
+                                )?.label ?? bound.textureOverrides.baseColor.$ref.id}
+                              </span>
+                            )}
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={extracting}
+                            onClick={() =>
+                              setEditing({
+                                key: bound?.bindingKey ?? null,
+                                targetId: `material:${index}`,
+                              })
+                            }
+                          >
+                            {t('modelInspector.bindImage')}
+                          </Button>
+                          {slot && image?.dependency === null && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={extracting}
+                              onClick={() => void extract(index, bound?.bindingKey)}
+                            >
+                              {t('modelInspector.extractTexture')}
+                            </Button>
+                          )}
+                        </div>
+                      }
+                    </div>
+                  );
+                })}
+              </details>
+              <details>
+                <summary className="text-sm">
+                  {t('modelInspector.dependencies')} ({model.dependencies.length})
+                </summary>
+                {model.dependencies.map((dependency) => (
+                  <div className="break-all py-1 text-xs" key={dependency.path}>
+                    {dependency.path}
+                  </div>
+                ))}
+              </details>
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-sm font-medium">{t('modelInspector.bindings')}</h4>
+                <Button size="sm" variant="outline" onClick={() => setEditing({ key: null })}>
+                  {t('modelInspector.add')}
+                </Button>
               </div>
-            );
-          })}
-          {editing && (
-            <BindingEditor
-              key={`${model.sourceRevision}:${revision}:${editing.key}:${editing.targetId}`}
-              existing={current}
-              initialTarget={editing.targetId}
-              targets={targets}
-              bindings={bindings}
-              images={imageAssets}
-              materials={
-                isAuthoringProjectView(project)
-                  ? Object.values(project.materials).filter(
-                      (record) =>
-                        resolveMaterialData(project, record.id).data?.role === 'engine-3d',
-                    )
-                  : []
-              }
-              sourceRevision={model.sourceRevision}
-              onCancel={() => setEditing(null)}
-              onCommit={commit}
-            />
-          )}
-        </>
-        );
-      })()}
+              {bindings.map((binding, index) => {
+                const resolved = model.bindings.find(
+                  (item) => item.bindingKey === binding.bindingKey,
+                );
+                const findings = result.diagnostics.filter(
+                  (item) =>
+                    item.path.includes(`/modelBindings/${index}`) &&
+                    (item.path.endsWith(`/modelBindings/${index}`) ||
+                      item.path.includes(`/modelBindings/${index}/`)),
+                );
+                return (
+                  <div key={binding.bindingKey} className="space-y-1 border-t py-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono">
+                        {binding.bindingKey} · {binding.kind}
+                      </span>
+                      <div className="flex gap-1">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setEditing({ key: binding.bindingKey })}
+                        >
+                          {t('modelInspector.edit')}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => void commit(binding.bindingKey, null)}
+                        >
+                          {t('modelInspector.remove')}
+                        </Button>
+                      </div>
+                    </div>
+                    <div className="break-all text-muted-foreground">
+                      {binding.kind === 'node'
+                        ? [binding.scene, ...binding.path]
+                            .map(
+                              (part) =>
+                                part.name +
+                                (part.occurrence === undefined ? '' : ` [${part.occurrence + 1}]`),
+                            )
+                            .join(' / ')
+                        : binding.kind === 'clip'
+                          ? binding.clip.name
+                          : binding.kind === 'material'
+                            ? binding.sourceMaterial.name
+                            : 'name' in binding.target
+                              ? binding.target.name
+                              : JSON.stringify(binding.target)}
+                    </div>
+                    {resolved?.resolvedIndex === undefined &&
+                      !resolved?.resolvedMorphTargets?.length && (
+                        <p className="text-destructive">{t('modelInspector.review')}</p>
+                      )}
+                    {findings.map((finding) => (
+                      <p key={finding.code} className="text-destructive">
+                        {finding.message}
+                      </p>
+                    ))}
+                    {binding.sourceRevision && binding.sourceRevision !== model.sourceRevision && (
+                      <p className="text-muted-foreground">{t('modelInspector.revisionChanged')}</p>
+                    )}
+                  </div>
+                );
+              })}
+              {editing && (
+                <BindingEditor
+                  key={`${model.sourceRevision}:${revision}:${editing.key}:${editing.targetId}`}
+                  existing={current}
+                  initialTarget={editing.targetId}
+                  targets={targets}
+                  bindings={bindings}
+                  images={imageAssets}
+                  materials={
+                    isAuthoringProjectView(project)
+                      ? Object.values(project.materials).filter(
+                          (record) =>
+                            resolveMaterialData(project, record.id).data?.role === 'engine-3d',
+                        )
+                      : []
+                  }
+                  sourceRevision={model.sourceRevision}
+                  onCancel={() => setEditing(null)}
+                  onCommit={commit}
+                />
+              )}
+            </>
+          );
+        })()}
     </section>
   );
 }
