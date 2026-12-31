@@ -4,7 +4,10 @@ data:
   displayName: Spatial Listening Transition Alcove
   description: Transition partner Room for testing shared continuous Stage audio across Dissolve and Fade.
   stages:
-    - {slotId: world, stage: spatial-listening-alcove}
+    - {
+        slotId: world,
+        stage: spatial-listening-alcove
+      }
   lifecycle:
     afterEnter:
       - id: begin-alcove

@@ -22,7 +22,6 @@ data:
           operator: eq
           currentRoom:
             roomId: spatial-listening
-
     # --- World courtyard emitters ---
     - id: open-emitters
       label: Open courtyard emitters submenu
@@ -91,7 +90,6 @@ data:
       input: scene-choice
       sceneChoice:
         optionId: back-hub
-
     # --- Speaking Character (pan vs. spatial) ---
     - id: open-speech
       label: Start speaking Character comparison
@@ -122,7 +120,6 @@ data:
             scope: global
             propertyId: spatial-listening-mode
             value: world
-
     # --- Listeners & Outputs ---
     - id: open-listeners
       label: Open listeners and outputs submenu
@@ -202,7 +199,6 @@ data:
       input: tick
       tick:
         deltaSeconds: 0.1
-
     # --- Canvas zoom & parallax ---
     - id: open-canvas
       label: Open Canvas zoom and parallax at 1x
@@ -250,7 +246,6 @@ data:
       input: tick
       tick:
         deltaSeconds: 0.1
-
     # --- Shared continuous playback through Dissolve & Fade ---
     - id: open-transitions
       label: Mount shared session drone for Dissolve and Fade
@@ -290,7 +285,6 @@ data:
           operator: eq
           currentRoom:
             roomId: spatial-listening
-
     # --- Television comparison (direct Stage video with embedded audio) ---
     - id: open-tv
       label: Open television comparison submenu
@@ -462,7 +456,6 @@ data:
       input: tick
       tick:
         deltaSeconds: 0.1
-
     # --- Repeatable Reset and Clean Exit ---
     - id: reset-station
       label: Reset station to defaults

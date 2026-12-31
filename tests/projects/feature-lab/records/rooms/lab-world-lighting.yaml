@@ -4,6 +4,14 @@ data:
   displayName: World3D Lighting & Materials
   description: Inspect the lit materials, directional shadows, and animated point light. Two monitors share one side camera; the right one is mirrored and neither shows itself.
   stages:
-    - {slotId: world, stage: lab-world-lighting}
+    - {
+        slotId: world,
+        stage: lab-world-lighting
+      }
   exits:
-    - {id: home, label: Feature Lab, direction: west, target: feature-lab-home}
+    - {
+        id: home,
+        label: Feature Lab,
+        direction: west,
+        target: feature-lab-home
+      }

@@ -5,28 +5,97 @@ data:
   toneMapping: none
   nodes:
     - id: camera-main
-      transform: {position: [0, 1.5, 8]}
-      camera: {projection: perspective-3d, fovDeg: 48, near: 0.1, far: 100}
+      transform: {
+          position: [
+            0,
+            1.5,
+            8
+          ]
+        }
+      camera: {
+          projection: perspective-3d,
+          fovDeg: 48,
+          near: 0.1,
+          far: 100
+        }
     - id: camera-inset
-      transform: {position: [5, 2.5, 6], rotationDeg: [-10, 35, 0]}
-      camera: {projection: perspective-3d, fovDeg: 48, near: 0.1, far: 100}
+      transform: {
+          position: [
+            5,
+            2.5,
+            6
+          ],
+          rotationDeg: [
+            -10,
+            35,
+            0
+          ]
+        }
+      camera: {
+          projection: perspective-3d,
+          fovDeg: 48,
+          near: 0.1,
+          far: 100
+        }
     - id: fill
-      light: {kind: hemisphere, skyColor: "#d8e6f5", groundColor: "#333845", intensity: 0.6}
+      light: {
+          kind: hemisphere,
+          skyColor: "#d8e6f5",
+          groundColor: "#333845",
+          intensity: 0.6
+        }
     - id: beacon
-      transform: {position: [-2, 0.8, 2]}
-      mesh: {primitive: box, size: [0.9, 0.9, 0.9], materialApplication: {material: lab-world-toon}}
+      transform: {
+          position: [
+            -2,
+            0.8,
+            2
+          ]
+        }
+      mesh: {
+          primitive: box,
+          size: [
+            0.9,
+            0.9,
+            0.9
+          ],
+          materialApplication: {
+            material: lab-world-toon
+          }
+        }
       audioSource:
         asset: spatial-radio
         playback: loop
         purpose: ambience
         gain: 0.7
         mode: spatial
-        attenuation: {model: inverse, minDistance: 2, maxDistance: 16}
+        attenuation: {
+            model: inverse,
+            minDistance: 2,
+            maxDistance: 16
+          }
   outputs:
-    - camera: {compositionInstances: [], terminal: [camera-main]}
-      target: {kind: viewport}
-    - camera: {compositionInstances: [], terminal: [camera-inset]}
+    - camera: {
+          compositionInstances: [],
+          terminal: [
+            camera-main
+          ]
+        }
+      target: {
+          kind: viewport
+        }
+    - camera: {
+          compositionInstances: [],
+          terminal: [
+            camera-inset
+          ]
+        }
       target:
         kind: viewport
-        bounds: {x: 0.68, "y": 0.05, width: 0.28, height: 0.28}
+        bounds: {
+            x: 0.68,
+            "y": 0.05,
+            width: 0.28,
+            height: 0.28
+          }
         admitsInput: false

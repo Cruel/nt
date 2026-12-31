@@ -3,22 +3,75 @@ label: Spatial television (World 3D distance and direction)
 data:
   space: world-3d
   toneMapping: none
-  audioListener: {compositionInstances: [], terminal: [viewer]}
+  audioListener: {
+      compositionInstances: [],
+      terminal: [
+        viewer
+      ]
+    }
   nodes:
     - id: camera
-      transform: {position: [0, 2, 8.5], rotationDeg: [-8, 0, 0]}
-      camera: {projection: perspective-3d, fovDeg: 48, near: 0.1, far: 100}
+      transform: {
+          position: [
+            0,
+            2,
+            8.5
+          ],
+          rotationDeg: [
+            -8,
+            0,
+            0
+          ]
+        }
+      camera: {
+          projection: perspective-3d,
+          fovDeg: 48,
+          near: 0.1,
+          far: 100
+        }
     - id: fill
-      light: {kind: hemisphere, skyColor: "#d8e6f5", groundColor: "#262c38", intensity: 0.6}
+      light: {
+          kind: hemisphere,
+          skyColor: "#d8e6f5",
+          groundColor: "#262c38",
+          intensity: 0.6
+        }
     - id: viewer
-      transform: {position: [-4.5, 1.2, 3.5]}
-      mesh: {primitive: box, size: [0.45, 0.45, 0.45]}
+      transform: {
+          position: [
+            -4.5,
+            1.2,
+            3.5
+          ]
+        }
+      mesh: {
+          primitive: box,
+          size: [
+            0.45,
+            0.45,
+            0.45
+          ]
+        }
       motion:
         - id: spatial-listener-pass
-          track: {kind: record, track: spatial-listener-pass}
+          track: {
+              kind: record,
+              track: spatial-listener-pass
+            }
     - id: tv-screen
-      transform: {position: [0, 1.2, 0]}
-      bounds: {x: -1.6, "y": -0.9, width: 3.2, height: 1.8}
+      transform: {
+          position: [
+            0,
+            1.2,
+            0
+          ]
+        }
+      bounds: {
+          x: -1.6,
+          "y": -0.9,
+          width: 3.2,
+          height: 1.8
+        }
       visual:
         kind: video
         video: spatial-tv
@@ -30,8 +83,24 @@ data:
         audio:
           volume: 0.85
           mode: spatial
-          attenuation: {model: linear, minDistance: 1.5, maxDistance: 12, silenceDistance: 14}
-          cone: {innerDegrees: 70, outerDegrees: 160, outerGain: 0.2}
+          attenuation: {
+              model: linear,
+              minDistance: 1.5,
+              maxDistance: 12,
+              silenceDistance: 14
+            }
+          cone: {
+              innerDegrees: 70,
+              outerDegrees: 160,
+              outerGain: 0.2
+            }
   outputs:
-    - camera: {compositionInstances: [], terminal: [camera]}
-      target: {kind: viewport}
+    - camera: {
+          compositionInstances: [],
+          terminal: [
+            camera
+          ]
+        }
+      target: {
+          kind: viewport
+        }

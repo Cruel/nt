@@ -4,6 +4,14 @@ data:
   displayName: VRM Humanoid Models
   description: Compare two VRM avatars retargeting one external VRMA gesture.
   stages:
-    - {slotId: world, stage: lab-humanoid-models}
+    - {
+        slotId: world,
+        stage: lab-humanoid-models
+      }
   exits:
-    - {id: home, label: Feature Lab, direction: west, target: feature-lab-home}
+    - {
+        id: home,
+        label: Feature Lab,
+        direction: west,
+        target: feature-lab-home
+      }

@@ -53,7 +53,11 @@ data:
         - id: marker-not-yet-fired
           type: property
           operator: eq
-          property: {scope: global, propertyId: theatre-marker-count, value: 0}
+          property: {
+              scope: global,
+              propertyId: theatre-marker-count,
+              value: 0
+            }
     - id: reach-right-marker
       label: Reach the marker before the right screen completes
       input: tick
@@ -63,11 +67,19 @@ data:
         - id: marker-fired-once
           type: property
           operator: eq
-          property: {scope: global, propertyId: theatre-marker-count, value: 1}
+          property: {
+              scope: global,
+              propertyId: theatre-marker-count,
+              value: 1
+            }
         - id: right-screen-still-playing
           type: property
           operator: eq
-          property: {scope: global, propertyId: theatre-stage-result, value: pending}
+          property: {
+              scope: global,
+              propertyId: theatre-stage-result,
+              value: pending
+            }
     - id: complete-right
       label: Complete the right screen and verify the left stayed frozen
       input: tick
@@ -77,7 +89,11 @@ data:
         - id: right-completed-and-left-still-frozen
           type: property
           operator: eq
-          property: {scope: global, propertyId: theatre-stage-result, value: "completed:2000"}
+          property: {
+              scope: global,
+              propertyId: theatre-stage-result,
+              value: "completed:2000"
+            }
     - id: placement-result-read
       label: Finish reading the caption
       input: tick
@@ -100,7 +116,11 @@ data:
         - id: backdrop-marker-pending
           type: property
           operator: eq
-          property: {scope: global, propertyId: theatre-layer-result, value: pending}
+          property: {
+              scope: global,
+              propertyId: theatre-layer-result,
+              value: pending
+            }
     - id: reach-backdrop-marker
       label: Reach the backdrop marker and resume the Scene
       input: tick
@@ -110,7 +130,11 @@ data:
         - id: backdrop-marker-reached
           type: property
           operator: eq
-          property: {scope: global, propertyId: theatre-layer-result, value: marker-reached}
+          property: {
+              scope: global,
+              propertyId: theatre-layer-result,
+              value: marker-reached
+            }
     - id: layers-read
       label: Read the caption while the backdrop loops
       input: tick
@@ -128,7 +152,11 @@ data:
         - id: inset-paused-and-backdrop-playing
           type: property
           operator: eq
-          property: {scope: global, propertyId: theatre-layer-result, value: "2000/4000:playing"}
+          property: {
+              scope: global,
+              propertyId: theatre-layer-result,
+              value: "2000/4000:playing"
+            }
     - id: restore-movies
       label: Restore both movies
       input: load
@@ -146,4 +174,8 @@ data:
         - id: inset-restored-paused-and-backdrop-restored-playing
           type: property
           operator: eq
-          property: {scope: global, propertyId: theatre-layer-result, value: "2000/4000:playing"}
+          property: {
+              scope: global,
+              propertyId: theatre-layer-result,
+              value: "2000/4000:playing"
+            }

@@ -10,5 +10,11 @@ data:
     target: self
     property: lightIntensity
     frames:
-      - {timeMs: 0, value: 0}
-      - {timeMs: 2000, value: 15}
+      - {
+          timeMs: 0,
+          value: 0
+        }
+      - {
+          timeMs: 2000,
+          value: 15
+        }

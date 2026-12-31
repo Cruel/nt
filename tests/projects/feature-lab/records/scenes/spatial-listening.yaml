@@ -42,7 +42,6 @@ data:
           label: Exit listening station
           condition: always
           targetStepId: cleanup-exit
-
     # --- World courtyard emitters ---
     - id: emitters-menu
       type: choice
@@ -77,7 +76,12 @@ data:
       owner: active-room
       target:
         slotId: world
-        address: {compositionInstances: [], terminal: [bell]}
+        address: {
+            compositionInstances: [],
+            terminal: [
+              bell
+            ]
+          }
     - id: count-bell
       type: run-lua
       mayYield: false
@@ -95,7 +99,12 @@ data:
       owner: active-room
       target:
         slotId: world
-        address: {compositionInstances: [], terminal: [crosser]}
+        address: {
+            compositionInstances: [],
+            terminal: [
+              crosser
+            ]
+          }
       playing: true
     - id: mark-crosser-on
       type: run-lua
@@ -110,7 +119,12 @@ data:
       owner: active-room
       target:
         slotId: world
-        address: {compositionInstances: [], terminal: [crosser]}
+        address: {
+            compositionInstances: [],
+            terminal: [
+              crosser
+            ]
+          }
       playing: false
     - id: mark-crosser-off
       type: run-lua
@@ -125,7 +139,12 @@ data:
       owner: active-room
       target:
         slotId: world
-        address: {compositionInstances: [], terminal: [fountain]}
+        address: {
+            compositionInstances: [],
+            terminal: [
+              fountain
+            ]
+          }
       playing: false
     - id: mark-mute-fountain
       type: run-lua
@@ -148,7 +167,6 @@ data:
       type: conditional-branch
       branches: []
       fallbackStepId: emitters-menu
-
     # --- Speaking Character (pan vs. spatial) ---
     - id: speech-intro
       type: run-lua
@@ -166,7 +184,6 @@ data:
       type: conditional-branch
       branches: []
       fallbackStepId: hub
-
     # --- Listeners & Outputs ---
     - id: listeners-menu
       type: choice
@@ -198,7 +215,6 @@ data:
         assert(Game.set_prop('spatial-listening-mode', 'explicit-listener'))
     - id: mount-explicit
       type: mount-stage
-      owner: invocation
       slotId: compare
       stage: spatial-listening-explicit
     - id: explicit-note
@@ -218,7 +234,6 @@ data:
         assert(Game.set_prop('spatial-listening-mode', 'feed-only'))
     - id: mount-feed-only
       type: mount-stage
-      owner: invocation
       slotId: compare
       stage: spatial-listening-feed-only
     - id: feed-only-note
@@ -238,7 +253,6 @@ data:
         assert(Game.set_prop('spatial-listening-mode', 'multi-view'))
     - id: mount-multi-view
       type: mount-stage
-      owner: invocation
       slotId: compare
       stage: spatial-listening-multi-view
     - id: multi-view-note
@@ -248,7 +262,6 @@ data:
       type: conditional-branch
       branches: []
       fallbackStepId: listeners-menu
-
     # --- Canvas Zoom & Parallax ---
     - id: canvas-1x
       type: run-lua
@@ -260,7 +273,6 @@ data:
         assert(Game.set_prop('spatial-listening-mode', 'canvas-1x'))
     - id: mount-canvas-1x
       type: mount-stage
-      owner: invocation
       slotId: compare
       stage: spatial-listening-canvas
     - id: canvas-menu
@@ -285,14 +297,12 @@ data:
       source: assert(Game.set_prop('spatial-listening-mode', 'canvas-1.8x'))
     - id: mount-canvas-18x
       type: mount-stage
-      owner: invocation
       slotId: compare
       stage: spatial-listening-canvas-zoomed
     - id: back-canvas-18x
       type: conditional-branch
       branches: []
       fallbackStepId: canvas-menu
-
     # --- Shared continuous playback through Dissolve & Fade ---
     - id: transition-setup
       type: run-lua
@@ -317,7 +327,6 @@ data:
       type: conditional-branch
       branches: []
       fallbackStepId: hub
-
     # --- Television (direct Stage video with embedded audio) ---
     - id: tv-menu
       autosaveSafePoint: true
@@ -363,7 +372,6 @@ data:
         assert(Game.set_prop('spatial-listening-tv-mode', 'silent'))
     - id: mount-tv-silent
       type: mount-stage
-      owner: invocation
       slotId: compare
       stage: spatial-tv-silent
     - id: note-tv-silent
@@ -384,7 +392,6 @@ data:
         assert(Game.set_prop('spatial-listening-tv-mode', 'stereo'))
     - id: mount-tv-stereo
       type: mount-stage
-      owner: invocation
       slotId: compare
       stage: spatial-tv-stereo
     - id: note-tv-stereo
@@ -405,7 +412,6 @@ data:
         assert(Game.set_prop('spatial-listening-tv-mode', 'canvas-pan'))
     - id: mount-tv-canvas-pan
       type: mount-stage
-      owner: invocation
       slotId: compare
       stage: spatial-tv-canvas-pan
     - id: note-tv-canvas-pan
@@ -426,7 +432,6 @@ data:
         assert(Game.set_prop('spatial-listening-tv-mode', 'world'))
     - id: mount-tv-world
       type: mount-stage
-      owner: invocation
       slotId: compare
       stage: spatial-tv-world
     - id: note-tv-world
@@ -447,7 +452,6 @@ data:
         assert(Game.set_prop('spatial-listening-tv-mode', 'world-dual'))
     - id: mount-tv-world-dual
       type: mount-stage
-      owner: invocation
       slotId: compare
       stage: spatial-tv-world-dual
     - id: note-tv-world-dual
@@ -468,7 +472,6 @@ data:
         assert(Game.set_prop('spatial-listening-tv-mode', 'timing-check'))
     - id: mount-tv-timing
       type: mount-stage
-      owner: invocation
       slotId: compare
       stage: spatial-tv-stereo
     - id: seek-tv-timing
@@ -476,15 +479,30 @@ data:
       owner: invocation
       target:
         slotId: compare
-        address: {compositionInstances: [], terminal: [tv-screen]}
-      command: {action: seek-marker, marker: beat-two}
+        address: {
+            compositionInstances: [],
+            terminal: [
+              tv-screen
+            ]
+          }
+      command: {
+          action: seek-marker,
+          marker: beat-two
+        }
     - id: pause-tv-timing
       type: stage-playback
       owner: invocation
       target:
         slotId: compare
-        address: {compositionInstances: [], terminal: [tv-screen]}
-      command: {action: pause}
+        address: {
+            compositionInstances: [],
+            terminal: [
+              tv-screen
+            ]
+          }
+      command: {
+          action: pause
+        }
     - id: note-tv-timing
       autosaveSafePoint: true
       type: show-text
@@ -494,8 +512,15 @@ data:
       owner: invocation
       target:
         slotId: compare
-        address: {compositionInstances: [], terminal: [tv-screen]}
-      command: {action: play}
+        address: {
+            compositionInstances: [],
+            terminal: [
+              tv-screen
+            ]
+          }
+      command: {
+          action: play
+        }
     - id: back-tv-timing
       type: conditional-branch
       branches: []
@@ -508,11 +533,9 @@ data:
       type: conditional-branch
       branches: []
       fallbackStepId: unmount-compare-to-hub
-
     # --- Shared unmount / reset / exit ---
     - id: unmount-compare-to-hub
       type: unmount-stage
-      owner: invocation
       slotId: compare
     - id: restore-after-compare
       type: run-lua
@@ -528,7 +551,6 @@ data:
       fallbackStepId: hub
     - id: do-reset
       type: unmount-stage
-      owner: invocation
       slotId: compare
     - id: do-reset-shared
       type: unmount-stage
@@ -551,7 +573,6 @@ data:
       fallbackStepId: hub
     - id: cleanup-exit
       type: unmount-stage
-      owner: invocation
       slotId: compare
     - id: cleanup-shared
       type: unmount-stage

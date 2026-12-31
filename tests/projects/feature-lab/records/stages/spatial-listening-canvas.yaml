@@ -4,19 +4,40 @@ data:
   space: canvas-2d
   nodes:
     - id: camera
-      camera: {projection: canvas-2d, referenceSize: [1920, 1080], parallaxReferenceDistance: 1000, zoom: 1}
+      camera: {
+          projection: canvas-2d,
+          referenceSize: [
+            1920,
+            1080
+          ],
+          parallaxReferenceDistance: 1000,
+          zoom: 1
+        }
       motion:
         - id: spatial-canvas-pan
-          track: {kind: record, track: spatial-canvas-pan}
+          track: {
+              kind: record,
+              track: spatial-canvas-pan
+            }
     - id: backdrop
       plane: world-background
       visualColor: "#141a26"
-      bounds: {x: -400, "y": -200, width: 2720, height: 1480}
+      bounds: {
+          x: -400,
+          "y": -200,
+          width: 2720,
+          height: 1480
+        }
     - id: near-source
       plane: world-overlay
       painterOrder: 20
       zpos: 0
-      bounds: {x: 1280, "y": 240, width: 200, height: 160}
+      bounds: {
+          x: 1280,
+          "y": 240,
+          width: 200,
+          height: 160
+        }
       visualColor: "#2c9fa8"
       audioSource:
         asset: spatial-fountain
@@ -24,13 +45,22 @@ data:
         purpose: ambience
         gain: 0.65
         mode: spatial
-        attenuation: {model: linear, minDistance: 1, maxDistance: 2}
+        attenuation: {
+            model: linear,
+            minDistance: 1,
+            maxDistance: 2
+          }
     - id: far-source
       plane: world-overlay
       painterOrder: 10
       zpos: 1000
       zzoom: true
-      bounds: {x: 1280, "y": 540, width: 200, height: 160}
+      bounds: {
+          x: 1280,
+          "y": 540,
+          width: 200,
+          height: 160
+        }
       visualColor: "#d48b28"
       audioSource:
         asset: spatial-radio
@@ -38,4 +68,8 @@ data:
         purpose: ambience
         gain: 0.65
         mode: spatial
-        attenuation: {model: linear, minDistance: 1, maxDistance: 2}
+        attenuation: {
+            model: linear,
+            minDistance: 1,
+            maxDistance: 2
+          }

@@ -62,7 +62,6 @@ data:
       text: The left screen is frozen on its reveal marker while the right keeps looping. Save and load here. The left must return paused on the same picture. Continue to direct the right one from Lua.
     - id: lua-control
       type: run-lua
-      mayYield: true
       source: |-
         local function handle(node)
           return assert(noveltea.presentation.stage_playback('default', {terminal = {node}}))
@@ -90,7 +89,6 @@ data:
       fallbackStepId: hub
     - id: movie
       type: run-lua
-      mayYield: true
       source: |-
         local ok, err, outcome = noveltea.presentation.play_video_and_wait('theatre-movie', {background_audio_mix = 'pause'})
         assert(ok, err)
@@ -190,7 +188,6 @@ data:
           marker: reveal,
           skippable: true
         }
-      skippable: true
     - id: record-backdrop-marker
       type: run-lua
       mayYield: false

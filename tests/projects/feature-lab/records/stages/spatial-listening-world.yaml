@@ -5,46 +5,157 @@ data:
   toneMapping: none
   nodes:
     - id: camera
-      transform: {position: [0, 1.5, 8]}
-      camera: {projection: perspective-3d, fovDeg: 48, near: 0.1, far: 100}
+      transform: {
+          position: [
+            0,
+            1.5,
+            8
+          ]
+        }
+      camera: {
+          projection: perspective-3d,
+          fovDeg: 48,
+          near: 0.1,
+          far: 100
+        }
     - id: fill
-      light: {kind: hemisphere, skyColor: "#d8e6f5", groundColor: "#333845", intensity: 0.55}
+      light: {
+          kind: hemisphere,
+          skyColor: "#d8e6f5",
+          groundColor: "#333845",
+          intensity: 0.55
+        }
     - id: key
-      transform: {rotationDeg: [-28, -24, 0]}
-      light: {kind: directional, color: "#fff6e8", intensity: 0.75}
+      transform: {
+          rotationDeg: [
+            -28,
+            -24,
+            0
+          ]
+        }
+      light: {
+          kind: directional,
+          color: "#fff6e8",
+          intensity: 0.75
+        }
     - id: floor
-      transform: {position: [0, -0.5, 0], rotationDeg: [-90, 0, 0]}
-      mesh: {primitive: plane, size: [24, 28, 1], materialApplication: {material: lab-world-receiver}}
+      transform: {
+          position: [
+            0,
+            -0.5,
+            0
+          ],
+          rotationDeg: [
+            -90,
+            0,
+            0
+          ]
+        }
+      mesh: {
+          primitive: plane,
+          size: [
+            24,
+            28,
+            1
+          ],
+          materialApplication: {
+            material: lab-world-receiver
+          }
+        }
     - id: fountain
-      transform: {position: [0, 0, 5]}
-      mesh: {primitive: box, size: [0.9, 0.9, 0.9], materialApplication: {material: lab-world-pbr}}
+      transform: {
+          position: [
+            0,
+            0,
+            5
+          ]
+        }
+      mesh: {
+          primitive: box,
+          size: [
+            0.9,
+            0.9,
+            0.9
+          ],
+          materialApplication: {
+            material: lab-world-pbr
+          }
+        }
       motion:
         - id: spatial-fountain-orbit
-          track: {kind: record, track: spatial-fountain-orbit}
+          track: {
+              kind: record,
+              track: spatial-fountain-orbit
+            }
       audioSource:
         asset: spatial-fountain
         playback: loop
         purpose: ambience
         gain: 0.7
         mode: spatial
-        attenuation: {model: linear, minDistance: 2, maxDistance: 10, silenceDistance: 12}
+        attenuation: {
+            model: linear,
+            minDistance: 2,
+            maxDistance: 10,
+            silenceDistance: 12
+          }
     - id: radio
-      transform: {position: [-3.5, 0.5, 2]}
-      mesh: {primitive: box, size: [0.8, 0.6, 0.5], materialApplication: {material: lab-world-toon}}
+      transform: {
+          position: [
+            -3.5,
+            0.5,
+            2
+          ]
+        }
+      mesh: {
+          primitive: box,
+          size: [
+            0.8,
+            0.6,
+            0.5
+          ],
+          materialApplication: {
+            material: lab-world-toon
+          }
+        }
       motion:
         - id: spatial-radio-spin
-          track: {kind: record, track: spatial-radio-spin}
+          track: {
+              kind: record,
+              track: spatial-radio-spin
+            }
       audioSource:
         asset: spatial-radio
         playback: loop
         purpose: ambience
         gain: 0.75
         mode: spatial
-        attenuation: {model: inverse, minDistance: 2, maxDistance: 16}
-        cone: {innerDegrees: 50, outerDegrees: 140, outerGain: 0.12}
+        attenuation: {
+            model: inverse,
+            minDistance: 2,
+            maxDistance: 16
+          }
+        cone: {
+            innerDegrees: 50,
+            outerDegrees: 140,
+            outerGain: 0.12
+          }
     - id: drips
-      transform: {position: [3.5, 1.2, 2]}
-      mesh: {primitive: box, size: [0.5, 0.5, 0.5]}
+      transform: {
+          position: [
+            3.5,
+            1.2,
+            2
+          ]
+        }
+      mesh: {
+          primitive: box,
+          size: [
+            0.5,
+            0.5,
+            0.5
+          ]
+        }
       audioSource:
         asset: spatial-drip
         playback: interval
@@ -54,10 +165,30 @@ data:
         maxIntervalMs: 1800
         pitchJitter: 4
         mode: spatial
-        attenuation: {model: linear, minDistance: 1, maxDistance: 14}
+        attenuation: {
+            model: linear,
+            minDistance: 1,
+            maxDistance: 14
+          }
     - id: bell
-      transform: {position: [0, 1.8, 2]}
-      mesh: {primitive: box, size: [0.55, 0.55, 0.55], materialApplication: {material: lab-world-pbr}}
+      transform: {
+          position: [
+            0,
+            1.8,
+            2
+          ]
+        }
+      mesh: {
+          primitive: box,
+          size: [
+            0.55,
+            0.55,
+            0.55
+          ],
+          materialApplication: {
+            material: lab-world-pbr
+          }
+        }
       audioSource:
         asset: spatial-chime
         playback: one-shot
@@ -65,13 +196,36 @@ data:
         gain: 0.85
         pitchJitter: 2
         mode: spatial
-        attenuation: {model: linear, minDistance: 1, maxDistance: 16}
+        attenuation: {
+            model: linear,
+            minDistance: 1,
+            maxDistance: 16
+          }
     - id: crosser
-      transform: {position: [-5, 1.5, 7.6]}
-      mesh: {primitive: box, size: [0.45, 0.45, 0.45], materialApplication: {material: lab-world-toon}}
+      transform: {
+          position: [
+            -5,
+            1.5,
+            7.6
+          ]
+        }
+      mesh: {
+          primitive: box,
+          size: [
+            0.45,
+            0.45,
+            0.45
+          ],
+          materialApplication: {
+            material: lab-world-toon
+          }
+        }
       motion:
         - id: spatial-crosser-sweep
-          track: {kind: record, track: spatial-crosser-sweep}
+          track: {
+              kind: record,
+              track: spatial-crosser-sweep
+            }
       audioSource:
         asset: spatial-radio
         playback: loop
@@ -80,17 +234,41 @@ data:
         gain: 0.7
         pitch: 1.35
         mode: spatial
-        attenuation: {model: inverse, minDistance: 1, maxDistance: 14}
+        attenuation: {
+            model: inverse,
+            minDistance: 1,
+            maxDistance: 14
+          }
     - id: speaker-stand
-      transform: {position: [2.5, 0, 2], rotationDeg: [0, -25, 0]}
+      transform: {
+          position: [
+            2.5,
+            0,
+            2
+          ],
+          rotationDeg: [
+            0,
+            -25,
+            0
+          ]
+        }
   cast:
     - id: host
-      node: [speaker-stand]
+      node: [
+        speaker-stand
+        ]
       character: lab-seed-host
       condition: always
       profileId: world
       poseId: rest
       expressionId: happy
   outputs:
-    - camera: {compositionInstances: [], terminal: [camera]}
-      target: {kind: viewport}
+    - camera: {
+          compositionInstances: [],
+          terminal: [
+            camera
+          ]
+        }
+      target: {
+          kind: viewport
+        }

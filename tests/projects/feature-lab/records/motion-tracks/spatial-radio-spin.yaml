@@ -10,5 +10,19 @@ data:
     target: self
     property: rotationDeg
     frames:
-      - {timeMs: 0, value: [0, 0, 0]}
-      - {timeMs: 6000, value: [0, 360, 0]}
+      - {
+          timeMs: 0,
+          value: [
+            0,
+            0,
+            0
+          ]
+        }
+      - {
+          timeMs: 6000,
+          value: [
+            0,
+            360,
+            0
+          ]
+        }

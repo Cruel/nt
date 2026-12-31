@@ -14,15 +14,18 @@ data:
           text: "First line: Voice bound to my 3D Character in pan mode. Listen for full-volume stereo panning to the right while lip-sync and Voice ducking stay active."
           cues:
             - id: pan-voice
-              position:
-                start: 0
               kind: voice
               asset: pilot-voice-audio
               gain: 0.8
               speechSync: true
               spatialBinding:
                 kind: character-presentation
-                actor: {kind: room-cast, room: spatial-listening, slotId: world, entryId: host}
+                actor: {
+                    kind: room-cast,
+                    room: spatial-listening,
+                    slotId: world,
+                    entryId: host
+                  }
                 mode: pan
         - id: voice-spatial
           type: line
@@ -30,16 +33,23 @@ data:
           text: "Second line: Voice bound to the same Character in spatial mode with distance attenuation. Notice the softer, mono-folded distance level while speech behavior stays intact."
           cues:
             - id: spatial-voice
-              position:
-                start: 0
               kind: voice
               asset: pilot-voice-audio
               gain: 0.8
               speechSync: true
               spatialBinding:
                 kind: character-presentation
-                actor: {kind: room-cast, room: spatial-listening, slotId: world, entryId: host}
+                actor: {
+                    kind: room-cast,
+                    room: spatial-listening,
+                    slotId: world,
+                    entryId: host
+                  }
                 mode: spatial
-                attenuation: {model: linear, minDistance: 2, maxDistance: 12}
+                attenuation: {
+                    model: linear,
+                    minDistance: 2,
+                    maxDistance: 12
+                  }
   completion:
     kind: return

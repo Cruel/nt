@@ -4,7 +4,10 @@ data:
   displayName: Spatial Listening Station
   description: Wear stereo headphones. Use the listening controls to audition World and Canvas spatial audio, listeners, transitions and the direct-video television.
   stages:
-    - {slotId: world, stage: spatial-listening-world}
+    - {
+        slotId: world,
+        stage: spatial-listening-world
+      }
   lifecycle:
     afterEnter:
       - id: begin

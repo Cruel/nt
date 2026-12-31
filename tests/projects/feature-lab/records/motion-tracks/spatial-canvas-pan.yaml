@@ -10,5 +10,19 @@ data:
     target: self
     property: position
     frames:
-      - {timeMs: 0, value: [-240, 0, 0]}
-      - {timeMs: 4000, value: [240, 0, 0]}
+      - {
+          timeMs: 0,
+          value: [
+            -240,
+            0,
+            0
+          ]
+        }
+      - {
+          timeMs: 4000,
+          value: [
+            240,
+            0,
+            0
+          ]
+        }

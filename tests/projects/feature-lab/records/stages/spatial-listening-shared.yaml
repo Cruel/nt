@@ -5,17 +5,46 @@ data:
   toneMapping: none
   nodes:
     - id: camera
-      transform: {position: [0, 1.5, 8]}
-      camera: {projection: perspective-3d, fovDeg: 48, near: 0.1, far: 100}
+      transform: {
+          position: [
+            0,
+            1.5,
+            8
+          ]
+        }
+      camera: {
+          projection: perspective-3d,
+          fovDeg: 48,
+          near: 0.1,
+          far: 100
+        }
     - id: shared-drone
-      transform: {position: [0, 1.5, 4]}
+      transform: {
+          position: [
+            0,
+            1.5,
+            4
+          ]
+        }
       audioSource:
         asset: spatial-drone
         playback: loop
         purpose: ambience
         gain: 0.55
         mode: spatial
-        attenuation: {model: linear, minDistance: 2, maxDistance: 20}
+        attenuation: {
+            model: linear,
+            minDistance: 2,
+            maxDistance: 20
+          }
   outputs:
-    - camera: {compositionInstances: [], terminal: [camera]}
-      target: {kind: viewport, admitsInput: false}
+    - camera: {
+          compositionInstances: [],
+          terminal: [
+            camera
+          ]
+        }
+      target: {
+          kind: viewport,
+          admitsInput: false
+        }

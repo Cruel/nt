@@ -4,15 +4,32 @@ data:
   space: canvas-2d
   nodes:
     - id: camera
-      camera: {projection: canvas-2d, referenceSize: [1920, 1080], zoom: 1}
+      camera: {
+          projection: canvas-2d,
+          referenceSize: [
+            1920,
+            1080
+          ],
+          zoom: 1
+        }
     - id: backdrop
       plane: world-background
       visualColor: "#141d26"
-      bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+      bounds: {
+          x: 0,
+          "y": 0,
+          width: 1920,
+          height: 1080
+        }
     - id: tv-screen
       plane: world-overlay
       painterOrder: 20
-      bounds: {x: 640, "y": 180, width: 640, height: 360}
+      bounds: {
+          x: 640,
+          "y": 180,
+          width: 640,
+          height: 360
+        }
       visual:
         kind: video
         video: spatial-tv
@@ -21,4 +38,6 @@ data:
         autoplay: true
         speed: 1
         loop: true
-        audio: {volume: 0.8}
+        audio: {
+            volume: 0.8
+          }
