@@ -182,6 +182,74 @@ TEST_CASE("Random Character blink uses an isolated repeatable double-blink sched
     CHECK_FALSE(valid_character_blink_timing(invalid));
 }
 
+TEST_CASE("Gaze-shift blink triggers frame-rate-independently with cooldown and reset",
+          "[reactive-driver]")
+{
+    const CharacterBlinkTiming timing{.interval_ms = 60000};
+    const GazeShiftBlinkConfig config{.enabled = true, .threshold_deg = 20.0, .cooldown_ms = 400};
+    CHECK(valid_gaze_shift_blink_config(config));
+    CHECK_FALSE(valid_gaze_shift_blink_config({.enabled = true, .threshold_deg = 0.0}));
+    CHECK_FALSE(valid_gaze_shift_blink_config({.enabled = true, .threshold_deg = 181.0}));
+
+    constexpr double deg_to_rad = 3.14159265358979323846 / 180.0;
+    const auto dir_yaw = [](double deg) {
+        return Vec3{static_cast<float>(std::sin(deg * deg_to_rad)), 0.0f,
+                    static_cast<float>(std::cos(deg * deg_to_rad))};
+    };
+
+    for (const double hz : {30.0, 60.0, 144.0}) {
+        const double dt = 1.0 / hz;
+        // Sudden turn: initial direction never blinks; 30 deg shift triggers once;
+        // immediate reversal inside 400 ms cooldown waits until cooldown expires.
+        CharacterBlinkSchedule sudden;
+        int sudden_triggers = 0;
+        bool was_active = false;
+        double first_trigger_s = -1.0;
+        for (int i = 0; i < static_cast<int>(hz * 1.2); ++i) {
+            const double t = i * dt;
+            const double yaw = t < 0.1 ? 0.0 : t < 0.25 ? 30.0 : 0.0;
+            const auto sample =
+                step_character_blink(sudden, timing, 150, 7, dt, false, config, dir_yaw(yaw));
+            if (sample.active && !was_active) {
+                ++sudden_triggers;
+                if (first_trigger_s < 0.0)
+                    first_trigger_s = t;
+            }
+            was_active = sample.active;
+        }
+        CHECK(sudden_triggers == 2);
+        CHECK(first_trigger_s == Approx(0.1).margin(dt * 1.5));
+
+        // Gradual turn: 0 -> 30 deg over 1.0 s crosses 20 deg at t ~= 0.667 s at every Hz.
+        CharacterBlinkSchedule gradual;
+        int gradual_triggers = 0;
+        double gradual_time_s = -1.0;
+        was_active = false;
+        for (int i = 0; i <= static_cast<int>(hz * 1.0); ++i) {
+            const double t = i * dt;
+            const double yaw = std::min(30.0, t * 30.0);
+            const auto sample =
+                step_character_blink(gradual, timing, 150, 7, dt, false, config, dir_yaw(yaw));
+            if (sample.active && !was_active) {
+                ++gradual_triggers;
+                if (gradual_time_s < 0.0)
+                    gradual_time_s = t;
+            }
+            was_active = sample.active;
+        }
+        CHECK(gradual_triggers == 1);
+        CHECK(gradual_time_s == Approx(20.0 / 30.0).margin(dt * 1.5));
+
+        // Reset clears reference direction and cooldown.
+        CHECK_FALSE(
+            step_character_blink(gradual, timing, 150, 7, 0.0, true, config, dir_yaw(0.0)).active);
+        CHECK_FALSE(gradual.gaze_reference_dir.has_value());
+        CHECK(gradual.gaze_cooldown_remaining_ms == 0.0);
+        CHECK_FALSE(
+            step_character_blink(gradual, timing, 150, 7, dt, false, config, dir_yaw(45.0)).active);
+    }
+}
+
 TEST_CASE("Character speech morphs respect source, pause and disposable resets",
           "[reactive-driver]")
 {

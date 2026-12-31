@@ -93,7 +93,14 @@ visibility. Gestures select Model clips with optional masks and fade durations. 
 definitions retain their Stage-node motion and may additionally map to Model clips per Profile.
 Model automatic blink and speaking each select morph weights, a Model clip, or the opt-in
 VRM preset (`vrm: true`). VRM blink uses `blink` or both `blinkLeft` and `blinkRight`;
-speaking drives `aa` directly from Speech Signal intensity. Character Expressions can specify
+speaking drives `aa` directly from Speech Signal intensity. Model `blink` also accepts opt-in
+`blinkOnGazeShift` (default `false`), `gazeShiftThresholdDeg` (default `20`), and
+`gazeShiftCooldownMs` (default `400`), comparing head-rest-space angular delta against the last
+settled or blinked authoritative gaze direction (including `eyeOffsetDeg`), with cooldown on the
+Stage gameplay clock and reset on Load, Rollback, Semantic Skip, and static scrub. The Character
+Editor also provides quick-fill blink cadence presets (`natural`, `alert`, `nervous`) that
+populate standard `random-range` timing fields without adding runtime schema variants.
+Character Expressions can specify
 `expressionWeights` using admitted VRM expression names and weights in `[0, 1]`.
 Named layer masks on VRM Models also accept canonical humanoid bone names. Pose, Idle,
 Expression and Gesture clip selections can pair `clip` with a Model Asset `clipAsset` reference
@@ -102,7 +109,12 @@ name, and the selected Character playback and eligible Gesture libraries are res
 the occurrence is published.
 
 Profiles may configure `gaze`, `ik` (at most four chains), and `springWind` (a finite
-world-space three-vector). VRM rigs accept canonical limb names; a non-VRM Model can instead
+world-space three-vector). Gaze intents accept optional sparse `headWeight` (default `1.0`),
+`neckWeight` (default `0.35`), and `chestWeight` (default `0.35`) in `[0, 1]` plus additive
+`eyeOffsetDeg` (`{ yaw, pitch }` in `[-60, 60]` degrees, applied inside `vrm::evaluate_look_at()`
+before asymmetric VRM `RangeMap` limits; when `target: none` supplies `eyeOffsetDeg`, it composes
+additively over active VRMA `lookAt` or neutral). Default values are omitted in sparse YAML and
+`sc2:` Save Contract projections. VRM rigs accept canonical limb names; a non-VRM Model can instead
 declare `gazeBinding` (`head`, optional `neck` and `chest`) and explicit `start`, `mid`, `end`
 IK node selectors. All bindings must resolve to writable nodes in the selected Model subtree.
 Scene, Dialogue and Lua Model gaze/IK commands can address a unique Stage cast anchor. The

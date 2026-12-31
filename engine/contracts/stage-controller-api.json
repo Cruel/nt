@@ -1738,7 +1738,7 @@
         {
           "name": "gaze",
           "type": "table",
-          "description": "Gaze target (`kind` of `stageNode` or `pointer`; pointer only for disposable commands)."
+          "description": "Gaze intent (`kind` of `none`, `activeCamera`, `worldPoint`, `stageNode`, `anchor`, or `pointer`; pointer only for disposable commands), with optional `smooth_ms`, `head_weight`, `neck_weight`, `chest_weight` in [0, 1], and `eye_offset_deg` (`{yaw, pitch}` in [-60, 60])."
         },
         {
           "name": "ik",

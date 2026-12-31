@@ -985,6 +985,26 @@
           "type": "integer",
           "description": "Nonnegative smoothing time in milliseconds.",
           "optional": true
+        },
+        "head_weight": {
+          "type": "number",
+          "description": "Optional head aim weight in [0, 1] (default 1.0).",
+          "optional": true
+        },
+        "neck_weight": {
+          "type": "number",
+          "description": "Optional neck aim weight in [0, 1] (default 0.35).",
+          "optional": true
+        },
+        "chest_weight": {
+          "type": "number",
+          "description": "Optional chest aim weight in [0, 1] (default 0.35).",
+          "optional": true
+        },
+        "eye_offset_deg": {
+          "type": "{yaw: number, pitch: number}",
+          "description": "Optional additive eye-only offset in degrees, each clamped to [-60, 60]. Applied before VRM RangeMap limits; composes over VRMA lookAt (or neutral) when kind is \"none\".",
+          "optional": true
         }
       },
       "methods": []

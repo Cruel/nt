@@ -246,6 +246,37 @@ bool channels_overlap(const ModelClipDefinition& clip, const ModelLayerCrossfade
 
 bool valid_model_gaze(const ModelAuthoritativeGaze& target) { return valid_target(target); }
 
+bool valid_model_gaze_settings(const ModelGazeSettings& settings)
+{
+    const auto valid_weight = [](const std::optional<float>& w) {
+        return !w || (std::isfinite(*w) && *w >= 0.0f && *w <= 1.0f);
+    };
+    const auto valid_offset = [](const std::optional<ModelGazeEyeOffset>& o) {
+        return !o || (std::isfinite(o->yaw_deg) && std::isfinite(o->pitch_deg) &&
+                      o->yaw_deg >= -model_gaze_eye_offset_limit_deg &&
+                      o->yaw_deg <= model_gaze_eye_offset_limit_deg &&
+                      o->pitch_deg >= -model_gaze_eye_offset_limit_deg &&
+                      o->pitch_deg <= model_gaze_eye_offset_limit_deg);
+    };
+    return valid_weight(settings.head_weight) && valid_weight(settings.neck_weight) &&
+           valid_weight(settings.chest_weight) && valid_offset(settings.eye_offset_deg);
+}
+
+ModelGazeSettings normalize_model_gaze_settings(const ModelGazeSettings& settings)
+{
+    ModelGazeSettings out;
+    if (settings.head_weight && *settings.head_weight != default_model_gaze_head_weight)
+        out.head_weight = *settings.head_weight;
+    if (settings.neck_weight && *settings.neck_weight != default_model_gaze_neck_weight)
+        out.neck_weight = *settings.neck_weight;
+    if (settings.chest_weight && *settings.chest_weight != default_model_gaze_chest_weight)
+        out.chest_weight = *settings.chest_weight;
+    if (settings.eye_offset_deg &&
+        (settings.eye_offset_deg->yaw_deg != 0.0f || settings.eye_offset_deg->pitch_deg != 0.0f))
+        out.eye_offset_deg = settings.eye_offset_deg;
+    return out;
+}
+
 bool valid_model_ik_chains(std::span<const ModelIkChain> chains)
 {
     if (chains.size() > model_ik_chain_limit)
@@ -594,13 +625,17 @@ bool ModelPlayback::set_gaze(std::optional<ModelGazeIntent> intent)
 {
     if (!intent) {
         m_gaze.reset();
+        m_gaze_settings.reset();
         m_gaze_smooth_ms.reset();
         return true;
     }
-    if (!valid_target(intent->target))
+    if (!valid_target(intent->target) || !valid_model_gaze_settings(intent->settings()))
         return false;
+    const auto normalized = normalize_model_gaze_settings(intent->settings());
     if (std::holds_alternative<ModelGazePointer>(intent->target)) {
-        m_pointer_gaze = std::move(intent);
+        auto copy = std::move(*intent);
+        copy.set_settings(normalized);
+        m_pointer_gaze = std::move(copy);
         return true;
     }
     std::visit(
@@ -610,6 +645,7 @@ bool ModelPlayback::set_gaze(std::optional<ModelGazeIntent> intent)
                 m_gaze = target;
         },
         intent->target);
+    m_gaze_settings = normalized.empty() ? std::nullopt : std::optional{normalized};
     m_gaze_smooth_ms = intent->smooth_ms;
     return true;
 }
@@ -864,6 +900,7 @@ SavedModelPlayback ModelPlayback::save_snapshot() const
     saved.node_visibility = m_node_visibility;
     saved.expression_weights = m_expression_weights;
     saved.gaze = m_gaze;
+    saved.gaze_settings = m_gaze_settings;
     for (const auto& intent : m_ik)
         saved.ik.push_back(intent.chain);
     return saved;
@@ -1033,7 +1070,14 @@ DiagnosticResult<ModelPlayback> ModelPlayback::restore(const SavedModelPlayback&
             return invalid("Invalid saved Model expression weight.");
     if (saved.gaze && !valid_model_gaze(*saved.gaze))
         return invalid("Invalid saved Model gaze target.");
+    if (saved.gaze_settings && (!saved.gaze || !valid_model_gaze_settings(*saved.gaze_settings)))
+        return invalid("Invalid saved Model gaze settings.");
     restored.m_gaze = saved.gaze;
+    if (saved.gaze_settings) {
+        const auto normalized = normalize_model_gaze_settings(*saved.gaze_settings);
+        if (!normalized.empty())
+            restored.m_gaze_settings = normalized;
+    }
     if (!valid_model_ik_chains(saved.ik))
         return invalid("Invalid saved Model IK chains.");
     for (const auto& chain : saved.ik)

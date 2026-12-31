@@ -7164,11 +7164,15 @@ Result<WorldStageOutputFrame, Diagnostics> evaluate_world_output(
                         }
                     }
                     ModelHumanoidChannels gaze_channels;
-                    const auto pose = evaluate_sampled_model_pose(*model, node.occurrence, samples,
-                                                                  identity_matrix, {}, false,
-                                                                  &targets, &gaze_channels);
+                    std::optional<Vec3> authoritative_gaze_dir;
+                    const auto pose = evaluate_sampled_model_pose(
+                        *model, node.occurrence, samples, identity_matrix, {}, false, &targets,
+                        &gaze_channels, &authoritative_gaze_dir);
                     if (!pose)
                         return Result::failure({pose.error()});
+                    if (authoritative_gaze_dir)
+                        frame.authoritative_gaze_directions.insert_or_assign(
+                            node.occurrence, *authoritative_gaze_dir);
                     if (model->playback_catalog && model->playback_catalog->parents) {
                         const auto& catalog = *model->playback_catalog;
                         std::set<std::uint32_t> included;
@@ -7565,10 +7569,13 @@ std::optional<std::vector<Transform>> dense_constraint_pose(const PreparedModel&
 DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
     const Model& model, StageOccurrenceId occurrence, const StageEvaluationSamples& samples,
     const Mat4& world, const std::map<std::uint32_t, TransformOverride>& disposable, bool visual,
-    const ModelPoseTargetContext* targets, ModelHumanoidChannels* humanoid)
+    const ModelPoseTargetContext* targets, ModelHumanoidChannels* humanoid,
+    std::optional<Vec3>* authoritative_gaze_dir)
 {
     if (humanoid)
         *humanoid = {};
+    if (authoritative_gaze_dir)
+        authoritative_gaze_dir->reset();
     const auto input = samples.model_pose_inputs.find(occurrence);
     if (input == samples.model_pose_inputs.end() || !input->second || !input->second->model ||
         !input->second->mesh_bounds)
@@ -7637,21 +7644,35 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
                                          *source.gaze)
                 : model.gaze ? std::optional<ModelGazeTarget>{model.gaze->target}
                              : std::nullopt;
+    auto gaze_settings = source.gaze  ? source.gaze_settings.value_or(ModelGazeSettings{})
+                         : model.gaze ? model.gaze->settings()
+                                      : ModelGazeSettings{};
     auto gaze_smooth = source.gaze  ? source.gaze_smooth_ms
                        : model.gaze ? model.gaze->smooth_ms
                                     : std::nullopt;
     if (visual_controller && visual_controller->model_gaze) {
         gaze = visual_controller->model_gaze->target;
+        gaze_settings = visual_controller->model_gaze->settings();
         gaze_smooth = visual_controller->model_gaze->smooth_ms;
     }
     const bool pointer =
         visual &&
         (source.pointer_gaze || (visual_controller && visual_controller->model_pointer_gaze)) &&
         targets && targets->pointer;
-    if (pointer)
-        gaze_smooth = visual_controller && visual_controller->model_pointer_gaze
-                          ? visual_controller->model_pointer_gaze->smooth_ms
-                          : source.pointer_gaze->smooth_ms;
+    if (pointer) {
+        const auto& active_pointer = visual_controller && visual_controller->model_pointer_gaze
+                                         ? *visual_controller->model_pointer_gaze
+                                         : *source.pointer_gaze;
+        gaze_smooth = active_pointer.smooth_ms;
+        gaze_settings = active_pointer.settings();
+    }
+    const bool none_with_eye_offset = !pointer && gaze &&
+                                      std::holds_alternative<ModelGazeNone>(*gaze) &&
+                                      gaze_settings.eye_offset_deg.has_value();
+    const auto eye_offset = gaze_settings.effective_eye_offset();
+    const std::array<float, 3> gaze_weights{gaze_settings.effective_chest_weight(),
+                                            gaze_settings.effective_neck_weight(),
+                                            gaze_settings.effective_head_weight()};
     const auto damp = [&](ModelDampingKey key, ModelDampingValue value,
                           std::optional<std::uint32_t> smooth) -> ModelDampingValue {
         if (!visual)
@@ -7666,10 +7687,13 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
         return value;
     };
     if (ik.empty() && !gaze && !channels.look_at && !pointer && prepared.constraints.empty() &&
-        !apply_springs)
+        !apply_springs) {
+        if (!visual && authoritative_gaze_dir)
+            *authoritative_gaze_dir = Vec3{0, 0, 1};
         return evaluate_model_pose(prepared, *source.mesh_bounds, model.occurrence, world, clips,
                                    source.desired, replace, layer(samples.model_motion_additive),
                                    final, morphs.value());
+    }
     using R = DiagnosticResult<PreparedModelStaticPose>;
     const auto invalid = [](const char* message) {
         return R::failure({"model.humanoid_pose_invalid", message});
@@ -7870,6 +7894,75 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
     if (gaze || channels.look_at || pointer) {
         auto target =
             gaze_world ? std::optional{transform_point(*gaze_inverse, *gaze_world)} : std::nullopt;
+        if (!visual && authoritative_gaze_dir) {
+            constexpr float degrees = 180.f / std::numbers::pi_v<float>;
+            constexpr float radians = std::numbers::pi_v<float> / 180.f;
+            const auto from_angles = [&](float yaw_deg, float pitch_deg) -> Vec3 {
+                const float yaw = yaw_deg * radians;
+                const float pitch = pitch_deg * radians;
+                return {std::sin(yaw) * std::cos(pitch), -std::sin(pitch),
+                        std::cos(yaw) * std::cos(pitch)};
+            };
+            const auto angles_of = [&](Vec3 v) -> std::pair<float, float> {
+                if (std::hypot(v.x, v.y, v.z) > 1e-8f)
+                    return {std::atan2(v.x, v.z) * degrees,
+                            std::atan2(-v.y, std::hypot(v.x, v.z)) * degrees};
+                return {0.f, 0.f};
+            };
+            std::optional<std::pair<float, float>> base_angles;
+            if (target) {
+                if (prepared.vrm) {
+                    if (const auto* head_bone = vrm::find_bone(prepared.vrm->humanoid, "head"))
+                        if (const auto* head = find(head_bone->node)) {
+                            const auto origin =
+                                prepared.vrm->look_at
+                                    ? transform_point(head->world,
+                                                      prepared.vrm->look_at->offset_from_head)
+                                    : pose_position(head->world);
+                            const auto rest = head_bone->rest_world_orientation;
+                            const Vec3 v{target->x - origin.x, target->y - origin.y,
+                                         target->z - origin.z};
+                            const auto q = local_matrix(
+                                Transform{.rotation = {-rest.x, -rest.y, -rest.z, rest.w}});
+                            if (q)
+                                base_angles = angles_of(transform_vector(*q, v));
+                        }
+                } else if (model.gaze_binding) {
+                    if (const auto* head = find(model.gaze_binding->head)) {
+                        Quaternion rest{};
+                        for (auto index = static_cast<std::size_t>(model.gaze_binding->head);
+                             index != missing; index = parents[index]) {
+                            const auto& node_rest = prepared.nodes[index].rest_trs;
+                            if (!node_rest)
+                                break;
+                            rest = pose_rotation_product(node_rest->rotation, rest);
+                        }
+                        const auto origin = pose_position(head->world);
+                        const Vec3 v{target->x - origin.x, target->y - origin.y,
+                                     target->z - origin.z};
+                        const auto q = local_matrix(
+                            Transform{.rotation = {-rest.x, -rest.y, -rest.z, rest.w}});
+                        if (q)
+                            base_angles = angles_of(transform_vector(*q, v));
+                    }
+                }
+            } else if (channels.look_at && (!gaze || none_with_eye_offset)) {
+                if (const auto dir = local_matrix(Transform{.rotation = *channels.look_at}))
+                    base_angles = angles_of(transform_vector(*dir, {0, 0, 1}));
+            } else if (prepared.vrm || model.gaze_binding) {
+                base_angles = std::pair{0.f, 0.f};
+            }
+            if (base_angles) {
+                const float yaw = base_angles->first + std::clamp(eye_offset.yaw_deg,
+                                                                  -model_gaze_eye_offset_limit_deg,
+                                                                  model_gaze_eye_offset_limit_deg);
+                const float pitch =
+                    base_angles->second + std::clamp(eye_offset.pitch_deg,
+                                                     -model_gaze_eye_offset_limit_deg,
+                                                     model_gaze_eye_offset_limit_deg);
+                *authoritative_gaze_dir = from_angles(yaw, pitch);
+            }
+        }
         if (target && !prepared.vrm) {
             if (!model.gaze_binding || !source.ik_evaluator.aim)
                 return invalid("Gaze requires an explicit head binding and aim evaluator.");
@@ -7887,7 +7980,7 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
                 if (!joint || !writable(*joints[i]))
                     return invalid("Invalid explicit gaze joint.");
                 aim.joints[i] = ModelAimJoint{.joint = joint->world,
-                                              .weight = i == 2 ? 1.f : .35f,
+                                              .weight = gaze_weights[i],
                                               .max_yaw_deg = i == 2 ? 60.f : 25.f,
                                               .max_pitch_deg = i == 2 ? 45.f : 15.f};
             }
@@ -7902,7 +7995,8 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
             if (!refresh())
                 return invalid("Explicit gaze recomposition failed.");
         }
-        if (prepared.vrm && (target || (!gaze && !pointer && channels.look_at))) {
+        if (prepared.vrm &&
+            (target || (!gaze && !pointer && channels.look_at) || none_with_eye_offset)) {
             const auto& avatar = *prepared.vrm;
             const auto* head_bone = vrm::find_bone(avatar.humanoid, "head");
             if (!head_bone || !find(head_bone->node))
@@ -7930,7 +8024,7 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
                     aim.joints[i] = ModelAimJoint{.joint = joint->world,
                                                   .forward = transform_vector(*inv_rest, {0, 0, 1}),
                                                   .up = transform_vector(*inv_rest, {0, 1, 0}),
-                                                  .weight = i == 2 ? 1.f : .35f,
+                                                  .weight = gaze_weights[i],
                                                   .max_yaw_deg = i == 2 ? 60.f : 25.f,
                                                   .max_pitch_deg = i == 2 ? 45.f : 15.f};
                 }
@@ -7959,12 +8053,14 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
                     head_orientation =
                         pose_rotation_product(joint->local_trs->rotation, head_orientation);
                 }
-                if (!target && !gaze && !pointer && channels.look_at) {
+                if (!target && !pointer && ((!gaze && channels.look_at) || none_with_eye_offset)) {
                     const auto rest = head_bone->rest_world_orientation;
                     const auto orientation = pose_rotation_product(
                         head_orientation, {-rest.x, -rest.y, -rest.z, rest.w});
-                    const auto direction = local_matrix(Transform{
-                        .rotation = pose_rotation_product(orientation, *channels.look_at)});
+                    const auto sample_rotation =
+                        channels.look_at ? pose_rotation_product(orientation, *channels.look_at)
+                                         : orientation;
+                    const auto direction = local_matrix(Transform{.rotation = sample_rotation});
                     if (!direction)
                         return invalid("Invalid VRMA gaze sample.");
                     const auto origin =
@@ -7973,8 +8069,8 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
                     target = Vec3{origin.x + forward.x, origin.y + forward.y, origin.z + forward.z};
                 }
                 if (target) {
-                    const auto look =
-                        vrm::evaluate_look_at(avatar, head->world, head_orientation, *target);
+                    const auto look = vrm::evaluate_look_at(avatar, head->world, head_orientation,
+                                                            *target, eye_offset);
                     if (!look)
                         return invalid("VRM look-at evaluation failed.");
                     for (const auto& [name, weight] : look->expressions)
@@ -8099,6 +8195,7 @@ bool sample_model_playback_inputs(ModelPoseInputs& inputs, const ModelPlayback& 
     inputs.visual_humanoid = std::move(visual_humanoid);
     inputs.expression_weights = playback.expression_weights();
     inputs.gaze = playback.gaze();
+    inputs.gaze_settings = playback.gaze_settings();
     inputs.gaze_smooth_ms = playback.gaze_smooth_ms();
     inputs.ik = playback.ik();
     inputs.pointer_gaze = playback.pointer_gaze();
@@ -8196,6 +8293,7 @@ DiagnosticResult<std::shared_ptr<const ModelPoseInputs>> sample_model_pose_input
         if (const auto intent = snapshot.model_playback.find(node.key);
             intent != snapshot.model_playback.end()) {
             inputs.gaze = intent->second.gaze();
+            inputs.gaze_settings = intent->second.gaze_settings();
             inputs.gaze_smooth_ms = intent->second.gaze_smooth_ms();
             inputs.ik = intent->second.ik();
         }

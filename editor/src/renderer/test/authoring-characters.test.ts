@@ -72,6 +72,46 @@ describe('authoring characters schema', () => {
     expect(
       characterPresentationProfileDataSchema.safeParse({
         ...profile,
+        gaze: {
+          kind: 'activeCamera',
+          headWeight: 0,
+          neckWeight: 0,
+          chestWeight: 0,
+          eyeOffsetDeg: { yaw: 15, pitch: -10 },
+        },
+        automaticAnimations: {
+          blink: {
+            intervalMs: 3000,
+            vrm: true,
+            blinkOnGazeShift: true,
+            gazeShiftThresholdDeg: 25,
+            gazeShiftCooldownMs: 500,
+          },
+          speaking: null,
+        },
+      }).success,
+    ).toBe(true);
+    for (const badGaze of [
+      { kind: 'activeCamera', headWeight: 1.1 },
+      { kind: 'activeCamera', neckWeight: -0.1 },
+      { kind: 'activeCamera', eyeOffsetDeg: { yaw: 61, pitch: 0 } },
+      { kind: 'activeCamera', eyeOffsetDeg: { yaw: 0, pitch: -61 } },
+    ])
+      expect(
+        characterPresentationProfileDataSchema.safeParse({ ...profile, gaze: badGaze }).success,
+      ).toBe(false);
+    expect(
+      characterPresentationProfileDataSchema.safeParse({
+        ...profile,
+        automaticAnimations: {
+          blink: { intervalMs: 3000, vrm: true, gazeShiftThresholdDeg: 0 },
+          speaking: null,
+        },
+      }).success,
+    ).toBe(false);
+    expect(
+      characterPresentationProfileDataSchema.safeParse({
+        ...profile,
         poses: [
           { id: 'idle', label: 'Idle', clip: 'idle', clipAsset: characterAssetRef('vrma-idle') },
         ],

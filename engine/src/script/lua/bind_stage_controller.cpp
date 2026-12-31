@@ -3265,11 +3265,15 @@ bool disposable_humanoid_sample(const core::ModelPlayback& playback,
         channels->expressions.insert_or_assign(name, static_cast<float>(weight));
     sample.model_humanoid = std::move(*channels);
     sample.model_gaze.reset();
-    if (playback.gaze())
-        sample.model_gaze = core::ModelGazeIntent{
+    if (playback.gaze()) {
+        core::ModelGazeIntent intent{
             std::visit([](const auto& value) -> core::ModelGazeTarget { return value; },
                        *playback.gaze()),
             playback.gaze_smooth_ms()};
+        if (playback.gaze_settings())
+            intent.set_settings(*playback.gaze_settings());
+        sample.model_gaze = std::move(intent);
+    }
     sample.model_pointer_gaze = playback.pointer_gaze();
     sample.model_ik = playback.ik();
     return true;

@@ -446,8 +446,22 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                                         "expressionWeights", "ik"})
                     if (model.contains(key) && model.at(key).empty())
                         model.erase(key);
-                if (model.contains("gaze"))
-                    model.at("gaze").erase("smoothMs");
+                if (model.contains("gaze")) {
+                    auto& gaze = model.at("gaze");
+                    gaze.erase("smoothMs");
+                    if (field_or(gaze, "headWeight", 1.0) == 1.0)
+                        gaze.erase("headWeight");
+                    if (field_or(gaze, "neckWeight", 0.35) == 0.35)
+                        gaze.erase("neckWeight");
+                    if (field_or(gaze, "chestWeight", 0.35) == 0.35)
+                        gaze.erase("chestWeight");
+                    if (gaze.contains("eyeOffsetDeg") && gaze.at("eyeOffsetDeg").is_object()) {
+                        const auto& offset = gaze.at("eyeOffsetDeg");
+                        if (field_or(offset, "yaw", 0.0) == 0.0 &&
+                            field_or(offset, "pitch", 0.0) == 0.0)
+                            gaze.erase("eyeOffsetDeg");
+                    }
+                }
                 if (model.contains("ik"))
                     for (auto& chain : model.at("ik").array_range()) {
                         chain.erase("smoothMs");
@@ -623,8 +637,22 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                 if (field_or(profile, "receiveShadows", true))
                     profile.erase("receiveShadows");
                 // Explicit none suppresses a VRMA lookAt track; absence lets it play.
-                if (profile.contains("gaze"))
-                    profile.at("gaze").erase("smoothMs");
+                if (profile.contains("gaze")) {
+                    auto& gaze = profile.at("gaze");
+                    gaze.erase("smoothMs");
+                    if (field_or(gaze, "headWeight", 1.0) == 1.0)
+                        gaze.erase("headWeight");
+                    if (field_or(gaze, "neckWeight", 0.35) == 0.35)
+                        gaze.erase("neckWeight");
+                    if (field_or(gaze, "chestWeight", 0.35) == 0.35)
+                        gaze.erase("chestWeight");
+                    if (gaze.contains("eyeOffsetDeg") && gaze.at("eyeOffsetDeg").is_object()) {
+                        const auto& offset = gaze.at("eyeOffsetDeg");
+                        if (field_or(offset, "yaw", 0.0) == 0.0 &&
+                            field_or(offset, "pitch", 0.0) == 0.0)
+                            gaze.erase("eyeOffsetDeg");
+                    }
+                }
                 if (profile.contains("ik")) {
                     for (auto& chain : profile.at("ik").array_range()) {
                         chain.erase("smoothMs");
@@ -670,6 +698,12 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                         blink.erase("holdMs");
                     if (field_or(blink, "openMs", 90u) == 90)
                         blink.erase("openMs");
+                    if (!field_or(blink, "blinkOnGazeShift", false))
+                        blink.erase("blinkOnGazeShift");
+                    if (field_or(blink, "gazeShiftThresholdDeg", 20.0) == 20.0)
+                        blink.erase("gazeShiftThresholdDeg");
+                    if (field_or(blink, "gazeShiftCooldownMs", 400u) == 400)
+                        blink.erase("gazeShiftCooldownMs");
                 }
             }
             if (!automatic.contains("speaking") || !automatic.at("speaking").is_object())
@@ -703,6 +737,20 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
         if (field_or(command, "layer", 0u) == 0 &&
             (action == "play" || action == "pause" || action == "resume" || action == "seek"))
             command.erase("layer");
+        if (action == "set-gaze" && command.contains("gaze") && command.at("gaze").is_object()) {
+            auto& gaze = command.at("gaze");
+            if (field_or(gaze, "headWeight", 1.0) == 1.0)
+                gaze.erase("headWeight");
+            if (field_or(gaze, "neckWeight", 0.35) == 0.35)
+                gaze.erase("neckWeight");
+            if (field_or(gaze, "chestWeight", 0.35) == 0.35)
+                gaze.erase("chestWeight");
+            if (gaze.contains("eyeOffsetDeg") && gaze.at("eyeOffsetDeg").is_object()) {
+                const auto& offset = gaze.at("eyeOffsetDeg");
+                if (field_or(offset, "yaw", 0.0) == 0.0 && field_or(offset, "pitch", 0.0) == 0.0)
+                    gaze.erase("eyeOffsetDeg");
+            }
+        }
     };
     // Frozen hash spelling: the sc2: projection predates spatialBinding. Nothing reads this key.
     const auto project_audio_binding = [](Json& instruction) {

@@ -1315,6 +1315,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         if (const auto intent = candidate->snapshot->model_playback.find(node.key);
                             intent != candidate->snapshot->model_playback.end()) {
                             inputs->gaze = intent->second.gaze();
+                            inputs->gaze_settings = intent->second.gaze_settings();
                             inputs->gaze_smooth_ms = intent->second.gaze_smooth_ms();
                             inputs->ik = intent->second.ik();
                         }
@@ -4135,10 +4136,23 @@ void StagePresentationBackend::sample_character_speech(const core::RuntimeClockU
                 if (input == evaluation.model_pose_inputs.end() || !input->second ||
                     attachment == node.attachments.end())
                     continue;
+                std::optional<Vec3> authoritative_gaze_dir;
+                for (const auto& output : frame->outputs) {
+                    if (!output.world || output.geometry.stage != stage.key)
+                        continue;
+                    if (const auto found =
+                            output.world->geometry.authoritative_gaze_directions.find(
+                                node.occurrence);
+                        found != output.world->geometry.authoritative_gaze_directions.end()) {
+                        authoritative_gaze_dir = found->second;
+                        break;
+                    }
+                }
                 auto sampled = std::make_shared<core::ModelPoseInputs>(*input->second);
                 auto result = sample_character_model_automatic(
                     state->second, std::get<core::Model>(*attachment), node.key, *sampled, clock,
-                    speech, !current->second->character_model_playbacks.contains(node.occurrence));
+                    speech, !current->second->character_model_playbacks.contains(node.occurrence),
+                    authoritative_gaze_dir);
                 if (!result) {
                     m_diagnostics.push_back(result.error());
                     valid = false;

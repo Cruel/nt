@@ -734,7 +734,8 @@ std::optional<CharacterModelBlink> decode_character_model_blink(CharacterModelWi
     if (!r.decoder.object(r.value, r.path,
                           {"mode", "intervalMs", "minIntervalMs", "maxIntervalMs",
                            "doubleBlinkChance", "closeMs", "holdMs", "openMs", "clip",
-                           "morphWeights", "vrm"}))
+                           "morphWeights", "vrm", "blinkOnGazeShift", "gazeShiftThresholdDeg",
+                           "gazeShiftCooldownMs"}))
         return std::nullopt;
     CharacterModelBlink result;
     result.timing = r.blink_timing();
@@ -742,6 +743,12 @@ std::optional<CharacterModelBlink> decode_character_model_blink(CharacterModelWi
     result.close_ms = r.milliseconds("closeMs", 70, 1, max_ms);
     result.hold_ms = r.milliseconds("holdMs", 50, 0, max_ms);
     result.open_ms = r.milliseconds("openMs", 90, 1, max_ms);
+    result.blink_on_gaze_shift = r.boolean("blinkOnGazeShift", false);
+    result.gaze_shift_threshold_deg = r.number("gazeShiftThresholdDeg", 20.0, 0.0, 180.0);
+    if (result.gaze_shift_threshold_deg <= 0.0)
+        r.decoder.error(k_code_number, "gazeShiftThresholdDeg must be positive.",
+                        pointer_child(r.path, "gazeShiftThresholdDeg"));
+    result.gaze_shift_cooldown_ms = r.milliseconds("gazeShiftCooldownMs", 400, 0, 60000);
     if (int(bool(r.field("clip"))) + int(bool(r.field("morphWeights"))) +
             int(bool(r.field("vrm"))) !=
         1) {

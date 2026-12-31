@@ -702,11 +702,15 @@ std::optional<ModelGazeIntent> model_gaze(Decoder& decoder, const Json& value,
         return std::nullopt;
     ModelGazeIntent result;
     if (*kind == "none" || *kind == "activeCamera") {
-        decoder.object(value, path, {"kind", "smoothMs"});
+        decoder.object(
+            value, path,
+            {"kind", "smoothMs", "headWeight", "neckWeight", "chestWeight", "eyeOffsetDeg"});
         if (*kind == "activeCamera")
             result.target = ModelGazeActiveCamera{};
     } else if (*kind == "worldPoint") {
-        decoder.object(value, path, {"kind", "position", "smoothMs"});
+        decoder.object(value, path,
+                       {"kind", "position", "smoothMs", "headWeight", "neckWeight", "chestWeight",
+                        "eyeOffsetDeg"});
         const auto* position = decoder.member(value, "position", path);
         if (!position)
             return std::nullopt;
@@ -717,7 +721,9 @@ std::optional<ModelGazeIntent> model_gaze(Decoder& decoder, const Json& value,
         if (const auto* item = field(value, "offset"))
             offset = vector3(decoder, *item, pointer_child(path, "offset"));
         if (*kind == "stageNode") {
-            decoder.object(value, path, {"kind", "address", "offset", "smoothMs"});
+            decoder.object(value, path,
+                           {"kind", "address", "offset", "smoothMs", "headWeight", "neckWeight",
+                            "chestWeight", "eyeOffsetDeg"});
             const auto* item = decoder.member(value, "address", path);
             const auto address =
                 item ? stage_address(decoder, *item, pointer_child(path, "address")) : std::nullopt;
@@ -725,7 +731,9 @@ std::optional<ModelGazeIntent> model_gaze(Decoder& decoder, const Json& value,
                 return std::nullopt;
             result.target = ModelStageNodeTarget{*address, offset};
         } else {
-            decoder.object(value, path, {"kind", "anchor", "offset", "smoothMs"});
+            decoder.object(value, path,
+                           {"kind", "anchor", "offset", "smoothMs", "headWeight", "neckWeight",
+                            "chestWeight", "eyeOffsetDeg"});
             const auto* item = decoder.member(value, "anchor", path);
             const auto anchor = item
                                     ? decoder.id<RoomAnchorId>(*item, pointer_child(path, "anchor"))
@@ -744,6 +752,53 @@ std::optional<ModelGazeIntent> model_gaze(Decoder& decoder, const Json& value,
         else
             result.smooth_ms =
                 decoder.unsigned_integer<std::uint32_t>(*damping, pointer_child(path, "smoothMs"));
+    }
+    const auto read_weight = [&](const char* name, std::optional<float>& dest) {
+        if (const auto* raw = field(value, name)) {
+            if (!allow_damping) {
+                decoder.error(k_code_type, "Gaze weights belong to gaze intents, not IK targets.",
+                              pointer_child(path, name));
+                return;
+            }
+            const auto parsed = decoder.finite_number(*raw, pointer_child(path, name));
+            if (!parsed)
+                return;
+            if (*parsed < 0.0 || *parsed > 1.0)
+                decoder.error(k_code_number, "Gaze weight must be in [0, 1].",
+                              pointer_child(path, name));
+            else
+                dest = static_cast<float>(*parsed);
+        }
+    };
+    read_weight("headWeight", result.head_weight);
+    read_weight("neckWeight", result.neck_weight);
+    read_weight("chestWeight", result.chest_weight);
+    if (const auto* offset_value = field(value, "eyeOffsetDeg")) {
+        const auto offset_path = pointer_child(path, "eyeOffsetDeg");
+        if (!allow_damping) {
+            decoder.error(k_code_type, "Eye offset belongs to gaze intents, not IK targets.",
+                          offset_path);
+        } else if (decoder.object(*offset_value, offset_path, {"yaw", "pitch"})) {
+            const auto read_angle = [&](const char* name) -> std::optional<float> {
+                const auto* raw = decoder.member(*offset_value, name, offset_path);
+                if (!raw)
+                    return std::nullopt;
+                const auto parsed = decoder.finite_number(*raw, pointer_child(offset_path, name));
+                if (!parsed)
+                    return std::nullopt;
+                if (*parsed < -model_gaze_eye_offset_limit_deg ||
+                    *parsed > model_gaze_eye_offset_limit_deg) {
+                    decoder.error(k_code_number, "eyeOffsetDeg angles must be in [-60, 60].",
+                                  pointer_child(offset_path, name));
+                    return std::nullopt;
+                }
+                return static_cast<float>(*parsed);
+            };
+            const auto yaw = read_angle("yaw");
+            const auto pitch = read_angle("pitch");
+            if (yaw && pitch)
+                result.eye_offset_deg = ModelGazeEyeOffset{*yaw, *pitch};
+        }
     }
     return result;
 }

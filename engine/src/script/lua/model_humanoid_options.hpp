@@ -165,14 +165,18 @@ inline std::optional<core::ModelGazeIntent> gaze(lua_State* lua, int index, bool
         return std::nullopt;
     core::ModelGazeIntent result;
     if (*kind == "none" || *kind == "activeCamera" || (*kind == "pointer" && pointer)) {
-        if (!fields(lua, index, {"kind", "smooth_ms"}))
+        if (!fields(lua, index,
+                    {"kind", "smooth_ms", "head_weight", "neck_weight", "chest_weight",
+                     "eye_offset_deg"}))
             return std::nullopt;
         if (*kind == "activeCamera")
             result.target = core::ModelGazeActiveCamera{};
         else if (*kind == "pointer")
             result.target = core::ModelGazePointer{};
     } else if (*kind == "worldPoint") {
-        if (!fields(lua, index, {"kind", "position", "smooth_ms"}))
+        if (!fields(lua, index,
+                    {"kind", "position", "smooth_ms", "head_weight", "neck_weight", "chest_weight",
+                     "eye_offset_deg"}))
             return std::nullopt;
         field(lua, index, "position");
         auto point = vector(lua, -1);
@@ -188,7 +192,9 @@ inline std::optional<core::ModelGazeIntent> gaze(lua_State* lua, int index, bool
                 return std::nullopt;
         }
         if (*kind == "stageNode") {
-            if (!fields(lua, index, {"kind", "address", "offset", "smooth_ms"}))
+            if (!fields(lua, index,
+                        {"kind", "address", "offset", "smooth_ms", "head_weight", "neck_weight",
+                         "chest_weight", "eye_offset_deg"}))
                 return std::nullopt;
             field(lua, index, "address");
             auto target = address(lua, -1);
@@ -196,7 +202,9 @@ inline std::optional<core::ModelGazeIntent> gaze(lua_State* lua, int index, bool
                 return std::nullopt;
             result.target = core::ModelStageNodeTarget{std::move(*target), offset};
         } else {
-            if (!fields(lua, index, {"kind", "anchor", "offset", "smooth_ms"}))
+            if (!fields(lua, index,
+                        {"kind", "anchor", "offset", "smooth_ms", "head_weight", "neck_weight",
+                         "chest_weight", "eye_offset_deg"}))
                 return std::nullopt;
             field(lua, index, "anchor");
             auto name = text(lua, -1);
@@ -214,6 +222,37 @@ inline std::optional<core::ModelGazeIntent> gaze(lua_State* lua, int index, bool
         result.smooth_ms = integer(lua, -1, UINT32_MAX);
         if (!damping || !result.smooth_ms)
             return std::nullopt;
+    }
+    lua_pop(lua, 1);
+    for (const auto& [name, dest] : {std::pair{"head_weight", &result.head_weight},
+                                     {"neck_weight", &result.neck_weight},
+                                     {"chest_weight", &result.chest_weight}}) {
+        field(lua, index, name);
+        if (!lua_isnil(lua, -1)) {
+            const auto value = number(lua, -1);
+            if (!damping || !value || *value < 0.0f || *value > 1.0f)
+                return std::nullopt;
+            *dest = *value;
+        }
+        lua_pop(lua, 1);
+    }
+    field(lua, index, "eye_offset_deg");
+    if (!lua_isnil(lua, -1)) {
+        if (!damping || !fields(lua, -1, {"yaw", "pitch"}))
+            return std::nullopt;
+        const auto offset_idx = lua_absindex(lua, -1);
+        field(lua, offset_idx, "yaw");
+        const auto yaw = number(lua, -1);
+        lua_pop(lua, 1);
+        field(lua, offset_idx, "pitch");
+        const auto pitch = number(lua, -1);
+        lua_pop(lua, 1);
+        if (!yaw || !pitch || *yaw < -core::model_gaze_eye_offset_limit_deg ||
+            *yaw > core::model_gaze_eye_offset_limit_deg ||
+            *pitch < -core::model_gaze_eye_offset_limit_deg ||
+            *pitch > core::model_gaze_eye_offset_limit_deg)
+            return std::nullopt;
+        result.eye_offset_deg = core::ModelGazeEyeOffset{*yaw, *pitch};
     }
     return result;
 }

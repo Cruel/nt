@@ -108,7 +108,8 @@ bool sample_realized_character_model_pose(core::ModelPoseInputs& inputs,
 core::DiagnosticResult<bool> sample_character_model_automatic(
     RealizedStageFrame::CharacterModelPlayback& state, const core::Model& model,
     const core::StageNodeKey& key, core::ModelPoseInputs& inputs,
-    const core::RuntimeClockUpdate& clock, const core::SpeechSignalFrame& speech, bool reset)
+    const core::RuntimeClockUpdate& clock, const core::SpeechSignalFrame& speech, bool reset,
+    const std::optional<Vec3>& authoritative_gaze_dir)
 {
     using R = core::DiagnosticResult<bool>;
     const auto fail = [] {
@@ -190,8 +191,12 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
                 return fail();
             duration = catalog.clips[*index].duration * 1000;
         }
+        const core::GazeShiftBlinkConfig gaze_config{blink->blink_on_gaze_shift,
+                                                     blink->gaze_shift_threshold_deg,
+                                                     blink->gaze_shift_cooldown_ms};
         const auto sample = core::step_character_blink(state.blink, blink->timing, duration, key,
-                                                       clock.gameplay_paused ? 0.0 : dt, reset);
+                                                       clock.gameplay_paused ? 0.0 : dt, reset,
+                                                       gaze_config, authoritative_gaze_dir);
         if (sample.active) {
             if (name) {
                 if (!clip(*name, std::nullopt, sample.elapsed_ms / 1000.0,

@@ -319,6 +319,73 @@ function GazeFields({
           setGaze({ ...gaze, smoothMs: smoothMs === 0 ? undefined : smoothMs })
         }
       />
+      <div className="grid grid-cols-3 gap-1">
+        <NumberField
+          label={t('humanoidModel.headWeight')}
+          min={0}
+          max={1}
+          step={0.05}
+          disabled={disabled}
+          value={gaze.headWeight ?? 1}
+          onChange={(headWeight) =>
+            setGaze({ ...gaze, headWeight: headWeight === 1 ? undefined : headWeight })
+          }
+        />
+        <NumberField
+          label={t('humanoidModel.neckWeight')}
+          min={0}
+          max={1}
+          step={0.05}
+          disabled={disabled}
+          value={gaze.neckWeight ?? 0.35}
+          onChange={(neckWeight) =>
+            setGaze({ ...gaze, neckWeight: neckWeight === 0.35 ? undefined : neckWeight })
+          }
+        />
+        <NumberField
+          label={t('humanoidModel.chestWeight')}
+          min={0}
+          max={1}
+          step={0.05}
+          disabled={disabled}
+          value={gaze.chestWeight ?? 0.35}
+          onChange={(chestWeight) =>
+            setGaze({ ...gaze, chestWeight: chestWeight === 0.35 ? undefined : chestWeight })
+          }
+        />
+      </div>
+      <div className="grid grid-cols-2 gap-1">
+        <NumberField
+          label={t('humanoidModel.eyeOffsetYaw')}
+          min={-60}
+          max={60}
+          step={1}
+          disabled={disabled}
+          value={gaze.eyeOffsetDeg?.yaw ?? 0}
+          onChange={(yaw) => {
+            const pitch = gaze.eyeOffsetDeg?.pitch ?? 0;
+            setGaze({
+              ...gaze,
+              eyeOffsetDeg: yaw === 0 && pitch === 0 ? undefined : { yaw, pitch },
+            });
+          }}
+        />
+        <NumberField
+          label={t('humanoidModel.eyeOffsetPitch')}
+          min={-60}
+          max={60}
+          step={1}
+          disabled={disabled}
+          value={gaze.eyeOffsetDeg?.pitch ?? 0}
+          onChange={(pitch) => {
+            const yaw = gaze.eyeOffsetDeg?.yaw ?? 0;
+            setGaze({
+              ...gaze,
+              eyeOffsetDeg: yaw === 0 && pitch === 0 ? undefined : { yaw, pitch },
+            });
+          }}
+        />
+      </div>
       <NodeChoice
         label={t('humanoidModel.head')}
         value={binding?.head}

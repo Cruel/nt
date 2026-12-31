@@ -1555,6 +1555,45 @@ TEST_CASE("Stage 4.5 gaze overrides VRMA baseline while pointer gaze is visual o
                                                       overrides, true, &context);
     REQUIRE(affected);
     CHECK(affected.value().nodes[2].world[0] == Approx(std::cos(50.f * 3.14159265f / 180.f)));
+
+    // Zero bone weights produce eye-only tracking; target: none + eyeOffsetDeg
+    // composes additively over VRMA lookAt when present, or neutral when absent.
+    inputs->ik_evaluator.aim = [](const ModelAimInput& aim) {
+        for (const auto& joint : aim.joints)
+            if (joint)
+                CHECK(joint->weight == 0.0f);
+        return std::optional{ModelAimResult{std::nullopt, std::nullopt, Quaternion{}}};
+    };
+    inputs->gaze = ModelGazeActiveCamera{};
+    inputs->gaze_settings = ModelGazeSettings{0.0f, 0.0f, 0.0f, ModelGazeEyeOffset{15.f, 0.f}};
+    std::optional<Vec3> auth_dir;
+    ModelHumanoidChannels eye_only_channels;
+    const auto eye_only_pose =
+        evaluate_sampled_model_pose(model, occurrence, samples, identity_matrix, {}, false,
+                                    &context, &eye_only_channels, &auth_dir);
+    REQUIRE(eye_only_pose);
+    CHECK(auth_dir.has_value());
+    // activeCamera is at {-1, 0, 1} (-45 deg yaw) + 15 deg eyeOffset -> -30 deg;
+    // with horizontal_outer = {90, 1}, lookRight = 30/90 = 1/3.
+    CHECK(eye_only_channels.expressions.at("lookRight") == Approx(30.f / 90.f));
+    CHECK(eye_only_pose.value().nodes[0].world[0] == Approx(1.0f));
+
+    // target: none with eyeOffsetDeg over neutral (no VRMA lookAt): 15/90 = 1/6.
+    inputs->gaze = ModelGazeNone{};
+    inputs->gaze_settings =
+        ModelGazeSettings{std::nullopt, std::nullopt, std::nullopt, ModelGazeEyeOffset{15.f, 0.f}};
+    inputs->humanoid.look_at.reset();
+    ModelHumanoidChannels neutral_offset;
+    REQUIRE(evaluate_sampled_model_pose(model, occurrence, samples, identity_matrix, {}, false,
+                                        &context, &neutral_offset));
+    CHECK(neutral_offset.expressions.at("lookLeft") == Approx(15.f / 90.f));
+
+    // target: none with eyeOffsetDeg over VRMA lookAt (15 deg + 15 deg = 30 deg -> 30/90).
+    inputs->humanoid.look_at = euler_yxz_degrees({0, 15, 0});
+    ModelHumanoidChannels vrma_offset;
+    REQUIRE(evaluate_sampled_model_pose(model, occurrence, samples, identity_matrix, {}, false,
+                                        &context, &vrma_offset));
+    CHECK(vrma_offset.expressions.at("lookLeft") == Approx(30.f / 90.f));
 }
 
 TEST_CASE("Explicit non-VRM gaze bindings use settled targets and disposable correction state",

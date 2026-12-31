@@ -198,12 +198,13 @@ struct SavedModelPlayback {
     std::map<std::uint32_t, bool> node_visibility = {};
     std::map<std::string, double> expression_weights = {};
     std::optional<ModelAuthoritativeGaze> gaze = std::nullopt;
+    std::optional<ModelGazeSettings> gaze_settings = std::nullopt;
     std::vector<ModelIkChain> ik = {};
     [[nodiscard]] bool empty() const noexcept
     {
         return last_id == 0 && entries.empty() && overrides.empty() && layers.empty() &&
                morph_weights.empty() && node_visibility.empty() && expression_weights.empty() &&
-               !gaze && ik.empty();
+               !gaze && !gaze_settings && ik.empty();
     }
     bool operator==(const SavedModelPlayback&) const = default;
 };
@@ -280,6 +281,7 @@ public:
     [[nodiscard]] const auto& node_visibility() const { return m_node_visibility; }
     [[nodiscard]] const auto& expression_weights() const { return m_expression_weights; }
     [[nodiscard]] const auto& gaze() const { return m_gaze; }
+    [[nodiscard]] const auto& gaze_settings() const { return m_gaze_settings; }
     [[nodiscard]] const auto& pointer_gaze() const { return m_pointer_gaze; }
     [[nodiscard]] const auto& gaze_smooth_ms() const { return m_gaze_smooth_ms; }
     [[nodiscard]] const auto& ik() const { return m_ik; }
@@ -292,7 +294,8 @@ public:
     {
         return m_entries.empty() && m_overrides.empty() && m_layers.empty() &&
                m_morph_weights.empty() && m_node_visibility.empty() &&
-               m_expression_weights.empty() && !m_gaze && !m_pointer_gaze && m_ik.empty();
+               m_expression_weights.empty() && !m_gaze && !m_gaze_settings && !m_pointer_gaze &&
+               m_ik.empty();
     }
     [[nodiscard]] SavedModelPlayback save_snapshot() const;
     [[nodiscard]] static DiagnosticResult<ModelPlayback> restore(const SavedModelPlayback& saved);
@@ -311,6 +314,7 @@ private:
     std::map<std::uint32_t, bool> m_node_visibility;
     std::map<std::string, double> m_expression_weights;
     std::optional<ModelAuthoritativeGaze> m_gaze;
+    std::optional<ModelGazeSettings> m_gaze_settings;
     std::vector<ModelIkIntent> m_ik;
     std::optional<ModelGazeIntent> m_pointer_gaze;
     std::optional<std::uint32_t> m_gaze_smooth_ms;

@@ -969,7 +969,13 @@ TEST_CASE("Gameplay Lua humanoid commands validate, save and restore raw Model i
         assert(noveltea.models.set_expression('left', node, 'happy', 0.75, opts))
         assert(not noveltea.models.set_expression('left', node, 'missing', 0.5, opts))
         assert(noveltea.models.set_gaze('left', node,
-            {kind='worldPoint', position={1,2,3}, smooth_ms=100}, opts))
+            {kind='worldPoint', position={1,2,3}, smooth_ms=100,
+             head_weight=0, neck_weight=0, chest_weight=0,
+             eye_offset_deg={yaw=15, pitch=-5}}, opts))
+        assert(not noveltea.models.set_gaze('left', node,
+            {kind='activeCamera', head_weight=1.1}, opts))
+        assert(not noveltea.models.set_gaze('left', node,
+            {kind='activeCamera', eye_offset_deg={yaw=61, pitch=0}}, opts))
         assert(not noveltea.models.set_gaze('left', node, {kind='pointer'}, opts))
         assert(not noveltea.models.set_gaze('left', node, {kind='none', extra=true}, opts))
         assert(noveltea.models.set_ik('left', node, {{
@@ -987,6 +993,11 @@ TEST_CASE("Gameplay Lua humanoid commands validate, save and restore raw Model i
     CHECK(playback.expression_weights().at("happy") == .75);
     REQUIRE(playback.gaze());
     CHECK(std::get<core::ModelWorldPointTarget>(*playback.gaze()).position == Vec3{1, 2, 3});
+    REQUIRE(playback.gaze_settings());
+    CHECK(playback.gaze_settings()->head_weight == 0.0f);
+    CHECK(playback.gaze_settings()->neck_weight == 0.0f);
+    CHECK(playback.gaze_settings()->chest_weight == 0.0f);
+    CHECK(playback.gaze_settings()->eye_offset_deg == core::ModelGazeEyeOffset{15.f, -5.f});
     REQUIRE(playback.ik().size() == 1);
     CHECK(playback.ik()[0].chain.binding == core::ModelIkBinding{core::ModelHumanoidLimb::LeftArm});
     CHECK(playback_at(*fixture.session, "right").expression_weights().empty());

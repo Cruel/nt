@@ -2792,6 +2792,22 @@ jsoncons::json encode_model_playback(const SavedModelPlayback& playback)
     }
     if (playback.gaze)
         result.insert_or_assign("gaze", encode_model_target(*playback.gaze));
+    if (playback.gaze_settings && !playback.gaze_settings->empty()) {
+        jsoncons::json settings = jsoncons::json::object();
+        if (playback.gaze_settings->head_weight)
+            settings.insert_or_assign("headWeight", *playback.gaze_settings->head_weight);
+        if (playback.gaze_settings->neck_weight)
+            settings.insert_or_assign("neckWeight", *playback.gaze_settings->neck_weight);
+        if (playback.gaze_settings->chest_weight)
+            settings.insert_or_assign("chestWeight", *playback.gaze_settings->chest_weight);
+        if (playback.gaze_settings->eye_offset_deg)
+            settings.insert_or_assign(
+                "eyeOffsetDeg",
+                jsoncons::json::object(
+                    {{"yaw", playback.gaze_settings->eye_offset_deg->yaw_deg},
+                     {"pitch", playback.gaze_settings->eye_offset_deg->pitch_deg}}));
+        result.insert_or_assign("gazeSettings", std::move(settings));
+    }
     if (!playback.ik.empty()) {
         jsoncons::json chains = jsoncons::json::array();
         for (const auto& chain : playback.ik)
@@ -2806,7 +2822,7 @@ std::optional<SavedModelPlayback> decode_model_playback(Decoder& d, const jsonco
 {
     if (!d.object(value, pointer,
                   {"lastId", "entries", "overrides", "layers", "morphWeights", "nodeVisibility",
-                   "expressionWeights", "gaze", "ik"}))
+                   "expressionWeights", "gaze", "gazeSettings", "ik"}))
         return std::nullopt;
     const auto* last_v = d.member(value, "lastId", pointer);
     const auto* entries_v = d.member(value, "entries", pointer);
@@ -3117,6 +3133,47 @@ std::optional<SavedModelPlayback> decode_model_playback(Decoder& d, const jsonco
         result.gaze = decode_model_target(d, *gaze, child(pointer, "gaze"));
         if (!result.gaze)
             return std::nullopt;
+    }
+    if (const auto* settings_v = json_access::member(value, "gazeSettings")) {
+        const auto sp = child(pointer, "gazeSettings");
+        if (!d.object(*settings_v, sp, {"headWeight", "neckWeight", "chestWeight", "eyeOffsetDeg"}))
+            return std::nullopt;
+        ModelGazeSettings settings;
+        const auto read_weight = [&](const char* name, std::optional<float>& dest) {
+            if (const auto* raw = json_access::member(*settings_v, name)) {
+                const auto parsed = d.finite_number(*raw, child(sp, name));
+                if (!parsed || *parsed < 0.0 || *parsed > 1.0) {
+                    d.error(k_value, "Invalid saved Model gaze weight.", child(sp, name));
+                    return false;
+                }
+                dest = static_cast<float>(*parsed);
+            }
+            return true;
+        };
+        if (!read_weight("headWeight", settings.head_weight) ||
+            !read_weight("neckWeight", settings.neck_weight) ||
+            !read_weight("chestWeight", settings.chest_weight))
+            return std::nullopt;
+        if (const auto* offset_v = json_access::member(*settings_v, "eyeOffsetDeg")) {
+            const auto op = child(sp, "eyeOffsetDeg");
+            if (!d.object(*offset_v, op, {"yaw", "pitch"}))
+                return std::nullopt;
+            const auto* yaw_v = d.member(*offset_v, "yaw", op);
+            const auto* pitch_v = d.member(*offset_v, "pitch", op);
+            const auto yaw = yaw_v ? d.finite_number(*yaw_v, child(op, "yaw")) : std::nullopt;
+            const auto pitch =
+                pitch_v ? d.finite_number(*pitch_v, child(op, "pitch")) : std::nullopt;
+            if (!yaw || !pitch || *yaw < -model_gaze_eye_offset_limit_deg ||
+                *yaw > model_gaze_eye_offset_limit_deg ||
+                *pitch < -model_gaze_eye_offset_limit_deg ||
+                *pitch > model_gaze_eye_offset_limit_deg) {
+                d.error(k_value, "Invalid saved Model eyeOffsetDeg.", op);
+                return std::nullopt;
+            }
+            settings.eye_offset_deg =
+                ModelGazeEyeOffset{static_cast<float>(*yaw), static_cast<float>(*pitch)};
+        }
+        result.gaze_settings = settings;
     }
     if (const auto* chains = json_access::member(value, "ik")) {
         const auto path = child(pointer, "ik");
