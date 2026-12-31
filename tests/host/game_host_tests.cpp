@@ -26,6 +26,7 @@
 #include "ui/runtime_ui_lifecycle_fixture.hpp"
 #include "support/phase5a_rollback_fixture.hpp"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <catch2/generators/catch_generators.hpp>
@@ -1790,14 +1791,17 @@ TEST_CASE("GameHost paces ActiveText from the Voice Playhead of the current reco
         CHECK(play(500) == 2);
         CHECK(play(900) == 5);
     }
-    SECTION("the player can turn synchronization off")
+    SECTION("the player can turn text synchronization off without losing the Voice position")
     {
         auto preferences = host.runtime_user_settings().preferences();
         preferences.sync_text_to_voice = false;
         REQUIRE(host.persist_runtime_user_settings(
             host.runtime_user_settings().with_preferences(preferences).value()));
-        CHECK_FALSE(host.line_voice_position());
         CHECK(play(210, 100ms) == 5);
+        // Expressions still have the Voice to follow.
+        const auto voice = host.line_voice_position();
+        REQUIRE(voice);
+        CHECK(voice->position == Catch::Approx(0.21));
     }
     host.shutdown();
 }

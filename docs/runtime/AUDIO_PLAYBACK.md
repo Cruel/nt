@@ -320,7 +320,8 @@ switch changes both together. `GameHost` samples it for two readers:
 - `RuntimeSession::set_line_voice_position()` selects the temporary Expression span. A span that overlaps the
   Voice's range follows the Voice, so the face keeps acting after a click-ahead, above the latest durable
   Expression. Other spans, and all spans once the Voice ends or has no matching timing, follow the reveal
-  position. During a seek the last sample stays until the playhead returns.
+  position. During a seek the last sample stays until the playhead returns. The player's **Synchronize text to
+  voice** setting affects only the text, so Expressions follow the Voice even when it is off.
 
 The position is disposable. It is not saved, does not exist after Load or Rollback, and is ignored while recorded
 audio is replayed.

@@ -236,7 +236,7 @@ public:
         return frame;
     }
     // Where the live Voice of the foreground Line stands in its text. Empty without matching
-    // timing, without a usable playhead or when the player turned synchronization off.
+    // timing or a usable playhead. Independent of the player's text synchronization setting.
     [[nodiscard]] std::optional<core::LineVoicePosition> line_voice_position() const;
     [[nodiscard]] core::VoicePlayheadSample
     voice_playhead(core::AudioOperationId operation,

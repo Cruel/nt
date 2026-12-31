@@ -608,9 +608,11 @@ GameHost::GameHost(Dependencies dependencies) noexcept
                 return m_runtime_audio_adapter.play_speech_blip(asset, gain, pitch);
             }});
     m_dependencies.runtime_ui.bind_line_voice_source([this] {
+        // The player's setting only unpaces the text. Expressions keep following the Voice.
+        const bool sync_text = m_runtime_user_settings.preferences().sync_text_to_voice;
         return core::LineVoiceFrame{.replay = m_running_game &&
                                               m_running_game->session().audio_replay_active(),
-                                    .position = line_voice_position()};
+                                    .position = sync_text ? line_voice_position() : std::nullopt};
     });
 }
 
@@ -2138,7 +2140,7 @@ void GameHost::finalize_runtime_dispatch(
 
 std::optional<core::LineVoicePosition> GameHost::line_voice_position() const
 {
-    if (!m_running_game || !m_runtime_user_settings.preferences().sync_text_to_voice)
+    if (!m_running_game)
         return std::nullopt;
     const auto& session = m_running_game->session();
     const auto voice = session.active_synchronized_line_voice();
@@ -2159,7 +2161,6 @@ void GameHost::update_expression_voice()
     auto position = line_voice_position();
     // A seek hides the playhead for a few frames. Keep the face until the same Voice reports again.
     if (!position && m_expression_voice && !session.audio_replay_active() &&
-        m_runtime_user_settings.preferences().sync_text_to_voice &&
         m_runtime_audio_adapter.voice_operation_pending(m_expression_voice->operation))
         return;
     m_expression_voice = position;
