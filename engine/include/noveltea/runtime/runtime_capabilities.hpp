@@ -443,6 +443,15 @@ public:
     remove_mounted_stage(core::StageMountKey key) const;
     [[nodiscard]] core::Result<std::optional<core::DesiredMountedStage>, core::Diagnostics>
     mounted_stage(const core::StageMountKey& key) const;
+    // The latest committed publication: resolved values with their saved overrides, without queued
+    // commands, unfinished easing, motion, Controllers or Reactive Drivers.
+    [[nodiscard]] core::Result<core::StageNodePath, core::Diagnostics>
+    stage_camera(const StageMountSelector& mount,
+                 const std::optional<core::StageOutputId>& output) const;
+    [[nodiscard]] core::Result<core::Transform, core::Diagnostics>
+    stage_transform(const StageMountSelector& mount, const core::StageNodePath& path) const;
+    [[nodiscard]] core::Result<core::CameraLens, core::Diagnostics>
+    stage_camera_lens(const StageMountSelector& mount, const core::StageNodePath& path) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_stage_parameters(const core::StageId& stage, core::StageNodePath path,
                          core::StageParameterOverride patch) const;

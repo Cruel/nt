@@ -1324,6 +1324,44 @@
       },
       "methods": []
     },
+    "StageMountSelector": {
+      "description": "Names one mounted Stage. `invocation`, `active-room` and `runtime-session` take exactly `slot_id`. `continuous` takes exactly `stage_id`. Any other field is rejected. Example: {owner=\"active-room\", slot_id=\"main\"}.",
+      "fields": {
+        "owner": {
+          "type": "\"invocation\"|\"active-room\"|\"runtime-session\"|\"continuous\"",
+          "description": "Whose mounts to search. `invocation` is the innermost active Scene or Dialogue and falls through to the Room that it inherits."
+        },
+        "slot_id": {
+          "type": "string",
+          "description": "Stage mount slot. Forbidden for `continuous`.",
+          "optional": true
+        },
+        "stage_id": {
+          "type": "string",
+          "description": "Live continuous Stage. Required for `continuous`, otherwise forbidden.",
+          "optional": true
+        }
+      },
+      "methods": []
+    },
+    "StageTransformValue": {
+      "description": "Local transform of a Stage Node.",
+      "fields": {
+        "position": {
+          "type": "{x: number, y: number, z: number}",
+          "description": "Local position, including the inherited Camera offset."
+        },
+        "rotation_deg": {
+          "type": "{x: number, y: number, z: number}",
+          "description": "Local rotation in degrees, applied in YXZ order. `x` is from -90 to 90. `y` and `z` are at least -180 and less than 180."
+        },
+        "scale": {
+          "type": "{x: number, y: number, z: number}",
+          "description": "Local scale."
+        }
+      },
+      "methods": []
+    },
     "CompositionInputOptions": {
       "description": "Options for saved input changes. Example: {duration_ms=3000, easing=\"ease-out\", clear={\"wind\"}}.",
       "fields": {
@@ -5401,7 +5439,7 @@
       "title": "Dynamic Stage Mounts & Lighting (noveltea.stages.*)",
       "table": "noveltea.stages",
       "vm": "runtime",
-      "description": "Mounts standalone Stages at owner-scoped slots and applies durable World3D Light overrides.",
+      "description": "Mounts standalone Stages at owner-scoped slots, reads their published Cameras and transforms, and applies durable World3D Light overrides.",
       "symbols": [
         {
           "name": "noveltea.stages.mount",
@@ -5517,6 +5555,118 @@
             "Tooling"
           ],
           "description": "Queries the committed desired Stage mount record.",
+          "capabilityGroup": "Presentation"
+        },
+        {
+          "name": "noveltea.stages.get_camera",
+          "kind": "function",
+          "vm": "runtime",
+          "binding": "live",
+          "access": "query",
+          "yields": false,
+          "returnConvention": "query",
+          "params": [
+            {
+              "name": "mount",
+              "type": "StageMountSelector"
+            },
+            {
+              "name": "output",
+              "type": "string",
+              "optional": true
+            }
+          ],
+          "returns": [
+            {
+              "name": "path",
+              "type": "string|nil"
+            },
+            {
+              "name": "err",
+              "type": "string|nil"
+            }
+          ],
+          "profiles": [
+            "GameplayScript",
+            "OnGameReady",
+            "GameplayLayoutEvent",
+            "Tooling"
+          ],
+          "description": "Returns the slash-separated path of the Camera that an output shows, after every Camera Selection. Without `output` it reads the first viewport. Reads the latest published Stage, so queued changes, unfinished easing, motion and Controllers do not show.",
+          "capabilityGroup": "Presentation"
+        },
+        {
+          "name": "noveltea.stages.get_transform",
+          "kind": "function",
+          "vm": "runtime",
+          "binding": "live",
+          "access": "query",
+          "yields": false,
+          "returnConvention": "query",
+          "params": [
+            {
+              "name": "mount",
+              "type": "StageMountSelector"
+            },
+            {
+              "name": "path",
+              "type": "string"
+            }
+          ],
+          "returns": [
+            {
+              "name": "transform",
+              "type": "StageTransformValue|nil"
+            },
+            {
+              "name": "err",
+              "type": "string|nil"
+            }
+          ],
+          "profiles": [
+            "GameplayScript",
+            "OnGameReady",
+            "GameplayLayoutEvent",
+            "Tooling"
+          ],
+          "description": "Returns a new table with the local transform of a public Node. Reads the latest published Stage, so queued changes, unfinished easing, motion and Controllers do not show.",
+          "capabilityGroup": "Presentation"
+        },
+        {
+          "name": "noveltea.stages.get_camera_lens",
+          "kind": "function",
+          "vm": "runtime",
+          "binding": "live",
+          "access": "query",
+          "yields": false,
+          "returnConvention": "query",
+          "params": [
+            {
+              "name": "mount",
+              "type": "StageMountSelector"
+            },
+            {
+              "name": "path",
+              "type": "string"
+            }
+          ],
+          "returns": [
+            {
+              "name": "lens",
+              "type": "StageCameraLensPatch|nil"
+            },
+            {
+              "name": "err",
+              "type": "string|nil"
+            }
+          ],
+          "profiles": [
+            "GameplayScript",
+            "OnGameReady",
+            "GameplayLayoutEvent",
+            "Tooling"
+          ],
+          "description": "Returns a new table with the one lens field of a public Camera Node. Reads the latest published Stage, so queued changes, unfinished easing, motion and Controllers do not show.",
           "capabilityGroup": "Presentation"
         },
         {

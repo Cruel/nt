@@ -129,7 +129,66 @@ std::optional<SpatialIntersection> intersection(const SpatialRay& ray, const Mat
     return SpatialIntersection{transform_point(inverse, world), world, t, uv, normal};
 }
 
+// Each libm rounds its own std::atan2. This one uses only operations that IEEE 754 rounds exactly,
+// and the pragmas stop a compiler from fusing them on targets with FMA.
+double portable_atan2(double y, double x)
+{
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+    const double ax = std::abs(x), ay = std::abs(y);
+    const double larger = std::max(ax, ay);
+    if (larger == 0)
+        return 0;
+    // Two half-angle steps bring the tangent below 0.2, where 12 series terms reach double
+    // precision.
+    double t = std::min(ax, ay) / larger;
+    for (int i = 0; i < 2; ++i)
+        t = t / (1 + std::sqrt(1 + t * t));
+    const double square = t * t;
+    double series = 0;
+    for (int k = 11; k >= 0; --k)
+        series = 1.0 / (2 * k + 1) - square * series;
+    double angle = 4 * (t * series);
+    if (ay > ax)
+        angle = std::numbers::pi / 2 - angle;
+    if (x < 0)
+        angle = std::numbers::pi - angle;
+    return y < 0 ? -angle : angle;
+}
+
 } // namespace
+
+Vec3 canonical_euler_yxz_degrees(Quaternion rotation)
+{
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+    const double x = rotation.x, y = rotation.y, z = rotation.z, w = rotation.w;
+    const double norm = x * x + y * y + z * z + w * w;
+    if (!std::isfinite(norm) || norm == 0)
+        return {};
+    // Entries of the normalized rotation matrix, 1-based row and column. Each one is a sum of
+    // products of two components, so q and -q agree exactly.
+    const double s = 2 / norm;
+    const double r11 = 1 - s * (y * y + z * z), r13 = s * (x * z + y * w);
+    const double r21 = s * (x * y + z * w), r22 = 1 - s * (x * x + z * z);
+    const double r23 = s * (y * z - x * w);
+    const double r31 = s * (x * z - y * w), r33 = 1 - s * (x * x + y * y);
+    const auto degrees = [](double radians) {
+        return static_cast<float>(radians * (180 / std::numbers::pi));
+    };
+    // Wraps after rounding, because an angle just below 180 can round up to it.
+    const auto turn = [&](double radians) {
+        const float value = degrees(radians);
+        return value >= 180 ? value - 360 : value + 0.0f;
+    };
+    const double c2 = r21 * r21 + r22 * r22;
+    if (c2 > 1e-10)
+        return {degrees(portable_atan2(-r23, std::sqrt(c2))) + 0.0f, turn(portable_atan2(r13, r33)),
+                turn(portable_atan2(r21, r22))};
+    return {-r23 < 0 ? -90.0f : 90.0f, turn(portable_atan2(-r31, r11)), 0};
+}
 
 Quaternion euler_yxz_degrees(Vec3 degrees)
 {

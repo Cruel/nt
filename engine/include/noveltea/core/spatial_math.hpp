@@ -50,6 +50,10 @@ struct EvaluatedTransform {
 };
 
 [[nodiscard]] Quaternion euler_yxz_degrees(Vec3 degrees);
+// The canonical inverse: X in [-90, 90], Y and Z in [-180, 180), never negative zero. At a pole Z
+// is 0. Every target returns the same bits, because Lua sees the result and Replay repeats it. A
+// zero or non-finite rotation returns zero angles.
+[[nodiscard]] Vec3 canonical_euler_yxz_degrees(Quaternion rotation);
 [[nodiscard]] Quaternion slerp(Quaternion a, Quaternion b, float fraction);
 enum class AimFailure {
     InvalidInput,

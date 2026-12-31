@@ -54,6 +54,19 @@ struct CompositionInputArguments {
     bool reset_all = false;
 };
 
+// The structured `mount` argument of the gameplay Stage queries and commands.
+struct StageSlotSelector {
+    core::compiled::ScenePresentationOwner owner =
+        core::compiled::ScenePresentationOwner::Invocation;
+    core::StageMountSlotId slot;
+    bool operator==(const StageSlotSelector&) const = default;
+};
+struct ContinuousStageSelector {
+    core::StageId stage;
+    bool operator==(const ContinuousStageSelector&) const = default;
+};
+using StageMountSelector = std::variant<StageSlotSelector, ContinuousStageSelector>;
+
 struct CompositionInputTiming {
     std::uint64_t duration_ms = 0;
     core::compiled::TransitionEasing easing = core::compiled::TransitionEasing::Linear;

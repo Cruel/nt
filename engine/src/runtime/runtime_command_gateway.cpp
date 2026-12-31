@@ -79,6 +79,18 @@ core::Result<void, core::Diagnostics> require_gameplay_owner(const core::Compile
     return state.validate_presentation_owner(project, owner);
 }
 
+// A staged or blank Scene anywhere in the Flow hides the Room's continuous Stages.
+bool continuous_stages_isolated(const core::CompiledProject& project,
+                                const core::SessionState& state)
+{
+    return std::ranges::any_of(state.flow_stack(), [&](const auto& flow) {
+        const auto* scene = std::get_if<core::SceneFrame>(&flow);
+        const auto* definition = scene ? project.find_scene(scene->scene) : nullptr;
+        return definition &&
+               !std::holds_alternative<core::compiled::InheritedSceneStage>(definition->stage);
+    });
+}
+
 } // namespace
 
 core::Result<void, core::Diagnostics>
@@ -2235,15 +2247,135 @@ RuntimeCommandGateway::unique_gameplay_stage_node(const core::StageId& stage,
     }
     if (!target)
         return nullptr;
-    if (std::holds_alternative<core::ContinuousStagePresentationOwner>(target->key.mount.owner))
-        for (const auto& flow : m_state.flow_stack()) {
-            const auto* scene = std::get_if<core::SceneFrame>(&flow);
-            const auto* definition = scene ? m_project.find_scene(scene->scene) : nullptr;
-            if (definition &&
-                !std::holds_alternative<core::compiled::InheritedSceneStage>(definition->stage))
-                return nullptr;
-        }
+    if (std::holds_alternative<core::ContinuousStagePresentationOwner>(target->key.mount.owner) &&
+        continuous_stages_isolated(m_project, m_state))
+        return nullptr;
     return target;
+}
+
+core::Result<core::StageMountKey, core::Diagnostics>
+RuntimeCommandGateway::resolve_stage_mount(const StageMountSelector& selector) const
+{
+    using Result = core::Result<core::StageMountKey, core::Diagnostics>;
+    const auto unavailable = [](std::string message) {
+        return Result::failure(
+            gateway_error("spatial.stage_mount_unavailable", std::move(message)));
+    };
+    std::optional<core::StageMountKey> target;
+    if (const auto* direct = std::get_if<ContinuousStageSelector>(&selector)) {
+        target = core::continuous_stage_mount_key(direct->stage);
+    } else {
+        const auto& [owner, slot] = std::get<StageSlotSelector>(selector);
+        switch (owner) {
+        case core::compiled::ScenePresentationOwner::Invocation:
+            for (auto frame = m_state.flow_stack().rbegin();
+                 !target && frame != m_state.flow_stack().rend(); ++frame) {
+                if (const auto* scene = std::get_if<core::SceneFrame>(&*frame))
+                    target = {core::ScenePresentationOwner{scene->frame_id, scene->scene}, slot};
+                else if (const auto* dialogue = std::get_if<core::DialogueFrame>(&*frame))
+                    target = {
+                        core::DialoguePresentationOwner{dialogue->frame_id, dialogue->dialogue},
+                        slot};
+            }
+            if (!target)
+                return unavailable("An invocation mount requires an active Scene or Dialogue");
+            break;
+        case core::compiled::ScenePresentationOwner::ActiveRoom:
+            if (const auto room = m_state.current_room_presentation_owner())
+                target = {*room, slot};
+            else
+                return unavailable("An active-room mount requires an active Room visit");
+            break;
+        case core::compiled::ScenePresentationOwner::RuntimeSession:
+            target = {m_state.session_presentation_owner(), slot};
+            break;
+        }
+    }
+    const auto mount =
+        m_services && target
+            ? resolve_model_playback_mount(m_project, m_state, target->owner, target->slot)
+            : std::nullopt;
+    if (!mount)
+        return unavailable("The selected Stage is not mounted");
+    if (std::holds_alternative<core::ContinuousStagePresentationOwner>(mount->key.owner) &&
+        continuous_stages_isolated(m_project, m_state))
+        return unavailable("An isolated Scene cannot reach the Current Room's continuous Stage");
+    const auto& snapshot = m_services->controller_stage_snapshot();
+    const auto published = std::ranges::find(snapshot.stages, mount->key, &core::MountedStage::key);
+    if (published == snapshot.stages.end() || published->stage != mount->stage ||
+        (snapshot.activity && snapshot.activity->mount == mount->key))
+        return unavailable("The selected Stage mount is not published");
+    return Result::success(mount->key);
+}
+
+core::Result<const core::MountedStageNode*, core::Diagnostics>
+RuntimeCommandGateway::published_stage_node(const StageMountSelector& mount,
+                                            const core::StageNodePath& path) const
+{
+    using Result = core::Result<const core::MountedStageNode*, core::Diagnostics>;
+    auto key = resolve_stage_mount(mount);
+    if (!key)
+        return Result::failure(std::move(key).error());
+    // Paths never enter a Composition, so its private Nodes are out of reach.
+    const auto* node = core::mounted_stage_node(m_services->controller_stage_snapshot(),
+                                                {std::move(key).value(), {{}, path}});
+    return node && !node->transient
+               ? Result::success(node)
+               : Result::failure(gateway_error("spatial.invalid_stage_node",
+                                               "The path is not a public Node of this Stage"));
+}
+
+core::Result<core::StageNodePath, core::Diagnostics>
+RuntimeCommandGateway::stage_camera(const StageMountSelector& mount,
+                                    const std::optional<core::StageOutputId>& output) const
+{
+    using Result = core::Result<core::StageNodePath, core::Diagnostics>;
+    const auto key = resolve_stage_mount(mount);
+    if (!key)
+        return Result::failure(key.error());
+    const auto& snapshot = m_services->controller_stage_snapshot();
+    const auto& stage =
+        *std::ranges::find(snapshot.stages, *key.value_if(), &core::MountedStage::key);
+    const auto resolved = core::resolve_stage_output(stage.outputs, output);
+    if (!resolved)
+        return Result::failure(
+            gateway_error("spatial.invalid_stage_output",
+                          output ? "The Stage has no output named " + output->text()
+                                 : "The Stage has no viewport output. Name a surface output"));
+    const auto& camera = stage.outputs[resolved->index].camera;
+    if (!camera.composition_instances.empty())
+        return Result::failure(gateway_error("spatial.private_stage_camera",
+                                             "This output uses a private Composition Camera"));
+    return Result::success(camera.terminal);
+}
+
+core::Result<core::Transform, core::Diagnostics>
+RuntimeCommandGateway::stage_transform(const StageMountSelector& mount,
+                                       const core::StageNodePath& path) const
+{
+    using Result = core::Result<core::Transform, core::Diagnostics>;
+    const auto found = published_stage_node(mount, path);
+    if (!found)
+        return Result::failure(found.error());
+    const auto& node = **found.value_if();
+    const auto& desired = m_services->controller_stage_snapshot().desired;
+    const auto saved = desired.find(node.key);
+    return Result::success(core::committed_transform(
+        node, saved == desired.end() ? core::TransformOverride{} : saved->second, {}));
+}
+
+core::Result<core::CameraLens, core::Diagnostics>
+RuntimeCommandGateway::stage_camera_lens(const StageMountSelector& mount,
+                                         const core::StageNodePath& path) const
+{
+    using Result = core::Result<core::CameraLens, core::Diagnostics>;
+    const auto node = published_stage_node(mount, path);
+    if (!node)
+        return Result::failure(node.error());
+    const auto* camera = core::stage_camera((*node.value_if())->attachments);
+    return camera ? Result::success(core::camera_lens(camera->projection))
+                  : Result::failure(gateway_error("spatial.invalid_camera_lens_target",
+                                                  "The Node has no Camera"));
 }
 
 core::Result<void, core::Diagnostics>

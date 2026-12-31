@@ -900,6 +900,21 @@ TEST_CASE("Inherited Camera offset survives Load and Rollback and one position w
                   .rotation.has_value());
         CHECK(offset() == inherited);
         near(world(wide), held);
+        // Lua reads the offset as part of the local position, by either name of the mount.
+        const auto local = pose(*published, wide).local.position;
+        const auto expected = "{" + std::to_string(local.x) + "," + std::to_string(local.y) + "," +
+                              std::to_string(local.z) + "}";
+        const auto read = execute_session_lua(fixture, "local expected = " + expected + R"lua(
+            for _, mount in ipairs({{owner='active-room', slot_id='shared'},
+                                    {owner='continuous', stage_id='shared'}}) do
+                local at = assert(noveltea.stages.get_transform(mount, 'rig/wide')).position
+                for i, axis in ipairs({'x', 'y', 'z'}) do
+                    assert(math.abs(at[axis] - expected[i]) < 1e-3, axis .. at[axis])
+                end
+            end)lua",
+                                              "inherited-offset");
+        if (!read)
+            FAIL(read.error().message);
     }
     SECTION("an additive commit starts from the displayed pose once")
     {

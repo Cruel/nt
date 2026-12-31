@@ -716,4 +716,207 @@ TEST_CASE("A Scene Camera cue commits at the start and blends only a picture tha
     CHECK(can_save());
 }
 
+namespace stage_camera_tests {
+static constexpr const char* query_helpers = R"lua(
+    local stages = noveltea.stages
+    local room = {owner='active-room', slot_id='shared'}
+    local direct = {owner='continuous', stage_id='shared'}
+    local calling = {owner='invocation', slot_id='shared'}
+    local hud = {owner='runtime-session', slot_id='hud'}
+    local function eq(actual, expected)
+        assert(actual == expected, tostring(actual) .. ' is not ' .. tostring(expected))
+    end
+    local function near(v, x, y, z)
+        assert(math.abs(v.x - x) < 1e-3 and math.abs(v.y - y) < 1e-3 and math.abs(v.z - z) < 1e-3,
+            v.x .. ' ' .. v.y .. ' ' .. v.z)
+    end
+    local function refused(value, err)
+        assert(value == nil and type(err) == 'string' and #err > 0, tostring(value))
+    end
+)lua";
+
+static void query(Player& player, const std::string& source)
+{
+    const auto run = execute_session_lua(player.fixture, query_helpers + source, "stage-query");
+    if (!run)
+        FAIL(run.error().message);
+}
+
+// Lets a test drive `rig` and its Cameras through the Controller of `shared`.
+static void controlled(jsoncons::json& document)
+{
+    document["stages"][document["stages"].size() - 3]["nodes"][0]["controller"] =
+        parse(R"json({"script":{"kind":"script","id":"rig-controller"}})json");
+    document["resources"]["scripts"].push_back(parse(
+        R"json({"id":"rig-controller","source":{"kind":"inline-lua","source":"return {}"}})json"));
+}
+} // namespace stage_camera_tests
+
+TEST_CASE("The Lua Stage mount selector is a closed union", "[spatial][runtime][lua]")
+{
+    Player player([](auto& document) {
+        stages(document);
+        document["compositions"] =
+            parse(R"json([{"id":"badge","inputs":{},"nodes":[{"id":"inner"}]}])json");
+        document["stages"][document["stages"].size() - 3]["nodes"].push_back(
+            parse(R"json({"id":"badge","composition":{"kind":"composition","id":"badge"}})json"));
+    });
+    player.start();
+    query(player, R"lua(
+        -- A Room alias and its continuous Stage are one mount.
+        eq(stages.get_camera(room), 'rig/wide')
+        eq(stages.get_camera(direct), 'rig/wide')
+        eq(stages.get_camera(hud), 'rig/wide')
+        eq(stages.get_camera({owner='active-room', slot_id='local'}), 'rig/wide')
+
+        for _, mount in ipairs({
+            {}, {slot_id='shared'}, {owner='active-room'}, {owner='continuous'},
+            {owner='active-room', stage_id='shared'}, {owner='continuous', slot_id='shared'},
+            {owner='active-room', slot_id='shared', stage_id='shared'},
+            {owner='continuous', slot_id='shared', stage_id='shared'},
+            {owner='active-room', slot_id='shared', room='start'},
+            {owner='active-room', slot_id='shared', 1},
+            {owner='current-room', slot_id='shared'}, {owner='room', slot_id='shared'},
+            {owner=1, slot_id='shared'}, {owner='active-room', slot_id=1},
+            {owner='continuous', stage_id=true}, {owner='active-room', slot_id=''},
+            -- Well formed, but nothing is mounted there.
+            {owner='active-room', slot_id='absent'}, {owner='runtime-session', slot_id='shared'},
+            {owner='continuous', stage_id='local'}, {owner='continuous', stage_id='absent'},
+            calling,
+        }) do
+            refused(stages.get_camera(mount))
+            refused(stages.get_transform(mount, 'rig/wide'))
+            refused(stages.get_camera_lens(mount, 'rig/wide'))
+        end
+        for _, mount in ipairs({'shared', 5, true}) do
+            refused(stages.get_camera(mount))
+        end
+        refused(stages.get_camera())
+
+        for _, output in ipairs({'absent', '', 5, {}}) do
+            refused(stages.get_camera(room, output))
+        end
+        for _, path in ipairs({'', 'rig/', 'absent', 'wide', 'badge/inner', 5, {}}) do
+            refused(stages.get_transform(room, path))
+            refused(stages.get_camera_lens(room, path))
+        end
+        assert(stages.get_transform(room, 'badge'))
+        refused(stages.get_transform(room))
+        refused(stages.get_camera_lens(room, 'rig/prop'))
+    )lua");
+}
+
+TEST_CASE("Lua Stage queries read the committed publication", "[spatial][runtime][lua]")
+{
+    const auto run = [] {
+        Player player([](auto& document) {
+            stages(document);
+            controlled(document);
+            auto turn = parse(R"json({"kind":"set-stage-transform","id":"turn",
+                "owner":"active-room","target":{"slotId":"shared",
+                "address":{"compositionInstances":[],"terminal":["rig","prop"]}},
+                "set":{"position":[1,2,3],"rotationDeg":[10,200,-30],"scale":[2,2,2]},
+                "clear":[],"resetAll":false,"durationMs":500,"easing":"linear","clock":"gameplay",
+                "skippable":true,"await":false})json");
+            auto zoom = turn;
+            zoom["id"] = "zoom";
+            zoom["kind"] = "set-camera-lens";
+            zoom["target"]["address"]["terminal"][1] = "close";
+            zoom["set"] = parse(R"json({"fovDeg":28})json");
+            zoom["clear"] = false;
+            zoom.erase("resetAll");
+            add_scene(document, "shot",
+                      steps({cue("frame", "close", R"json({"durationMs":500})json"),
+                             cue("feed", "side", R"json({"selectionOwner":"active-room",
+                                 "target":{"slotId":"shared","output":"shared-feed"}})json"),
+                             turn, zoom, pause("hold")}));
+        });
+        player.start();
+        query(player, R"lua(
+            local first = stages.get_transform(room, 'rig/close')
+            near(first.position, 5, 0, 0)
+            near(first.rotation_deg, 0, 0, 0)
+            near(first.scale, 1, 1, 1)
+            -- The table is a copy.
+            first.position.x, first.scale = 99, nil
+            near(stages.get_transform(room, 'rig/close').position, 5, 0, 0)
+            local lens = stages.get_camera_lens(room, 'rig/close')
+            eq(lens.fov_deg, 30)
+            lens.fov_deg = 1
+            eq(stages.get_camera_lens(direct, 'rig/close').fov_deg, 30)
+            -- A queued mount is not published yet.
+            assert(stages.mount('fresh', 'hud', {owner='session'}))
+            refused(stages.get_camera({owner='runtime-session', slot_id='fresh'}))
+        )lua");
+        player.send(core::AdvanceTimeInput{std::chrono::milliseconds{1}});
+        query(player,
+              "eq(stages.get_camera({owner='runtime-session', slot_id='fresh'}), 'rig/wide')");
+
+        // The easings are still running, and the queries already see where they land.
+        player.play("shot");
+        query(player, R"lua(
+            for _, mount in ipairs({room, direct, calling}) do
+                eq(stages.get_camera(mount), 'rig/close')
+                eq(stages.get_camera(mount, 'view'), 'rig/close')
+                eq(stages.get_camera(mount, 'inset'), 'rig/wide')
+                eq(stages.get_camera(mount, 'shared-feed'), 'rig/side')
+                local moved = stages.get_transform(mount, 'rig/prop')
+                near(moved.position, 1, 2, 3)
+                near(moved.rotation_deg, 10, -160, -30)
+                near(moved.scale, 2, 2, 2)
+                local lens = stages.get_camera_lens(mount, 'rig/close')
+                eq(lens.fov_deg, 28)
+                eq(next(lens, next(lens)), nil)
+            end
+        )lua");
+        query(player, "eq(stages.get_camera(hud), 'rig/wide')");
+        // Every bit of the angles that Lua sees.
+        const auto angles = execute_session_lua(player.fixture, R"lua(
+            local r = noveltea.stages.get_transform(
+                {owner='continuous', stage_id='shared'}, 'rig/prop').rotation_deg
+            error(string.format('%a %a %a', r.x, r.y, r.z), 0))lua",
+                                                "angles");
+        REQUIRE_FALSE(angles);
+        CHECK(angles.error().message.find("0x1.4") != std::string::npos);
+        return angles.error().message;
+    };
+    // Repeating the session gives the same bits.
+    CHECK(run() == run());
+}
+
+TEST_CASE("Lua Stage queries never leave an isolated Scene", "[spatial][runtime][lua]")
+{
+    Player player([](auto& document) {
+        stages(document);
+        controlled(document);
+        const auto* staged =
+            R"json({"kind":"staged-room","room":{"kind":"room","id":"start"}})json";
+        add_scene(document, "away",
+                  steps({cue("own", "close", R"json({"owner":"invocation"})json"), pause("hold")}),
+                  staged);
+        add_scene(document, "void", steps({pause("hold")}), R"json({"kind":"blank","layout":null,
+            "background":{"asset":null,"color":null,"fit":"cover","material":null}})json");
+    });
+    player.start();
+    SECTION("a staged Room has its own mount")
+    {
+        player.play("away");
+        query(player, R"lua(
+            eq(stages.get_camera(calling), 'rig/close')
+            refused(stages.get_camera(direct))
+            refused(stages.get_camera(room))
+            eq(stages.get_camera(hud), 'rig/wide')
+        )lua");
+    }
+    SECTION("a blank Scene has none")
+    {
+        player.play("void");
+        query(player, R"lua(
+            refused(stages.get_camera(calling))
+            refused(stages.get_transform(direct, 'rig'))
+            refused(stages.get_transform(room, 'rig'))
+        )lua");
+    }
+}
+
 } // namespace noveltea::script::test

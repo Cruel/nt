@@ -1586,6 +1586,47 @@ bool filter_fields(const sol::table& table, std::initializer_list<std::string_vi
     return true;
 }
 
+// Exactly `owner` with `slot_id`, or `owner = "continuous"` with `stage_id`.
+core::Result<runtime::StageMountSelector, core::Diagnostics>
+parse_stage_mount_selector(const sol::object& raw)
+{
+    using Result = core::Result<runtime::StageMountSelector, core::Diagnostics>;
+    using Owner = core::compiled::ScenePresentationOwner;
+    const auto fail = [](std::string message) {
+        return Result::failure(invalid("runtime.invalid_stage_mount_selector", std::move(message)));
+    };
+    if (raw.get_type() != sol::type::table)
+        return fail("A Stage mount selector is a table with owner and slot_id or stage_id");
+    const auto table = raw.as<sol::table>();
+    const auto text = [&](const char* name) -> std::optional<std::string> {
+        const auto value = table.raw_get<sol::object>(name);
+        return value.get_type() == sol::type::string ? std::optional{value.as<std::string>()}
+                                                     : std::nullopt;
+    };
+    const auto owner = text("owner");
+    if (owner == "continuous") {
+        const auto stage = text("stage_id");
+        if (!filter_fields(table, {"owner", "stage_id"}) || !stage)
+            return fail("A continuous Stage mount takes exactly owner and stage_id");
+        auto id = parse_id<core::StageId>(*stage);
+        return id ? Result::success(runtime::ContinuousStageSelector{std::move(*id.value_if())})
+                  : Result::failure(id.error());
+    }
+    const auto slot_owner = owner == "invocation"        ? std::optional{Owner::Invocation}
+                            : owner == "active-room"     ? std::optional{Owner::ActiveRoom}
+                            : owner == "runtime-session" ? std::optional{Owner::RuntimeSession}
+                                                         : std::nullopt;
+    if (!slot_owner)
+        return fail(
+            "A Stage mount owner is invocation, active-room, runtime-session or continuous");
+    const auto slot = text("slot_id");
+    if (!filter_fields(table, {"owner", "slot_id"}) || !slot)
+        return fail("This Stage mount owner takes exactly owner and slot_id");
+    auto id = parse_id<core::StageMountSlotId>(*slot);
+    return id ? Result::success(runtime::StageSlotSelector{*slot_owner, std::move(*id.value_if())})
+              : Result::failure(id.error());
+}
+
 using AudioSpatialOption = std::optional<core::compiled::AudioSpatialBinding>;
 
 core::Result<AudioSpatialOption, core::Diagnostics>
@@ -3564,6 +3605,84 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                 object["bounds"] = bounds;
             }
             return {sol::make_object(view, object), nil(view)};
+        });
+    stages.set_function(
+        "get_camera",
+        [binding](sol::object mount, sol::object output, sol::this_state state) -> ObjectResult {
+            sol::state_view view(state);
+            const auto selector = parse_stage_mount_selector(mount);
+            if (!selector)
+                return failure(view, selector.error());
+            std::optional<core::StageOutputId> selected;
+            if (!filter_nil(output)) {
+                if (output.get_type() != sol::type::string)
+                    return failure(view, invalid("spatial.invalid_stage_output",
+                                                 "A Stage output is named by a string"));
+                auto id = parse_id<core::StageOutputId>(output.as<std::string>());
+                if (!id)
+                    return failure(view, id.error());
+                selected = std::move(*id.value_if());
+            }
+            const auto camera =
+                with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.stage_camera(*selector.value_if(), selected);
+                });
+            if (!camera)
+                return failure(view, camera.error());
+            std::string path;
+            for (const auto& id : *camera.value_if())
+                path += (path.empty() ? "" : "/") + id.text();
+            return {sol::make_object(view, path), nil(view)};
+        });
+    // Both Node queries differ only in what they read and how they write it to a table.
+    const auto node_query = [&](const char* name, auto read, auto fill) {
+        stages.set_function(
+            name,
+            [binding, read, fill](sol::object mount, sol::object raw_path,
+                                  sol::this_state state) -> ObjectResult {
+                sol::state_view view(state);
+                const auto selector = parse_stage_mount_selector(mount);
+                if (!selector)
+                    return failure(view, selector.error());
+                const auto path = raw_path.get_type() == sol::type::string
+                                      ? parse_stage_node_path(raw_path.as<std::string_view>())
+                                      : std::nullopt;
+                if (!path || path->empty())
+                    return failure(view,
+                                   invalid("spatial.invalid_stage_node", "Invalid Node path"));
+                const auto value =
+                    with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                        return read(caps, *selector.value_if(), *path);
+                    });
+                if (!value)
+                    return failure(view, value.error());
+                sol::table object = view.create_table();
+                fill(view, object, *value.value_if());
+                return {sol::make_object(view, object), nil(view)};
+            });
+    };
+    node_query(
+        "get_transform",
+        [](const auto& caps, const auto& mount, const auto& path) {
+            return caps.stage_transform(mount, path);
+        },
+        [](sol::state_view view, sol::table& object, const core::Transform& transform) {
+            const auto vector = [&](Vec3 value) {
+                return view.create_table_with("x", value.x, "y", value.y, "z", value.z);
+            };
+            object["position"] = vector(transform.position);
+            object["rotation_deg"] = vector(core::canonical_euler_yxz_degrees(transform.rotation));
+            object["scale"] = vector(transform.scale);
+        });
+    node_query(
+        "get_camera_lens",
+        [](const auto& caps, const auto& mount, const auto& path) {
+            return caps.stage_camera_lens(mount, path);
+        },
+        [](sol::state_view, sol::table& object, const core::CameraLens& lens) {
+            object[lens.kind == core::CameraLensKind::Zoom     ? "zoom"
+                   : lens.kind == core::CameraLensKind::FovDeg ? "fov_deg"
+                                                               : "vertical_size"] = lens.value;
         });
     stages.set_function(
         "set_light",

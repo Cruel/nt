@@ -449,6 +449,22 @@ public:
     remove_mounted_stage(core::StageMountKey key);
     [[nodiscard]] core::Result<std::optional<core::DesiredMountedStage>, core::Diagnostics>
     mounted_stage(const core::StageMountKey& key) const;
+    // The physical mount behind a selector, so a Room alias and its continuous Stage agree. Fails
+    // when the mount is stale, unpublished or out of reach of the running Flow.
+    [[nodiscard]] core::Result<core::StageMountKey, core::Diagnostics>
+    resolve_stage_mount(const StageMountSelector& selector) const;
+    // The latest committed publication: resolved values with their saved overrides, without queued
+    // commands, unfinished easing, motion, Controllers or Reactive Drivers.
+    [[nodiscard]] core::Result<core::StageNodePath, core::Diagnostics>
+    stage_camera(const StageMountSelector& mount,
+                 const std::optional<core::StageOutputId>& output) const;
+    [[nodiscard]] core::Result<core::Transform, core::Diagnostics>
+    stage_transform(const StageMountSelector& mount, const core::StageNodePath& path) const;
+    [[nodiscard]] core::Result<core::CameraLens, core::Diagnostics>
+    stage_camera_lens(const StageMountSelector& mount, const core::StageNodePath& path) const;
+    // A public Node of that mount. Never null on success.
+    [[nodiscard]] core::Result<const core::MountedStageNode*, core::Diagnostics>
+    published_stage_node(const StageMountSelector& mount, const core::StageNodePath& path) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_stage_parameters(const core::StageId& stage, core::StageNodePath path,
                          core::StageParameterOverride patch);

@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <fstream>
 #include <iterator>
+#include <numbers>
 
 using namespace noveltea;
 using namespace noveltea::core;
@@ -7428,4 +7429,80 @@ TEST_CASE("Aiming refuses input without one answer", "[spatial][math]")
     CHECK(failure({}, flat, {0, 0, -1}, y) == AimFailure::SingularParent);
     CHECK(failure({.pivot = {0, 1, 0}}, identity_matrix, {0, 0, -1}, y) ==
           AimFailure::UnsupportedPivot);
+}
+
+TEST_CASE("Euler angles have one canonical YXZ form", "[spatial][math]")
+{
+    const auto same = [](Vec3 actual, Vec3 expected) {
+        CAPTURE(actual.x, actual.y, actual.z, expected.x, expected.y, expected.z);
+        CHECK(std::abs(actual.x - expected.x) < 1e-4f);
+        CHECK(std::abs(actual.y - expected.y) < 1e-4f);
+        CHECK(std::abs(actual.z - expected.z) < 1e-4f);
+    };
+    const auto angles = [](Quaternion q) {
+        const auto result = canonical_euler_yxz_degrees(q);
+        // The sign and the length of a quaternion do not change its rotation.
+        CHECK(canonical_euler_yxz_degrees({-q.x, -q.y, -q.z, -q.w}) == result);
+        CHECK(canonical_euler_yxz_degrees({2 * q.x, 2 * q.y, 2 * q.z, 2 * q.w}) == result);
+        for (const float value : {result.x, result.y, result.z})
+            CHECK((value != 0 || !std::signbit(value)));
+        CHECK(std::abs(result.x) <= 90);
+        CHECK((result.y >= -180 && result.y < 180));
+        CHECK((result.z >= -180 && result.z < 180));
+        return result;
+    };
+
+    // Regular orientations keep their angles, and any others return to the same orientation.
+    for (float x = -80; x <= 80; x += 20)
+        for (float y = -170; y <= 170; y += 34)
+            for (float z = -170; z <= 170; z += 34)
+                same(angles(euler_yxz_degrees({x, y, z})), {x, y, z});
+    for (const Vec3 input : {Vec3{100, 20, 30}, Vec3{-135, 200, -300}, Vec3{89.9f, 45, 10},
+                             Vec3{90, 70, 25}, Vec3{-90, -70, 25}}) {
+        const auto q = euler_yxz_degrees(input);
+        const auto back = euler_yxz_degrees(angles(q));
+        CHECK(std::abs(q.x * back.x + q.y * back.y + q.z * back.z + q.w * back.w) > 1 - 1e-5f);
+    }
+
+    // At a pole only one turn is left, and it goes to Y.
+    same(angles(euler_yxz_degrees({90, 70, 25})), {90, 45, 0});
+    same(angles(euler_yxz_degrees({-90, 70, 25})), {-90, 95, 0});
+    CHECK(angles(euler_yxz_degrees({90, 0, 0})) == Vec3{90, 0, 0});
+    CHECK(angles(euler_yxz_degrees({-90, 0, 0})) == Vec3{-90, 0, 0});
+
+    // cos(X) is 1e-5 at the threshold. Z survives above it and moves into Y below it.
+    const auto near_pole = [&](double cosine, double sign) {
+        const double half = sign * (std::numbers::pi / 2 - cosine) / 2;
+        const double turn = std::numbers::pi / 12; // Z = 30
+        return angles({static_cast<float>(std::sin(half) * std::cos(turn)),
+                       static_cast<float>(-std::sin(half) * std::sin(turn)),
+                       static_cast<float>(std::cos(half) * std::sin(turn)),
+                       static_cast<float>(std::cos(half) * std::cos(turn))});
+    };
+    for (const double sign : {1., -1.}) {
+        const auto above = near_pole(1e-3, sign);
+        CHECK(std::abs(above.x) < 90);
+        CHECK(std::abs(above.z - 30) < 0.1f);
+        const auto below = near_pole(1e-6, sign);
+        CHECK(below.x == sign * 90);
+        CHECK(below.z == 0);
+        CHECK(std::abs(below.y + sign * 30) < 0.01f);
+    }
+    // Here cos(X) is the excess of w over x, so these sit just below and just above 1e-10.
+    CHECK(angles({1, 0, 0, 1 + 9.5e-6f}).x == 90);
+    CHECK(angles({1, 0, 0, 1 + 1.05e-5f}).x < 90);
+    CHECK(angles({-1, 0, 0, 1 + 9.5e-6f}).x == -90);
+    CHECK(angles({-1, 0, 0, 1 + 1.05e-5f}).x > -90);
+
+    // Half turns land on -180, and both zeros on +0.
+    CHECK(angles({0, 1, 0, 0}) == Vec3{0, -180, 0});
+    CHECK(angles({0, 0, 1, 0}) == Vec3{0, 0, -180});
+    CHECK(angles({1, 0, 0, 0}) == Vec3{0, -180, -180});
+    CHECK(angles({-0.0f, -0.0f, -0.0f, 1}) == Vec3{});
+    CHECK(angles({0, 1, 0, 1e-9f}).y == -180); // Just below 180 before rounding.
+    CHECK(canonical_euler_yxz_degrees({0, 0, 0, 0}) == Vec3{});
+
+    // Exact results. Any target that differs here breaks Replay.
+    CHECK(angles({0, 1, 0, 1}) == Vec3{0, 90, 0});
+    CHECK(angles({1, 2, 3, 4}) == Vec3{-7.66225576f, 47.7263107f, 70.3461761f});
 }

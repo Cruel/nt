@@ -939,6 +939,36 @@ RuntimeCapabilitySet::mounted_stage(const core::StageMountKey& key) const
         [&](const RuntimeCommandGateway* gateway) { return gateway->mounted_stage(key); });
 }
 
+core::Result<core::StageNodePath, core::Diagnostics>
+RuntimeCapabilitySet::stage_camera(const StageMountSelector& mount,
+                                   const std::optional<core::StageOutputId>& output) const
+{
+    return invoke_checked(
+        require_query(RuntimeCapabilityGroup::Presentation, "Stage Camera query"),
+        [&](const RuntimeCommandGateway* gateway) { return gateway->stage_camera(mount, output); });
+}
+
+core::Result<core::Transform, core::Diagnostics>
+RuntimeCapabilitySet::stage_transform(const StageMountSelector& mount,
+                                      const core::StageNodePath& path) const
+{
+    return invoke_checked(
+        require_query(RuntimeCapabilityGroup::Presentation, "Stage transform query"),
+        [&](const RuntimeCommandGateway* gateway) {
+            return gateway->stage_transform(mount, path);
+        });
+}
+
+core::Result<core::CameraLens, core::Diagnostics>
+RuntimeCapabilitySet::stage_camera_lens(const StageMountSelector& mount,
+                                        const core::StageNodePath& path) const
+{
+    return invoke_checked(require_query(RuntimeCapabilityGroup::Presentation, "Camera lens query"),
+                          [&](const RuntimeCommandGateway* gateway) {
+                              return gateway->stage_camera_lens(mount, path);
+                          });
+}
+
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::set_stage_parameters(const core::StageId& stage, core::StageNodePath path,
                                            core::StageParameterOverride patch) const

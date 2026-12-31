@@ -125,6 +125,34 @@ player builds the functions exist and do nothing. New VMs inherit the same Conso
 - **Ranges:** a value outside the range of a parameter that it reaches is rejected. `min` and `max` of an
   input are Editor hints and are not checked.
 
+## Reading a mounted Stage
+
+`noveltea.stages.get_camera(mount, output?)`, `get_transform(mount, path)` and
+`get_camera_lens(mount, path)` read the latest committed publication:
+
+```lua
+local main = {owner = 'active-room', slot_id = 'main'}
+local camera = noveltea.stages.get_camera(main) -- 'rig/close'
+local lens = noveltea.stages.get_camera_lens(main, camera) -- {fov_deg = 28}
+```
+
+- **Mount:** `owner` is `invocation`, `active-room` or `runtime-session` with exactly `slot_id`, or
+  `continuous` with exactly `stage_id`. Any other field is an error. `invocation` is the innermost
+  running Scene or Dialogue, and reaches the mounts that a Scene step with that owner would. A Room slot
+  and the continuous Stage behind it are the same mount. An isolated Scene cannot reach the Room's
+  continuous Stage.
+- **Included:** resolve hooks, saved overrides, every Camera Selection layer, and the inherited Camera
+  offset in `position`. An easing shows its destination from the start.
+- **Left out:** queued commands, easing progress, ambient motion, Controllers and Reactive Drivers.
+- **Paths:** slash-separated public Node IDs. A Node inside a Composition is private.
+- **Angles:** `rotation_deg` has one canonical YXZ form. `x` is from -90 to 90, `y` and `z` are at least
+  -180 and less than 180. When `x` is ±90, `z` is 0. It can differ from the authored angles, but not in
+  orientation, and is the same on every platform (`canonical_euler_yxz_degrees`).
+- **Results:** a new table or string, or `nil` and an error. A lens has only the field that its projection
+  uses.
+
+`set_inputs`, `set_light` and the other earlier functions still take a Stage ID instead of a mount.
+
 ## Node transforms in resolve hooks
 
 `noveltea.stage_presentation.set_node_transform([slot,] path, patch)` sets local transform channels of one
