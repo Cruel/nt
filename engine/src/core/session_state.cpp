@@ -369,7 +369,8 @@ bool valid_character_state(const compiled::CharacterDefinition& character,
            appearance_valid && idle_valid &&
            actor.placement.position <= compiled::ActorPosition::Custom &&
            std::isfinite(actor.placement.offset.x) && std::isfinite(actor.placement.offset.y) &&
-           std::isfinite(actor.placement.scale) && actor.placement.scale > 0.0;
+           std::isfinite(actor.placement.scale) && actor.placement.scale > 0.0 &&
+           compiled::valid_expression_weight(actor.expression_weight);
 }
 
 template<class SemanticEntry>
@@ -402,19 +403,6 @@ resolved_actor_layer_material(const compiled::CharacterDefinition& character,
     if (layer == pose->layers.end())
         return std::nullopt;
     auto result = layer->material;
-    const auto expression = std::ranges::find_if(character.expressions, [&](const auto& candidate) {
-        return candidate.id == actor.expression;
-    });
-    const auto default_expression =
-        std::ranges::find_if(character.expressions, [&](const auto& candidate) {
-            return candidate.id == character.defaults.expression_id;
-        });
-    const compiled::CharacterProfileLayerOverrides* expression_overrides = nullptr;
-    if (expression != character.expressions.end())
-        expression_overrides = profile_overrides(&*expression, actor.profile);
-    if (expression_overrides == nullptr && expression != default_expression &&
-        default_expression != character.expressions.end())
-        expression_overrides = profile_overrides(&*default_expression, actor.profile);
     const auto apply_material = [&](const compiled::CharacterProfileLayerOverrides* overrides) {
         if (overrides == nullptr)
             return;
@@ -424,7 +412,9 @@ resolved_actor_layer_material(const compiled::CharacterDefinition& character,
         if (item != overrides->layers.end() && item->material.specified)
             result = item->material.value;
     };
-    apply_material(expression_overrides);
+    apply_material(
+        compiled::character_expression_contributions(character, actor.profile, actor.expression)
+            .discrete(actor.expression_weight));
     if (actor.appearance) {
         const auto appearance =
             std::ranges::find_if(character.appearances, [&](const auto& candidate) {

@@ -313,6 +313,94 @@ describe('authoring dialogues schema', () => {
     expect(serializeDialogueCueMarkup(parsed.text, parsed.cues)).toBe(source);
   });
 
+  it('keeps Expression weights sparse in YAML and bounded in the schema', () => {
+    const project = createAuthoringProject();
+    project.characters.iris = { id: 'iris', label: 'Iris', data: defaultCharacterData('Iris') };
+    const build = (weight: number | undefined) => {
+      const data = defaultDialogueData('Intro');
+      const selection = {
+        character: dialogueCharacterRef('iris'),
+        profileId: 'stage',
+        poseId: 'default',
+        expressionId: 'neutral',
+        appearanceId: null,
+        ...(weight === undefined ? {} : { weight }),
+      };
+      data.stageSlots = [
+        {
+          id: 'left',
+          label: 'Left',
+          speakerSync: true,
+          initial: {
+            ...selection,
+            position: 'left',
+            offset: { x: 0, y: 0 },
+            scale: 1,
+            visible: true,
+          },
+        },
+      ];
+      data.mediaSlots = [
+        {
+          id: 'portrait',
+          label: 'Portrait',
+          visible: true,
+          initial: { kind: 'character', ...selection },
+        },
+      ];
+      const block = data.blocks[0]!;
+      if (block.type !== 'sequence' || block.segments[0]?.type !== 'line')
+        throw new Error('Expected default line.');
+      const position = { offset: 0, order: 0 };
+      block.segments[0].cues = [
+        {
+          id: 'speaker',
+          kind: 'speaker-expression',
+          position,
+          expressionId: 'neutral',
+          ...(weight === undefined ? {} : { weight }),
+        },
+        {
+          id: 'media',
+          kind: 'media',
+          position: { offset: 0, order: 1 },
+          mutation: {
+            slotId: 'portrait',
+            action: 'update',
+            content: { kind: 'character', ...selection },
+          },
+        },
+      ];
+      return { id: 'intro', label: 'Intro', data };
+    };
+    const omitted = encodeSparseRecordYaml('dialogues', build(undefined));
+    expect(omitted).not.toContain('weight');
+    expect(encodeSparseRecordYaml('dialogues', build(1))).toBe(omitted);
+    const weighted = encodeSparseRecordYaml('dialogues', build(0.25));
+    expect(weighted.match(/weight: 0\.25/g)).toHaveLength(4);
+    expect(
+      dialogueDataSchema.parse((decodeSparseRecordYaml('dialogues', weighted) as never)['data']),
+    ).toEqual(build(0.25).data);
+
+    // A weight alone is an update of its own, so it is never treated as a default.
+    const update = build(undefined);
+    const block = update.data.blocks[0]!;
+    if (block.type !== 'sequence' || block.segments[0]?.type !== 'line')
+      throw new Error('Expected default line.');
+    block.segments[0].cues = [
+      {
+        id: 'stage',
+        kind: 'stage',
+        position: { offset: 0, order: 0 },
+        mutation: { slotId: 'left', action: 'update', weight: 1 },
+      },
+    ];
+    expect(encodeSparseRecordYaml('dialogues', update)).toContain('weight: 1');
+
+    for (const invalid of [-0.1, 1.1, Number.NaN, Number.POSITIVE_INFINITY])
+      expect(dialogueDataSchema.safeParse(build(invalid).data).success).toBe(false);
+  });
+
   it('round-trips escaped brackets as literal dialogue text', () => {
     const source = '[[label|id]] [obj=key]Key[/obj]';
     const parsed = parseDialogueCueMarkup(source);

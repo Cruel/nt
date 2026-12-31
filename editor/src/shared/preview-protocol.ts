@@ -1265,6 +1265,7 @@ export interface RuntimeDebugDialogueStagePresentationSnapshot {
   offset: { x: number; y: number };
   scale: number;
   visible: boolean;
+  weight: number;
 }
 
 export interface RuntimeDebugDialogueStageSlotSnapshot {
@@ -1283,6 +1284,7 @@ export type RuntimeDebugDialogueMediaContentSnapshot =
       poseId: string;
       expressionId: string;
       appearanceId: string | null;
+      weight: number;
     };
 
 export interface RuntimeDebugDialogueMediaSlotSnapshot {
@@ -2633,6 +2635,10 @@ function isRuntimeDebugPublicationSnapshot(
   );
 }
 
+function isExpressionWeight(value: unknown): value is number {
+  return typeof value === 'number' && value >= 0 && value <= 1;
+}
+
 function isRuntimeDebugDialogueStagePresentationSnapshot(
   value: unknown,
 ): value is RuntimeDebugDialogueStagePresentationSnapshot {
@@ -2655,7 +2661,8 @@ function isRuntimeDebugDialogueStagePresentationSnapshot(
     Number.isFinite(value.offset.y) &&
     typeof value.scale === 'number' &&
     Number.isFinite(value.scale) &&
-    typeof value.visible === 'boolean'
+    typeof value.visible === 'boolean' &&
+    isExpressionWeight(value.weight)
   );
 }
 
@@ -2688,7 +2695,8 @@ function isRuntimeDebugDialogueMediaContentSnapshot(
     value.poseId.length > 0 &&
     typeof value.expressionId === 'string' &&
     value.expressionId.length > 0 &&
-    (value.appearanceId === null || typeof value.appearanceId === 'string')
+    (value.appearanceId === null || typeof value.appearanceId === 'string') &&
+    isExpressionWeight(value.weight)
   );
 }
 

@@ -9,7 +9,11 @@ import {
   isInterruptPayloadOperand,
   validateDialogueInterrupts,
 } from './authoring-dialogue-interrupts';
-import { entityIdSchema, layoutContractIdSchema } from './authoring-common';
+import {
+  entityIdSchema,
+  expressionWeightSchema,
+  layoutContractIdSchema,
+} from './authoring-common';
 import { narrativeRefsField } from './authoring-narrative-references';
 import {
   assetRefSchema,
@@ -103,6 +107,7 @@ const dialogueStageSlotStateSchema = strict({
   offset: strict({ x: z.number().finite(), y: z.number().finite() }),
   scale: z.number().finite().positive(),
   visible: z.boolean(),
+  weight: expressionWeightSchema,
 });
 
 const dialogueStageSlotSchema = strict({
@@ -119,6 +124,7 @@ const dialogueCharacterMediaSchema = strict({
   poseId: entityIdSchema,
   expressionId: entityIdSchema,
   appearanceId: entityIdSchema.nullable(),
+  weight: expressionWeightSchema,
 });
 const dialogueImageMediaSchema = strict({
   kind: z.literal('image'),
@@ -147,6 +153,7 @@ const dialogueStageMutationSchema = strict({
   position: z.enum(dialogueActorPositionValues).optional(),
   offset: strict({ x: z.number().finite(), y: z.number().finite() }).optional(),
   scale: z.number().finite().positive().optional(),
+  weight: expressionWeightSchema,
 });
 
 const dialogueMediaMutationSchema = strict({
@@ -178,6 +185,7 @@ const dialogueSpeakerExpressionCueSchema = strict({
   kind: z.literal('speaker-expression'),
   position: dialogueCuePositionSchema,
   expressionId: entityIdSchema,
+  weight: expressionWeightSchema,
 });
 const dialogueStageCueSchema = strict({
   id: entityIdSchema,

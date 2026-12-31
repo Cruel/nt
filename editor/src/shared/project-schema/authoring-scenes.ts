@@ -8,7 +8,7 @@ import { compositionSchemas } from './authoring-composition-contract';
 import { narrativeRefsField } from './authoring-narrative-references';
 import { nativeOperation } from './native-schema-operations';
 import { parseAssetData } from './authoring-assets';
-import { entityIdSchema, layoutContractIdSchema } from './authoring-common';
+import { entityIdSchema, expressionWeightSchema, layoutContractIdSchema } from './authoring-common';
 import { imageNormalizedRectSchema } from './authoring-hotspots';
 import {
   audioCausalityValues,
@@ -292,6 +292,7 @@ const actorCueStepSchema = strict({
   position: z.enum(sceneCharacterPositionValues),
   offset: strict({ x: z.number().finite(), y: z.number().finite() }),
   scale: z.number().finite().positive(),
+  weight: expressionWeightSchema,
   transition: z.enum(sceneCharacterTransitionValues),
   durationMs: z.number().int().nonnegative(),
   waitForCompletion: z.boolean(),
@@ -848,6 +849,7 @@ const transitionGroupChildSchema = z.discriminatedUnion('type', [
     position: z.enum(sceneCharacterPositionValues),
     offset: strict({ x: z.number().finite(), y: z.number().finite() }),
     scale: z.number().finite().positive(),
+    weight: expressionWeightSchema,
   }),
   strict({
     id: entityIdSchema,

@@ -58,6 +58,28 @@ std::optional<RuntimeValue> decode_value(Decoder& d, const jsoncons::json& value
 jsoncons::json encode_persistable_value(const PersistableValue& value);
 std::optional<PersistableValue> decode_persistable_value(Decoder& d, const jsoncons::json& value,
                                                          std::string_view pointer);
+// Full intensity stays implicit, so records without a weight keep their shape.
+inline jsoncons::json with_expression_weight(jsoncons::json record, double weight)
+{
+    if (weight != 1.0)
+        record["weight"] = weight;
+    return record;
+}
+
+inline std::optional<double> decode_expression_weight(Decoder& d, const jsoncons::json& record,
+                                                      std::string_view pointer)
+{
+    const auto* value = json_access::member(record, "weight");
+    if (value == nullptr)
+        return 1.0;
+    const auto weight = json_access::get<double>(*value);
+    if (weight && compiled::valid_expression_weight(*weight))
+        return weight;
+    d.error(k_type, "Expected an Expression weight between zero and one.",
+            child(pointer, "weight"));
+    return std::nullopt;
+}
+
 template<class Id> jsoncons::json encode_optional_id(const std::optional<Id>& value)
 {
     return value ? jsoncons::json(value->text()) : jsoncons::json::null();

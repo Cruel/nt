@@ -14,12 +14,13 @@ displayed_character_model_semantics(const core::ModelPlaybackSampleSource& sourc
                                     const core::ModelPlayback& playback)
 {
     auto semantic = state.semantic;
-    if (!state.expression_from || !state.semantic.expression_fade_ms)
-        return semantic;
-    const auto progress = std::clamp(state.expression_fade_elapsed * 1000 /
-                                         static_cast<double>(state.semantic.expression_fade_ms),
-                                     0.0, 1.0);
-    if (progress >= 1)
+    const bool fading = state.expression_from && state.semantic.expression_fade_ms;
+    const auto progress =
+        fading ? std::clamp(state.expression_fade_elapsed * 1000 /
+                                static_cast<double>(state.semantic.expression_fade_ms),
+                            0.0, 1.0)
+               : 1.0;
+    if (progress >= 1 && semantic.expression.morph_blends.empty())
         return semantic;
     const std::array<core::ModelPoseCompositionStep, 3> lower_steps{
         core::ModelPoseLayerStep{1}, state.semantic.pose, core::ModelPoseLayerStep{2}};
@@ -30,21 +31,29 @@ displayed_character_model_semantics(const core::ModelPlaybackSampleSource& sourc
     std::set<core::ModelMorphChannel> targets;
     for (const auto& [channel, weight] : weights)
         targets.insert(channel);
-    for (const auto& [channel, weight] : *state.expression_from)
-        targets.insert(channel);
+    if (fading)
+        for (const auto& [channel, weight] : *state.expression_from)
+            targets.insert(channel);
     for (const auto channel : targets) {
         const auto rest = source.morph_defaults.find(channel);
         if (rest == source.morph_defaults.end())
             return std::nullopt;
         const auto beneath = lower->morphs.find(channel);
         const auto base = beneath == lower->morphs.end() ? rest->second : beneath->second;
-        const auto from = state.expression_from->find(channel);
         const auto to = weights.find(channel);
-        const auto weight =
-            std::lerp(from == state.expression_from->end() ? base : from->second,
-                      to == weights.end() ? base : to->second, static_cast<float>(progress));
+        auto weight = to == weights.end() ? base : to->second;
+        if (const auto blend = semantic.expression.morph_blends.find(channel);
+            blend != semantic.expression.morph_blends.end())
+            weight = std::lerp(base, weight, blend->second);
+        if (fading) {
+            const auto from = state.expression_from->find(channel);
+            weight = std::lerp(from == state.expression_from->end() ? base : from->second, weight,
+                               static_cast<float>(progress));
+        }
         weights.insert_or_assign(channel, weight);
     }
+    // The captured weights are absolute.
+    semantic.expression.morph_blends.clear();
     return semantic;
 }
 

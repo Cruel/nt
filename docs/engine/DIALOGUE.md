@@ -85,7 +85,7 @@ the same cue record.
 
 Stage mutations address one Stage Slot and use `update`, `show`, `hide`, or `clear`. `update` is
 sparse: omitted Character/Profile/Pose/Expression/Appearance/position/offset/scale fields preserve
-the current slot value. Supplying a new Character resets Character-specific axes to that Character's
+the current slot value. Expression `weight` follows the [Expression intensity rules](CHARACTER.md#runtime-rules). Supplying a new Character resets Character-specific axes to that Character's
 validated defaults while preserving occurrence placement/visibility unless those fields are also
 changed. A Profile change falls back to that Profile's default Pose unless the same mutation supplies
 a Pose. Media mutations use the same four actions; `update` may replace content while omitted content

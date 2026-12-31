@@ -897,6 +897,18 @@ struct CharacterPresentationProfile {
     }
     bool operator==(const CharacterPresentationProfile&) const = default;
 };
+inline constexpr double discrete_expression_threshold = 0.5;
+[[nodiscard]] constexpr bool valid_expression_weight(double weight) noexcept
+{
+    return weight >= 0.0 && weight <= 1.0;
+}
+// Selecting an Expression without a weight restarts at full intensity; omitting both preserves it.
+[[nodiscard]] constexpr double updated_expression_weight(bool expression_selected,
+                                                         std::optional<double> weight,
+                                                         double current) noexcept
+{
+    return weight ? *weight : expression_selected ? 1.0 : current;
+}
 struct CharacterLayerOverride {
     CharacterPresentationLayerId layer_id;
     CharacterOptionalOverride<Visual> visual;
@@ -1014,6 +1026,21 @@ struct CharacterDefinition {
     std::vector<InventoryDefinition> inventories;
     CharacterInitialWorldState initial_world_state;
 };
+// One Profile's Expression contributions. An absent underlying set exposes the Pose.
+struct CharacterExpressionContributions {
+    const CharacterProfileLayerOverrides* selected = nullptr;
+    const CharacterProfileLayerOverrides* underlying = nullptr;
+    [[nodiscard]] const CharacterProfileLayerOverrides* discrete(double weight) const noexcept
+    {
+        return weight >= discrete_expression_threshold ? selected : underlying;
+    }
+};
+// Falls back to the default Expression when the selection has no set for the Profile. Beneath any
+// other Expression lies the default one, and beneath the default lies the Pose.
+[[nodiscard]] CharacterExpressionContributions
+character_expression_contributions(const CharacterDefinition& character,
+                                   const CharacterPresentationProfileId& profile,
+                                   const CharacterExpressionId& expression) noexcept;
 
 struct FeatureDefinition {
     PropertyBearingDefinition<FeatureId> identity;
@@ -1561,6 +1588,7 @@ struct ActorCueInstruction {
     std::uint64_t duration_ms;
     PresentationInstructionWait wait;
     bool skippable;
+    std::optional<double> expression_weight = std::nullopt;
 };
 struct SceneInputBinding {
     SceneInputId input_id;
@@ -2220,6 +2248,7 @@ struct TransitionGroupActorMutation {
     ActorPosition position;
     double scale;
     ActorSlotId slot_id;
+    std::optional<double> expression_weight = std::nullopt;
 };
 struct TransitionGroupLayoutMutation {
     TransitionGroupChildId id;
@@ -2391,6 +2420,8 @@ struct DialogueStageSlotState {
     Vector2 offset{0.0, 0.0};
     double scale = 1.0;
     bool visible = true;
+    // Selected Character Expression intensity in [0, 1].
+    double expression_weight = 1.0;
 
     bool operator==(const DialogueStageSlotState&) const = default;
 };
@@ -2410,6 +2441,7 @@ struct DialogueCharacterMedia {
     CharacterPoseId pose_id;
     CharacterExpressionId expression_id;
     std::optional<CharacterAppearanceId> appearance_id;
+    double expression_weight = 1.0;
 
     bool operator==(const DialogueCharacterMedia&) const = default;
 };
@@ -2436,6 +2468,7 @@ struct DialogueStageMutation {
     std::optional<ActorPosition> position;
     std::optional<Vector2> offset;
     std::optional<double> scale;
+    std::optional<double> expression_weight = std::nullopt;
 };
 struct DialogueMediaMutation {
     DialogueMediaSlotId slot_id;
@@ -2451,6 +2484,7 @@ struct DialogueSpeakerExpressionCue {
     DialogueCueId id;
     DialogueCuePosition position;
     CharacterExpressionId expression_id;
+    double expression_weight = 1.0;
 };
 struct DialogueStageCue {
     DialogueCueId id;

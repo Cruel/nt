@@ -377,6 +377,7 @@ struct ActorSource {
     bool speaking = false;
     bool desired_override = false;
     std::optional<PresentationOwner> desired_owner;
+    double expression_weight = 1.0;
 };
 
 template<class SemanticEntry>
@@ -391,12 +392,11 @@ profile_overrides(const SemanticEntry* entry,
     return found == entry->profiles.end() ? nullptr : &*found;
 }
 
-std::optional<std::vector<PresentationActorLayer>>
-resolve_actor_layers(const CompiledProject* project, const compiled::CharacterDefinition& character,
-                     const CharacterPresentationProfileId& profile_id,
-                     const CharacterPoseId& pose_id, const CharacterExpressionId& expression_id,
-                     const std::optional<CharacterAppearanceId>& appearance_id,
-                     Diagnostics& diagnostics)
+std::optional<std::vector<PresentationActorLayer>> resolve_actor_layers(
+    const CompiledProject* project, const compiled::CharacterDefinition& character,
+    const CharacterPresentationProfileId& profile_id, const CharacterPoseId& pose_id,
+    const CharacterExpressionId& expression_id, double expression_weight,
+    const std::optional<CharacterAppearanceId>& appearance_id, Diagnostics& diagnostics)
 {
     const auto profile = std::ranges::find_if(
         character.profiles, [&](const auto& candidate) { return candidate.id == profile_id; });
@@ -417,14 +417,9 @@ resolve_actor_layers(const CompiledProject* project, const compiled::CharacterDe
         diagnostics.push_back(unresolved("Character expression", expression_id.text()));
         return std::nullopt;
     }
-    const auto default_expression =
-        std::ranges::find_if(character.expressions, [&](const auto& candidate) {
-            return candidate.id == character.defaults.expression_id;
-        });
-    auto expression_overrides = profile_overrides(&*expression, profile_id);
-    if (expression_overrides == nullptr && expression != default_expression &&
-        default_expression != character.expressions.end())
-        expression_overrides = profile_overrides(&*default_expression, profile_id);
+    const auto* expression_overrides =
+        compiled::character_expression_contributions(character, profile_id, expression_id)
+            .discrete(expression_weight);
 
     const compiled::CharacterProfileLayerOverrides* appearance_overrides = nullptr;
     if (appearance_id) {
@@ -493,10 +488,99 @@ resolve_actor_layers(const CompiledProject* project, const compiled::CharacterDe
     return layers;
 }
 
+compiled::MaterialParameterValue
+blend_material_parameter(const compiled::MaterialParameterValue& from,
+                         const compiled::MaterialParameterValue& to, double weight) noexcept
+{
+    if (from.index() != to.index())
+        return weight >= compiled::discrete_expression_threshold ? to : from;
+    return std::visit(
+        [&](const auto& left) -> compiled::MaterialParameterValue {
+            using T = std::decay_t<decltype(left)>;
+            const auto& right = std::get<T>(to);
+            if constexpr (std::is_same_v<T, double>)
+                return std::lerp(left, right, weight);
+            else if constexpr (std::is_same_v<T, std::array<double, 2>> ||
+                               std::is_same_v<T, std::array<double, 3>> ||
+                               std::is_same_v<T, std::array<double, 4>>) {
+                T result = left;
+                for (std::size_t i = 0; i < result.size(); ++i)
+                    result[i] = std::lerp(left[i], right[i], weight);
+                return result;
+            } else if constexpr (std::is_same_v<T, compiled::MaterialColorValue>)
+                return compiled::MaterialColorValue{
+                    std::lerp(left.r, right.r, weight), std::lerp(left.g, right.g, weight),
+                    std::lerp(left.b, right.b, weight), std::lerp(left.a, right.a, weight)};
+            else
+                return weight >= compiled::discrete_expression_threshold ? to : from;
+        },
+        from);
+}
+
+// Continuous literals that both sides supply for one Material interpolate. Everything else,
+// including Material identity and textures, switches at the discrete threshold.
+compiled::CharacterModelMaterials
+blend_expression_materials(const compiled::CharacterModelMaterials& lower,
+                           const compiled::CharacterModelMaterials& upper, double weight)
+{
+    const bool selected = weight >= compiled::discrete_expression_threshold;
+    auto result = selected ? upper : lower;
+    const auto& other = selected ? lower : upper;
+    for (auto& [slot, application] : result) {
+        const auto counterpart = other.find(slot);
+        if (counterpart == other.end() || counterpart->second.material != application.material)
+            continue;
+        for (auto& parameter : application.parameters) {
+            const auto match =
+                std::ranges::find(counterpart->second.parameters, parameter.name,
+                                  &compiled::MaterialApplicationParameterOverride::name);
+            if (match == counterpart->second.parameters.end())
+                continue;
+            auto* value =
+                std::get_if<compiled::MaterialApplicationLiteralSource>(&parameter.source);
+            const auto* paired =
+                std::get_if<compiled::MaterialApplicationLiteralSource>(&match->source);
+            if (value && paired)
+                value->value = selected
+                                   ? blend_material_parameter(paired->value, value->value, weight)
+                                   : blend_material_parameter(value->value, paired->value, weight);
+        }
+    }
+    return result;
+}
+
+template<class Key> struct WeightedExpressionChannel {
+    Key key;
+    double value = 0;
+    double blend = 1; // Over whatever lies beneath the Expression.
+};
+
+// Cross-blends two sparse channel sets; a channel in one set only fades over what lies beneath.
+template<class Map>
+std::vector<WeightedExpressionChannel<typename Map::key_type>>
+blend_expression_channels(const Map* lower, const Map& upper, double weight)
+{
+    std::vector<WeightedExpressionChannel<typename Map::key_type>> result;
+    if (weight > 0)
+        for (const auto& [key, value] : upper) {
+            const auto beneath = lower ? lower->find(key) : upper.end();
+            if (lower && beneath != lower->end())
+                result.push_back({key, std::lerp(static_cast<double>(beneath->second),
+                                                 static_cast<double>(value), weight)});
+            else
+                result.push_back({key, static_cast<double>(value), weight});
+        }
+    if (lower && weight < 1)
+        for (const auto& [key, value] : *lower)
+            if (weight == 0 || !upper.contains(key))
+                result.push_back({key, static_cast<double>(value), 1 - weight});
+    return result;
+}
+
 std::optional<PresentationActorModel> resolve_actor_model(
     const compiled::AssetResource* asset, const compiled::CharacterDefinition& character,
     const compiled::CharacterPresentationProfile& profile, const CharacterPoseId& pose_id,
-    const CharacterExpressionId& expression_id,
+    const CharacterExpressionId& expression_id, double expression_weight,
     const std::optional<CharacterAppearanceId>& appearance_id,
     const std::optional<compiled::CharacterIdle>& idle, bool speaking, Diagnostics& diagnostics)
 {
@@ -515,14 +599,14 @@ std::optional<PresentationActorModel> resolve_actor_model(
         std::ranges::find(character.expressions, expression_id, &compiled::CharacterExpression::id);
     if (expression == character.expressions.end())
         return fail("Model Character Expression is unresolved.");
-    const auto* expr = profile_overrides(&*expression, profile.id);
-    if (!expr) {
-        const auto fallback =
-            std::ranges::find(character.expressions, character.defaults.expression_id,
-                              &compiled::CharacterExpression::id);
-        if (fallback != character.expressions.end())
-            expr = profile_overrides(&*fallback, profile.id);
-    }
+    const auto contributions =
+        compiled::character_expression_contributions(character, profile.id, expression_id);
+    const auto* expr = contributions.selected;
+    if (expr == contributions.underlying)
+        expression_weight = 1; // The selection has no contributions here to scale.
+    const auto* underlying = contributions.underlying && contributions.underlying->model
+                                 ? &*contributions.underlying->model
+                                 : nullptr;
     const compiled::CharacterProfileLayerOverrides* appearance = nullptr;
     if (appearance_id) {
         const auto found = std::ranges::find(character.appearances, *appearance_id,
@@ -531,11 +615,19 @@ std::optional<PresentationActorModel> resolve_actor_model(
             return fail("Model Character Appearance is unresolved.");
         appearance = profile_overrides(&*found, profile.id);
     }
-    auto materials = header.material_overrides;
-    for (const auto* axis : {expr, appearance})
+    const auto overlay = [](compiled::CharacterModelMaterials base,
+                            const compiled::CharacterProfileLayerOverrides* axis) {
         if (axis && axis->model)
             for (const auto& [slot, application] : axis->model->material_overrides)
-                materials.insert_or_assign(slot, application);
+                base.insert_or_assign(slot, application);
+        return base;
+    };
+    auto materials = overlay(header.material_overrides, expr);
+    if (expression_weight < 1)
+        materials =
+            blend_expression_materials(overlay(header.material_overrides, contributions.underlying),
+                                       materials, expression_weight);
+    materials = overlay(std::move(materials), appearance);
     NamedModelMaterials named;
     for (const auto& [slot, app] : materials)
         named.emplace(slot, ModelSpawnMaterialOverride{app.material, app.parameters, app.textures,
@@ -630,17 +722,42 @@ std::optional<PresentationActorModel> resolve_actor_model(
     if (expr && expr->model) {
         const auto& patch = *expr->model;
         semantic.expression_fade_ms = patch.fade_ms;
-        for (const auto& [name, weight] : patch.expression_weights) {
+        for (const auto& channel :
+             blend_expression_channels(underlying ? &underlying->expression_weights : nullptr,
+                                       patch.expression_weights, expression_weight)) {
             const auto& keys = model.playback_catalog->vrm_expression_keys;
-            if (!keys || !keys->contains(name) || !std::isfinite(weight) || weight < 0 ||
-                weight > 1)
+            if (!keys || !keys->contains(channel.key) || !std::isfinite(channel.value) ||
+                channel.value < 0 || channel.value > 1)
                 return fail("Model Character VRM expression is unresolved or invalid.");
-            model.expression_weights.emplace(name, weight);
+            model.expression_weights.emplace(channel.key, channel.value);
+            if (channel.blend < 1)
+                semantic.expression_blends.emplace(channel.key, channel.blend);
         }
-        if (!morphs(patch.morph_weights, semantic.expression) ||
-            (patch.clip && !clip(*patch.clip, 3, MotionTrackLoop::Loop, 1, patch.layer_mask, false,
-                                 1, patch.clip_asset)))
-            return fail("Model Character Expression clip or morph is unresolved.");
+        for (const auto& channel :
+             blend_expression_channels(underlying ? &underlying->morph_weights : nullptr,
+                                       patch.morph_weights, expression_weight)) {
+            const auto found = model.playback_catalog->morph_keys.find(channel.key);
+            if (found == model.playback_catalog->morph_keys.end())
+                return fail("Model Character Expression morph is unresolved.");
+            for (const auto morph : found->second) {
+                semantic.expression.morphs.insert_or_assign(morph,
+                                                            static_cast<float>(channel.value));
+                if (channel.blend < 1)
+                    semantic.expression.morph_blends.insert_or_assign(
+                        morph, static_cast<float>(channel.blend));
+            }
+        }
+        // The Expression layer holds one clip, so a selected clip replaces the underlying one
+        // at any intensity above zero.
+        const bool selected_clip = patch.clip && expression_weight > 0;
+        const auto* clip_source = selected_clip                         ? &patch
+                                  : expression_weight < 1 && underlying ? underlying
+                                                                        : nullptr;
+        if (clip_source && clip_source->clip &&
+            !clip(*clip_source->clip, 3, MotionTrackLoop::Loop, 1, clip_source->layer_mask, false,
+                  selected_clip ? expression_weight : 1 - expression_weight,
+                  clip_source->clip_asset))
+            return fail("Model Character Expression clip is unresolved.");
     }
     if (appearance && appearance->model) {
         if (!morphs(appearance->model->morph_weights, semantic.appearance))
@@ -700,8 +817,9 @@ void append_actor(const CompiledProject& project, const runtime::RuntimeWorld& w
         diagnostics.push_back(unresolved("Character", actor.character.text()));
         return;
     }
-    auto layers = resolve_actor_layers(&project, *character, actor.profile, actor.pose,
-                                       actor.expression, actor.appearance, diagnostics);
+    auto layers =
+        resolve_actor_layers(&project, *character, actor.profile, actor.pose, actor.expression,
+                             actor.expression_weight, actor.appearance, diagnostics);
     if (!layers)
         return;
     const auto profile = std::ranges::find_if(
@@ -722,7 +840,8 @@ void append_actor(const CompiledProject& project, const runtime::RuntimeWorld& w
     }
     auto model = resolve_actor_model(
         profile->model ? project.find_asset(profile->model->asset) : nullptr, *character, *profile,
-        actor.pose, actor.expression, actor.appearance, idle, actor.speaking, diagnostics);
+        actor.pose, actor.expression, actor.expression_weight, actor.appearance, idle,
+        actor.speaking, diagnostics);
     if (profile->model && !model)
         return;
     result.actors.push_back(PresentationActor{actor.key,
@@ -745,7 +864,8 @@ void append_actor(const CompiledProject& project, const runtime::RuntimeWorld& w
                                               actor.visible,
                                               actor.presentation_complete,
                                               actor.speaking,
-                                              std::move(model)});
+                                              std::move(model),
+                                              actor.expression_weight});
 }
 
 Result<PresentationEnvironmentInstanceId, Diagnostics>
@@ -833,7 +953,7 @@ build_room_visual_catalog_impl(const CompiledProject* project, const runtime::Ru
             continue;
         Diagnostics ignored;
         auto layers = resolve_actor_layers(project, *character, actor.profile, actor.pose,
-                                           actor.expression, actor.appearance, ignored);
+                                           actor.expression, 1.0, actor.appearance, ignored);
         if (!layers)
             continue;
         std::optional<compiled::CharacterIdle> idle;
@@ -851,8 +971,8 @@ build_room_visual_catalog_impl(const CompiledProject* project, const runtime::Ru
             if (!project)
                 continue;
             model = resolve_actor_model(project->find_asset(profile->model->asset), *character,
-                                        *profile, actor.pose, actor.expression, actor.appearance,
-                                        idle, false, ignored);
+                                        *profile, actor.pose, actor.expression, 1.0,
+                                        actor.appearance, idle, false, ignored);
             if (!model)
                 continue;
         }
@@ -910,11 +1030,11 @@ Result<PresentationActorModel, Diagnostics> resolve_focused_character_model(
     const compiled::AssetResource& asset, const compiled::CharacterDefinition& character,
     const compiled::CharacterPresentationProfile& profile, const CharacterPoseId& pose,
     const CharacterExpressionId& expression, const std::optional<CharacterAppearanceId>& appearance,
-    const std::optional<compiled::CharacterIdle>& idle)
+    const std::optional<compiled::CharacterIdle>& idle, double expression_weight)
 {
     Diagnostics diagnostics;
-    auto model = resolve_actor_model(&asset, character, profile, pose, expression, appearance, idle,
-                                     false, diagnostics);
+    auto model = resolve_actor_model(&asset, character, profile, pose, expression,
+                                     expression_weight, appearance, idle, false, diagnostics);
     if (!model) {
         if (diagnostics.empty())
             diagnostics.push_back(
@@ -968,7 +1088,8 @@ build_stage_cast_visuals(const CompiledProject& project, const runtime::RuntimeW
                                 true,
                                 false,
                                 false,
-                                normalize_room_stage_mount(*spatial, owner, mount.slot).owner},
+                                normalize_room_stage_mount(*spatial, owner, mount.slot).owner,
+                                cast.expression_weight},
                     cast_draft, diagnostics);
                 if (!cast_draft.actors.empty())
                     result.push_back({mount.slot, cast.node, std::move(cast_draft.actors.front())});
@@ -1753,6 +1874,7 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
             existing->profile = desired.profile;
             existing->pose = desired.pose;
             existing->expression = desired.expression;
+            existing->expression_weight = desired.expression_weight;
             existing->appearance = desired.appearance;
             existing->idle = desired.idle;
             existing->placement = desired.placement;
@@ -1770,7 +1892,7 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
             desired.key, desired.character, desired.profile, desired.pose, desired.expression,
             desired.appearance, desired.idle, desired.placement, std::nullopt, std::nullopt,
             actor_order(project, desired.key), true, desired.visible, desired.presentation_complete,
-            desired.speaking, true, desired.owner});
+            desired.speaking, true, desired.owner, desired.expression_weight});
     }
     const auto* dialogue_frame = state.flow_stack().empty()
                                      ? nullptr
@@ -1827,7 +1949,8 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
                                           slot_state.value->scale},
                     std::nullopt, std::nullopt, order, true, slot_state.value->visible, true,
                     speaking, true,
-                    DialoguePresentationOwner{dialogue_frame->frame_id, dialogue_frame->dialogue}},
+                    DialoguePresentationOwner{dialogue_frame->frame_id, dialogue_frame->dialogue},
+                    slot_state.value->expression_weight},
                 result, diagnostics);
         }
     }

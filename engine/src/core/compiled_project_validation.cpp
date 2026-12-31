@@ -7266,6 +7266,16 @@ private:
                                                                         "character",
                                                                         cue_path +
                                                                             "/mutation/character");
+                                                            if (mutation.expression_weight &&
+                                                                !valid_expression_weight(
+                                                                    *mutation.expression_weight))
+                                                                error("compiled_project.invalid_"
+                                                                      "dialogue_presentation",
+                                                                      "Dialogue Stage Expression "
+                                                                      "weight must be from zero to "
+                                                                      "one.",
+                                                                      cue_path +
+                                                                          "/mutation/weight");
                                                             if (mutation.scale &&
                                                                 *mutation.scale <= 0.0)
                                                                 error(

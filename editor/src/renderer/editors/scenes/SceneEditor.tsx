@@ -31,6 +31,7 @@ import {
   GameplayCommandListEditor,
   type GameplayCommandKind,
 } from '@/components/gameplay-commands/GameplayCommandEditor';
+import { ExpressionWeightField, withExpressionWeight } from '@/components/ExpressionWeightField';
 import { MaterialApplicationEditor } from '@/components/materials/MaterialApplicationEditor';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -2067,6 +2068,11 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                     }
                   />
                 </Label>
+                <ExpressionWeightField
+                  value={selected.weight}
+                  placeholder={selected.expressionId ? '1' : 'preserve'}
+                  onChange={(weight) => replaceStep(withExpressionWeight(selected, weight))}
+                />
                 <Label>
                   Position
                   <Select
@@ -4255,6 +4261,13 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                                 }
                               />
                             </Label>
+                            <ExpressionWeightField
+                              value={child.weight}
+                              placeholder={child.expressionId ? '1' : 'preserve'}
+                              onChange={(weight) =>
+                                updateChild(withExpressionWeight(child, weight))
+                              }
+                            />
                             <Label>
                               Position
                               <Select

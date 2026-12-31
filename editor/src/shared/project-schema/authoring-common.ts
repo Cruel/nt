@@ -50,3 +50,6 @@ export function isValidEntityId(value: string): boolean {
 export function isValidLayoutContractId(value: string): boolean {
   return layoutContractIdPattern.test(value);
 }
+
+/** Character Expression intensity. Absent means 1, or keeps the current one in a sparse update. */
+export const expressionWeightSchema = z.number().finite().min(0).max(1).optional();

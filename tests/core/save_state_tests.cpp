@@ -836,7 +836,8 @@ TEST_CASE("Dialogue Stage and Media Slot state round-trips through save restore"
                                       {"profileId", "stage"},
                                       {"poseId", "default"},
                                       {"expressionId", "neutral"},
-                                      {"appearanceId", nullptr}})}}),
+                                      {"appearanceId", nullptr},
+                                      {"weight", 0.25}})}}),
             });
         }
     });
@@ -853,7 +854,8 @@ TEST_CASE("Dialogue Stage and Media Slot state round-trips through save restore"
                                             .action = compiled::DialogueSlotMutationAction::Update,
                                             .position = compiled::ActorPosition::Right,
                                             .offset = compiled::Vector2{4.0, -2.0},
-                                            .scale = 1.25}},
+                                            .scale = 1.25,
+                                            .expression_weight = 0.4}},
         compiled::DialogueMediaCue{
             id<DialogueCueId>("media"), compiled::DialogueCuePosition{0, 1},
             compiled::DialogueMediaMutation{.slot_id = id<DialogueMediaSlotId>("portrait"),
@@ -877,6 +879,14 @@ TEST_CASE("Dialogue Stage and Media Slot state round-trips through save restore"
     REQUIRE(encoded);
     auto decoded = decode_save_state(project, encoded.value(), "dialogue-presentation-save.json");
     REQUIRE(decoded);
+    auto& saved_slot = encoded.value()["flowStack"][0]["stageSlots"][0]["value"];
+    CHECK(saved_slot["weight"] == 0.4);
+    CHECK(encoded.value()["flowStack"][0]["mediaSlots"][0]["content"]["weight"] == 0.25);
+    for (const double weight : {-0.1, 1.1}) {
+        auto invalid = encoded.value();
+        invalid["flowStack"][0]["stageSlots"][0]["value"]["weight"] = weight;
+        CHECK_FALSE(decode_save_state(project, invalid, "invalid-expression-weight.json"));
+    }
     auto old_frame_shape = encoded.value();
     old_frame_shape["flowStack"][0].erase("window");
     CHECK_FALSE(decode_save_state(project, old_frame_shape, "missing-dialogue-window.json"));
@@ -889,6 +899,7 @@ TEST_CASE("Dialogue Stage and Media Slot state round-trips through save restore"
     REQUIRE(restored_frame->stage_slots.front().value);
     CHECK(restored_frame->stage_slots.front().value->position == compiled::ActorPosition::Right);
     CHECK(restored_frame->stage_slots.front().value->offset.y == -2.0);
+    CHECK(restored_frame->stage_slots.front().value->expression_weight == 0.4);
     REQUIRE(restored_frame->media_slots.size() == 1);
     CHECK_FALSE(restored_frame->media_slots.front().visible);
 }
@@ -1829,6 +1840,19 @@ TEST_CASE("actor idle selection persists while loop phase remains backend local"
     REQUIRE(restored);
     REQUIRE(std::ranges::distance(restored.value().actors()) == 1);
     CHECK(restored.value().actors().front().idle == id<CharacterIdleId>("breathing"));
+
+    // Full intensity keeps the record shape saves already have; other weights round-trip.
+    CHECK_FALSE(encoded.value()["presentation"]["stageNodes"][0]["feature"].contains("weight"));
+    stage_features<SavedActorPresentation>(saved.value().stage_features).front().expression_weight =
+        0.25;
+    encoded = encode_save_state(project, saved.value());
+    REQUIRE(encoded);
+    CHECK(encoded.value()["presentation"]["stageNodes"][0]["feature"]["weight"] == 0.25);
+    const auto decoded = decode_save_state(project, encoded.value(), "weighted-actor-save.json");
+    REQUIRE(decoded);
+    restored = test_support::restore_session(project, decoded.value());
+    REQUIRE(restored);
+    CHECK(restored.value().actors().front().expression_weight == 0.25);
 }
 
 TEST_CASE("invalid environment restoration is failure atomic")

@@ -643,12 +643,18 @@ bool ModelPlayback::pause(ModelEntryId id, bool paused)
     it->second.request.paused = paused;
     return true;
 }
-bool ModelPlayback::seek(ModelEntryId id, double seconds)
+bool ModelPlayback::resume_at(ModelEntryId id, double seconds)
 {
     auto it = m_entries.find(id);
     if (it == m_entries.end() || !std::isfinite(seconds))
         return false;
     it->second.elapsed = phase(it->second, seconds);
+    return true;
+}
+bool ModelPlayback::seek(ModelEntryId id, double seconds)
+{
+    if (!resume_at(id, seconds))
+        return false;
     m_crossfades.erase(id);
     return true;
 }
@@ -1455,9 +1461,17 @@ ModelPlayback::compose_steps(const ModelPlaybackSampleSource& source,
                 channels.scale = next->local.scale;
         }
         for (const auto& [channel, weight] : overrides.morphs) {
-            if (!source.morph_defaults.contains(channel) || !std::isfinite(weight))
+            const auto rest = source.morph_defaults.find(channel);
+            if (rest == source.morph_defaults.end() || !std::isfinite(weight))
                 return std::nullopt;
-            result.morphs.insert_or_assign(channel, std::clamp(weight, -4.0f, 4.0f));
+            auto value = weight;
+            if (const auto blend = overrides.morph_blends.find(channel);
+                blend != overrides.morph_blends.end()) {
+                const auto beneath = result.morphs.find(channel);
+                value = std::lerp(beneath == result.morphs.end() ? rest->second : beneath->second,
+                                  weight, blend->second);
+            }
+            result.morphs.insert_or_assign(channel, std::clamp(value, -4.0f, 4.0f));
         }
     }
     return result;

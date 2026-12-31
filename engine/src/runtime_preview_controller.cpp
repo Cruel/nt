@@ -245,7 +245,8 @@ jsoncons::json encode_preview_debug_snapshot(
                      {"offset", jsoncons::json::object({{"x", slot.presentation->offset.x},
                                                         {"y", slot.presentation->offset.y}})},
                      {"scale", slot.presentation->scale},
-                     {"visible", slot.presentation->visible}});
+                     {"visible", slot.presentation->visible},
+                     {"weight", slot.presentation->expression_weight}});
             }
             dialogue_stage_slots.push_back(
                 jsoncons::json::object({{"id", slot.slot.text()},
@@ -271,7 +272,8 @@ jsoncons::json encode_preview_debug_snapshot(
                                  {"expressionId", value.expression_id.text()},
                                  {"appearanceId", value.appearance_id
                                                       ? jsoncons::json(value.appearance_id->text())
-                                                      : jsoncons::json::null()}});
+                                                      : jsoncons::json::null()},
+                                 {"weight", value.expression_weight}});
                         }
                     },
                     *slot.content);

@@ -69,6 +69,7 @@ struct PresentationActor {
     bool presentation_complete = true;
     bool speaking = false;
     std::optional<PresentationActorModel> model = std::nullopt;
+    double expression_weight = 1.0;
     bool operator==(const PresentationActor&) const = default;
 };
 
@@ -231,7 +232,7 @@ struct RoomPresentationVisualCatalog {
     const compiled::AssetResource& asset, const compiled::CharacterDefinition& character,
     const compiled::CharacterPresentationProfile& profile, const CharacterPoseId& pose,
     const CharacterExpressionId& expression, const std::optional<CharacterAppearanceId>& appearance,
-    const std::optional<compiled::CharacterIdle>& idle);
+    const std::optional<compiled::CharacterIdle>& idle, double expression_weight = 1.0);
 
 [[nodiscard]] RoomPresentationVisualCatalog
 build_room_presentation_visual_catalog(const runtime::RuntimeWorld& world,

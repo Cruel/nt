@@ -571,6 +571,42 @@ describe('DialogueEditor', () => {
         }),
       ]);
     });
+
+    const cues = () => {
+      const document = useProjectStore.getState().document as {
+        dialogues: { intro: { data: ReturnType<typeof defaultDialogueData> } };
+      };
+      const block = document.dialogues.intro.data.blocks[0]!;
+      if (block.type !== 'sequence' || block.segments[0]?.type !== 'line')
+        throw new Error('Expected default Dialogue line.');
+      return block.segments[0].cues;
+    };
+    fireEvent.change(screen.getByLabelText('Expression weight'), { target: { value: '0.4' } });
+    await waitFor(() =>
+      expect(cues()[0]).toMatchObject({
+        mutation: { slotId: 'stage', action: 'update', weight: 0.4 },
+      }),
+    );
+    // Rebuilding the line from the presentation controls must keep a speaker cue's weight.
+    fireEvent.change(screen.getByLabelText('Speaker expression override'), {
+      target: { value: 'smile' },
+    });
+    await waitFor(() => expect(screen.getAllByLabelText('Expression weight')).toHaveLength(2));
+    fireEvent.change(screen.getAllByLabelText('Expression weight')[0]!, {
+      target: { value: '0.6' },
+    });
+    fireEvent.change(screen.getAllByLabelText('Expression weight')[1]!, {
+      target: { value: '' },
+    });
+    await waitFor(() => {
+      expect(cues().find((cue) => cue.kind === 'speaker-expression')).toMatchObject({
+        expressionId: 'smile',
+        weight: 0.6,
+      });
+      expect(cues().find((cue) => cue.kind === 'stage')).toMatchObject({
+        mutation: { slotId: 'stage', action: 'update' },
+      });
+    });
     expect(useCommandStore.getState().history.entries.at(-1)?.type).toBe('project.applyPatch');
   });
 

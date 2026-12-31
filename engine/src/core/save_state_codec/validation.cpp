@@ -717,10 +717,10 @@ bool valid_dialogue_character_presentation(
     const CompiledProject& project, const SaveState& save, const CharacterId& character_id,
     const CharacterPresentationProfileId& profile_id, const CharacterPoseId& pose_id,
     const CharacterExpressionId& expression_id,
-    const std::optional<CharacterAppearanceId>& appearance_id) noexcept
+    const std::optional<CharacterAppearanceId>& appearance_id, double expression_weight) noexcept
 {
     auto character = resolved_character(project, save, character_id);
-    if (!character)
+    if (!character || !compiled::valid_expression_weight(expression_weight))
         return false;
     const auto profile = std::find_if(character->profiles.begin(), character->profiles.end(),
                                       [&](const auto& value) { return value.id == profile_id; });
@@ -740,7 +740,7 @@ bool valid_dialogue_stage_state(const CompiledProject& project, const SaveState&
 {
     return valid_dialogue_character_presentation(project, save, state.character, state.profile_id,
                                                  state.pose_id, state.expression_id,
-                                                 state.appearance_id) &&
+                                                 state.appearance_id, state.expression_weight) &&
            state.position <= compiled::ActorPosition::Right && std::isfinite(state.offset.x) &&
            std::isfinite(state.offset.y) && std::isfinite(state.scale) && state.scale > 0.0;
 }
@@ -757,7 +757,7 @@ bool valid_dialogue_media_content(const CompiledProject& project, const SaveStat
             } else {
                 return valid_dialogue_character_presentation(
                     project, save, value.character, value.profile_id, value.pose_id,
-                    value.expression_id, value.appearance_id);
+                    value.expression_id, value.appearance_id, value.expression_weight);
             }
         },
         content);
@@ -1405,7 +1405,8 @@ bool valid_actor_character_state(const CompiledProject& project, const SaveState
                     [&actor](const compiled::CharacterAppearance& value) {
                         return value.id == *actor.appearance;
                     });
-    return expression != character->expressions.end() && appearance_valid && idle_valid;
+    return expression != character->expressions.end() && appearance_valid && idle_valid &&
+           compiled::valid_expression_weight(actor.expression_weight);
 }
 
 bool valid_actor_record(const CompiledProject& project, const SaveState& save,

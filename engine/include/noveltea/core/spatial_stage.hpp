@@ -201,6 +201,8 @@ struct CharacterModelPresentation {
     std::optional<CharacterExpressionId> expression_id = std::nullopt;
     std::optional<CharacterIdleId> idle_id = std::nullopt;
     std::set<AssetId> gesture_libraries = {};
+    // VRM channels that blend over the lower layers instead of replacing them.
+    std::map<std::string, double> expression_blends = {};
     bool operator==(const CharacterModelPresentation&) const = default;
 };
 
@@ -1144,6 +1146,8 @@ struct StageCastEntry {
     std::optional<CharacterExpressionId> expression_id = std::nullopt;
     std::optional<CharacterAppearanceId> appearance_id = std::nullopt;
     std::optional<CharacterIdleId> idle_id = std::nullopt;
+    // Supplied by the focused Character preview; authored cast always uses full intensity.
+    double expression_weight = 1.0;
 };
 
 // Stable derived identity used by cast realization, durable intents, and Save validation.

@@ -16,6 +16,7 @@ import {
   type OwnerPropertyTraitState,
 } from '@/components/properties/OwnerLocalPropertiesEditor';
 import { RecordPropertyArrayDrafts } from '@/components/properties/RecordPropertyArrayDrafts';
+import { ExpressionWeightField } from '@/components/ExpressionWeightField';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -344,6 +345,7 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
     profileId?: string;
     poseId?: string;
     expressionId?: string;
+    weight?: number;
     appearanceId?: string;
     idleId?: string;
     gestureId?: string;
@@ -3063,6 +3065,7 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
                   profileId: previewProfile.id,
                   poseId: previewPose.id,
                   expressionId: previewExpression.id,
+                  weight: selection.weight,
                   appearanceId: previewAppearance?.id,
                   idleId: previewIdle?.id,
                   gestureId: previewGesture?.id,
@@ -3127,6 +3130,10 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
                   </select>
                 </label>
               ))}
+              <ExpressionWeightField
+                value={selection.weight}
+                onChange={(weight) => setPreview({ weight })}
+              />
               <label className="block text-xs">
                 Speech preview level
                 <input

@@ -306,6 +306,7 @@ struct DesiredActorPresentation {
     bool visible = false;
     bool presentation_complete = true;
     bool speaking = false;
+    double expression_weight = 1.0;
     bool operator==(const DesiredActorPresentation&) const = default;
 };
 

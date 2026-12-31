@@ -1008,6 +1008,174 @@ TEST_CASE("direct Dialogue Stage Slots project ordinary Character presentation a
     CHECK_FALSE(unrelated->speaking);
 }
 
+TEST_CASE("Layered Expression weight switches discrete overrides at one half", "[character]")
+{
+    std::ifstream input(
+        std::string(NOVELTEA_SOURCE_DIR) +
+        "/editor/src/renderer/test/fixtures/compiled-project-golden/dialogue-program.json");
+    auto document =
+        noveltea::core::json_access::parse(std::string((std::istreambuf_iterator<char>(input)), {}))
+            .value();
+    auto characters = document["definitions"]["characters"].array_range();
+    auto& hero =
+        *std::ranges::find_if(characters, [](const auto& value) { return value["id"] == "hero"; });
+    // Only visibility distinguishes the three sources: Pose shows, neutral hides, angry shows.
+    hero["profiles"][0]["poses"][0]["layers"][0]["visible"] = true;
+    auto& neutral = hero["expressions"][0];
+    neutral["profiles"][0]["layers"][0]["visible"] = false;
+    auto angry = neutral;
+    angry["id"] = "angry";
+    angry["profiles"][0]["layers"][0]["visible"] = true;
+    hero["expressions"].push_back(std::move(angry));
+    hero["expressions"].push_back(
+        jsoncons::json::object({{"id", "unmapped"}, {"profiles", jsoncons::json::array()}}));
+    auto decoded = decode_compiled_project(document, "weighted-layers.json");
+    REQUIRE(decoded);
+    const auto& project = decoded.value();
+    auto created = SessionState::create(project);
+    REQUIRE(created);
+    auto state = std::move(created).value();
+    const auto visible = [&](const char* expression, double weight) {
+        const ScopedActorKey key{id<StrongId<ScopedActorInstanceTag>>("weighted")};
+        DesiredActorPresentation actor{key,
+                                       state.session_presentation_owner(),
+                                       id<CharacterId>("hero"),
+                                       id<CharacterPresentationProfileId>("stage"),
+                                       id<CharacterPoseId>("default"),
+                                       id<CharacterExpressionId>(expression),
+                                       std::nullopt,
+                                       std::nullopt,
+                                       {},
+                                       true};
+        actor.expression_weight = weight;
+        REQUIRE(state.set_actor(project, std::move(actor)));
+        const auto snapshot = project_snapshot(project, state);
+        REQUIRE(snapshot);
+        const auto found = std::ranges::find(snapshot.value().actors, ActorPresentationKey{key},
+                                             &PresentationActor::key);
+        REQUIRE(found != snapshot.value().actors.end());
+        CHECK(found->expression_weight == weight);
+        return found->layers.at(0).visible;
+    };
+    CHECK(visible("angry", 1.0));
+    CHECK(visible("angry", 0.5));
+    CHECK_FALSE(visible("angry", 0.49)); // The default Expression lies beneath.
+    CHECK_FALSE(visible("angry", 0.0));
+    CHECK_FALSE(visible("neutral", 0.5));
+    CHECK(visible("neutral", 0.0));        // The Pose lies beneath the default Expression.
+    CHECK_FALSE(visible("unmapped", 0.0)); // Fallback to the default is not scaled.
+}
+
+TEST_CASE("Model Expression weight scales morphs, VRM expressions and Materials",
+          "[character][vrm]")
+{
+    const auto material = id<MaterialId>("skin");
+    const auto other = id<MaterialId>("glow");
+    const auto application = [&](const MaterialId& target, double value) {
+        return compiled::MaterialApplication{target,
+                                             {{"u_blush", compiled::MaterialParameterType::Float,
+                                               compiled::MaterialApplicationLiteralSource{value}}},
+                                             {}};
+    };
+    auto prepared = std::make_shared<PreparedModel>();
+    prepared->nodes.resize(1);
+    auto& expressions = prepared->vrm.emplace().expressions;
+    expressions["happy"].morph_binds.push_back({0, 1, 1});
+    expressions["wink"].is_binary = true;
+    expressions["wink"].morph_binds.push_back({0, 2, 1});
+    expressions["muffle"].override_blink = ModelExpressionOverride::Blend;
+    expressions["blink"].is_binary = true;
+    expressions["blink"].morph_binds.push_back({0, 3, 1});
+
+    const auto asset_id = id<AssetId>("avatar");
+    ModelSpawnScene scene{.name = "main",
+                          .model = Model{asset_id, {0, std::nullopt, false, {}}, {}, {}}};
+    scene.model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true}};
+    auto& catalog = *scene.model.playback_catalog;
+    catalog.parents.emplace(1);
+    catalog.morph_channels = {{0, 0}, {0, 1}, {0, 2}, {0, 3}};
+    catalog.morph_keys = {{"smile", {{0, 0}}}};
+    catalog.vrm_expression_keys = std::set<std::string>{"happy", "wink", "muffle", "blink"};
+    scene.roots = {0};
+    scene.node_materials = {{0, {0, 1}}};
+    scene.texture_keys = {{"face", 0}, {"eyes", 1}};
+    compiled::AssetResource asset{asset_id};
+    asset.kind = compiled::AssetKind::Model;
+    asset.model_spawn = std::make_shared<const ModelSpawnCatalog>(
+        ModelSpawnCatalog{0, {std::move(scene)}, "revision"});
+
+    const auto fixture = dialogue_fixture();
+    auto character = *fixture.find_character(id<CharacterId>("hero"));
+    const auto profile_id = id<CharacterPresentationProfileId>("world");
+    compiled::CharacterPose pose{character.profiles.front().default_pose_id, {}};
+    pose.model.emplace().morph_weights = {{"smile", .2}};
+    compiled::CharacterPresentationProfile profile{profile_id, {}, pose.id, {pose}, {}, {}};
+    profile.model = compiled::CharacterModelProfile{.asset = asset_id};
+    profile.model->material_overrides = {{"face", application(material, 0)},
+                                         {"eyes", application(material, 0)}};
+    compiled::CharacterProfileLayerOverrides overrides{profile_id, {}};
+    auto& patch = overrides.model.emplace();
+    patch.morph_weights = {{"smile", 1.}};
+    patch.expression_weights = {{"happy", .8}, {"wink", .8}, {"muffle", .8}, {"blink", 1.}};
+    patch.material_overrides = {{"face", application(material, 1)},
+                                {"eyes", application(other, 1)}};
+    character.expressions.push_back({id<CharacterExpressionId>("glad"), {overrides}});
+
+    const auto resolve = [&](double weight) {
+        auto resolved = resolve_focused_character_model(asset, character, profile, pose.id,
+                                                        id<CharacterExpressionId>("glad"),
+                                                        std::nullopt, std::nullopt, weight);
+        if (!resolved)
+            for (const auto& diagnostic : resolved.error())
+                UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+        REQUIRE(resolved);
+        return std::move(resolved).value().attachment;
+    };
+    const auto morphs = [&](const Model& model) {
+        ModelPoseInputs inputs{prepared,
+                               std::make_shared<std::vector<std::optional<PreparedModelBounds>>>(),
+                               {},
+                               {},
+                               {}};
+        inputs.morph_defaults = {{{0, 0}, 0}, {{0, 1}, 0}, {{0, 2}, 0}, {{0, 3}, 0}};
+        REQUIRE(sample_character_model_playback_inputs(inputs, *model.character, ModelPlayback{}));
+        const auto occurrence = StageOccurrenceId::from_number(1);
+        StageEvaluationSamples samples;
+        samples.model_pose_inputs.emplace(occurrence,
+                                          std::make_shared<const ModelPoseInputs>(inputs));
+        auto evaluated = evaluate_sampled_model_morphs(model, occurrence, samples, true);
+        REQUIRE(evaluated);
+        return std::move(evaluated).value();
+    };
+    const auto blush = [&](const Model& model, std::uint32_t slot) {
+        const auto& applied = *model.material_overrides.at(slot).application;
+        return std::pair{applied.material,
+                         std::get<double>(std::get<compiled::MaterialApplicationLiteralSource>(
+                                              applied.parameters.at(0).source)
+                                              .value)};
+    };
+    struct Row {
+        double weight, smile, happy, wink, blink;
+    };
+    // `wink` crosses its threshold at .8 * weight; `muffle` attenuates `blink` before its own.
+    for (const auto& row : std::vector<Row>{{1, 1, .8, 1, 0},
+                                            {.7, .76, .56, 1, 0},
+                                            {.6, .68, .48, 0, 0},
+                                            {.25, .4, .2, 0, 0},
+                                            {0, .2, 0, 0, 0}}) {
+        CAPTURE(row.weight);
+        const auto model = resolve(row.weight);
+        const auto sampled = morphs(model);
+        CHECK(sampled.at({0, 0}) == Catch::Approx(row.smile));
+        CHECK(sampled.at({0, 1}) == Catch::Approx(row.happy));
+        CHECK(sampled.at({0, 2}) == Catch::Approx(row.wink));
+        CHECK(sampled.at({0, 3}) == Catch::Approx(row.blink));
+        CHECK(blush(model, 0) == std::pair{material, row.weight});
+        CHECK(blush(model, 1) ==
+              (row.weight >= .5 ? std::pair{other, 1.} : std::pair{material, 0.}));
+    }
+}
+
 TEST_CASE("camera Focus capture freezes Room occurrence and Anchor bounds in logical world space")
 {
     const auto project = focus_fixture();

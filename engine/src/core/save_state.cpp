@@ -592,7 +592,7 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
         add_stage_feature(SavedActorPresentation{
             *key.value_if(), **owner.value_if(), actor.character, actor.profile, actor.pose,
             actor.expression, actor.appearance, actor.idle, actor.placement, actor.visible,
-            actor.presentation_complete});
+            actor.presentation_complete, actor.expression_weight});
     }
     for (const auto& prop : session.presentation_props()) {
         auto owner = save_presentation_owner(session, frame_ids, prop.owner);

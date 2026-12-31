@@ -1271,6 +1271,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 cast["appearanceId"] = *options.character_appearance;
             if (options.character_idle)
                 cast["idleId"] = *options.character_idle;
+            if (options.character_expression_weight)
+                cast["weight"] = *options.character_expression_weight;
             const auto stage_id = options.id;
             project["stages"][stage_id] =
                 Json::object({{"id", stage_id},
@@ -3460,6 +3462,13 @@ jsoncons::json prepare_editor_focused_working(std::string_view request_text,
             options.character_profile = string(inputs, "profileId");
             options.character_pose = string(inputs, "poseId");
             options.character_expression = string(inputs, "expressionId");
+            if (inputs.contains("weight")) {
+                const auto& weight = inputs.at("weight");
+                if (!weight.is_number() ||
+                    !core::compiled::valid_expression_weight(weight.as<double>()))
+                    throw Failure(4, "Character preview Expression weight must be 0 to 1.");
+                options.character_expression_weight = weight.as<double>();
+            }
             if (inputs.contains("appearanceId"))
                 options.character_appearance = string(inputs, "appearanceId");
             if (inputs.contains("idleId"))

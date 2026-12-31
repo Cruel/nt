@@ -24,6 +24,7 @@ struct ActorView {
     ActorLogicalPlacement placement;
     bool visible;
     bool presentation_complete;
+    double expression_weight = 1.0;
 };
 
 struct SceneLayoutView {

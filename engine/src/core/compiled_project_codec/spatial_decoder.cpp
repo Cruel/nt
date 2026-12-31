@@ -4101,7 +4101,7 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                             if (!decoder.object(item, p,
                                                 {"id", "node", "character", "condition", "visible",
                                                  "profileId", "poseId", "expressionId",
-                                                 "appearanceId", "idleId"}))
+                                                 "appearanceId", "idleId", "weight"}))
                                 return std::nullopt;
                             const auto* id = decoder.member(item, "id", p);
                             const auto* node = decoder.member(item, "node", p);
@@ -4136,6 +4136,10 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                             optional_id("expressionId", result.expression_id);
                             optional_id("appearanceId", result.appearance_id);
                             optional_id("idleId", result.idle_id);
+                            std::optional<double> weight;
+                            if (!decode_expression_weight(decoder, item, p, weight))
+                                return std::nullopt;
+                            result.expression_weight = weight.value_or(1.0);
                             return result;
                         });
                     if (!cast)

@@ -13,7 +13,7 @@ import {
   compositionSignalsSchema,
   compositionSurfacesSchema,
 } from './authoring-composition-contract';
-import { entityIdSchema, layoutContractIdSchema } from './authoring-common';
+import { entityIdSchema, expressionWeightSchema, layoutContractIdSchema } from './authoring-common';
 import { materialCurveValueSchema, materialGradientValueSchema } from './authoring-shaders';
 import {
   layered2dBlinkSchema,
@@ -1863,6 +1863,7 @@ const transitionGroupChildSchema = z.discriminatedUnion('kind', [
     poseId: id.nullable(),
     position: z.enum(['left', 'center', 'right', 'custom']),
     scale: finiteNumber.positive(),
+    weight: expressionWeightSchema,
     slotId: id,
   }),
   strict({
@@ -1955,6 +1956,7 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     poseId: id.nullable(),
     position: z.enum(['left', 'center', 'right', 'custom']),
     scale: finiteNumber.positive(),
+    weight: expressionWeightSchema,
     skippable: z.boolean(),
     slotId: id,
     transition: z.enum(['none', 'fade', 'slide']),
@@ -2639,6 +2641,7 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
     expressionId: id,
     id,
     kind: z.literal('speaker-expression'),
+    weight: expressionWeightSchema,
     position: dialogueCuePositionSchema,
   }),
   strict({
@@ -2655,6 +2658,7 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
       position: z.enum(['left', 'center', 'right']).optional(),
       profileId: id.optional(),
       scale: finiteNumber.positive().optional(),
+      weight: expressionWeightSchema,
       slotId: id,
     }),
   }),
@@ -2672,6 +2676,7 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
             character: characterReferenceSchema,
             expressionId: id,
             kind: z.literal('character'),
+            weight: expressionWeightSchema,
             poseId: id,
             profileId: id,
           }),
@@ -3006,6 +3011,7 @@ const dialogueDefinitionSchema = strict({
         position: z.enum(['left', 'center', 'right']),
         profileId: id,
         scale: finiteNumber.positive(),
+        weight: expressionWeightSchema,
         visible: z.boolean(),
       }).nullable(),
       speakerSync: z.boolean(),
@@ -3022,6 +3028,7 @@ const dialogueDefinitionSchema = strict({
             character: characterReferenceSchema,
             expressionId: id,
             kind: z.literal('character'),
+            weight: expressionWeightSchema,
             poseId: id,
             profileId: id,
           }),
@@ -4241,6 +4248,7 @@ export const compiledProjectWireSchema = strict({
                 expressionId: id.optional(),
                 appearanceId: id.optional(),
                 idleId: id.optional(),
+                weight: expressionWeightSchema,
                 visible: z.boolean().optional(),
               }),
             )
