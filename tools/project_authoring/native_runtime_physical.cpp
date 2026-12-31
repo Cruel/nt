@@ -492,6 +492,7 @@ void prepare_runtime_speech(Json& artifact, const Json& project, const Json& rev
                 asset["speechTiming"] = true;
         auto& count = artifact["manifestPreview"]["entryCount"];
         count = count.as<std::size_t>() + 1;
+        artifact["manifestPreview"]["assetCount"] = artifact["fileEntries"].size();
     }
     artifact["gameplayJson"] = json_access::dump(compiled);
 }
