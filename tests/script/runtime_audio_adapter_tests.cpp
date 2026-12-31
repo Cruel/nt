@@ -5849,59 +5849,121 @@ TEST_CASE("Voice Playhead samples track exact occurrences across simultaneous vo
     CHECK(s1.operation == op1);
     CHECK(s2.operation == op2);
     CHECK(s1.playback_generation != s2.playback_generation);
+    CHECK(s1.start_sequence > 0);
+    CHECK(s2.start_sequence > s1.start_sequence);
     CHECK(s1.physical_asset == physical_a_en);
     CHECK(s2.physical_asset == physical_b_en);
     CHECK(s1.speaker == alice);
     CHECK(s2.speaker == alice);
+    CHECK(s1.speech_sync);
+    CHECK(s2.speech_sync);
     CHECK(s1.active);
     CHECK(s1.playing);
     CHECK(s2.active);
     CHECK(s2.playing);
     CHECK(*s1.position_ms == Catch::Approx(120.0));
     CHECK(*s2.position_ms == Catch::Approx(250.0));
-    CHECK(adapter.voice_playheads().size() == 2);
+    // Per-occurrence RMS stays isolated between simultaneous recordings by the same speaker.
+    REQUIRE(s1.rms.has_value());
+    REQUIRE(s2.rms.has_value());
+    CHECK(*s1.rms == Catch::Approx(0.4F));
+    CHECK(*s2.rms == Catch::Approx(0.7F));
+    CHECK(s1.eligible());
+    CHECK(s2.eligible());
+    const auto selected_initial = adapter.select_voice_playhead(alice);
+    REQUIRE(selected_initial.has_value());
+    CHECK(selected_initial->operation == op2);
+    const auto all_initial = adapter.voice_playheads();
+    CHECK(all_initial.size() == 2);
+    const auto* core_selected = core::select_voice_playhead(all_initial, alice);
+    REQUIRE(core_selected != nullptr);
+    CHECK(core_selected->operation == op2);
     CHECK_FALSE(adapter.voice_playhead(sfx_op).available());
     CHECK_FALSE(adapter.voice_playhead(op1, s1.playback_generation + 99).available());
 
     // Speaker-level SpeechSignalFrame remains unchanged alongside playheads.
     CHECK(adapter.take_speech_frame().sample(alice).voice_rms == Catch::Approx(0.7));
 
-    // Pause keeps active=true and position, while setting playing=false on affected clocks.
+    // Pause keeps active=true and position, while setting playing=false and dropping eligibility
+    // and RMS on affected clocks; an unpaused unscaled Voice remains selected.
     adapter.set_gameplay_paused(true);
     const auto paused_s1 = adapter.voice_playhead(op1);
     const auto unscaled_s2 = adapter.voice_playhead(op2);
     REQUIRE(paused_s1.available());
     CHECK(paused_s1.active);
     CHECK_FALSE(paused_s1.playing);
+    CHECK_FALSE(paused_s1.eligible());
+    CHECK_FALSE(paused_s1.rms.has_value());
     CHECK(*paused_s1.position_ms == Catch::Approx(120.0));
     REQUIRE(unscaled_s2.available());
     CHECK(unscaled_s2.playing);
+    CHECK(unscaled_s2.eligible());
+    REQUIRE(unscaled_s2.rms.has_value());
+    CHECK(*unscaled_s2.rms == Catch::Approx(0.7F));
+    const auto selected_paused = adapter.select_voice_playhead(alice);
+    REQUIRE(selected_paused.has_value());
+    CHECK(selected_paused->operation == op2);
     adapter.set_gameplay_paused(false);
 
     fake->output_suspended = true;
     CHECK_FALSE(adapter.voice_playhead(op1).playing);
     CHECK(adapter.voice_playhead(op1).active);
+    CHECK_FALSE(adapter.voice_playhead(op1).eligible());
+    CHECK_FALSE(adapter.select_voice_playhead(alice).has_value());
     fake->output_suspended = false;
 
-    // Missing or non-finite backend positions produce unavailable samples.
+    // Missing or non-finite backend positions keep available() false while preserving eligibility,
+    // start_sequence, and isolated per-occurrence RMS so selection never drops to an older Voice.
+    const auto seq1 = s1.start_sequence;
+    const auto seq2 = s2.start_sequence;
     fake->missing_position_voices.insert(v1);
-    CHECK_FALSE(adapter.voice_playhead(op1).available());
+    const auto missing_pos_s1 = adapter.voice_playhead(op1);
+    CHECK(missing_pos_s1.status == core::VoicePlayheadStatus::Unavailable);
+    CHECK_FALSE(missing_pos_s1.available());
+    CHECK(missing_pos_s1.active);
+    CHECK(missing_pos_s1.eligible());
+    CHECK(missing_pos_s1.start_sequence == seq1);
+    REQUIRE(missing_pos_s1.rms.has_value());
+    CHECK(*missing_pos_s1.rms == Catch::Approx(0.4F));
     fake->missing_position_voices.erase(v1);
     fake->positions_ms[v1] = std::numeric_limits<double>::quiet_NaN();
     CHECK_FALSE(adapter.voice_playhead(op1).available());
+    CHECK(adapter.voice_playhead(op1).eligible());
     fake->positions_ms[v1] = -5.0;
     CHECK_FALSE(adapter.voice_playhead(op1).available());
+    CHECK(adapter.voice_playhead(op1).eligible());
     fake->positions_ms[v1] = 150.0;
     CHECK(adapter.voice_playhead(op1).available());
 
-    // Pending seeks withhold pre-seek positions until the seek outcome settles.
+    // Non-finite or negative backend RMS is suppressed without dropping eligibility.
+    fake->speech_levels[v1] = std::numeric_limits<float>::quiet_NaN();
+    CHECK_FALSE(adapter.voice_playhead(op1).rms.has_value());
+    CHECK(adapter.voice_playhead(op1).eligible());
+    fake->speech_levels[v1] = -0.2F;
+    CHECK_FALSE(adapter.voice_playhead(op1).rms.has_value());
+    fake->speech_levels[v1] = 0.4F;
+
+    // Pending seeks withhold pre-seek positions while keeping the occurrence eligible with its
+    // start_sequence and per-occurrence RMS, and preserve start_sequence across settlement.
     REQUIRE(adapter.seek(core::AudioSeekOperation{
         .generation = 1,
         .target = core::AudioPurposeOperationTarget{core::compiled::AudioPurpose::Voice,
                                                     session_audio_owner()},
         .time_ms = 400}));
-    CHECK_FALSE(adapter.voice_playhead(op1).available());
-    CHECK_FALSE(adapter.voice_playhead(op2).available());
+    const auto seeking_s2 = adapter.voice_playhead(op2);
+    CHECK(seeking_s2.status == core::VoicePlayheadStatus::Unavailable);
+    CHECK_FALSE(seeking_s2.available());
+    CHECK(seeking_s2.eligible());
+    CHECK(seeking_s2.start_sequence == seq2);
+    REQUIRE(seeking_s2.rms.has_value());
+    CHECK(*seeking_s2.rms == Catch::Approx(0.7F));
+    CHECK(adapter.voice_playheads().size() == 2);
+    const auto selected_seeking = adapter.select_voice_playhead(alice);
+    REQUIRE(selected_seeking.has_value());
+    CHECK(selected_seeking->operation == op2);
+    CHECK_FALSE(selected_seeking->available());
+    REQUIRE(selected_seeking->rms.has_value());
+    CHECK(*selected_seeking->rms == Catch::Approx(0.7F));
     REQUIRE(fake->seek_requests.size() == 2);
     fake->positions_ms[v1] = 400.0;
     fake->positions_ms[v2] = 400.0;
@@ -5913,13 +5975,17 @@ TEST_CASE("Voice Playhead samples track exact occurrences across simultaneous vo
     adapter.poll_preparations();
     CHECK(*adapter.voice_playhead(op1).position_ms == Catch::Approx(400.0));
     CHECK(*adapter.voice_playhead(op2).position_ms == Catch::Approx(400.0));
+    CHECK(adapter.voice_playhead(op1).start_sequence == seq1);
+    CHECK(adapter.voice_playhead(op2).start_sequence == seq2);
 
-    // Locale replacement suspends the old recording's playhead and advances generation on resume.
+    // Locale replacement suspends the old recording's playhead, advances generation on resume,
+    // and preserves start_sequence.
     const auto pre_locale_gen = s1.playback_generation;
     resolver.map.insert_or_assign(logical_a,
                                   std::pair{physical_a_ja, "project:/audio/voice-a-ja.ogg"});
     adapter.begin_locale_audio_transition(1);
     CHECK_FALSE(adapter.voice_playhead(op1).available());
+    CHECK_FALSE(adapter.voice_playhead(op1).eligible());
     CHECK(adapter.voice_playhead(op2).available());
     published_audio.run_until_idle();
     adapter.poll_preparations();
@@ -5927,6 +5993,7 @@ TEST_CASE("Voice Playhead samples track exact occurrences across simultaneous vo
     REQUIRE(post_locale.available());
     CHECK(post_locale.physical_asset == physical_a_ja);
     CHECK(post_locale.playback_generation != pre_locale_gen);
+    CHECK(post_locale.start_sequence == seq1);
     CHECK_FALSE(adapter.voice_playhead(op1, pre_locale_gen).available());
 
     // Candidate replacement guards predecessor/candidate samples across reject and admit.
@@ -5988,6 +6055,19 @@ TEST_CASE("Voice Playhead samples track exact occurrences across simultaneous vo
     CHECK(adapter.has_active_line_voice(alice, session_audio_owner()));
     CHECK_FALSE(adapter.has_active_line_voice(bob, session_audio_owner()));
     CHECK_FALSE(adapter.has_active_line_voice(std::nullopt, session_audio_owner()));
+    // speechSync: false barks are excluded from eligible Voice selection.
+    const auto bark_sample = adapter.voice_playhead(bark_op);
+    CHECK_FALSE(bark_sample.speech_sync);
+    CHECK_FALSE(bark_sample.eligible());
+    CHECK_FALSE(bark_sample.rms.has_value());
+    CHECK_FALSE(adapter.select_voice_playhead(alice).has_value());
+    CHECK(core::select_voice_playhead(adapter.voice_playheads(), alice) == nullptr);
+    const auto bark_voice = fake->next_voice - 1;
+    fake->missing_position_voices.insert(bark_voice);
+    const auto without_bark_pos = adapter.voice_playheads();
+    CHECK(std::ranges::none_of(without_bark_pos,
+                               [&](const auto& sample) { return sample.operation == bark_op; }));
+    fake->missing_position_voices.erase(bark_voice);
     const auto narr_op = core::AudioOperationId::from_number(15);
     REQUIRE(adapter.apply(core::AudioOperation{.id = narr_op,
                                                .action = core::compiled::AudioAction::Play,
@@ -6004,4 +6084,175 @@ TEST_CASE("Voice Playhead samples track exact occurrences across simultaneous vo
                                            .audio_owner = session_audio_owner(),
                                            .target = core::AudioPlaybackOperationTarget{bark_op}}));
     CHECK_FALSE(adapter.has_active_line_voice(alice, session_audio_owner()));
+}
+
+TEST_CASE("Queued synchronized Dialogue Voice starting after higher-ID Lua Voice wins by "
+          "start_sequence across seeks and textLocale replacement",
+          "[voice-playhead][speech-signal]")
+{
+    assets::AssetManager assets;
+    assets.mount("project", std::make_shared<assets::MemoryAssetSource>());
+    auto backend = std::make_unique<FakeAudioBackend>();
+    auto* fake_ptr = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(assets));
+    assets.bind_audio_loader(&audio);
+    PublishedAudioAssets published_audio(assets);
+
+    struct MappedVoiceResolver final : RuntimeAudioAssetResolver {
+        std::map<core::AssetId, std::pair<core::AssetId, std::string>> map;
+
+        [[nodiscard]] std::optional<std::string>
+        resolve(const core::AssetId& asset, core::compiled::AudioPurpose) const override
+        {
+            const auto found = map.find(asset);
+            return found == map.end() ? std::nullopt : std::optional{found->second.second};
+        }
+
+        [[nodiscard]] std::optional<core::AssetId>
+        physical_asset(const core::AssetId& asset, core::compiled::AudioPurpose) const override
+        {
+            const auto found = map.find(asset);
+            return found == map.end() ? std::nullopt : std::optional{found->second.first};
+        }
+    } resolver;
+
+    const auto logical_dlg = core::AssetId::create("voice-dlg").value();
+    const auto physical_dlg_en = core::AssetId::create("voice-dlg-en").value();
+    const auto physical_dlg_ja = core::AssetId::create("voice-dlg-ja").value();
+    const auto logical_lua = core::AssetId::create("voice-lua").value();
+    const auto physical_lua_en = core::AssetId::create("voice-lua-en").value();
+    resolver.map.insert_or_assign(logical_dlg,
+                                  std::pair{physical_dlg_en, "project:/audio/voice-dlg-en.ogg"});
+    resolver.map.insert_or_assign(logical_lua,
+                                  std::pair{physical_lua_en, "project:/audio/voice-lua-en.ogg"});
+    assets::MandatoryPublicationScope extra_leases(assets, assets::AssetLeaseLookupScope::Runtime);
+    {
+        std::vector<assets::StructuredAssetRequestDescriptor> requests;
+        for (const auto* path :
+             {"project:/audio/voice-dlg-en.ogg", "project:/audio/voice-dlg-ja.ogg",
+              "project:/audio/voice-lua-en.ogg"}) {
+            assets::AudioAssetRequest req{
+                .path = path, .mode = AudioLoadMode::Auto, .kind = AudioClipKind::Voice};
+            requests.push_back({.request = req,
+                                .cache_key = assets::make_audio_cache_key(
+                                    req, assets.source_generation_on_owner())});
+        }
+        assets::MandatoryAssetRequestGroup group(assets, std::move(requests));
+        published_audio.run_until_idle();
+        group.poll_on_owner();
+        auto ready = group.take_ready_leases_on_owner();
+        REQUIRE(ready);
+        auto tx = extra_leases.begin_transaction_on_owner(std::move(*ready),
+                                                          assets.source_generation_on_owner());
+        REQUIRE(tx.commit_on_owner(false));
+    }
+
+    RuntimeAudioAdapter adapter(audio, resolver, assets);
+    const auto alice = core::CharacterId::create("alice").value();
+    const auto dlg_owner = core::PresentationOwner{
+        core::DialoguePresentationOwner{std::bit_cast<core::FlowFrameId>(std::uint64_t{7}),
+                                        core::DialogueId::create("dlg-order").value()}};
+    // Mirror RuntimeSession queueing: Dialogue Voice allocated its ID earlier (1), while Lua
+    // Voice allocated a higher ID (50) and actually began playback first.
+    const auto dlg_op = core::AudioOperationId::from_number(1);
+    const auto lua_op = core::AudioOperationId::from_number(50);
+
+    REQUIRE(adapter.apply(core::AudioOperation{.id = lua_op,
+                                               .action = core::compiled::AudioAction::Play,
+                                               .purpose = core::compiled::AudioPurpose::Voice,
+                                               .audio_owner = session_audio_owner(),
+                                               .asset = logical_lua,
+                                               .speaker = alice,
+                                               .speech_sync = true}));
+    const auto lua_voice = fake_ptr->next_voice - 1;
+    fake_ptr->positions_ms[lua_voice] = 100.0;
+    fake_ptr->speech_levels[lua_voice] = 0.85F;
+
+    REQUIRE(adapter.apply(core::AudioOperation{.id = dlg_op,
+                                               .action = core::compiled::AudioAction::Play,
+                                               .purpose = core::compiled::AudioPurpose::Voice,
+                                               .audio_owner = dlg_owner,
+                                               .asset = logical_dlg,
+                                               .speaker = alice,
+                                               .speech_sync = true}));
+    const auto dlg_voice = fake_ptr->next_voice - 1;
+    fake_ptr->positions_ms[dlg_voice] = 40.0;
+    fake_ptr->speech_levels[dlg_voice] = 0.30F;
+
+    const auto lua_sample = adapter.voice_playhead(lua_op);
+    const auto dlg_sample = adapter.voice_playhead(dlg_op);
+    REQUIRE(lua_sample.eligible());
+    REQUIRE(dlg_sample.eligible());
+    CHECK(dlg_sample.start_sequence > lua_sample.start_sequence);
+    const auto dlg_seq = dlg_sample.start_sequence;
+    const auto lua_seq = lua_sample.start_sequence;
+
+    const auto winner_initial = adapter.select_voice_playhead(alice);
+    REQUIRE(winner_initial.has_value());
+    CHECK(winner_initial->operation == dlg_op);
+    CHECK(*winner_initial->rms == Catch::Approx(0.30F));
+    CHECK(core::select_voice_playhead(adapter.voice_playheads(), alice)->operation == dlg_op);
+
+    // Pending seek on only the Dialogue Voice drops position_ms while the louder, higher-ID Lua
+    // Voice keeps a valid position_ms; Dialogue Voice must keep winning with its isolated RMS.
+    REQUIRE(adapter.seek(core::AudioSeekOperation{
+        .generation = 1,
+        .target = core::AudioPurposeOperationTarget{core::compiled::AudioPurpose::Voice, dlg_owner},
+        .time_ms = 220}));
+    const auto winner_seeking = adapter.select_voice_playhead(alice);
+    REQUIRE(winner_seeking.has_value());
+    CHECK(winner_seeking->operation == dlg_op);
+    CHECK_FALSE(winner_seeking->available());
+    CHECK(winner_seeking->eligible());
+    CHECK(winner_seeking->start_sequence == dlg_seq);
+    REQUIRE(winner_seeking->rms.has_value());
+    CHECK(*winner_seeking->rms == Catch::Approx(0.30F));
+    CHECK(core::select_voice_playhead(adapter.voice_playheads(), alice)->operation == dlg_op);
+
+    REQUIRE(fake_ptr->seek_requests.size() == 1);
+    fake_ptr->positions_ms[dlg_voice] = 220.0;
+    fake_ptr->seek_outcomes.push_back(
+        AudioSeekOutcome{.generation = fake_ptr->seek_requests[0].generation,
+                         .voice = fake_ptr->seek_requests[0].voice,
+                         .status = AudioSeekStatus::Applied});
+    fake_ptr->seek_requests.clear();
+    adapter.poll_preparations();
+    const auto winner_after_seek = adapter.select_voice_playhead(alice);
+    REQUIRE(winner_after_seek.has_value());
+    CHECK(winner_after_seek->operation == dlg_op);
+    CHECK(winner_after_seek->available());
+    CHECK(winner_after_seek->start_sequence == dlg_seq);
+    CHECK(*winner_after_seek->position_ms == Catch::Approx(220.0));
+
+    // textLocale replacement advances playback_generation and updates physical_asset, while
+    // preserving start_sequence so the Dialogue Voice still outranks the Lua Voice.
+    const auto pre_locale_gen = winner_after_seek->playback_generation;
+    resolver.map.insert_or_assign(logical_dlg,
+                                  std::pair{physical_dlg_ja, "project:/audio/voice-dlg-ja.ogg"});
+    adapter.begin_locale_audio_transition(1);
+    published_audio.run_until_idle();
+    adapter.poll_preparations();
+
+    const auto winner_after_locale = adapter.select_voice_playhead(alice);
+    REQUIRE(winner_after_locale.has_value());
+    CHECK(winner_after_locale->operation == dlg_op);
+    CHECK(winner_after_locale->physical_asset == physical_dlg_ja);
+    CHECK(winner_after_locale->playback_generation != pre_locale_gen);
+    CHECK(winner_after_locale->start_sequence == dlg_seq);
+    CHECK(adapter.voice_playhead(lua_op).start_sequence == lua_seq);
+    CHECK(core::select_voice_playhead(adapter.voice_playheads(), alice)->operation == dlg_op);
+
+    // A newer speechSync: false bark must not displace the eligible synchronized Dialogue Voice.
+    const auto bark_op = core::AudioOperationId::from_number(99);
+    REQUIRE(adapter.apply(core::AudioOperation{.id = bark_op,
+                                               .action = core::compiled::AudioAction::Play,
+                                               .purpose = core::compiled::AudioPurpose::Voice,
+                                               .audio_owner = session_audio_owner(),
+                                               .asset = logical_lua,
+                                               .speaker = alice,
+                                               .speech_sync = false}));
+    CHECK(adapter.voice_playhead(bark_op).start_sequence > dlg_seq);
+    CHECK(adapter.select_voice_playhead(alice)->operation == dlg_op);
+    CHECK(core::select_voice_playhead(adapter.voice_playheads(), alice)->operation == dlg_op);
 }

@@ -245,6 +245,43 @@ core::SpeechSignalFrame RuntimeAudioAdapter::take_speech_frame()
 }
 
 core::VoicePlayheadSample
+RuntimeAudioAdapter::build_voice_playhead(const ActiveTrack& active) const noexcept
+{
+    const bool paused = should_pause(active.pause_policy, active.owner) || m_audio.paused() ||
+                        m_audio.audio_output_suspended();
+    const bool seek_pending = std::ranges::any_of(
+        m_live_seeks, [&](const LiveSeek& seek) { return seek.track == active.track; });
+    std::optional<double> position_ms = std::nullopt;
+    if (!seek_pending) {
+        if (const auto position = m_audio.track_position_ms(active.track);
+            position && std::isfinite(*position) && *position >= 0.0) {
+            position_ms = *position;
+        }
+    }
+    std::optional<float> rms = std::nullopt;
+    if (active.speech_sync && !paused) {
+        if (const auto sample = m_audio.track_voice_rms(active.track);
+            sample && std::isfinite(sample->rms) && sample->rms >= 0.0F) {
+            rms = sample->rms;
+        }
+    }
+    return core::VoicePlayheadSample{
+        .operation = active.operation,
+        .playback_generation = active.playhead_generation,
+        .start_sequence = active.start_sequence,
+        .physical_asset = active.physical_asset,
+        .speaker = active.speaker,
+        .speech_sync = active.speech_sync,
+        .status = position_ms ? core::VoicePlayheadStatus::Active
+                              : core::VoicePlayheadStatus::Unavailable,
+        .active = true,
+        .playing = !paused,
+        .position_ms = position_ms,
+        .rms = rms,
+    };
+}
+
+core::VoicePlayheadSample
 RuntimeAudioAdapter::voice_playhead(core::AudioOperationId operation,
                                     std::optional<std::uint64_t> expected_generation) const noexcept
 {
@@ -263,25 +300,7 @@ RuntimeAudioAdapter::voice_playhead(core::AudioOperationId operation,
         return unavailable;
     if (!m_audio.track_active(active.track))
         return unavailable;
-    const bool seek_pending = std::ranges::any_of(
-        m_live_seeks, [&](const LiveSeek& seek) { return seek.track == active.track; });
-    if (seek_pending)
-        return unavailable;
-    const auto position = m_audio.track_position_ms(active.track);
-    if (!position || !std::isfinite(*position) || *position < 0.0)
-        return unavailable;
-    const bool paused = should_pause(active.pause_policy, active.owner) || m_audio.paused() ||
-                        m_audio.audio_output_suspended();
-    return core::VoicePlayheadSample{
-        .operation = active.operation,
-        .playback_generation = active.playhead_generation,
-        .physical_asset = active.physical_asset,
-        .speaker = active.speaker,
-        .status = core::VoicePlayheadStatus::Active,
-        .active = true,
-        .playing = !paused,
-        .position_ms = *position,
-    };
+    return build_voice_playhead(active);
 }
 
 std::vector<core::VoicePlayheadSample> RuntimeAudioAdapter::voice_playheads() const
@@ -290,13 +309,39 @@ std::vector<core::VoicePlayheadSample> RuntimeAudioAdapter::voice_playheads() co
     if (m_retained_predecessor)
         return samples;
     for (const auto& active : m_active) {
-        if (active.purpose != core::compiled::AudioPurpose::Voice)
+        if (active.purpose != core::compiled::AudioPurpose::Voice || active.stopping ||
+            active.locale_suspended || !m_audio.track_active(active.track)) {
             continue;
-        auto sample = voice_playhead(active.operation);
-        if (sample.available())
+        }
+        auto sample = build_voice_playhead(active);
+        if (sample.available() || sample.eligible())
             samples.push_back(std::move(sample));
     }
     return samples;
+}
+
+std::optional<core::VoicePlayheadSample>
+RuntimeAudioAdapter::select_voice_playhead(const core::CharacterId& speaker) const noexcept
+{
+    if (m_retained_predecessor)
+        return std::nullopt;
+    const ActiveTrack* selected = nullptr;
+    for (const auto& active : m_active) {
+        if (active.purpose != core::compiled::AudioPurpose::Voice || !active.speech_sync ||
+            active.stopping || active.locale_suspended || active.start_sequence == 0 ||
+            !active.speaker || *active.speaker != speaker || !m_audio.track_active(active.track)) {
+            continue;
+        }
+        const bool paused = should_pause(active.pause_policy, active.owner) || m_audio.paused() ||
+                            m_audio.audio_output_suspended();
+        if (paused)
+            continue;
+        if (!selected || active.start_sequence > selected->start_sequence)
+            selected = &active;
+    }
+    if (!selected)
+        return std::nullopt;
+    return build_voice_playhead(*selected);
 }
 
 bool RuntimeAudioAdapter::has_active_line_voice(
@@ -1893,12 +1938,29 @@ RuntimeAudioAdapter::start_playback(const core::AudioOperation& operation,
     const auto resolved_physical_asset =
         m_assets.physical_asset(*operation.asset, operation.purpose).value_or(*operation.asset);
     const auto playhead_generation = m_next_playhead_generation++;
+    const auto start_sequence = operation.purpose == core::compiled::AudioPurpose::Voice
+                                    ? m_next_voice_start_sequence++
+                                    : std::uint64_t{0};
     m_active.push_back(ActiveTrack{
-        operation.id, operation.purpose, operation.pause_policy, *operation.audio_owner,
-        operation.causality, *operation.asset, operation.gain, operation.pan, track,
-        resolved_physical_asset, lease->path, playhead_generation,
+        operation.id,
+        operation.purpose,
+        operation.pause_policy,
+        *operation.audio_owner,
+        operation.causality,
+        *operation.asset,
+        operation.gain,
+        operation.pan,
+        track,
+        resolved_physical_asset,
+        lease->path,
+        playhead_generation,
+        start_sequence,
         report_termination ? std::optional<core::AudioOperationId>{operation.id} : std::nullopt,
-        false, false, operation.speaker, operation.speech_sync, operation.duck,
+        false,
+        false,
+        operation.speaker,
+        operation.speech_sync,
+        operation.duck,
         std::move(spatial)});
     m_audio.set_track_paused(track, should_pause(operation.pause_policy, *operation.audio_owner));
     refresh_mix_and_pause();

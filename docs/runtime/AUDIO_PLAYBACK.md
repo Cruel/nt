@@ -267,13 +267,28 @@ A **Skip** settles directly on the final soundscape.
 
 `RuntimeAudioAdapter::voice_playhead()` exposes a backend-neutral `core::VoicePlayheadSample`
 (`engine/include/noveltea/core/voice_playhead.hpp`) keyed by exact `core::AudioOperationId`, returning the
-resolved physical recording `core::AssetId`, `active`/`playing` status, monotonic playback generation, and
+monotonic playback-start sequence (`start_sequence`), resolved physical recording `core::AssetId`,
+`speech_sync` flag, `active`/`playing` status, monotonic playback generation, per-occurrence `rms`, and
 current position in absolute recording milliseconds (including `startMs`).
 
-- Simultaneous recordings by the same speaker keep distinct Voice Playheads. Speaker-level RMS
-  `SpeechSignalFrame` continues operating unchanged for speech-reactive presentation.
-- Playhead reads return `Unavailable` across candidate replacement, active locale replacement, in-flight
-  seeks, missing or non-finite backend positions, stopping/ended voices, and stale playback generations.
+- `start_sequence` is assigned inside `RuntimeAudioAdapter` when a Voice track actually starts playback
+  (never from `AudioOperationId`, which synchronized Dialogue Voices allocate when queued) and is preserved
+  across seeks and `textLocale` recording replacements (while `playback_generation` advances on locale swap).
+- `VoicePlayheadSample::available()` reports **position availability** (`status == Active`, live track, and
+  valid `position_ms`). `VoicePlayheadSample::eligible()` reports **occurrence eligibility** (`active`,
+  unpaused, `speech_sync: true`, `start_sequence > 0`, and resolved physical Asset).
+- When an eligible Voice temporarily lacks a valid `position_ms` (in-flight seek or missing/non-finite/negative
+  backend position), `voice_playhead()` returns `status = Unavailable` (`available() == false`) while keeping
+  `active = true`, `start_sequence`, and its isolated per-occurrence `rms` so `voice_playheads()` and
+  `select_voice_playhead()` retain that occurrence without switching to an older Voice or falling back to text.
+- `RuntimeAudioAdapter::select_voice_playhead()` and `core::select_voice_playhead()` select the highest
+  `start_sequence` among active, non-stopping, unpaused `AudioPurpose::Voice` tracks with `speechSync: true`
+  for a `CharacterId` (covering Dialogue Voice Cues, Scene Audio Cues, and Lua `noveltea.audio.play` with
+  `purpose = "voice"` and `speaker`, and excluding `speechSync: false` barks).
+- Simultaneous recordings by the same speaker keep distinct Voice Playheads and isolated per-occurrence `rms`.
+  Speaker-level RMS `SpeechSignalFrame` continues operating unchanged for legacy speech-reactive consumers.
+- Playhead reads return `active = false` / `Unavailable` across candidate replacement, active locale
+  replacement, stopping/ended voices, and stale playback generations.
 - Mixer handles, decoder positions, and raw audio timestamps never enter `SessionState` or Save File V1.
 
 Within a Dialogue Line (`RuntimeSession`), speech-synchronized (`speechSync: true`) Voice cues serialize in

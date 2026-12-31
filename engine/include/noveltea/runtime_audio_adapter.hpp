@@ -132,6 +132,11 @@ public:
     voice_playhead(core::AudioOperationId operation,
                    std::optional<std::uint64_t> expected_generation = std::nullopt) const noexcept;
     [[nodiscard]] std::vector<core::VoicePlayheadSample> voice_playheads() const;
+    // Selects the most recently started eligible Voice occurrence for a speaker by
+    // start_sequence (never AudioOperationId), retaining eligibility with per-occurrence
+    // RMS when position_ms is temporarily unavailable.
+    [[nodiscard]] std::optional<core::VoicePlayheadSample>
+    select_voice_playhead(const core::CharacterId& speaker) const noexcept;
     // True when any non-stopping, non-suspended Voice track associated with the given speaker
     // (or matching owner when speaker is unset) is actively playing—including silent gaps and
     // speechSync: false barks. Ignores unrelated speakers' Voice tracks.
@@ -282,6 +287,7 @@ private:
         core::AssetId physical_asset;
         std::string physical_path;
         std::uint64_t playhead_generation = 0;
+        std::uint64_t start_sequence = 0;
         std::optional<core::AudioOperationId> termination;
         bool locale_suspended = false;
         bool stopping = false;
@@ -477,6 +483,8 @@ private:
 
     [[nodiscard]] core::Result<assets::AudioAssetRequest, core::Diagnostic>
     resolve_request(const core::AudioOperation& operation) const;
+    [[nodiscard]] core::VoicePlayheadSample
+    build_voice_playhead(const ActiveTrack& active) const noexcept;
     [[nodiscard]] core::Result<TypedRuntimeOperationDisposition, core::Diagnostic>
     start_playback(const core::AudioOperation& operation,
                    const assets::AssetLease<assets::AudioAsset>& lease,
@@ -579,6 +587,7 @@ private:
     std::uint64_t m_next_desired_track = 1;
     std::uint64_t m_track_generation = 0;
     std::uint64_t m_next_playhead_generation = 1;
+    std::uint64_t m_next_voice_start_sequence = 1;
     std::uint64_t m_next_source_seed = 1;
     std::uint64_t m_source_admission = 0;
     bool m_detached = false;

@@ -1391,6 +1391,54 @@ TEST_CASE("Synchronized Dialogue Voice cues start at offset 0, auto-cover single
         CHECK(published_view(rep_done).can_continue);
         REQUIRE(replay->dispatch(core::ContinueInput{}).diagnostics.empty());
     }
+
+    SECTION("Queued synchronized Dialogue Voice allocates its operation ID before a concurrent "
+            "Lua Voice yet emits later for actual playback-start ordering")
+    {
+        auto project = make_dialogue_cue_project(
+            jsoncons::json::array({make_voice("v1", 0, false), make_voice("v2", 1, false)}),
+            "dialogue-voice-queue-order.json", {}, "hero");
+        test_support::MemoryScriptSource sources;
+        ScriptRuntime runtime;
+        REQUIRE(runtime.initialize({&sources}));
+        prepare_project_scripts(runtime, project);
+        FakePresentationRuntime presentation;
+        core::TypedMemorySaveSlotStore saves;
+        auto created =
+            test_support::create_runtime_session(project, runtime, presentation, saves, "en");
+        REQUIRE(created);
+        auto session = std::move(created).value();
+
+        auto started = session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
+        REQUIRE(started.diagnostics.empty());
+        const auto dlg = *published_view(started).dialogue;
+        REQUIRE(session
+                    ->dispatch(core::AdvanceDialogueRevealInput{dlg.frame, dlg.dialogue,
+                                                                *dlg.segment, 1.0, false})
+                    .diagnostics.empty());
+        // v1 started immediately; v2 is queued with its AudioOperationId already allocated.
+        REQUIRE(presentation.audio_operations.size() == 1);
+        const auto v1_id = presentation.audio_operations.front().id;
+
+        REQUIRE(execute_session_lua(
+            *session, runtime,
+            "local ok, err = audio.play('audio-voice', 'voice', {speaker='hero'}); "
+            "assert(ok and err == nil)",
+            "concurrent-lua-voice"));
+        REQUIRE(presentation.audio_operations.size() == 2);
+        const auto lua_op = presentation.audio_operations.back();
+        CHECK(lua_op.purpose == core::compiled::AudioPurpose::Voice);
+        CHECK(lua_op.speech_sync);
+        CHECK(lua_op.speaker == make_id<core::CharacterIdTag>("hero"));
+
+        REQUIRE(
+            session->dispatch(core::AcknowledgeAudioTerminationInput{v1_id}).diagnostics.empty());
+        REQUIRE(presentation.audio_operations.size() == 3);
+        const auto v2_op = presentation.audio_operations.back();
+        CHECK(v2_op.purpose == core::compiled::AudioPurpose::Voice);
+        CHECK(v2_op.speech_sync);
+        CHECK(v2_op.id.number() < lua_op.id.number());
+    }
 }
 
 } // namespace noveltea::script::test
