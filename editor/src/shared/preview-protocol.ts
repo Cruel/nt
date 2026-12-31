@@ -2068,6 +2068,7 @@ export type EditorToPreviewMessage =
       requestSeq: number;
       sampleTimeMs: number | null;
       textPlaybackAction?: 'sample' | 'advance' | 'click' | 'replay';
+      revealMode?: 'ordinary' | 'instant' | 'click-ahead';
       videoTargetNodePath?: string[];
     }
   | ({
@@ -3909,6 +3910,7 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
             'requestSeq',
             'sampleTimeMs',
             'textPlaybackAction',
+            'revealMode',
             'videoTargetNodePath',
           ].includes(key),
         ) &&
@@ -3917,6 +3919,11 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
             value.videoTargetNodePath === undefined &&
             typeof value.textPlaybackAction === 'string' &&
             ['sample', 'advance', 'click', 'replay'].includes(value.textPlaybackAction))) &&
+        (value.revealMode === undefined ||
+          (value.sampleTimeMs !== null &&
+            value.videoTargetNodePath === undefined &&
+            typeof value.revealMode === 'string' &&
+            ['ordinary', 'instant', 'click-ahead'].includes(value.revealMode))) &&
         (value.videoTargetNodePath === undefined ||
           (value.sampleTimeMs !== null &&
             Array.isArray(value.videoTargetNodePath) &&

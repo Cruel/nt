@@ -70,6 +70,25 @@ TEST_CASE("Focused sample time admits only bounded ordered samples", "[editor-pr
     CHECK((*targeted_decoded.value().video_target_node_path)[0].text() == "group");
     CHECK((*targeted_decoded.value().video_target_node_path)[1].text() == "clip");
 
+    for (const auto& [wire, expected] :
+         std::vector<std::pair<std::string_view, FocusedPreviewSampleTimeRequest::RevealMode>>{
+             {"ordinary", FocusedPreviewSampleTimeRequest::RevealMode::Ordinary},
+             {"instant", FocusedPreviewSampleTimeRequest::RevealMode::Instant},
+             {"click-ahead", FocusedPreviewSampleTimeRequest::RevealMode::ClickAhead}}) {
+        jsoncons::json scrub =
+            jsoncons::json::object({{"protocol", "noveltea.focused-preview-sample-time"},
+                                    {"protocolVersion", 1},
+                                    {"generation", 4},
+                                    {"requestSeq", 4},
+                                    {"sampleTimeMs", 500},
+                                    {"textPlaybackAction", "sample"},
+                                    {"revealMode", wire}});
+        const auto scrub_decoded = decode_focused_preview_sample_time_request_text(
+            noveltea::core::json_access::dump(scrub));
+        REQUIRE(scrub_decoded);
+        CHECK(scrub_decoded.value().reveal_mode == expected);
+    }
+
     SECTION("Missing sample") { request.erase("sampleTimeMs"); }
     SECTION("Fractional time") { request["sampleTimeMs"] = 0.5; }
     SECTION("Negative time") { request["sampleTimeMs"] = -1; }
@@ -94,6 +113,22 @@ TEST_CASE("Focused sample time admits only bounded ordered samples", "[editor-pr
         request["sampleTimeMs"] = 100;
         request["textPlaybackAction"] = "sample";
         request["videoTargetNodePath"] = jsoncons::json::array({"clip"});
+    }
+    SECTION("Targeted video with revealMode")
+    {
+        request["sampleTimeMs"] = 100;
+        request["revealMode"] = "instant";
+        request["videoTargetNodePath"] = jsoncons::json::array({"clip"});
+    }
+    SECTION("Reveal mode with null sample")
+    {
+        request["sampleTimeMs"] = nullptr;
+        request["revealMode"] = "click-ahead";
+    }
+    SECTION("Unknown revealMode")
+    {
+        request["sampleTimeMs"] = 100;
+        request["revealMode"] = "turbo";
     }
     SECTION("Targeted video with invalid node id")
     {

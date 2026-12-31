@@ -4005,17 +4005,20 @@ bool FocusedPreviewPresenter::set_sample_time(
 #endif
     reset_controller_preview();
     using Action = core::editor::FocusedPreviewSampleTimeRequest::TextPlaybackAction;
+    using RevealMode = core::editor::FocusedPreviewSampleTimeRequest::RevealMode;
     if (state.world_catalog.text_style_playback) {
+        const bool reveal_complete = request.reveal_mode == RevealMode::Instant ||
+                                     request.reveal_mode == RevealMode::ClickAhead;
         if (!request.sample_time_ms ||
             (request.text_playback_action == Action::Replay && *request.sample_time_ms != 0) ||
             !m_dependencies.stage.sample_focused_text_playback(
                 *request.sample_time_ms,
                 request.text_playback_action == Action::Sample ||
                     request.text_playback_action == Action::Replay,
-                request.text_playback_action == Action::Click))
+                request.text_playback_action == Action::Click, reveal_complete))
             return false;
     } else {
-        if (request.text_playback_action != Action::Sample)
+        if (request.text_playback_action != Action::Sample || request.reveal_mode.has_value())
             return false;
         if (!request.video_target_node_path && request.sample_time_ms)
             m_dependencies.stage.set_focused_model_live(false);

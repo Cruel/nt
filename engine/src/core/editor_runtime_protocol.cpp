@@ -3030,7 +3030,7 @@ decode_focused_preview_sample_time_request_text(std::string_view request_text,
     wire::Decoder decoder("focused-preview-sample-time");
     if (!decoder.object(document, "/",
                         {"protocol", "protocolVersion", "generation", "requestSeq", "sampleTimeMs",
-                         "textPlaybackAction", "videoTargetNodePath"}))
+                         "textPlaybackAction", "revealMode", "videoTargetNodePath"}))
         return ResultType::failure(decoder.take_diagnostics());
     if (json_access::member_as<std::string>(document, "protocol") !=
             "noveltea.focused-preview-sample-time" ||
@@ -3065,6 +3065,20 @@ decode_focused_preview_sample_time_request_text(std::string_view request_text,
             decoder.error(wire::k_code_number, "Text playback requires an explicit clock sample.",
                           "/sampleTimeMs");
     }
+    const auto* reveal_mode = json_access::member(document, "revealMode");
+    if (reveal_mode) {
+        using RevealMode = FocusedPreviewSampleTimeRequest::RevealMode;
+        const auto decoded =
+            decoder.enumeration<RevealMode>(*reveal_mode, "/revealMode",
+                                            {{"ordinary", RevealMode::Ordinary},
+                                             {"instant", RevealMode::Instant},
+                                             {"click-ahead", RevealMode::ClickAhead}});
+        if (decoded)
+            request.reveal_mode = *decoded;
+        if (!request.sample_time_ms)
+            decoder.error(wire::k_code_number, "Reveal mode requires an explicit clock sample.",
+                          "/sampleTimeMs");
+    }
     if (const auto* target = json_access::member(document, "videoTargetNodePath")) {
         if (!request.sample_time_ms)
             decoder.error(wire::k_code_number,
@@ -3073,6 +3087,10 @@ decode_focused_preview_sample_time_request_text(std::string_view request_text,
         if (action)
             decoder.error(wire::k_code_type,
                           "videoTargetNodePath cannot be combined with textPlaybackAction.",
+                          "/videoTargetNodePath");
+        if (reveal_mode)
+            decoder.error(wire::k_code_type,
+                          "videoTargetNodePath cannot be combined with revealMode.",
                           "/videoTargetNodePath");
         if (!target->is_array() || target->empty() || target->size() > max_stage_node_depth) {
             decoder.error(wire::k_code_type,

@@ -1,0 +1,235 @@
+import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { Badge } from '@/components/ui/badge';
+import { Label } from '@/components/ui/label';
+import { Select, SelectItem } from '@/components/ui/select';
+import { useCommandStore } from '@/commands/command-store';
+import type { JsonValue } from '@/project/json-value';
+import { useProjectStore } from '@/project/project-store';
+import { speechSaveUnitId } from '@/project/save-unit-registry';
+import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
+import { displayedTextLabels } from '../../../shared/project-schema/displayed-text';
+import { SpeechWaveformEditor } from './SpeechWaveformEditor';
+import {
+  buildDiscardSpeechTrackPatches,
+  buildRebaseSpeechTrackCurrentPatches,
+  buildReplaceSpeechSidecarPatches,
+  buildUpsertSpeechTrackPatches,
+  findLinkedDialogueUses,
+  isTrackStale,
+  sameSpeechTrackKey,
+} from './speech-waveform-model';
+
+export function AudioAssetSpeechPanel({
+  assetId,
+  assetLabel,
+  authoredDurationSeconds,
+}: {
+  assetId: string;
+  assetLabel: string;
+  authoredDurationSeconds?: number;
+}) {
+  const { t } = useTranslation('workspace');
+  const projectSessionId = useProjectStore((state) => state.projectSessionId);
+  const project = useProjectStore((state) => state.document) as AuthoringProject | null;
+  const runCommand = useCommandStore((state) => state.executeCommandAsync);
+
+  const sidecar = project?.speech?.[assetId];
+  const assetData = project?.assets?.[assetId]?.data as
+    | { kind?: string; speechSidecar?: boolean }
+    | undefined;
+  const assetHasSidecarFlag = assetData?.speechSidecar === true;
+
+  const locales = useMemo(() => {
+    const set = new Set<string>();
+    const defaultLocale = project?.localization?.defaultLocale;
+    if (defaultLocale) set.add(defaultLocale);
+    for (const locale of Object.keys(project?.localization?.locales ?? {})) set.add(locale);
+    for (const track of sidecar?.revealTimingTracks ?? []) set.add(track.textLocale);
+    if (set.size === 0) set.add('en');
+    return [...set];
+  }, [project?.localization?.defaultLocale, project?.localization?.locales, sidecar]);
+
+  const linkedUses = useMemo(
+    () => (project ? findLinkedDialogueUses(project, assetId) : []),
+    [assetId, project],
+  );
+
+  const [selectedLocale, setSelectedLocale] = useState(locales[0] ?? 'en');
+  const [selectedUseKey, setSelectedUseKey] = useState<string>('');
+
+  const activeLocale = locales.includes(selectedLocale) ? selectedLocale : (locales[0] ?? 'en');
+  const activeUse = useMemo(() => {
+    if (linkedUses.length === 0) return null;
+    const found = linkedUses.find(
+      (u) => `${u.dialogueId}:${u.lineId}:${u.voiceCueId}` === selectedUseKey,
+    );
+    return found ?? linkedUses[0]!;
+  }, [linkedUses, selectedUseKey]);
+
+  const activeTrackKey = activeUse
+    ? {
+        dialogue: activeUse.dialogueId,
+        line: activeUse.lineId,
+        voiceCue: activeUse.voiceCueId,
+        textLocale: activeLocale,
+      }
+    : sidecar?.revealTimingTracks[0]
+      ? {
+          dialogue: sidecar.revealTimingTracks[0].dialogue,
+          line: sidecar.revealTimingTracks[0].line,
+          voiceCue: sidecar.revealTimingTracks[0].voiceCue,
+          textLocale: activeLocale,
+        }
+      : {
+          dialogue: assetId,
+          line: 'line',
+          voiceCue: 'voice',
+          textLocale: activeLocale,
+        };
+
+  const activeTrack = sidecar?.revealTimingTracks.find((track) =>
+    sameSpeechTrackKey(track, activeTrackKey),
+  );
+  const units = useMemo(
+    () => displayedTextLabels(activeUse?.textPreview ?? '', 'plain'),
+    [activeUse?.textPreview],
+  );
+  const durationMs = Math.max(
+    1,
+    Math.round(sidecar?.recording.durationMs ?? (authoredDurationSeconds ?? 1) * 1000),
+  );
+
+  const saveUnitId = speechSaveUnitId(assetId);
+  const staleCount = sidecar
+    ? sidecar.revealTimingTracks.filter((track) => isTrackStale(track, sidecar)).length
+    : 0;
+
+  return (
+    <div className="space-y-3" data-workbench-anchor="asset.speechTiming">
+      <div className="flex flex-wrap items-end gap-3 rounded border bg-muted/20 p-3">
+        <Label className="min-w-36">
+          {t('speechWaveform.assetPanel.locale')}
+          <Select value={activeLocale} onValueChange={(value) => setSelectedLocale(String(value))}>
+            {locales.map((locale) => (
+              <SelectItem key={locale} value={locale}>
+                {locale}
+              </SelectItem>
+            ))}
+          </Select>
+        </Label>
+        {linkedUses.length > 0 && (
+          <Label className="min-w-56 flex-1">
+            {t('speechWaveform.assetPanel.linkedUse')}
+            <Select
+              value={
+                activeUse
+                  ? `${activeUse.dialogueId}:${activeUse.lineId}:${activeUse.voiceCueId}`
+                  : ''
+              }
+              onValueChange={(value) => setSelectedUseKey(String(value))}
+            >
+              {linkedUses.map((use) => {
+                const key = `${use.dialogueId}:${use.lineId}:${use.voiceCueId}`;
+                return (
+                  <SelectItem key={key} value={key}>
+                    {use.dialogueLabel} / {use.lineId} ({use.voiceCueId})
+                  </SelectItem>
+                );
+              })}
+            </Select>
+          </Label>
+        )}
+        <div className="flex flex-wrap items-center gap-2 pb-1 text-xs">
+          <Badge variant="outline">
+            {t('speechWaveform.assetPanel.useCount', { count: linkedUses.length })}
+          </Badge>
+          {staleCount > 0 && (
+            <Badge variant="destructive">
+              {t('speechWaveform.assetPanel.staleCount', { count: staleCount })}
+            </Badge>
+          )}
+        </div>
+      </div>
+
+      <SpeechWaveformEditor
+        sessionId={projectSessionId}
+        assetId={assetId}
+        assetLabel={assetLabel}
+        sidecar={sidecar}
+        trackKey={activeTrackKey}
+        track={activeTrack}
+        units={units}
+        authoredDurationSeconds={authoredDurationSeconds}
+        onCommitTrack={async (nextTrack, label) => {
+          const patches = buildUpsertSpeechTrackPatches({
+            assetId,
+            existingSidecar: sidecar,
+            assetHasSidecarFlag,
+            durationMs,
+            track: nextTrack,
+          });
+          const result = await runCommand({
+            type: 'project.applyPatch',
+            label,
+            payload: patches as unknown as JsonValue,
+            originSaveUnitId: saveUnitId,
+            persistencePolicy: 'manual-save',
+          });
+          return result.ok;
+        }}
+        onImportSidecar={async (imported) => {
+          const patches = buildReplaceSpeechSidecarPatches({
+            assetId,
+            existingSidecar: sidecar,
+            assetHasSidecarFlag,
+            sidecar: imported,
+          });
+          const result = await runCommand({
+            type: 'project.applyPatch',
+            label: t('speechWaveform.commands.import'),
+            payload: patches as unknown as JsonValue,
+            originSaveUnitId: saveUnitId,
+            persistencePolicy: 'manual-save',
+          });
+          return result.ok;
+        }}
+        onDiscardTrack={
+          sidecar && activeTrack
+            ? async () => {
+                const patches = buildDiscardSpeechTrackPatches(assetId, sidecar, activeTrackKey);
+                const result = await runCommand({
+                  type: 'project.applyPatch',
+                  label: t('speechWaveform.commands.discard'),
+                  payload: patches as unknown as JsonValue,
+                  originSaveUnitId: saveUnitId,
+                  persistencePolicy: 'manual-save',
+                });
+                return result.ok;
+              }
+            : undefined
+        }
+        onMarkTrackAdjusted={
+          sidecar && activeTrack
+            ? async () => {
+                const patches = buildRebaseSpeechTrackCurrentPatches(
+                  assetId,
+                  sidecar,
+                  activeTrackKey,
+                );
+                const result = await runCommand({
+                  type: 'project.applyPatch',
+                  label: t('speechWaveform.commands.adjustManually'),
+                  payload: patches as unknown as JsonValue,
+                  originSaveUnitId: saveUnitId,
+                  persistencePolicy: 'manual-save',
+                });
+                return result.ok;
+              }
+            : undefined
+        }
+      />
+    </div>
+  );
+}

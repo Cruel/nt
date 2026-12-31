@@ -4264,5 +4264,92 @@
         "ease-in-out": "⟦Ease in and out⟧"
       }
     }
+  },
+  "speechWaveform": {
+    "title": "⟦Speech Timing⟧",
+    "dirty": "⟦Unsaved⟧",
+    "stale": {
+      "badge": "⟦Stale⟧",
+      "description": "⟦This timing track was made for a different recording. Repair it before shipping.⟧",
+      "regenerate": "⟦Regenerate⟧",
+      "adjustManually": "⟦Adjust manually⟧",
+      "importReplacement": "⟦Import replacement⟧",
+      "discard": "⟦Discard⟧"
+    },
+    "actions": {
+      "generateDraft": "⟦Generate draft⟧",
+      "regenerateUnlocked": "⟦Regenerate unlocked⟧",
+      "export": "⟦Export JSON⟧",
+      "import": "⟦Import JSON⟧"
+    },
+    "transport": {
+      "play": "⟦Play⟧",
+      "pause": "⟦Pause⟧",
+      "stop": "⟦Stop⟧",
+      "loop": "⟦Loop selection⟧"
+    },
+    "tools": {
+      "selectRange": "⟦Select range⟧",
+      "zoomIn": "⟦Zoom in⟧",
+      "zoomOut": "⟦Zoom out⟧",
+      "pan": "⟦Pan waveform⟧"
+    },
+    "markers": {
+      "add": "⟦Add marker⟧",
+      "lock": "⟦Lock⟧",
+      "unlock": "⟦Unlock⟧",
+      "delete": "⟦Delete⟧"
+    },
+    "revealModes": {
+      "ordinary": "⟦Ordinary reveal⟧",
+      "instant": "⟦Instant reveal⟧",
+      "clickAhead": "⟦Click-ahead⟧"
+    },
+    "snap": {
+      "label": "⟦Snap⟧",
+      "onsets": "⟦Onsets⟧",
+      "peaks": "⟦Peaks⟧",
+      "words": "⟦Words⟧",
+      "playhead": "⟦Playhead⟧",
+      "cuesAndMarkers": "⟦Cues & markers⟧",
+      "active": "⟦Snapped: {{target}}⟧"
+    },
+    "cues": {
+      "dragStart": "⟦Move start of {{id}}⟧",
+      "dragEnd": "⟦Move end of {{id}}⟧"
+    },
+    "preview": {
+      "noSideEffects": "⟦Preview scrub (no cues or audio dispatched)⟧"
+    },
+    "aria": {
+      "scrub": "⟦Scrub speech playhead⟧"
+    },
+    "audioStatus": {
+      "unknown": "⟦Audio duration is unknown. Timing markers remain editable.⟧",
+      "budget": "⟦Audio exceeds the waveform PCM memory budget. Timing markers remain editable.⟧",
+      "busy": "⟦Waveform decoder is busy. Try again when the current decode finishes.⟧",
+      "unverified": "⟦Audio file could not be verified. Timing markers remain editable.⟧",
+      "decodeFailed": "⟦Audio could not be decoded for waveform display. Timing markers remain editable.⟧",
+      "unavailable": "⟦Audio preview is unavailable. Timing markers remain editable.⟧"
+    },
+    "errors": {
+      "importFailed": "⟦Could not import Speech Sidecar JSON: {{message}}⟧"
+    },
+    "commands": {
+      "generate": "⟦Generate speech timing markers⟧",
+      "addMarker": "⟦Add speech timing marker⟧",
+      "moveMarker": "⟦Move speech timing marker⟧",
+      "deleteMarker": "⟦Delete speech timing marker⟧",
+      "toggleLock": "⟦Toggle speech marker lock⟧",
+      "import": "⟦Import Speech Sidecar⟧",
+      "discard": "⟦Discard speech timing track⟧",
+      "adjustManually": "⟦Mark speech timing track adjusted⟧"
+    },
+    "assetPanel": {
+      "locale": "⟦Text locale⟧",
+      "linkedUse": "⟦Linked Dialogue line⟧",
+      "useCount": "⟦{{count}} linked uses⟧",
+      "staleCount": "⟦{{count}} stale tracks⟧"
+    }
   }
 }

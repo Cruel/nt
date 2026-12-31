@@ -420,6 +420,38 @@ describe('preview protocol validation', () => {
         videoTargetNodePath: ['clip'],
       }),
     ).toBe(false);
+    for (const revealMode of ['ordinary', 'instant', 'click-ahead'] as const) {
+      expect(
+        isEditorToPreviewMessage({
+          ...command,
+          sampleTimeMs: 250,
+          textPlaybackAction: 'sample',
+          revealMode,
+        }),
+      ).toBe(true);
+    }
+    expect(
+      isEditorToPreviewMessage({
+        ...command,
+        sampleTimeMs: null,
+        revealMode: 'instant',
+      }),
+    ).toBe(false);
+    expect(
+      isEditorToPreviewMessage({
+        ...command,
+        sampleTimeMs: 250,
+        revealMode: 'instant',
+        videoTargetNodePath: ['clip'],
+      }),
+    ).toBe(false);
+    expect(
+      isEditorToPreviewMessage({
+        ...command,
+        sampleTimeMs: 250,
+        revealMode: 'invalid',
+      }),
+    ).toBe(false);
   });
   it('admits only revision-bound, unique direct Stage transform deltas', () => {
     const transform = {

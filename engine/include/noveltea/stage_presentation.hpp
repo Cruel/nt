@@ -572,7 +572,8 @@ public:
     // and model space, ordered by glTF node index.
     [[nodiscard]] core::DiagnosticResult<std::vector<CapturedModelNodePose>>
     focused_model_pose() const;
-    [[nodiscard]] bool sample_focused_text_playback(std::uint64_t time_ms, bool seek, bool click);
+    [[nodiscard]] bool sample_focused_text_playback(std::uint64_t time_ms, bool seek, bool click,
+                                                    bool reveal_complete = false);
     [[nodiscard]] const core::RuntimeClockUpdate* fixed_clock() const noexcept
     {
         return m_fixed_sample && m_clock ? &*m_clock : nullptr;

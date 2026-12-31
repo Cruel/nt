@@ -4311,5 +4311,92 @@
         "ease-in-out": "Acelerar e desacelerar"
       }
     }
+  },
+  "speechWaveform": {
+    "title": "Tempo de fala",
+    "dirty": "Não salvo",
+    "stale": {
+      "badge": "Desatualizado",
+      "description": "Esta trilha de tempo foi criada para outra gravação. Repare-a antes de publicar.",
+      "regenerate": "Regenerar",
+      "adjustManually": "Ajustar manualmente",
+      "importReplacement": "Importar substituição",
+      "discard": "Descartar"
+    },
+    "actions": {
+      "generateDraft": "Gerar rascunho",
+      "regenerateUnlocked": "Regenerar desbloqueados",
+      "export": "Exportar JSON",
+      "import": "Importar JSON"
+    },
+    "transport": {
+      "play": "Reproduzir",
+      "pause": "Pausar",
+      "stop": "Parar",
+      "loop": "Repetir seleção"
+    },
+    "tools": {
+      "selectRange": "Selecionar intervalo",
+      "zoomIn": "Ampliar",
+      "zoomOut": "Reduzir",
+      "pan": "Deslocar forma de onda"
+    },
+    "markers": {
+      "add": "Adicionar marcador",
+      "lock": "Bloquear",
+      "unlock": "Desbloquear",
+      "delete": "Excluir"
+    },
+    "revealModes": {
+      "ordinary": "Revelação normal",
+      "instant": "Revelação instantânea",
+      "clickAhead": "Avançar com clique"
+    },
+    "snap": {
+      "label": "Encaixe",
+      "onsets": "Inícios",
+      "peaks": "Picos",
+      "words": "Palavras",
+      "playhead": "Cursor",
+      "cuesAndMarkers": "Cues e marcadores",
+      "active": "Encaixado: {{target}}"
+    },
+    "cues": {
+      "dragStart": "Mover início de {{id}}",
+      "dragEnd": "Mover fim de {{id}}"
+    },
+    "preview": {
+      "noSideEffects": "Prévia por busca (sem disparar cues ou áudio)"
+    },
+    "aria": {
+      "scrub": "Mover cursor de fala"
+    },
+    "audioStatus": {
+      "unknown": "A duração do áudio é desconhecida. Os marcadores continuam editáveis.",
+      "budget": "O áudio excede o limite de memória PCM. Os marcadores continuam editáveis.",
+      "busy": "O decodificador de forma de onda está ocupado. Tente novamente em instantes.",
+      "unverified": "Não foi possível verificar o arquivo de áudio. Os marcadores continuam editáveis.",
+      "decodeFailed": "Não foi possível decodificar o áudio. Os marcadores continuam editáveis.",
+      "unavailable": "A prévia de áudio não está disponível. Os marcadores continuam editáveis."
+    },
+    "errors": {
+      "importFailed": "Não foi possível importar o JSON do Speech Sidecar: {{message}}"
+    },
+    "commands": {
+      "generate": "Gerar marcadores de tempo de fala",
+      "addMarker": "Adicionar marcador de tempo de fala",
+      "moveMarker": "Mover marcador de tempo de fala",
+      "deleteMarker": "Excluir marcador de tempo de fala",
+      "toggleLock": "Alternar bloqueio do marcador de fala",
+      "import": "Importar Speech Sidecar",
+      "discard": "Descartar trilha de tempo de fala",
+      "adjustManually": "Marcar trilha de tempo de fala como ajustada"
+    },
+    "assetPanel": {
+      "locale": "Idioma do texto",
+      "linkedUse": "Linha de Diálogo vinculada",
+      "useCount": "{{count}} usos vinculados",
+      "staleCount": "{{count}} trilhas desatualizadas"
+    }
   }
 }

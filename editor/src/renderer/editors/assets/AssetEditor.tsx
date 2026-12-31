@@ -43,6 +43,7 @@ import {
   type ScrollViewState,
 } from '@/workbench/workbench-tab-state';
 import { AssetPreview } from './AssetPreview';
+import { AudioAssetSpeechPanel } from '@/components/speech-waveform/AudioAssetSpeechPanel';
 import { ModelAssetInspector } from './ModelAssetInspector';
 import { VideoEncodingInspector } from './VideoEncodingInspector';
 import { VideoMarkersInspector } from './VideoMarkersInspector';
@@ -756,6 +757,13 @@ export function AssetEditor({ tab }: WorkbenchEditorProps) {
               : undefined
           }
         />
+        {data.kind === 'audio' && (
+          <AudioAssetSpeechPanel
+            assetId={assetId}
+            assetLabel={record.label}
+            authoredDurationSeconds={data.preview?.durationSeconds}
+          />
+        )}
       </div>
     </div>
   );

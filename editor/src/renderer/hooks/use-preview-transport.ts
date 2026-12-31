@@ -877,6 +877,7 @@ export function usePreviewTransport({
         sampleTimeMs: number | null,
         textPlaybackAction?: 'sample' | 'advance' | 'click' | 'replay',
         videoTargetNodePath?: string[],
+        revealMode?: 'ordinary' | 'instant' | 'click-ahead',
       ) =>
         send({
           type: 'set-focused-preview-sample-time',
@@ -884,6 +885,7 @@ export function usePreviewTransport({
           requestSeq,
           sampleTimeMs,
           ...(textPlaybackAction ? { textPlaybackAction } : {}),
+          ...(revealMode ? { revealMode } : {}),
           ...(videoTargetNodePath && videoTargetNodePath.length > 0 ? { videoTargetNodePath } : {}),
         }),
       applyStageTransformDelta: (delta: StageTransformDelta, applySequence: number) =>

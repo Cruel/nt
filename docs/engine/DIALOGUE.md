@@ -282,6 +282,12 @@ The Dialogue editor supports:
 - creation, selection, type replacement, deletion, and safe stable-ID rename for blocks;
 - dense Sequence transcript editing and safe segment-ID and cue-ID rename, which also updates
   [speech timing](ASSET.md#speech-timing) and translated cue positions;
+- the shared speech waveform editor (`editor/src/renderer/components/speech-waveform/`) mounts
+  beneath voiced Lines in the Dialogue Editor and inside the Audio Asset Editor, edits the single
+  shared `speech:<audio-asset-id>` Save unit with zoom/pan/selection/audition/snapping/locked
+  markers/canonical JSON import-export/stale-track repair, keeps Expression spans synchronized with
+  the text lane, and scrubs reveal (`ordinary`, `instant`, `click-ahead`) deterministically via
+  `set-focused-preview-sample-time` (`revealMode`) without dispatching gameplay or audio cues;
 - child Scene target/input/UI-policy editing and Handoff payload/condition editing;
 - ordered Choice edge creation, editing, reordering, deletion, and safe edge-ID rename;
 - typed text-source, Character, Condition, shared Gameplay Command, show-once, logging, autosave, and completion fields;

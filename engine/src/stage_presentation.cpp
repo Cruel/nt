@@ -3575,7 +3575,7 @@ StagePresentationBackend::focused_model_pose() const
 }
 
 bool StagePresentationBackend::sample_focused_text_playback(std::uint64_t time_ms, bool seek,
-                                                            bool click)
+                                                            bool click, bool reveal_complete)
 {
     if (!m_focused_replacement || !m_revision || time_ms > 86'400'000)
         return false;
@@ -3590,6 +3590,8 @@ bool StagePresentationBackend::sample_focused_text_playback(std::uint64_t time_m
             text.preview_playback.seek(text.preview_pages->pacing, time_ms);
         else
             text.preview_playback.advance(text.preview_pages->pacing, time_ms, click);
+        if (reveal_complete)
+            text.preview_playback.state = skip_active_text_reveal(text.preview_playback.state);
         text.layout = text.preview_pages->layouts[text.preview_playback.page];
         sampled = true;
     }

@@ -15,7 +15,18 @@ import {
 } from './DialogueInterruptsEditor';
 import { projectEdits } from '@/commands/project-editing';
 import { buildJsonPointer } from '@/project/json-pointer';
-import { recordSaveUnitId } from '@/project/save-unit-registry';
+import { recordSaveUnitId, speechSaveUnitId } from '@/project/save-unit-registry';
+import { useCommandStore } from '@/commands/command-store';
+import type { JsonValue } from '@/project/json-value';
+import { SpeechWaveformEditor } from '@/components/speech-waveform/SpeechWaveformEditor';
+import {
+  buildDiscardSpeechTrackPatches,
+  buildRebaseSpeechTrackCurrentPatches,
+  buildReplaceSpeechSidecarPatches,
+  buildUpsertSpeechTrackPatches,
+  sameSpeechTrackKey,
+} from '@/components/speech-waveform/speech-waveform-model';
+import type { SpeechSidecar } from '../../../shared/project-schema/authoring-speech';
 import { RecursiveConditionEditor } from '@/components/conditions/ConditionEditor';
 import { GameplayCommandListEditor } from '@/components/gameplay-commands/GameplayCommandEditor';
 import { SourceEditor } from '@/components/source/SourceEditor';
@@ -382,6 +393,8 @@ function EffectsEditor({
 export function DialogueEditor({ tab }: WorkbenchEditorProps) {
   const { t } = useTranslation('workspace');
   const projectDocument = useProjectStore((state) => state.document);
+  const projectSessionId = useProjectStore((state) => state.projectSessionId);
+  const executeCommand = useCommandStore((state) => state.executeCommandAsync);
   const dialogueId = tab.resource?.entityId;
   const project = isAuthoringProjectView(projectDocument) ? projectDocument : null;
   const record = dialogueId && project ? project.dialogues[dialogueId] : null;
@@ -2555,6 +2568,153 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                         </Button>
                       </CueTextEditor>
                     )}
+                    {(() => {
+                      const voiceCues = activeSegment.cues.filter(
+                        (cue): cue is Extract<DialogueLineCue, { kind: 'voice' }> =>
+                          cue.kind === 'voice' && Boolean(cue.asset?.$ref?.id),
+                      );
+                      if (voiceCues.length === 0) return null;
+                      const activeVoiceCue =
+                        voiceCues.find((cue) => cue.id === selectedCueId) ?? voiceCues[0]!;
+                      const voiceAssetId = activeVoiceCue.asset.$ref.id;
+                      const voiceAsset = project.assets[voiceAssetId];
+                      const voiceAssetData = voiceAsset?.data as
+                        | { speechSidecar?: boolean; preview?: { durationSeconds?: number } }
+                        | undefined;
+                      const speechMap = (
+                        projectDocument as { speech?: Record<string, SpeechSidecar> } | null
+                      )?.speech;
+                      const sidecar = speechMap?.[voiceAssetId];
+                      const trackKey = {
+                        dialogue: activeDialogueId,
+                        line: activeSegment.id,
+                        voiceCue: activeVoiceCue.id,
+                        textLocale: project.localization.defaultLocale,
+                      };
+                      const track = sidecar?.revealTimingTracks.find((candidate) =>
+                        sameSpeechTrackKey(candidate, trackKey),
+                      );
+                      const assetHasSidecarFlag = voiceAssetData?.speechSidecar === true;
+                      const authoredDurationSeconds = voiceAssetData?.preview?.durationSeconds;
+                      const durationMs = Math.max(
+                        1,
+                        Math.round(
+                          sidecar?.recording.durationMs ?? (authoredDurationSeconds ?? 1) * 1000,
+                        ),
+                      );
+                      const saveUnitId = speechSaveUnitId(voiceAssetId);
+                      return (
+                        <SpeechWaveformEditor
+                          sessionId={projectSessionId}
+                          assetId={voiceAssetId}
+                          assetLabel={voiceAsset?.label ?? voiceAssetId}
+                          sidecar={sidecar}
+                          trackKey={trackKey}
+                          track={track}
+                          units={activeCueLabels ?? []}
+                          cues={activeSegment.cues}
+                          cueStartMs={activeVoiceCue.startMs ?? 0}
+                          authoredDurationSeconds={authoredDurationSeconds}
+                          selectedCueId={selectedCueId}
+                          onSelectCue={setSelectedCueId}
+                          onCuePositionChange={(cueId, position) =>
+                            commitLineCues(
+                              activeBlock,
+                              activeSegment.id,
+                              activeSegment.cues.map((cue) =>
+                                cue.id === cueId ? withCuePosition(cue, position) : cue,
+                              ),
+                              t('cueText.commands.move'),
+                            )
+                          }
+                          onCommitTrack={async (nextTrack, label) => {
+                            const patches = buildUpsertSpeechTrackPatches({
+                              assetId: voiceAssetId,
+                              existingSidecar: sidecar,
+                              assetHasSidecarFlag,
+                              durationMs,
+                              track: nextTrack,
+                            });
+                            const result = await executeCommand({
+                              type: 'project.applyPatch',
+                              label,
+                              payload: patches as unknown as JsonValue,
+                              originSaveUnitId: saveUnitId,
+                              persistencePolicy: 'manual-save',
+                            });
+                            return result.ok;
+                          }}
+                          onImportSidecar={async (imported) => {
+                            const patches = buildReplaceSpeechSidecarPatches({
+                              assetId: voiceAssetId,
+                              existingSidecar: sidecar,
+                              assetHasSidecarFlag,
+                              sidecar: imported,
+                            });
+                            const result = await executeCommand({
+                              type: 'project.applyPatch',
+                              label: t('speechWaveform.commands.import'),
+                              payload: patches as unknown as JsonValue,
+                              originSaveUnitId: saveUnitId,
+                              persistencePolicy: 'manual-save',
+                            });
+                            return result.ok;
+                          }}
+                          onDiscardTrack={
+                            sidecar && track
+                              ? async () => {
+                                  const patches = buildDiscardSpeechTrackPatches(
+                                    voiceAssetId,
+                                    sidecar,
+                                    trackKey,
+                                  );
+                                  const result = await executeCommand({
+                                    type: 'project.applyPatch',
+                                    label: t('speechWaveform.commands.discard'),
+                                    payload: patches as unknown as JsonValue,
+                                    originSaveUnitId: saveUnitId,
+                                    persistencePolicy: 'manual-save',
+                                  });
+                                  return result.ok;
+                                }
+                              : undefined
+                          }
+                          onMarkTrackAdjusted={
+                            sidecar && track
+                              ? async () => {
+                                  const patches = buildRebaseSpeechTrackCurrentPatches(
+                                    voiceAssetId,
+                                    sidecar,
+                                    trackKey,
+                                  );
+                                  const result = await executeCommand({
+                                    type: 'project.applyPatch',
+                                    label: t('speechWaveform.commands.adjustManually'),
+                                    payload: patches as unknown as JsonValue,
+                                    originSaveUnitId: saveUnitId,
+                                    persistencePolicy: 'manual-save',
+                                  });
+                                  return result.ok;
+                                }
+                              : undefined
+                          }
+                          headerExtra={
+                            voiceCues.length > 1 ? (
+                              <Select
+                                value={activeVoiceCue.id}
+                                onValueChange={(value) => setSelectedCueId(String(value))}
+                              >
+                                {voiceCues.map((cue) => (
+                                  <SelectItem key={cue.id} value={cue.id}>
+                                    {cue.id}
+                                  </SelectItem>
+                                ))}
+                              </Select>
+                            ) : undefined
+                          }
+                        />
+                      );
+                    })()}
                     {activeSegment.cues.length === 0 ? (
                       <p className="text-xs text-muted-foreground">No inline cues.</p>
                     ) : null}

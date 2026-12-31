@@ -175,7 +175,13 @@ struct FocusedPreviewSampleTimeRequest {
         Click,
         Replay
     };
+    enum class RevealMode : std::uint8_t {
+        Ordinary,
+        Instant,
+        ClickAhead
+    };
     TextPlaybackAction text_playback_action = TextPlaybackAction::Sample;
+    std::optional<RevealMode> reveal_mode;
     std::optional<std::vector<StageNodeId>> video_target_node_path;
 };
 

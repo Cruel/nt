@@ -46,7 +46,8 @@ In `editor/src/renderer/`:
 - `components/app-sidebar.tsx`: left sidebar, which holds the [Project Explorer](project/PROJECT_EXPLORER.md)
 - `editors/<record>/`: record editors. Stage, Composition and Motion Track are in `editors/stages/`
 - `components/ui/`: basic controls
-- `components/`: larger shared controls, such as Properties, Conditions and Gameplay Commands
+- `components/`: larger shared controls, such as Properties, Conditions, Gameplay Commands and the
+  speech waveform editor (`components/speech-waveform/`, shared by Dialogue and Audio Asset editors)
 - `commands/use-project-field.tsx`: controls for Project fields
 - `diagnostics/`: diagnostic lists and links
 - `routes/settings.tsx`: editor preferences page, stored by `stores/preferences-store.ts`
