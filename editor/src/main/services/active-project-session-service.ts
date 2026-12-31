@@ -97,6 +97,10 @@ export class ActiveProjectSessionService {
     this.nativeSourceRevisionFor = hash;
   }
 
+  recordingFingerprint(bytes: Uint8Array): string | undefined {
+    return this.nativeSourceRevisionFor?.(bytes);
+  }
+
   private sourceRevision(bytes: Uint8Array): `xxh3-128:${string}` {
     if (!this.nativeSourceRevisionFor)
       throw new Error('Native XXH3-128 source revision provider is unavailable.');

@@ -644,9 +644,13 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
     let controller = nativeHarness(sessions);
     const asset = 'music-loop';
     const file = path.join(root, `speech/${asset}.json`);
-    const timing = (durationMs: number) => ({
+    const timing = (durationMs: number, weight = 1) => ({
       recording: { fingerprint: `xxh3-128:${'0'.repeat(32)}`, durationMs },
       revealTimingTracks: [],
+      visemeTrack: {
+        generator: 'manual',
+        keyframes: [{ timeMs: 100, weights: { aa: weight }, locked: true }],
+      },
     });
     const read = async () => JSON.parse(await readFile(file, 'utf8')) as unknown;
     try {
@@ -665,11 +669,18 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       expect(saved.accepted, saved.error).toBe(true);
       expect(await read()).toEqual(timing(1000));
 
-      // Unsaved timing survives a restart, and the file keeps its saved content.
+      // The unsaved recording and mouth shape survive a restart.
       const edited = await controller.applyRevisionedPatches(
         first.id,
         saved.snapshot.workingRevision,
-        [{ op: 'replace', path: `/speech/${asset}/recording/durationMs`, value: 2000 }],
+        [
+          { op: 'replace', path: `/speech/${asset}/recording/durationMs`, value: 2000 },
+          {
+            op: 'replace',
+            path: `/speech/${asset}/visemeTrack/keyframes/0/weights/aa`,
+            value: 0.5,
+          },
+        ],
       );
       expect(edited.accepted, edited.error).toBe(true);
       await controller.flushWorkingSources(first.id);
@@ -677,7 +688,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       sessions.closeActiveProject();
       controller = nativeHarness(sessions);
       const reopened = await admit(root, sessions, controller);
-      expect(controller.recoveredContentProject()?.speech?.[asset]).toEqual(timing(2000));
+      expect(controller.recoveredContentProject()?.speech?.[asset]).toEqual(timing(2000, 0.5));
       expect(await read()).toEqual(timing(1000));
 
       // Another program rewrites the recording's file: the whole recording conflicts.

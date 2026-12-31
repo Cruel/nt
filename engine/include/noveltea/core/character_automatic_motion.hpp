@@ -117,7 +117,7 @@ struct CharacterMouthState {
 [[nodiscard]] CharacterMouthSample
 step_character_mouth(CharacterMouthState& state, const CharacterMouthSettings& settings,
                      const CharacterMouthInput& input, double dt_seconds,
-                     bool gameplay_paused = false, bool reset = false);
+                     bool gameplay_paused = false, bool reset = false, bool immediate = false);
 
 struct CharacterSpeechClipState {
     SpeechSpeakingState gate;

@@ -121,6 +121,7 @@ export const IPC_CHANNELS = {
   PROJECT_WORKSPACE_WATCH_EVENT: 'noveltea:project-workspace-watch-event',
   RESOLVE_PROJECT_ORIGINAL_ASSET_URL: 'noveltea:resolve-project-original-asset-url',
   READ_PROJECT_MASK_RASTER: 'noveltea:read-project-mask-raster',
+  GENERATE_PROJECT_AUDIO_VISEMES: 'noveltea:generate-project-audio-visemes',
   INSPECT_PROJECT_AUDIO_WAVEFORM: 'noveltea:inspect-project-audio-waveform',
   READ_PROJECT_AUDIO_WAVEFORM_BYTES: 'noveltea:read-project-audio-waveform-bytes',
   INSPECT_PROJECT_ASSET_METADATA: 'noveltea:inspect-project-asset-metadata',

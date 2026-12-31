@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { visemeKeyframeSchema } from './project-schema/authoring-speech';
 import {
   previewPlayerHandleSchema,
   previewPlayerOperationSchema,
@@ -1869,6 +1871,15 @@ export interface RuntimeDebugEvent {
   rejected?: boolean;
 }
 
+const focusedSpeechAuditionSchema = z
+  .object({
+    rms: z.number().min(0).max(1),
+    keyframes: z.array(visemeKeyframeSchema.omit({ locked: true })).max(2),
+  })
+  .strict()
+  .refine(({ keyframes }) => keyframes.length < 2 || keyframes[0]!.timeMs < keyframes[1]!.timeMs);
+export type FocusedSpeechAudition = z.infer<typeof focusedSpeechAuditionSchema>;
+
 export type EditorToPreviewMessage =
   | { version: 1; type: 'play'; requestId: string }
   | { version: 1; type: 'stop'; requestId: string }
@@ -2070,6 +2081,7 @@ export type EditorToPreviewMessage =
       textPlaybackAction?: 'sample' | 'advance' | 'click' | 'replay';
       revealMode?: 'ordinary' | 'instant' | 'click-ahead';
       videoTargetNodePath?: string[];
+      speechAudition?: FocusedSpeechAudition;
     }
   | ({
       version: 1;
@@ -3912,8 +3924,15 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
             'textPlaybackAction',
             'revealMode',
             'videoTargetNodePath',
+            'speechAudition',
           ].includes(key),
         ) &&
+        (value.speechAudition === undefined ||
+          (value.sampleTimeMs !== null &&
+            value.videoTargetNodePath === undefined &&
+            value.textPlaybackAction === undefined &&
+            value.revealMode === undefined &&
+            focusedSpeechAuditionSchema.safeParse(value.speechAudition).success)) &&
         (value.textPlaybackAction === undefined ||
           (value.sampleTimeMs !== null &&
             value.videoTargetNodePath === undefined &&

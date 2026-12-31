@@ -3,7 +3,10 @@ import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { resolveNovelTeaCliPath } from '../../shared/noveltea-cli-subprocess';
+import {
+  invokeNovelTeaNativeOperation,
+  resolveNovelTeaCliPath,
+} from '../../shared/noveltea-cli-subprocess';
 import {
   AUDIO_PCM_BUDGET_BYTES,
   estimateAudioPcmBytes,
@@ -23,6 +26,11 @@ import {
 import { installedMediaTool } from './media-preparation-service';
 import { runMediaImportProbe } from './media-import-validation-service';
 import { inspectMpegDecodeExtent } from './audio-metadata-inspection';
+
+import {
+  speechSidecarSchema,
+  type SpeechSidecar,
+} from '../../shared/project-schema/authoring-speech';
 
 const unknownMetadata: AudioDecodeMetadata = { durationSeconds: null, channels: null };
 const demuxers: Record<string, string> = {
@@ -229,7 +237,7 @@ function failure(code: ProjectOriginalAssetFailureCode): AudioWaveformInspection
 }
 
 // Cache metadata only; every byte delivery reopens and verifies the authorized revision.
-const metadataCache = new Map<string, AudioDecodeMetadata>();
+const metadataCache = new Map<string, AudioDecodeMetadata & { recordingFingerprint?: string }>();
 let preparingWaveform = false;
 
 function metadataKey(resolved: ResolvedOriginalAsset): string {
@@ -252,7 +260,10 @@ export async function inspectProjectAudioWaveform(
     if (!metadata) {
       const bytes = await readVerifiedBytes(resolved);
       if (!bytes) return failure('revision-mismatch');
-      metadata = await probeAudio(bytes, resolved.mimeType);
+      metadata = {
+        ...(await probeAudio(bytes, resolved.mimeType)),
+        recordingFingerprint: sessions.recordingFingerprint(bytes),
+      };
       metadataCache.set(key, metadata);
       if (metadataCache.size > 64) metadataCache.delete(metadataCache.keys().next().value!);
     }
@@ -309,5 +320,52 @@ export async function readProjectAudioWaveformBytes(
     }
   } finally {
     await resolved.handle.close().catch(() => undefined);
+  }
+}
+
+let generatingVisemes = false;
+
+export async function generateProjectAudioVisemes(
+  sessions: ActiveProjectSessionService,
+  sessionId: string,
+  assetId: string,
+  contentHash: string,
+  workingSidecar: SpeechSidecar | null,
+): Promise<SpeechSidecar | null> {
+  if (generatingVisemes) return null;
+  generatingVisemes = true;
+  try {
+    const resolved = await resolveContainedOriginalAsset(sessions, sessionId, assetId, {
+      requireKind: 'audio',
+      allowDerivedMetadata: true,
+    });
+    if (typeof resolved === 'string') return null;
+    let bytes: Buffer | null;
+    try {
+      if (resolved.contentHash !== contentHash) return null;
+      bytes = await readVerifiedBytes(resolved);
+    } finally {
+      await resolved.handle.close().catch(() => undefined);
+    }
+    if (!bytes || !sessions.isCurrent(sessionId)) return null;
+    const format = demuxers[resolved.mimeType];
+    if (!format) return null;
+    const root = await fs.mkdtemp(path.join(tmpdir(), 'noveltea-visemes-'));
+    try {
+      const recordingPath = path.join(root, 'recording');
+      await fs.writeFile(recordingPath, bytes, { mode: 0o600 });
+      const result = speechSidecarSchema.parse(
+        await invokeNovelTeaNativeOperation('generate-editor-visemes', {
+          recordingPath,
+          format,
+          workingSidecar,
+        }),
+      );
+      return sessions.isCurrent(sessionId) ? result : null;
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  } finally {
+    generatingVisemes = false;
   }
 }

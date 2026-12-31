@@ -51,7 +51,7 @@ export function projectFromNativeCompletePreparation(
         : {}),
     },
   };
-  for (const family of authoringCollectionKeys) {
+  for (const family of [...authoringCollectionKeys, 'speech']) {
     if (!(family in candidate)) candidate[family] = {};
     else if (!isObject(candidate[family]))
       throw new Error(`Native complete Project returned malformed ${family} transport.`);

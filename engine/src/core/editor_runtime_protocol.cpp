@@ -3030,7 +3030,8 @@ decode_focused_preview_sample_time_request_text(std::string_view request_text,
     wire::Decoder decoder("focused-preview-sample-time");
     if (!decoder.object(document, "/",
                         {"protocol", "protocolVersion", "generation", "requestSeq", "sampleTimeMs",
-                         "textPlaybackAction", "revealMode", "videoTargetNodePath"}))
+                         "textPlaybackAction", "revealMode", "videoTargetNodePath",
+                         "speechAudition"}))
         return ResultType::failure(decoder.take_diagnostics());
     if (json_access::member_as<std::string>(document, "protocol") !=
             "noveltea.focused-preview-sample-time" ||
@@ -3078,6 +3079,58 @@ decode_focused_preview_sample_time_request_text(std::string_view request_text,
         if (!request.sample_time_ms)
             decoder.error(wire::k_code_number, "Reveal mode requires an explicit clock sample.",
                           "/sampleTimeMs");
+    }
+    if (const auto* audition = json_access::member(document, "speechAudition")) {
+        const std::string path = "/speechAudition";
+        const auto invalid = [&] {
+            decoder.error(wire::k_code_type, "Invalid focused speech audition.", path);
+        };
+        if (!request.sample_time_ms || action || reveal_mode ||
+            json_access::member(document, "videoTargetNodePath") ||
+            !decoder.object(*audition, path, {"rms", "keyframes"})) {
+            invalid();
+        } else {
+            const auto* level = json_access::member(*audition, "rms");
+            const auto rms = level && level->is_number() ? level->as<double>() : -1.0;
+            const auto* frames = json_access::member(*audition, "keyframes");
+            FocusedPreviewSampleTimeRequest::SpeechAudition result;
+            if (!std::isfinite(rms) || rms < 0 || rms > 1 || !frames || !frames->is_array() ||
+                frames->size() > 2) {
+                invalid();
+            } else {
+                result.rms = rms;
+                for (const auto& frame : frames->array_range()) {
+                    const auto* timestamp = json_access::member(frame, "timeMs");
+                    const auto time = timestamp ? nonnegative_integer(*timestamp) : std::nullopt;
+                    const auto* weights = json_access::member(frame, "weights");
+                    if (!decoder.object(frame, path, {"timeMs", "weights"}) || !time ||
+                        *time > 86'400'000 || !weights || !weights->is_object()) {
+                        invalid();
+                        break;
+                    }
+                    std::array<VisemeWeight, viseme_count> values;
+                    std::size_t count = 0;
+                    for (const auto& entry : weights->object_range()) {
+                        const auto viseme = viseme_from_name(entry.key());
+                        const auto& value = entry.value();
+                        const auto weight = value.is_number() ? value.as<double>() : 0.0;
+                        if (!viseme || !std::isfinite(weight) || weight <= 0 || weight > 1) {
+                            invalid();
+                            continue;
+                        }
+                        if (const auto quantized = quantize_viseme_weight(weight))
+                            values[count++] = {*viseme, quantized};
+                    }
+                    std::ranges::sort(std::span{values}.first(count), {}, &VisemeWeight::viseme);
+                    result.window.append(static_cast<std::uint32_t>(*time),
+                                         std::span{values}.first(count));
+                }
+                if (!result.window.keyframes.empty() &&
+                    !valid_viseme_track(result.window, 86'400'000))
+                    invalid();
+                request.speech_audition = std::move(result);
+            }
+        }
     }
     if (const auto* target = json_access::member(document, "videoTargetNodePath")) {
         if (!request.sample_time_ms)

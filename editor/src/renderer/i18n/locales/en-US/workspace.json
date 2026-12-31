@@ -4293,6 +4293,40 @@
     }
   },
   "speechWaveform": {
+    "visemes": {
+      "previous": "Previous keyframe",
+      "next": "Next keyframe",
+      "title": "Viseme lane",
+      "generate": "Auto-Generate Visemes",
+      "import": "Import Viseme Track",
+      "export": "Export Viseme Track",
+      "stale": "This Viseme Track belongs to a different recording.",
+      "accept": "Use with this recording",
+      "discard": "Discard Viseme Track",
+      "keyframe": "Keyframe at {{time}} ms",
+      "lockedKeyframe": "Locked keyframe at {{time}} ms",
+      "shape": "Viseme",
+      "add": "Add at playhead",
+      "time": "Time (ms)",
+      "weight": "Weight",
+      "hold": "Hold to playhead",
+      "lock": "Lock",
+      "unlock": "Unlock",
+      "delete": "Delete keyframe",
+      "working": "Updating Viseme Track…",
+      "failed": "The Viseme Track could not be updated. Check the recording, keyframe times, and imported track.",
+      "edit": "Edit Viseme Track"
+    },
+    "audition": {
+      "title": "Character Audition",
+      "character": "Character",
+      "none": "No Character",
+      "profile": "Profile",
+      "pose": "Pose",
+      "expression": "Expression",
+      "weight": "Expression weight",
+      "failed": "The Character audition could not display this sample."
+    },
     "title": "Speech Timing",
     "dirty": "Unsaved",
     "stale": {

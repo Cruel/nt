@@ -1784,6 +1784,7 @@ thead, tbody, tfoot {
         sampleTimeMs: message.sampleTimeMs,
         ...(message.textPlaybackAction === undefined ? {} : { textPlaybackAction: message.textPlaybackAction }),
         ...(targetPath === undefined ? {} : { videoTargetNodePath: targetPath }),
+        ...(message.speechAudition === undefined ? {} : { speechAudition: message.speechAudition }),
       });
       if (!Module.ccall('noveltea_preview_set_focused_sample_time', 'number', ['string'], [encoded])) {
         throw new Error('Native focused preview sample was rejected.');

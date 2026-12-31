@@ -13,6 +13,7 @@
 #include <jsoncons/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -818,6 +819,43 @@ NativeRenderResult run_native_speech(const std::vector<std::string>& command,
         fail(70, "speech.internal", "/speech", error.what());
     }
     return {json_access::dump(envelope), std::move(message)};
+}
+
+std::string generate_editor_visemes(std::string_view request)
+{
+    const auto input = json_access::parse(request).value();
+    const auto path = native_path_from_utf8(input.at("recordingPath").as<std::string>());
+    const auto fingerprint = authoring::exact_source_revision(read_file(path, "the recording"));
+    const auto format = input.at("format").as<std::string>();
+    constexpr std::array<std::string_view, 6> audio_formats{"wav", "flac", "mp3",
+                                                            "ogg", "mov",  "matroska"};
+    if (std::ranges::find(audio_formats, format) == audio_formats.end())
+        throw std::runtime_error("Unsupported Audio Asset format.");
+    const authoring::SpeechAudio audio{analysis_sample_rate,
+                                       decode_mono_audio(path, analysis_sample_rate, {}, format)};
+    std::vector<authoring::SpeechVisemeKeyframe> locked;
+    if (!input.at("workingSidecar").is_null()) {
+        auto working =
+            authoring::parse_speech_sidecar(json_access::dump(input.at("workingSidecar")));
+        if (!working.sidecar)
+            throw std::runtime_error("Invalid working Speech Sidecar.");
+        if (working.sidecar->visemes)
+            for (const auto& frame : working.sidecar->visemes->keyframes)
+                if (frame.locked) {
+                    if (frame.time_ms > audio.duration_ms())
+                        throw std::runtime_error(
+                            "A locked keyframe is past the end of the recording.");
+                    locked.push_back(frame);
+                }
+    }
+    const auto generator = authoring::make_acoustic_viseme_generator();
+    auto keyframes = generator->generate({audio, locked});
+    if (keyframes.empty())
+        throw std::runtime_error("No visemes could be generated.");
+    SpeechSidecar result{{fingerprint, audio.duration_ms()}, {}};
+    result.visemes = authoring::SpeechVisemeTrack{std::string(generator->name()), std::nullopt,
+                                                  std::move(keyframes)};
+    return authoring::canonical_speech_sidecar(result);
 }
 
 } // namespace noveltea::cli

@@ -759,6 +759,8 @@ export function AssetEditor({ tab }: WorkbenchEditorProps) {
         />
         {data.kind === 'audio' && (
           <AudioAssetSpeechPanel
+            key={`${projectSessionId}:${assetId}:${data.source.path}:${data.contentHash ?? ''}`}
+            ownerTabId={tab.id}
             assetId={assetId}
             assetLabel={record.label}
             authoredDurationSeconds={data.preview?.durationSeconds}

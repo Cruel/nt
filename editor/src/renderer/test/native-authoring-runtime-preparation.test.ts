@@ -61,6 +61,7 @@ describe('native complete Project projection', () => {
     expect(projected.rooms).toBe(completeProject.rooms);
     expect(projected.tests).toBe(completeProject.tests);
     expect(projected.project).toBe(completeProject.project);
+    expect(projected.speech).toEqual({});
     expect(projected).toMatchObject(completeProject);
     expect(() =>
       projectFromNativeCompletePreparation({

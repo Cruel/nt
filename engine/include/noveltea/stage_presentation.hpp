@@ -549,7 +549,8 @@ public:
     apply_focused_transform_snapshot(std::shared_ptr<const core::StageSnapshot> snapshot);
     [[nodiscard]] bool set_focused_preview_sample_time(
         std::optional<std::uint64_t> time_ms,
-        const std::optional<std::vector<core::StageNodeId>>& video_target_node_path = std::nullopt);
+        const std::optional<std::vector<core::StageNodeId>>& video_target_node_path = std::nullopt,
+        const core::SpeechVoiceSample* speech_audition = nullptr);
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     [[nodiscard]] bool
     resume_focused_video_samples(std::optional<core::StageOccurrenceId> play_video);
@@ -608,7 +609,7 @@ public:
     // One live host sample, after ActiveText advances. Never publishes a new
     // Stage snapshot or changes occurrence identity.
     void sample_character_speech(const core::RuntimeClockUpdate& clock,
-                                 const core::SpeechSignalFrame& speech);
+                                 const core::SpeechSignalFrame& speech, bool audition = false);
     void set_controller_samples(
         const std::map<core::StageOccurrenceId, core::StageControllerSample>& samples)
     {

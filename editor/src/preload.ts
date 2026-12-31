@@ -452,6 +452,14 @@ const api: NovelTeaElectronApi = {
     ipcRenderer.invoke(IPC_CHANNELS.RESOLVE_PROJECT_ORIGINAL_ASSET_URL, projectSessionId, assetId),
   readProjectMaskRaster: (projectSessionId: string, assetId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.READ_PROJECT_MASK_RASTER, projectSessionId, assetId),
+  generateProjectAudioVisemes: (projectSessionId, assetId, contentHash, workingSidecar) =>
+    invokeGuarded(
+      IPC_CHANNELS.GENERATE_PROJECT_AUDIO_VISEMES,
+      projectSessionId,
+      assetId,
+      contentHash,
+      workingSidecar,
+    ),
   inspectProjectAudioWaveform: (projectSessionId, assetId) =>
     invokeGuarded(IPC_CHANNELS.INSPECT_PROJECT_AUDIO_WAVEFORM, projectSessionId, assetId),
   readProjectAudioWaveformBytes: (projectSessionId, assetId, contentHash, sampleRate) =>

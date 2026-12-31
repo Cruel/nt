@@ -3999,6 +3999,17 @@ bool FocusedPreviewPresenter::set_sample_time(
         request.generation != m_latest_apply_sequence ||
         request.request_seq <= state.sample_request_seq)
         return false;
+    std::optional<core::SpeechVoiceSample> speech;
+    if (request.speech_audition) {
+        if (!state.character_audition || !request.sample_time_ms ||
+            request.video_target_node_path || request.reveal_mode ||
+            request.text_playback_action !=
+                core::editor::FocusedPreviewSampleTimeRequest::TextPlaybackAction::Sample)
+            return false;
+        const auto& audition = *request.speech_audition;
+        speech = core::SpeechVoiceSample{
+            audition.rms, core::sample_viseme_track(audition.window, *request.sample_time_ms)};
+    }
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     if (request.sample_time_ms)
         stop_audio_audition();
@@ -4023,7 +4034,8 @@ bool FocusedPreviewPresenter::set_sample_time(
         if (!request.video_target_node_path && request.sample_time_ms)
             m_dependencies.stage.set_focused_model_live(false);
         if (!m_dependencies.stage.set_focused_preview_sample_time(request.sample_time_ms,
-                                                                  request.video_target_node_path))
+                                                                  request.video_target_node_path,
+                                                                  speech ? &*speech : nullptr))
             return false;
         if (!request.video_target_node_path && !request.sample_time_ms)
             m_dependencies.stage.set_focused_model_live(true);

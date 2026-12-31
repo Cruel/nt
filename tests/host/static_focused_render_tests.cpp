@@ -10,6 +10,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <noveltea/core/json_access.hpp>
+#include <array>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -181,6 +182,7 @@ TEST_CASE("Native focused Model Character uses the projected semantic cast",
     REQUIRE(request.character_adapter);
     REQUIRE_FALSE(request.static_only);
     const auto revision = request.revision;
+    const auto generation = request.apply_sequence;
     Engine engine;
     struct Shutdown {
         Engine& engine;
@@ -223,6 +225,19 @@ TEST_CASE("Native focused Model Character uses the projected semantic cast",
     CHECK(inputs->second->automatic_morphs.empty());
     CHECK(inputs->second->blink_morphs.empty());
     CHECK(inputs->second->automatic_nodes.empty());
+
+    REQUIRE(generation > 0);
+    editor::FocusedPreviewSampleTimeRequest sample{
+        .generation = generation,
+        .request_seq = 1,
+        .sample_time_ms = 200,
+        .speech_audition = editor::FocusedPreviewSampleTimeRequest::SpeechAudition{.125, {}}};
+    sample.speech_audition->window.append(200, std::array{VisemeWeight{Viseme::aa, 255}});
+    CHECK(EngineTooling::set_focused_preview_sample_time(engine, sample));
+    engine.shutdown();
+    CHECK_FALSE(EngineTooling::focused_stage_view(engine));
+    ++sample.request_seq;
+    CHECK_FALSE(EngineTooling::set_focused_preview_sample_time(engine, sample));
 }
 
 TEST_CASE("Native interactive Engine3D swatch matches static render",

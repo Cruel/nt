@@ -139,6 +139,49 @@ TEST_CASE("Focused sample time admits only bounded ordered samples", "[editor-pr
         noveltea::core::json_access::dump(request)));
 }
 
+TEST_CASE("Focused speech audition admits only bounded working keyframes",
+          "[editor-protocol][character]")
+{
+    const auto request_source = R"({
+        "protocol":"noveltea.focused-preview-sample-time",
+        "protocolVersion":1,
+        "generation":4,
+        "requestSeq":1,
+        "sampleTimeMs":150,
+        "speechAudition":{"rms":0.125,"keyframes":[
+            {"timeMs":100,"weights":{"aa":1}},
+            {"timeMs":200,"weights":{"PP":1}}
+        ]}
+    })";
+    auto request = noveltea::core::json_access::parse(request_source).value();
+    const auto decode = [&] {
+        return decode_focused_preview_sample_time_request_text(
+            noveltea::core::json_access::dump(request));
+    };
+    const auto speech = decode();
+    REQUIRE(speech);
+    REQUIRE(speech.value().speech_audition);
+    CHECK(speech.value().speech_audition->rms == 0.125);
+    const auto weights = sample_viseme_track(speech.value().speech_audition->window, 150);
+    CHECK(weights[static_cast<std::size_t>(Viseme::aa)] == .5f);
+    CHECK(weights[static_cast<std::size_t>(Viseme::PP)] == .5f);
+
+    SECTION("Audition cannot target video")
+    {
+        request["videoTargetNodePath"] = jsoncons::json::array({"clip"});
+    }
+    SECTION("Audition rejects duplicate times")
+    {
+        request["speechAudition"]["keyframes"][1]["timeMs"] = 100;
+    }
+    SECTION("Audition rejects unknown visemes")
+    {
+        request["speechAudition"]["keyframes"][0]["weights"]["other"] = 1;
+    }
+    SECTION("Audition rejects invalid loudness") { request["speechAudition"]["rms"] = 2; }
+    CHECK_FALSE(decode());
+}
+
 TEST_CASE("Focused Controller commands admit typed inputs only for Play",
           "[editor-protocol][stage][controller]")
 {

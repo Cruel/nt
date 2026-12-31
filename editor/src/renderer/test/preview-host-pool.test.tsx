@@ -347,6 +347,21 @@ describe('PreviewHostPool', () => {
     ]);
   });
 
+  it('releases a disposable audition iframe when its tab is inactive', async () => {
+    const panes: HarnessPane[] = [
+      { ownerTabId: 'tab:a', paneId: 'speech-audition', policy: 'dedicated-while-active' },
+    ];
+    const retainedOwnerTabIds = ['tab:a', 'tab:b'];
+    const { container, rerender } = render(
+      <Harness activeTabId="tab:a" panes={panes} retainedOwnerTabIds={retainedOwnerTabIds} />,
+    );
+    await waitFor(() => expect(hostElements(container)).toHaveLength(1));
+    rerender(
+      <Harness activeTabId="tab:b" panes={panes} retainedOwnerTabIds={retainedOwnerTabIds} />,
+    );
+    await waitFor(() => expect(hostElements(container)).toHaveLength(0));
+  });
+
   it('retains a dedicated iframe across tab switches and destroys it when the tab closes', async () => {
     const dedicatedPanes: HarnessPane[] = [
       {

@@ -5,11 +5,14 @@ import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';
 import { Select, SelectItem } from '@/components/ui/select';
 import { useCommandStore } from '@/commands/command-store';
-import type { JsonValue } from '@/project/json-value';
+import { jsonValuesEqual, type JsonValue } from '@/project/json-value';
 import { useProjectStore } from '@/project/project-store';
 import { speechSaveUnitId } from '@/project/save-unit-registry';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import { displayedTextLabels } from '../../../shared/project-schema/displayed-text';
+import { CharacterAuditionPicker } from './CharacterAuditionPicker';
+import { VisemeLane } from './VisemeLane';
+import type { SpeechRecording, VisemeTrack } from '../../../shared/project-schema/authoring-speech';
 import { SpeechWaveformEditor } from './SpeechWaveformEditor';
 import {
   buildDiscardSpeechTrackPatches,
@@ -19,15 +22,18 @@ import {
   findLinkedDialogueUses,
   isTrackStale,
   sameSpeechTrackKey,
+  withVisemeTrack,
 } from './speech-waveform-model';
 
 export function AudioAssetSpeechPanel({
   assetId,
   assetLabel,
+  ownerTabId,
   authoredDurationSeconds,
 }: {
   assetId: string;
   assetLabel: string;
+  ownerTabId: string;
   authoredDurationSeconds?: number;
 }) {
   const { t } = useTranslation('workspace');
@@ -37,7 +43,7 @@ export function AudioAssetSpeechPanel({
 
   const sidecar = project?.speech?.[assetId];
   const assetData = project?.assets?.[assetId]?.data as
-    | { kind?: string; speechSidecar?: boolean }
+    | { kind?: string; speechSidecar?: boolean; contentHash?: string; source?: unknown }
     | undefined;
   const assetHasSidecarFlag = assetData?.speechSidecar === true;
 
@@ -106,6 +112,55 @@ export function AudioAssetSpeechPanel({
     ? sidecar.revealTimingTracks.filter((track) => isTrackStale(track, sidecar)).length
     : 0;
 
+  async function commitVisemes(
+    track: VisemeTrack | undefined,
+    recording: SpeechRecording,
+    trackRecording?: SpeechRecording,
+  ) {
+    const result = await runCommand(() => {
+      const state = useProjectStore.getState();
+      const live = state.document as AuthoringProject | null;
+      const latestAsset = live?.assets?.[assetId]?.data as typeof assetData;
+      const existing = live?.speech?.[assetId];
+      if (
+        state.projectSessionId !== projectSessionId ||
+        latestAsset?.kind !== 'audio' ||
+        latestAsset.contentHash !== assetData?.contentHash ||
+        !jsonValuesEqual(latestAsset.source, assetData?.source) ||
+        !jsonValuesEqual(existing?.visemeTrack, sidecar?.visemeTrack)
+      )
+        throw new Error(t('speechWaveform.visemes.failed'));
+      const next = withVisemeTrack(existing, recording, track, trackRecording);
+      const patches = buildReplaceSpeechSidecarPatches({
+        assetId,
+        existingSidecar: existing,
+        assetHasSidecarFlag: latestAsset.speechSidecar === true,
+        sidecar: next,
+      });
+      return {
+        type: 'project.applyPatch',
+        label: t('speechWaveform.visemes.edit'),
+        payload: patches as unknown as JsonValue,
+        originSaveUnitId: saveUnitId,
+        persistencePolicy: 'manual-save',
+      };
+    });
+    return result.ok;
+  }
+
+  async function generateVisemes(contentHash: string) {
+    if (!projectSessionId) return false;
+    const generated = await window.noveltea.generateProjectAudioVisemes(
+      projectSessionId,
+      assetId,
+      contentHash,
+      sidecar ? { ...sidecar, revealTimingTracks: [] } : null,
+    );
+    return generated?.visemeTrack
+      ? commitVisemes(generated.visemeTrack, generated.recording)
+      : false;
+  }
+
   return (
     <div className="space-y-3" data-workbench-anchor="asset.speechTiming">
       <div className="flex flex-wrap items-end gap-3 rounded border bg-muted/20 p-3">
@@ -162,6 +217,22 @@ export function AudioAssetSpeechPanel({
         track={activeTrack}
         units={units}
         authoredDurationSeconds={authoredDurationSeconds}
+        ownerTabId={ownerTabId}
+        renderVisemes={(position) => (
+          <>
+            <VisemeLane
+              position={position}
+              sidecar={sidecar}
+              actions={{ commit: commitVisemes, generate: generateVisemes }}
+            />
+            <CharacterAuditionPicker
+              ownerTabId={ownerTabId}
+              project={project}
+              position={position}
+              track={sidecar?.visemeTrack}
+            />
+          </>
+        )}
         onCommitTrack={async (nextTrack, label) => {
           const patches = buildUpsertSpeechTrackPatches({
             assetId,

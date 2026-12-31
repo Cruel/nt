@@ -13,6 +13,8 @@ import {
   snapTimeMs,
   timeAtGrapheme,
   ZERO_SPEECH_FINGERPRINT,
+  visemeSampleWindow,
+  withVisemeTrack,
 } from '@/components/speech-waveform/speech-waveform-model';
 import { SpeechWaveformEditor } from '@/components/speech-waveform/SpeechWaveformEditor';
 import { displayedTextLabels } from '../../shared/project-schema/displayed-text';
@@ -70,6 +72,40 @@ const expressionCues: DialogueLineCue[] = [
 ];
 
 describe('speech waveform model', () => {
+  it('rebases only recording ownership and supplies the working keyframe window', () => {
+    const sidecar = makeSidecar();
+    sidecar.revealTimingTracks.push(
+      makeTrack({
+        textLocale: 'pt',
+        recording: { fingerprint: fp('3'), durationMs: 1000 },
+      }),
+    );
+    const recording = { fingerprint: fp('4'), durationMs: 1000 };
+    const keyframes = [
+      { timeMs: 100, weights: { aa: 0.5 }, locked: true as const },
+      { timeMs: 300, weights: { PP: 1 } },
+    ];
+    const edited = withVisemeTrack(sidecar, recording, { generator: 'manual', keyframes });
+    expect(edited.revealTimingTracks).toEqual([
+      { ...sidecar.revealTimingTracks[0], recording: sidecar.recording },
+      sidecar.revealTimingTracks[1],
+    ]);
+    expect(edited.visemeTrack?.keyframes).toEqual(keyframes);
+    expect(importSpeechSidecarJson(exportSpeechSidecarJson(edited))).toEqual({
+      ok: true,
+      sidecar: edited,
+    });
+    expect([50, 100, 200, 350].map((ms) => visemeSampleWindow(keyframes, ms))).toEqual([
+      [],
+      [{ timeMs: 100, weights: { aa: 0.5 } }],
+      [
+        { timeMs: 100, weights: { aa: 0.5 } },
+        { timeMs: 300, weights: { PP: 1 } },
+      ],
+      [],
+    ]);
+  });
+
   it('interpolates reveal positions and inverse timestamps consistently with core rules', () => {
     const markers = [
       { timeMs: 100, grapheme: 0 },

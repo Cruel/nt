@@ -244,7 +244,7 @@ void share_open_visemes(VisemeWeights& weights)
 CharacterMouthSample step_character_mouth(CharacterMouthState& state,
                                           const CharacterMouthSettings& settings,
                                           const CharacterMouthInput& input, double dt,
-                                          bool gameplay_paused, bool reset)
+                                          bool gameplay_paused, bool reset, bool immediate)
 {
     constexpr double open_ms = 15, release_ms = 30, presence_onset_ms = 35,
                      presence_release_ms = 150;
@@ -272,7 +272,8 @@ CharacterMouthSample step_character_mouth(CharacterMouthState& state,
         if (i == pp)
             continue;
         auto& channel = state.visemes[i];
-        const double smooth_ms = settings.smooth_ms                         ? *settings.smooth_ms
+        const double smooth_ms = immediate                                  ? 0
+                                 : settings.smooth_ms                       ? *settings.smooth_ms
                                  : target[i] > channel.value || closure > 0 ? open_ms
                                                                             : release_ms;
         (void)step_smooth_damp_scalar(channel, target[i], smooth_ms, nonnegative_delta(dt));
@@ -283,9 +284,10 @@ CharacterMouthSample step_character_mouth(CharacterMouthState& state,
         weight *= 1 - closure;
     visemes[pp] = closure;
     state.sample.closure = closure;
-    (void)step_smooth_damp_scalar(state.presence, input.speaking ? 1.f : 0.f,
-                                  input.speaking ? presence_onset_ms : presence_release_ms,
-                                  nonnegative_delta(dt));
+    (void)step_smooth_damp_scalar(
+        state.presence, input.speaking ? 1.f : 0.f,
+        immediate ? 0 : (input.speaking ? presence_onset_ms : presence_release_ms),
+        nonnegative_delta(dt));
     state.sample.speaking_presence = std::clamp(state.presence.value, 0.f, 1.f);
     return state.sample;
 }

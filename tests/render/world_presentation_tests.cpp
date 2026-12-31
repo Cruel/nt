@@ -3313,7 +3313,8 @@ TEST_CASE("Model Character Gesture is finite, faded, cue-crossed and never persi
     model.playback_catalog->morph_keys = {{"mouth", {{0, 0}}}};
     model.character->speaking = compiled::CharacterModelSpeaking{
         .sync_mode = SpeechSyncMode::Auto,
-        .target = compiled::CharacterModelSpeechMorphs{{{"mouth", 1}}, 1, 1, 1}};
+        .target = compiled::CharacterModelSpeechMorphs{{{"mouth", 1}}, 1, 1, 1},
+        .visemes = {{Viseme::aa, {{{"mouth", 1}}, {}}}}};
     model.character->actor_speaking = true;
     definitions.stages.find(stage)->second.nodes[1].attachments = {model};
     REQUIRE(occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("world")}, stage}}));
@@ -3357,7 +3358,24 @@ TEST_CASE("Model Character Gesture is finite, faded, cue-crossed and never persi
     backend.realize(RuntimeClockUpdate{.unscaled_presentation_time = 300ms});
     backend.realize(RuntimeClockUpdate{.unscaled_presentation_time = 400ms});
     CHECK(preview_weight() == Catch::Approx(.2));
+
+    SpeechVoiceSample voice{.125, VisemeWeights{}};
+    (*voice.visemes)[static_cast<std::size_t>(Viseme::aa)] = .5f;
+    REQUIRE(backend.set_focused_preview_sample_time(200, {}, &voice));
+    const auto at_rest_rms = preview_weight();
+    CHECK(at_rest_rms > .2f);
+    voice.rms = 0;
+    REQUIRE(backend.set_focused_preview_sample_time(800, {}, &voice));
+    CHECK(preview_weight() < at_rest_rms);
+    voice.rms = .125;
+    REQUIRE(backend.set_focused_preview_sample_time(200, {}, &voice));
+    CHECK(preview_weight() == Catch::Approx(at_rest_rms));
+    REQUIRE(backend.set_focused_preview_sample_time(200));
+    CHECK(preview_weight() == Catch::Approx(.2));
     CHECK(backend.frame()->snapshot->model_playback.empty());
+    backend.reset();
+    CHECK_FALSE(backend.frame());
+    CHECK_FALSE(backend.set_focused_preview_sample_time(200, {}, &voice));
 }
 
 TEST_CASE("Models share the World transparent order but never block gameplay hits",

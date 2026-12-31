@@ -473,7 +473,7 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
     RealizedStageFrame::CharacterModelPlayback& state, const core::Model& model,
     const core::StageNodeKey& key, core::ModelPoseInputs& inputs,
     const core::RuntimeClockUpdate& clock, const core::SpeechSignalFrame& speech, bool reset,
-    const std::optional<Vec3>& authoritative_gaze_dir)
+    const std::optional<Vec3>& authoritative_gaze_dir, bool speech_audition)
 {
     using R = core::DiagnosticResult<bool>;
     const auto fail = [] {
@@ -547,7 +547,7 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
         }
         return true;
     };
-    if (const auto& blink = state.semantic.blink) {
+    if (const auto& blink = state.semantic.blink; blink && !speech_audition) {
         if (state.semantic.blink_policy == core::CharacterExpressionBlinkPolicy::Block) {
             state.blink = {};
         } else {
@@ -595,14 +595,19 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
             }
         }
     }
-    if (const auto& speaking = state.semantic.speaking) {
+    const core::compiled::CharacterModelSpeaking auto_detect{};
+    const auto* speaking = state.semantic.speaking ? &*state.semantic.speaking
+                           : speech_audition       ? &auto_detect
+                                                   : nullptr;
+    if (speaking) {
         using namespace core::compiled;
         const auto mode = speaking->sync_mode;
         core::SpeechSignalSample signal;
         const core::SpeechVoiceSample* voice = nullptr;
-        if (state.semantic.speaker_sync) {
+        if (state.semantic.speaker_sync || speech_audition) {
             signal = speech.sample(state.semantic.character);
-            if (mode == core::SpeechSyncMode::Auto || mode == core::SpeechSyncMode::Voice)
+            if (speech_audition || mode == core::SpeechSyncMode::Auto ||
+                mode == core::SpeechSyncMode::Voice)
                 if (const auto found = speech.voices.find(state.semantic.character);
                     found != speech.voices.end()) {
                     voice = &found->second;
@@ -644,7 +649,7 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
         // Skip clears it at once.
         const auto mouth = core::step_character_mouth(
             state.mouth, {speaking->viseme_smooth_ms, speaking->loudness_emphasis}, mouth_input, dt,
-            clock.gameplay_paused, reset || speech.reset_all);
+            clock.gameplay_paused, reset || speech.reset_all, speech_audition);
 
         if (const auto* weights = std::get_if<CharacterModelSpeechMorphs>(&speaking->target)) {
             // A releasing fallback must not hold a closed mouth open.

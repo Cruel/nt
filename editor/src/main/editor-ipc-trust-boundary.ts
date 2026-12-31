@@ -1,3 +1,4 @@
+import { speechSidecarSchema } from '../shared/project-schema/authoring-speech';
 import { nativeFocusedWorkingRequestSchema } from './services/native-authoring-worker-contract';
 import { z } from 'zod';
 import {
@@ -942,6 +943,12 @@ export const projectAudioWaveformBytesArgumentsSchema = z.tuple([
   z.string().min(1).max(512),
   z.string().regex(/^sha256:[0-9a-f]{64}$/),
   z.number().int().min(8000).max(192000),
+]);
+export const generateProjectAudioVisemesArgumentsSchema = z.tuple([
+  projectSessionIdSchema,
+  z.string().min(1).max(512),
+  z.string().regex(/^sha256:[0-9a-f]{64}$/),
+  speechSidecarSchema.nullable(),
 ]);
 export const imageThumbnailArgumentsSchema = z.tuple([imageThumbnailRequestSchema]);
 export const imageThumbnailPrewarmArgumentsSchema = z.tuple([imageThumbnailPrewarmRequestSchema]);

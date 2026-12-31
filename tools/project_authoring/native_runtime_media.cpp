@@ -3351,7 +3351,8 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
 }
 
 std::vector<float> decode_mono_audio(const fs::path& source, std::uint32_t sample_rate,
-                                     const MediaPreparationOptions& options)
+                                     const MediaPreparationOptions& options,
+                                     std::string_view input_format)
 {
     fs::path stage;
     const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -3376,27 +3377,16 @@ std::vector<float> decode_mono_audio(const fs::path& source, std::uint32_t sampl
     if (!version.starts_with("ffmpeg version 9.0.1"))
         throw VideoError("Speech timing requires NovelTea's pinned FFmpeg 9.0.1 (ffmpeg-r3).");
     const auto decoded = stage / "speech.pcm";
-    (void)run_ffmpeg({"-hide_banner",
-                      "-nostdin",
-                      "-y",
-                      "-xerror",
-                      "-i",
-                      runtime_path_to_utf8(source),
-                      "-map",
-                      "0:a:0",
-                      "-vn",
-                      "-sn",
-                      "-dn",
-                      "-ar",
-                      std::to_string(sample_rate),
-                      "-ac",
-                      "1",
-                      "-c:a",
-                      "pcm_s16le",
-                      "-f",
-                      "s16le",
-                      runtime_path_to_utf8(decoded)},
-                     stage, options.cancelled, options, false, decoded);
+    std::vector<std::string> command{"-hide_banner", "-nostdin", "-y", "-xerror"};
+    if (!input_format.empty()) {
+        command.insert(command.end(),
+                       {"-protocol_whitelist", "file,pipe", "-f", std::string(input_format)});
+    }
+    command.insert(command.end(),
+                   {"-i", runtime_path_to_utf8(source), "-map", "0:a:0", "-vn", "-sn", "-dn", "-ar",
+                    std::to_string(sample_rate), "-ac", "1", "-c:a", "pcm_s16le", "-f", "s16le",
+                    runtime_path_to_utf8(decoded)});
+    (void)run_ffmpeg(command, stage, options.cancelled, options, false, decoded);
     const auto bytes = read(decoded, options.max_encoded_output_bytes);
     std::vector<float> samples(bytes.size() / 2);
     for (std::size_t index = 0; index < samples.size(); ++index) {

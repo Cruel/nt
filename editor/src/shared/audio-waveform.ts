@@ -10,7 +10,10 @@ export interface AudioDecodeMetadata {
 }
 
 export type AudioWaveformInspection =
-  | (Extract<ProjectOriginalAssetUrlResponse, { ok: true }> & AudioDecodeMetadata)
+  | (Extract<ProjectOriginalAssetUrlResponse, { ok: true }> &
+      AudioDecodeMetadata & {
+        recordingFingerprint?: string;
+      })
   | Extract<ProjectOriginalAssetUrlResponse, { ok: false }>;
 
 export function estimateAudioPcmBytes(

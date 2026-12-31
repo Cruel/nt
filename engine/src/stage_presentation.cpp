@@ -3188,9 +3188,12 @@ StagePresentationBackend::prepare_replacement(
 
 bool StagePresentationBackend::set_focused_preview_sample_time(
     std::optional<std::uint64_t> time_ms,
-    const std::optional<std::vector<core::StageNodeId>>& video_target_node_path)
+    const std::optional<std::vector<core::StageNodeId>>& video_target_node_path,
+    const core::SpeechVoiceSample* speech_audition)
 {
     if (!m_focused_replacement || !m_revision || (time_ms && *time_ms > 86'400'000))
+        return false;
+    if (speech_audition && (!m_character_audition || !time_ms || video_target_node_path))
         return false;
     if (video_target_node_path && (!time_ms || video_target_node_path->empty()))
         return false;
@@ -3311,6 +3314,12 @@ bool StagePresentationBackend::set_focused_preview_sample_time(
         clock.gameplay_time = clock.unscaled_presentation_time =
             std::chrono::milliseconds(*time_ms);
         realize(clock);
+        if (speech_audition) {
+            core::SpeechSignalFrame speech;
+            for (const auto& [_, playback] : frame.character_model_playbacks)
+                speech.voices.insert_or_assign(playback.semantic.character, *speech_audition);
+            sample_character_speech(clock, speech, true);
+        }
         m_fixed_sample = true;
         if (update_local_pointers(frame))
             rebuild_batches(frame, false);
@@ -4273,9 +4282,11 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
 }
 
 void StagePresentationBackend::sample_character_speech(const core::RuntimeClockUpdate& clock,
-                                                       const core::SpeechSignalFrame& speech)
+                                                       const core::SpeechSignalFrame& speech,
+                                                       bool audition)
 {
-    if (!m_revision || m_fixed_sample || (m_focused_replacement && !m_character_audition_live))
+    if (!m_revision || m_fixed_sample ||
+        (m_focused_replacement && !m_character_audition_live && !audition))
         return;
     const auto current = m_frames.find(*m_revision);
     if (current == m_frames.end())
@@ -4306,7 +4317,7 @@ void StagePresentationBackend::sample_character_speech(const core::RuntimeClockU
                 const auto state = frame->character_model_playbacks.find(node.occurrence);
                 if (state == frame->character_model_playbacks.end())
                     continue;
-                if (!state->second.semantic.blink && !state->second.semantic.speaking)
+                if (!audition && !state->second.semantic.blink && !state->second.semantic.speaking)
                     continue;
                 const auto input = evaluation.model_pose_inputs.find(node.occurrence);
                 const auto attachment =
@@ -4333,7 +4344,7 @@ void StagePresentationBackend::sample_character_speech(const core::RuntimeClockU
                 auto result = sample_character_model_automatic(
                     state->second, std::get<core::Model>(*attachment), node.key, *sampled, clock,
                     speech, !current->second->character_model_playbacks.contains(node.occurrence),
-                    authoritative_gaze_dir);
+                    authoritative_gaze_dir, audition);
                 if (!result) {
                     m_diagnostics.push_back(result.error());
                     valid = false;

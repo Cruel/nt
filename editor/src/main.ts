@@ -94,6 +94,7 @@ import {
   videoInspectExportCacheArgumentsSchema,
   projectAssetIdentityArgumentsSchema,
   projectAudioWaveformBytesArgumentsSchema,
+  generateProjectAudioVisemesArgumentsSchema,
   projectAssetPathsArgumentsSchema,
   projectSessionArgumentsSchema,
   projectSourceUsagesArgumentsSchema,
@@ -212,6 +213,7 @@ import {
 import { invokeNovelTeaNativeOperation } from './shared/noveltea-cli-subprocess';
 import {
   inspectProjectAudioWaveform,
+  generateProjectAudioVisemes,
   readProjectAudioWaveformBytes,
 } from './main/services/project-audio-waveform-service';
 import { readEngineShaderSource } from './main/services/project-source-planning-helpers';
@@ -2823,6 +2825,21 @@ void app.whenReady().then(async () => {
     async (projectSessionId, assetId) => {
       await refreshNativeCandidateCapabilities(projectSessionId);
       return readProjectMaskRaster(activeProjectSessions, projectSessionId, assetId);
+    },
+  );
+
+  guardedIpc.handle(
+    IPC_CHANNELS.GENERATE_PROJECT_AUDIO_VISEMES,
+    (arguments_) => generateProjectAudioVisemesArgumentsSchema.parse(arguments_),
+    async (projectSessionId, assetId, contentHash, workingSidecar) => {
+      await refreshNativeCandidateCapabilities(projectSessionId);
+      return generateProjectAudioVisemes(
+        activeProjectSessions,
+        projectSessionId,
+        assetId,
+        contentHash,
+        workingSidecar,
+      );
     },
   );
 

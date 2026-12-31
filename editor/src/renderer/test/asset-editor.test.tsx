@@ -163,6 +163,105 @@ describe('AssetEditor', () => {
     await waitFor(() => expect(overrides()).toBeUndefined());
     expect(screen.queryByTestId('video-timeline-diagnostics')).not.toBeInTheDocument();
   });
+  it.each([
+    { label: 'creates the first working Viseme Track', hasSidecar: false },
+    {
+      label: 'regenerates the working Viseme Track without changing stale reveal timing',
+      hasSidecar: true,
+    },
+  ])('$label', async ({ hasSidecar }) => {
+    const document = project();
+    const recording = { fingerprint: `xxh3-128:${'a'.repeat(32)}`, durationMs: 1000 };
+    const contentHash = `sha256:${'a'.repeat(64)}` as const;
+    document.assets.logo!.data = {
+      ...document.assets.logo!.data,
+      kind: 'audio',
+      source: { type: 'project-file', path: 'assets/audio/voice.flac' },
+      imageMetadata: null,
+      ...(hasSidecar ? { speechSidecar: true } : {}),
+    };
+    const locked = { timeMs: 120, weights: { PP: 1 }, locked: true as const };
+    const staleReveal = {
+      dialogue: 'intro',
+      line: 'hello',
+      voiceCue: 'voice',
+      textLocale: 'en',
+      displayFingerprint: `xxh3-128:${'b'.repeat(32)}`,
+      spokenFingerprint: `xxh3-128:${'c'.repeat(32)}`,
+      recording: { fingerprint: `xxh3-128:${'d'.repeat(32)}`, durationMs: 1000 },
+      markers: [
+        { timeMs: 0, grapheme: 0 },
+        { timeMs: 1000, grapheme: 4 },
+      ],
+    };
+    document.speech = hasSidecar
+      ? {
+          logo: {
+            recording,
+            revealTimingTracks: [staleReveal],
+            visemeTrack: { generator: 'manual', keyframes: [locked] },
+          },
+        }
+      : {};
+    vi.mocked(window.noveltea.inspectProjectAudioWaveform).mockResolvedValue({
+      ok: true,
+      url: 'noveltea-asset://source/session/logo',
+      contentHash,
+      byteSize: 100,
+      channels: null,
+      durationSeconds: 1,
+      recordingFingerprint: recording.fingerprint,
+    });
+    const generate = vi.mocked(window.noveltea.generateProjectAudioVisemes);
+    const generated = {
+      generator: 'acoustic',
+      keyframes: hasSidecar
+        ? [locked, { timeMs: 900, weights: { aa: 0.5 } }]
+        : [{ timeMs: 900, weights: { aa: 0.5 } }],
+    };
+    generate.mockResolvedValueOnce({ recording, revealTimingTracks: [], visemeTrack: generated });
+    admitNativeRendererCommandFixture(document);
+    const { unmount } = render(<AssetEditor tab={tab} />);
+    try {
+      const button = await screen.findByRole('button', { name: 'Auto-Generate Visemes' });
+      await waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+      await waitFor(() => {
+        const live = useProjectStore.getState().document as typeof document;
+        expect(live.speech?.logo).toEqual({
+          recording,
+          revealTimingTracks: hasSidecar ? [staleReveal] : [],
+          visemeTrack: generated,
+        });
+      });
+      expect(generate.mock.lastCall?.slice(1)).toEqual([
+        'logo',
+        contentHash,
+        hasSidecar ? { ...document.speech?.logo, revealTimingTracks: [] } : null,
+      ]);
+      const saved = useProjectStore.getState().savedDocument as typeof document;
+      expect(saved.speech?.logo).toEqual(document.speech?.logo);
+      if (hasSidecar)
+        expect(
+          screen.getByRole('button', { name: 'Locked keyframe at 120 ms' }),
+        ).toBeInTheDocument();
+      else
+        expect(
+          (useProjectStore.getState().document as typeof document).assets.logo?.data,
+        ).toMatchObject({ speechSidecar: true });
+    } finally {
+      unmount();
+      vi.mocked(window.noveltea.inspectProjectAudioWaveform).mockResolvedValue({
+        ok: true,
+        url: 'noveltea-asset://source/session/audio',
+        contentHash,
+        byteSize: 1,
+        durationSeconds: null,
+        channels: null,
+      });
+    }
+  });
+
   it('keeps numeric loop edits undoable when waveform admission is refused', async () => {
     const document = project();
     document.assets.logo!.data = {

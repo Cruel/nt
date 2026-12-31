@@ -382,6 +382,22 @@ describe('preview protocol validation', () => {
       requestSeq: 1,
       sampleTimeMs: 0,
     };
+    const speechAudition = {
+      rms: 0.125,
+      keyframes: [
+        { timeMs: 0, weights: { aa: 1 } },
+        { timeMs: 100, weights: { PP: 1 } },
+      ],
+    };
+    expect(isEditorToPreviewMessage({ ...command, speechAudition })).toBe(true);
+    for (const invalid of [
+      { sampleTimeMs: null },
+      { videoTargetNodePath: ['clip'] },
+      { speechAudition: { ...speechAudition, rms: 2 } },
+      { speechAudition: { ...speechAudition, keyframes: [...speechAudition.keyframes].reverse() } },
+    ]) {
+      expect(isEditorToPreviewMessage({ ...command, speechAudition, ...invalid })).toBe(false);
+    }
     for (const sampleTimeMs of [0, 86400000, null])
       expect(isEditorToPreviewMessage({ ...command, sampleTimeMs })).toBe(true);
     for (const sampleTimeMs of [-1, 86400001, 1.5, undefined, Infinity, '0'])

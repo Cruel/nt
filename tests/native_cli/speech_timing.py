@@ -208,6 +208,19 @@ data:
 
         chosen = document["visemeTrack"]["keyframes"][2]
         chosen.update(weights={"PP": 1, "aa": 0.00001, "ou": 0.0000005}, locked=True)
+        # The Editor generator uses working keyframes, without consulting or writing disk sidecars.
+        working = {**document, "revealTimingTracks": []}
+        saved_before = sidecar.read_bytes()
+        process = subprocess.run(
+            [cli, "__editor-native", "generate-editor-visemes"],
+            input=json.dumps({"recordingPath": str(audio), "format": "wav", "workingSidecar": working}),
+            text=True, encoding="utf-8", capture_output=True, timeout=120,
+            env={**os.environ, "NOVELTEA_FFMPEG": str(ffmpeg)})
+        assert process.returncode == 0, (process.stdout, process.stderr)
+        draft = json.loads(process.stdout)
+        assert draft["recording"] == document["recording"]
+        assert chosen in draft["visemeTrack"]["keyframes"]
+        assert draft["revealTimingTracks"] == [] and sidecar.read_bytes() == saved_before
         # A track from another tool needs no timing, and does not remove any.
         edited.write_text(json.dumps({**document, "revealTimingTracks": []}), encoding="utf-8")
         assert "speech.loss" in codes(run("speech", "import", "hello", edited, code=5))

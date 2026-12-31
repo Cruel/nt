@@ -3,7 +3,9 @@ import {
   type RevealTimingMarker,
   type RevealTimingTrack,
   type SpeechSidecar,
+  type SpeechRecording,
   type VisemeTrack,
+  type VisemeKeyframe,
 } from '../../../shared/project-schema/authoring-speech';
 import type { DialogueLineCue } from '../../../shared/project-schema/authoring-dialogues';
 import type { CuePosition } from '../../../shared/project-schema/displayed-text';
@@ -839,4 +841,62 @@ export function updatedCuePosition(cue: DialogueLineCue, position: CuePosition):
   if (cue.kind !== 'speaker-expression' || position.end !== undefined) return { ...cue, position };
   const { fadeInMs: _in, fadeOutMs: _out, easing: _easing, ...point } = cue;
   return { ...point, position };
+}
+
+/** An audition needs only the source keyframes that bracket its playhead. */
+export function visemeSampleWindow(
+  frames: readonly VisemeKeyframe[],
+  timeMs: number,
+): Pick<VisemeKeyframe, 'timeMs' | 'weights'>[] {
+  let start = 0;
+  let end = frames.length;
+  while (start < end) {
+    const mid = Math.floor((start + end) / 2);
+    if (frames[mid]!.timeMs < timeMs) start = mid + 1;
+    else end = mid;
+  }
+  const after = frames[start];
+  if (!after) return [];
+  const before = frames[start - 1];
+  const selected = after.timeMs === timeMs ? [after] : before ? [before, after] : [];
+  return selected.map(({ timeMs, weights }) => ({ timeMs, weights }));
+}
+
+/** Rebase recording ownership only where required, preserving every Reveal Timing Track. */
+export function withVisemeTrack(
+  sidecar: SpeechSidecar | undefined,
+  recording: SpeechRecording,
+  track: VisemeTrack | undefined,
+  trackRecording: SpeechRecording = recording,
+): SpeechSidecar {
+  const reveals = sidecar?.revealTimingTracks ?? [];
+  const sameRecording = [
+    sidecar?.recording,
+    ...reveals.map((reveal) => reveal.recording),
+    track && trackRecording,
+  ].filter((known) => known?.fingerprint === recording.fingerprint);
+  // Match the native Speech Sidecar's duration tolerance for the same recording.
+  if (sameRecording.some((known) => Math.abs(known!.durationMs - recording.durationMs) > 50))
+    throw new Error('Speech recording durations do not match.');
+  const durationMs = Math.max(
+    recording.durationMs,
+    ...sameRecording.map((known) => known!.durationMs),
+  );
+  const revealTimingTracks = reveals.map((reveal) => {
+    const owner = reveal.recording ?? sidecar!.recording;
+    if (owner.fingerprint !== recording.fingerprint)
+      return reveal.recording ? reveal : { ...reveal, recording: owner };
+    if (!reveal.recording) return reveal;
+    const { recording: _recording, ...current } = reveal;
+    return current;
+  });
+  const next: SpeechSidecar = { recording: { ...recording, durationMs }, revealTimingTracks };
+  if (track) {
+    const { recording: _recording, ...content } = track;
+    next.visemeTrack =
+      trackRecording.fingerprint === recording.fingerprint
+        ? content
+        : { ...content, recording: trackRecording };
+  }
+  return speechSidecarSchema.parse(next);
 }

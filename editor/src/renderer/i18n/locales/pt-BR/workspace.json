@@ -4340,6 +4340,40 @@
     }
   },
   "speechWaveform": {
+    "visemes": {
+      "previous": "Quadro-chave anterior",
+      "next": "Próximo quadro-chave",
+      "title": "Faixa de visemas",
+      "generate": "Gerar visemas automaticamente",
+      "import": "Importar faixa de visemas",
+      "export": "Exportar faixa de visemas",
+      "stale": "Esta faixa de visemas pertence a outra gravação.",
+      "accept": "Usar com esta gravação",
+      "discard": "Descartar faixa de visemas",
+      "keyframe": "Quadro-chave em {{time}} ms",
+      "lockedKeyframe": "Quadro-chave bloqueado em {{time}} ms",
+      "shape": "Visema",
+      "add": "Adicionar na posição atual",
+      "time": "Tempo (ms)",
+      "weight": "Peso",
+      "hold": "Manter até a posição atual",
+      "lock": "Bloquear",
+      "unlock": "Desbloquear",
+      "delete": "Excluir quadro-chave",
+      "working": "Atualizando faixa de visemas…",
+      "failed": "Não foi possível atualizar a faixa de visemas. Confira a gravação, os tempos dos quadros-chave e a faixa importada.",
+      "edit": "Editar faixa de visemas"
+    },
+    "audition": {
+      "title": "Teste de personagem",
+      "character": "Personagem",
+      "none": "Nenhum personagem",
+      "profile": "Perfil",
+      "pose": "Pose",
+      "expression": "Expressão",
+      "weight": "Peso da expressão",
+      "failed": "Não foi possível exibir esta amostra no teste de personagem."
+    },
     "title": "Tempo de fala",
     "dirty": "Não salvo",
     "stale": {

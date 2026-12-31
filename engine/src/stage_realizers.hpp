@@ -171,7 +171,7 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
     RealizedStageFrame::CharacterModelPlayback& state, const core::Model& model,
     const core::StageNodeKey& key, core::ModelPoseInputs& inputs,
     const core::RuntimeClockUpdate& clock, const core::SpeechSignalFrame& speech, bool reset,
-    const std::optional<Vec3>& authoritative_gaze_dir = std::nullopt);
+    const std::optional<Vec3>& authoritative_gaze_dir = std::nullopt, bool speech_audition = false);
 bool sample_realized_character_model_pose(core::ModelPoseInputs& inputs,
                                           const RealizedStageFrame::CharacterModelPlayback& state,
                                           const core::ModelPlayback& playback, bool visual = true);

@@ -61,6 +61,50 @@ queuedCommands = () => [...commandQueue];`,
 }
 
 describe('preview widget focused command ingress', () => {
+  it('forwards an audition sample only to the matching native generation', () => {
+    const widget = fs.readFileSync(path.resolve('../web/widget.html'), 'utf8');
+    const implementation = widget.slice(
+      widget.indexOf('function setFocusedPreviewSampleTime('),
+      widget.indexOf('function applyStageTransientPatch('),
+    );
+    const ccall = vi.fn(() => 1);
+    const command = vm.runInNewContext(
+      `${implementation}
+setFocusedPreviewSampleTime`,
+      {
+        protocolVersion: 1,
+        focusedApplySequence: 4,
+        nativeExportAvailable: () => true,
+        Module: { ccall },
+        send: vi.fn(),
+      },
+    );
+    const speechAudition = { rms: 0.125, keyframes: [{ timeMs: 100, weights: { aa: 0.5 } }] };
+    const sample = {
+      generation: 4,
+      requestSeq: 1,
+      sampleTimeMs: 100,
+      requestId: 'speech',
+      speechAudition,
+    };
+    expect(() => command({ ...sample, generation: 3 })).toThrow();
+    expect(ccall).not.toHaveBeenCalled();
+    command(sample);
+    const { requestId: _requestId, ...payload } = sample;
+    expect(ccall).toHaveBeenCalledWith(
+      'noveltea_preview_set_focused_sample_time',
+      'number',
+      ['string'],
+      [
+        JSON.stringify({
+          protocol: 'noveltea.focused-preview-sample-time',
+          protocolVersion: 1,
+          ...payload,
+        }),
+      ],
+    );
+  });
+
   it('passes only the active focused Simulation generation to native code', () => {
     const widget = fs.readFileSync(path.resolve('../web/widget.html'), 'utf8');
     const implementation = widget.slice(

@@ -28,6 +28,7 @@ import { buildJsonPointer, getJsonAtPointer, hasJsonAtPointer } from '@/project/
 import { jsonValuesEqual } from '@/project/json-value';
 import { nativePathIsDirty } from '@/project/native-dirty-index';
 import { useProjectStore } from '@/project/project-store';
+import { useOptionalPreviewHostPool } from '@/preview/preview-host-pool';
 import { speechSaveUnitId } from '@/project/save-unit-registry';
 import { AUDIO_PCM_BUDGET_BYTES, estimateAudioPcmBytes } from '../../../shared/audio-waveform';
 import type { DialogueLineCue } from '../../../shared/project-schema/authoring-dialogues';
@@ -35,6 +36,7 @@ import type {
   RevealTimingMarker,
   RevealTimingTrack,
   SpeechSidecar,
+  SpeechRecording,
 } from '../../../shared/project-schema/authoring-speech';
 import type { CuePosition } from '../../../shared/project-schema/displayed-text';
 import {
@@ -87,6 +89,16 @@ interface LoadedAudio {
   peaks: Float32Array;
 }
 
+export interface SpeechWaveformPosition {
+  timeMs: number;
+  viewStartMs: number;
+  viewEndMs: number;
+  rms: number;
+  recording: SpeechRecording | null;
+  contentHash: string | null;
+  seek: (timeMs: number) => void;
+}
+
 export interface SpeechWaveformEditorProps {
   sessionId: string | null;
   assetId: string;
@@ -116,11 +128,28 @@ export interface SpeechWaveformEditorProps {
   onMarkTrackAdjusted?: () => Promise<boolean> | boolean;
   /** Deterministic scrub callback for focused preview hosts (no side effects). */
   onScrub?: (evaluation: SpeechScrubEvaluation) => void;
-  /** Optional extension slots for future Audio Asset Character audition and viseme editing. */
+  ownerTabId?: string;
+  renderVisemes?: (position: SpeechWaveformPosition) => ReactNode;
   headerExtra?: ReactNode;
   overlay?: ReactNode;
   footer?: ReactNode;
   className?: string;
+}
+
+// A centered 20 ms PCM window gives the same loudness on every visit to a sample.
+function sampleRecordingRms(buffer: AudioBuffer | undefined, timeMs: number): number {
+  if (!buffer) return 0.125;
+  const center = Math.round((timeMs / 1000) * buffer.sampleRate);
+  const radius = Math.round(buffer.sampleRate / 100);
+  const start = Math.max(0, center - radius);
+  const end = Math.min(buffer.length, center + radius);
+  if (end <= start) return 0;
+  let sum = 0;
+  for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+    const data = buffer.getChannelData(channel);
+    for (let index = start; index < end; index += 1) sum += data[index]! ** 2;
+  }
+  return Math.min(1, Math.sqrt(sum / ((end - start) * buffer.numberOfChannels)));
 }
 
 const EMPTY_MARKERS: readonly RevealTimingMarker[] = [];
@@ -151,12 +180,16 @@ export function SpeechWaveformEditor({
   onDiscardTrack,
   onMarkTrackAdjusted,
   onScrub,
+  ownerTabId,
+  renderVisemes,
   headerExtra,
   overlay,
   footer,
   className,
 }: SpeechWaveformEditorProps) {
   const { t } = useTranslation('workspace');
+  const pool = useOptionalPreviewHostPool();
+  const active = !ownerTabId || !pool || pool.activeTabId === ownerTabId;
   const nativeDirtyIndex = useProjectStore((state) => state.nativeDirtyIndex);
   const currentDocument = useProjectStore((state) => state.document);
   const savedDocument = useProjectStore((state) => state.savedDocument);
@@ -179,6 +212,10 @@ export function SpeechWaveformEditor({
   const [audioStatus, setAudioStatus] = useState<AudioStatus>('loading');
   const [peaks, setPeaks] = useState<Float32Array | null>(null);
   const [decodedDurationMs, setDecodedDurationMs] = useState<number | null>(null);
+  const [recordingIdentity, setRecordingIdentity] = useState<{
+    fingerprint?: string;
+    contentHash: string;
+  } | null>(null);
   const [zoom, setZoom] = useState(1);
   const [panRatio, setPanRatio] = useState(0);
   const [selection, setSelection] = useState<{ startMs: number; endMs: number } | null>(null);
@@ -287,12 +324,14 @@ export function SpeechWaveformEditor({
 
   // Decode audio peaks using the shared PCM memory budget and LRU peak cache.
   useEffect(() => {
+    if (!active) return;
     let canceled = false;
     let context: AudioContext | null = null;
     let reservation: ReturnType<typeof audioWaveformResources.reserve> = null;
     setAudioStatus('loading');
     setPeaks(null);
     setDecodedDurationMs(null);
+    setRecordingIdentity(null);
     stopAudition();
     if (!sessionId || typeof window.noveltea?.inspectProjectAudioWaveform !== 'function') {
       setAudioStatus('unavailable');
@@ -306,12 +345,16 @@ export function SpeechWaveformEditor({
           setAudioStatus('unavailable');
           return;
         }
+        setRecordingIdentity({
+          contentHash: inspected.contentHash,
+          fingerprint: inspected.recordingFingerprint,
+        });
+        if (inspected.durationSeconds && inspected.durationSeconds > 0) {
+          setDecodedDurationMs(Math.round(inspected.durationSeconds * 1000));
+        }
         if (inspected.durationSeconds === null || inspected.channels === null) {
           setAudioStatus('unknown');
           return;
-        }
-        if (inspected.durationSeconds > 0) {
-          setDecodedDurationMs(Math.round(inspected.durationSeconds * 1000));
         }
         if (typeof AudioContext === 'undefined') {
           setAudioStatus('unavailable');
@@ -369,7 +412,7 @@ export function SpeechWaveformEditor({
       reservation?.release();
       if (context && context.state !== 'closed') void context.close().catch(() => undefined);
     };
-  }, [assetId, sessionId]);
+  }, [active, assetId, sessionId]);
 
   useEffect(() => {
     if (!playing) return;
@@ -1136,6 +1179,22 @@ export function SpeechWaveformEditor({
           })}
         </div>
       </div>
+
+      {renderVisemes?.({
+        timeMs: Math.round(playheadMs),
+        viewStartMs,
+        viewEndMs,
+        rms: sampleRecordingRms(loadedAudioRef.current?.buffer, Math.round(playheadMs)),
+        recording:
+          recordingIdentity?.fingerprint && decodedDurationMs
+            ? { fingerprint: recordingIdentity.fingerprint, durationMs: decodedDurationMs }
+            : null,
+        contentHash: recordingIdentity?.contentHash ?? null,
+        seek: (timeMs) => {
+          stopAudition();
+          setPlayheadMs(Math.round(Math.max(0, Math.min(timeMs, durationMs))));
+        },
+      })}
 
       {/* Pan slider when zoomed */}
       {zoom > 1 && (

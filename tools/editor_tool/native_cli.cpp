@@ -4329,6 +4329,10 @@ int run_editor_native_operation(std::string_view operation)
         std::cout << response;
         return std::cout ? 0 : 1;
     }
+    if (operation == "generate-editor-visemes") {
+        std::cout << noveltea::cli::generate_editor_visemes(request);
+        return std::cout ? 0 : 1;
+    }
     if (operation == "prepare-models") {
         const auto response =
             noveltea::core::json_access::dump(noveltea::cli::prepare_editor_models(

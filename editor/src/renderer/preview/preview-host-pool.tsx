@@ -28,7 +28,10 @@ import type { PreviewWheelPolicy } from '../../shared/preview-wheel-routing';
 import type { PreviewShortcutMode } from '../../shared/preview-protocol';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
 
-export type PreviewPanePolicy = 'pooled-per-tab-group' | 'dedicated-while-open';
+export type PreviewPanePolicy =
+  | 'pooled-per-tab-group'
+  | 'dedicated-while-open'
+  | 'dedicated-while-active';
 export type PreviewPanePersistence = 'derived';
 
 export interface PreviewHostRect {
@@ -743,6 +746,17 @@ export function PreviewHostManagerProvider({
         if (element) concealHostElement(element);
       }
       cancelLeaseWork(leaseId);
+      if (host?.lease?.policy === 'dedicated-while-active') {
+        readyListenersByHostIdRef.current.delete(host.hostId);
+        readyHostIdsRef.current.delete(host.hostId);
+        readyInfoByHostIdRef.current.delete(host.hostId);
+        leaseGenerationByHostIdRef.current.delete(host.hostId);
+        focusedApplySequenceByHostIdRef.current.delete(host.hostId);
+        hostElementsRef.current.delete(host.hostId);
+        controllersRef.current.delete(host.hostId);
+        updateHosts((current) => current.filter((candidate) => candidate.hostId !== host.hostId));
+        return;
+      }
       updateHosts((current) => {
         let changed = false;
         const next = current.map((candidate) => {
@@ -950,23 +964,28 @@ export function PreviewHostManagerProvider({
     (groupId: string, request: PreviewHostClaimRequest): PreviewHostLease => {
       const leaseId = nextPreviewLeaseId();
       const policy = request.policy ?? 'pooled-per-tab-group';
+      const disposable = policy === 'dedicated-while-active';
       const retention =
         policy === 'dedicated-while-open'
           ? { ownerTabId: request.ownerTabId, paneId: request.paneId }
           : null;
-      const currentHost = retention
-        ? hostsRef.current.find(
-            (host) =>
-              host.retention?.ownerTabId === retention.ownerTabId &&
-              host.retention.paneId === retention.paneId,
-          )
-        : (hostsRef.current.find(
-            (host) =>
-              host.poolKey === groupId && !host.retention && host.lease?.paneId === request.paneId,
-          ) ??
-          hostsRef.current.find(
-            (host) => host.poolKey === groupId && !host.retention && !host.lease,
-          ));
+      const currentHost = disposable
+        ? undefined
+        : retention
+          ? hostsRef.current.find(
+              (host) =>
+                host.retention?.ownerTabId === retention.ownerTabId &&
+                host.retention.paneId === retention.paneId,
+            )
+          : (hostsRef.current.find(
+              (host) =>
+                host.poolKey === groupId &&
+                !host.retention &&
+                host.lease?.paneId === request.paneId,
+            ) ??
+            hostsRef.current.find(
+              (host) => host.poolKey === groupId && !host.retention && !host.lease,
+            ));
       const claimedHostId =
         currentHost?.hostId ?? nextPreviewHostId(layerId, nextHostIndexRef.current++);
       if (currentHost?.lease) {
@@ -1001,7 +1020,7 @@ export function PreviewHostManagerProvider({
             host.hostId === claimedHostId
               ? {
                   ...host,
-                  poolKey: retention ? null : groupId,
+                  poolKey: retention || disposable ? null : groupId,
                   retention: retention ?? host.retention,
                   retainedRect: request.initialRect ?? host.retainedRect,
                   committedContentKey: retainedContentKey,
@@ -1015,7 +1034,7 @@ export function PreviewHostManagerProvider({
           ...current,
           {
             hostId: claimedHostId,
-            poolKey: retention ? null : groupId,
+            poolKey: retention || disposable ? null : groupId,
             retention,
             retainedRect: request.initialRect,
             committedContentKey: null,
@@ -1119,6 +1138,10 @@ export function PreviewHostManagerProvider({
         ) {
           continue;
         }
+        if (host.lease.policy === 'dedicated-while-active') {
+          releaseHost(host.lease.leaseId);
+          continue;
+        }
         cancelLeaseWork(host.lease.leaseId);
         if (host.lease.policy === 'pooled-per-tab-group') {
           const element = hostElementsRef.current.get(host.hostId);
@@ -1147,7 +1170,7 @@ export function PreviewHostManagerProvider({
         return changed ? next : current;
       });
     },
-    [cancelLeaseWork, updateHosts],
+    [cancelLeaseWork, releaseHost, updateHosts],
   );
 
   const registerGroup = useCallback(

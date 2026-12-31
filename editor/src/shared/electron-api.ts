@@ -434,6 +434,12 @@ interface NovelTeaElectronApiContract {
     projectSessionId: string,
     assetId: string,
   ): Promise<import('./project-original-asset').ProjectMaskRaster | null>;
+  generateProjectAudioVisemes(
+    projectSessionId: string,
+    assetId: string,
+    contentHash: string,
+    workingSidecar: import('./project-schema/authoring-speech').SpeechSidecar | null,
+  ): Promise<import('./project-schema/authoring-speech').SpeechSidecar | null>;
   inspectProjectAudioWaveform(
     projectSessionId: string,
     assetId: string,

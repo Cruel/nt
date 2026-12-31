@@ -8,6 +8,7 @@
 #include "noveltea/core/layout_scale_policy.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/stage_controller_resources.hpp"
+#include "noveltea/core/viseme_track.hpp"
 #include "noveltea/render/material.hpp"
 
 #include <cstdint>
@@ -183,6 +184,11 @@ struct FocusedPreviewSampleTimeRequest {
     TextPlaybackAction text_playback_action = TextPlaybackAction::Sample;
     std::optional<RevealMode> reveal_mode;
     std::optional<std::vector<StageNodeId>> video_target_node_path;
+    struct SpeechAudition {
+        double rms = 0;
+        VisemeTrack window;
+    };
+    std::optional<SpeechAudition> speech_audition;
 };
 
 struct TypedFocusedRoomPreviewEnvironment {

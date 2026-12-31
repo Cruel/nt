@@ -123,6 +123,14 @@ corrected keyframe.
 - Regeneration keeps locked keyframes. Where two locked keyframes follow each other directly, nothing is added
   between them.
 
+The Audio Asset Editor's Viseme lane edits times, weights, holds, and locks through the `speech:<asset-id>`
+Save unit. Auto-Generate uses the native acoustic generator on the current recording with the working track's
+locked keyframes. Move or unlock a keyframe beyond the replacement recording's end before regenerating.
+Import and export use the canonical Speech Sidecar JSON. Viseme import takes only the Viseme Track.
+Accepting a repaired track for the current recording, regenerating, importing, and discarding preserve the
+Reveal Timing Tracks and their recording associations. The Character Audition Picker shows working edits during
+audio playback and scrub. See [Focused previews](../editor/preview/FOCUSED_PREVIEWS.md#time).
+
 A game gets the current tracks as `speech.ntsp`, next to the packaged recording. The runtime reads it with the
 Voice, in the same request and lease, and never from the audio callback. See
 [Runtime packages](../runtime/PACKAGE_EXPORT.md). A focused preview does not carry speech timing.

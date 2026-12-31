@@ -122,6 +122,10 @@ bounds, or a reference-sized area around each emitter. The 3D camera keeps its d
 - Text Style previews add `textPlaybackAction` to the same command to sample, advance, click or replay text.
 - Fixed samples must give the same picture whatever was shown before. So they ignore transition history, spring
   bones, automatic speech and blinking.
+- The Audio Asset Character audition opts in through `speechAudition` on a fixed sample request. The request
+  carries up to two working Viseme keyframes around the playhead and the recording RMS for that instant.
+  The presenter accepts it only for the current detached Character document. Native interpolation and the
+  Character mouth rig apply it immediately, including Expression mouth override and `PP` closure.
 - Editing something else must not restart a running animation. Replacing its model or changing mode does.
 
 ## Simulation transport
@@ -164,6 +168,11 @@ Stage, Composition and Room Preview can run Stage Controllers with `set-focused-
 - `springBonePreview` is `neutral` by default. `live` simulates springs only during live play.
 
 ## Sound
+
+The Audio Asset audition plays the waveform's verified audio and follows that playhead. It uses a centered
+20 ms PCM window for RMS, or 0.125 when PCM is unavailable. Scrubbing stops audio and samples the same mouth
+pose for the same time and working track. The audition releases the waveform audio and the dedicated Character
+preview when the tab becomes inactive or closes.
 
 Derived previews start without audio (`audio=0`), because many open audio devices in one process can fail
 together. Play opts in. Controllers that use sounds open the device when played.
