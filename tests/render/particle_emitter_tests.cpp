@@ -421,6 +421,10 @@ struct Room {
         const auto& sim = frame().simulations.at(node(name));
         const auto& lease = sim.cell->lease;
         REQUIRE(lease->storage.format);
+        // Every attachment of a simulation that never stepped is the same 1x1 zero texture.
+        if (fixture.renderer.simulation_texture(lease, 0).texture ==
+            fixture.renderer.simulation_texture(lease, 1).texture)
+            return Particles(sim.particles->emitter.max_particles);
         const bool full = *lease->storage.format == RenderSurfaceFormat::Rgba32f;
         const auto format = full ? bgfx::TextureFormat::RGBA32F : bgfx::TextureFormat::RGBA16F;
         const auto [width, height] = std::pair{sim.config.width, sim.config.height};
