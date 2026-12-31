@@ -431,9 +431,8 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
         return Result<SaveState, Diagnostics>::failure(std::move(stage_desired).error());
     save.stage_desired = std::move(stage_desired).value();
     for (const auto& [stage, record] : session.m_inherited_stage_cameras) {
-        // Adoption only stores Stages that the compiled Project mounts.
-        const auto& definition = project.spatial()->stages.at(stage);
-        const auto* primary = primary_stage_camera(definition);
+        const auto* spatial = project.spatial();
+        const auto* primary = spatial ? primary_stage_camera(*spatial, stage) : nullptr;
         if (record.value.position_offset || !primary || record.value.camera != *primary)
             save.inherited_stage_cameras.emplace(stage, record.value);
     }

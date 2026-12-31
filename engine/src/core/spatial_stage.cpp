@@ -4778,19 +4778,23 @@ bool StageOccurrences::bind_region_target(const StageNodeKey& key, const InputRe
     return false;
 }
 
-const StageNodeAddress* primary_stage_camera(const Stage& stage)
+const StageNodeAddress* primary_stage_camera(const SpatialDefinitions& spatial,
+                                             const StageId& stage)
 {
-    const auto output = std::ranges::find_if(stage.outputs, [](const auto& value) {
+    const auto definition = spatial.stages.find(stage);
+    if (definition == spatial.stages.end())
+        return nullptr;
+    const auto& outputs = definition->second.outputs;
+    const auto output = std::ranges::find_if(outputs, [](const auto& value) {
         return std::holds_alternative<ViewportOutput>(value.target);
     });
-    return output == stage.outputs.end() ? nullptr : &output->camera;
+    return output == outputs.end() ? nullptr : &output->camera;
 }
 
 bool valid_inherited_stage_camera(const SpatialDefinitions& spatial, const StageId& stage,
                                   const StageNodeAddress& camera)
 {
-    const auto definition = spatial.stages.find(stage);
-    if (definition == spatial.stages.end() || !primary_stage_camera(definition->second))
+    if (!primary_stage_camera(spatial, stage))
         return false;
     const auto key = continuous_stage_mount_key(stage);
     const auto* node = find_mounted_stage_node(spatial, {key.slot, stage}, camera);
@@ -5406,7 +5410,7 @@ StageOccurrences::bind_desired(const StageDesiredState& desired)
             target.position = value.position;
             // The Scene position covers the inherited pose until the invocation ends. The mount
             // keeps its offset for the override underneath.
-            const auto index = m_indices.at(resolve(alias->second)->occurrence);
+            const auto index = m_indices.find(resolve(alias->second)->occurrence)->second;
             m_snapshot.stages[index.first].nodes[index.second].inherited_camera_offset = {};
         }
         if (value.rotation)

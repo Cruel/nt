@@ -2294,7 +2294,8 @@ lower_inline_room_stage(SpatialDefinitions& spatial, const CurrentRoomPresentati
                                                        const PresentationOwner& owner,
                                                        const StageMountSlotId& slot);
 // The Camera of the first authored viewport, or null.
-[[nodiscard]] const StageNodeAddress* primary_stage_camera(const Stage& stage);
+[[nodiscard]] const StageNodeAddress* primary_stage_camera(const SpatialDefinitions& spatial,
+                                                           const StageId& stage);
 // Whether `camera` can be the inherited baseline of a continuous Stage with a viewport.
 [[nodiscard]] bool valid_inherited_stage_camera(const SpatialDefinitions& spatial,
                                                 const StageId& stage,

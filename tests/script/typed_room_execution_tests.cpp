@@ -1019,6 +1019,7 @@ TEST_CASE("Continuous Stage save restores durable overrides without running Room
                                                      nullptr, &transaction));
         REQUIRE(transaction.candidate);
         live = std::move(*transaction.candidate);
+        kernel->state().adopt_inherited_stage_cameras(live.snapshot());
         REQUIRE(live.snapshot().outputs.size() == 1);
         CHECK(live.snapshot().outputs.front().camera == live.resolve(camera)->occurrence);
     };
@@ -1073,7 +1074,16 @@ TEST_CASE("Continuous Stage save restores durable overrides without running Room
                                        nullptr,
                                        std::nullopt,
                                        {},
-                                       &restored.value().stage_desired_state()};
+                                       &restored.value().stage_desired_state(),
+                                       {},
+                                       {},
+                                       {},
+                                       {},
+                                       {},
+                                       false,
+                                       false,
+                                       &restored.value().inherited_stage_cameras(),
+                                       restored_owner->visit};
     auto restored_stages =
         core::RoomStageProjection::prepare(core::StageOccurrences{}, project, kernel->world(),
                                            kernel->state(), {source}, *project.spatial());

@@ -2525,7 +2525,7 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
             !valid_inherited_stage_camera(*spatial, stage, inherited.camera) ||
             (offset ? *offset == Vec3{} || !std::isfinite(offset->x) || !std::isfinite(offset->y) ||
                           !std::isfinite(offset->z)
-                    : inherited.camera == *primary_stage_camera(spatial->stages.at(stage))))
+                    : inherited.camera == *primary_stage_camera(*spatial, stage)))
             error("save_codec.invalid_presentation_record",
                   "Inherited Stage Camera has a stale Stage, invalid Camera, or invalid offset.");
     }
