@@ -1205,11 +1205,28 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                                (layer == 3 &&
                                                 old->second.semantic.expression_id !=
                                                     character.semantic.expression_id)) {
+                                        // An intensity change keeps the facial clip's phase.
+                                        std::optional<double> phase;
+                                        if (layer == 3 &&
+                                            before != old->second.semantic.clips.end() &&
+                                            old->second.semantic.expression_id ==
+                                                character.semantic.expression_id &&
+                                            before->clip == after->clip &&
+                                            before->clip_asset == after->clip_asset)
+                                            if (const auto entry = character.playback.find_clip(
+                                                    before->clip, layer, before->clip_asset))
+                                                phase = character.playback.time(*entry);
                                         auto played = character.playback.play(
                                             catalog, *after, true, static_cast<std::uint32_t>(fade),
                                             &source);
                                         if (!played)
                                             return Result::failure({played.error()});
+                                        if (phase &&
+                                            !character.playback.resume_at(played.value(), *phase))
+                                            return failure<std::shared_ptr<RealizedStageFrame>>(
+                                                "model.character_pose_invalid",
+                                                "Unable to retain the Character Model Expression "
+                                                "clip phase.");
                                     }
                                 }
                             }

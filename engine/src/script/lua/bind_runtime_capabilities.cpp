@@ -4464,6 +4464,8 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                 options ? table_option<double>(*options, "scale").value_or(1.0) : 1.0};
             const bool visible =
                 options ? table_option<bool>(*options, "visible").value_or(true) : true;
+            const double weight =
+                options ? table_option<double>(*options, "weight").value_or(1.0) : 1.0;
             std::optional<core::CharacterAppearanceId> appearance;
             std::optional<core::CharacterIdleId> idle;
             if (options) {
@@ -4497,7 +4499,7 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                                   std::move(resolved_owner), std::move(*character_value),
                                   std::move(*profile_value), std::move(*pose_value),
                                   std::move(*expression_value), std::move(appearance),
-                                  std::move(idle), placement, visible, true});
+                                  std::move(idle), placement, visible, true, false, weight});
                           }));
         });
     presentation.set_function(
@@ -4557,6 +4559,7 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
             object["character"] = (*actor)->character.text();
             object["pose"] = (*actor)->pose.text();
             object["expression"] = (*actor)->expression.text();
+            object["weight"] = (*actor)->expression_weight;
             object["visible"] = (*actor)->visible;
             object["scale"] = (*actor)->placement.scale;
             return {sol::make_object(view, object), nil(view)};

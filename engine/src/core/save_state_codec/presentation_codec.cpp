@@ -2027,7 +2027,7 @@ decode_stage_actors(Decoder& d, const jsoncons::json& entry, const std::string& 
 {
     if (!d.object(entry, entry_pointer,
                   {"appearance", "character", "expression", "idle", "key", "kind", "placement",
-                   "pose", "presentationComplete", "profile", "visible"}))
+                   "pose", "presentationComplete", "profile", "visible", "weight"}))
         return std::nullopt;
     const auto* key_value = d.member(entry, "key", entry_pointer);
     const auto* character_value = d.member(entry, "character", entry_pointer);
@@ -2070,13 +2070,15 @@ decode_stage_actors(Decoder& d, const jsoncons::json& entry, const std::string& 
     auto complete = complete_value
                         ? d.boolean(*complete_value, child(entry_pointer, "presentationComplete"))
                         : std::nullopt;
+    const auto weight = decode_expression_weight(d, entry, entry_pointer);
     return key && owner && character && profile && pose && expression && appearance && idle &&
-                   placement && visible && complete
+                   placement && visible && complete && weight
                ? std::optional<SavedActorPresentation>{{std::move(*key), std::move(*owner),
                                                         std::move(*character), std::move(*profile),
                                                         std::move(*pose), std::move(*expression),
                                                         std::move(*appearance), std::move(*idle),
-                                                        std::move(*placement), *visible, *complete}}
+                                                        std::move(*placement), *visible, *complete,
+                                                        *weight}}
                : std::nullopt;
 }
 
@@ -2258,18 +2260,19 @@ jsoncons::json encode_stage_feature(const SavedStageFeature& feature)
                                    {"zoom", value.view.zoom},
                                    {"rotationDegrees", value.view.rotation_degrees}})}});
             } else if constexpr (std::is_same_v<T, SavedActorPresentation>) {
-                return jsoncons::json::object(
-                    {{"key", encode_actor_key(value.key)},
-                     {"kind", "sprite-track"},
-                     {"character", value.character.text()},
-                     {"profile", value.profile.text()},
-                     {"pose", value.pose.text()},
-                     {"expression", value.expression.text()},
-                     {"appearance", encode_optional_id(value.appearance)},
-                     {"idle", encode_optional_id(value.idle)},
-                     {"placement", encode_actor_placement(value.placement)},
-                     {"visible", value.visible},
-                     {"presentationComplete", value.presentation_complete}});
+                return with_expression_weight(
+                    jsoncons::json::object({{"key", encode_actor_key(value.key)},
+                                            {"kind", "sprite-track"},
+                                            {"character", value.character.text()},
+                                            {"profile", value.profile.text()},
+                                            {"pose", value.pose.text()},
+                                            {"expression", value.expression.text()},
+                                            {"appearance", encode_optional_id(value.appearance)},
+                                            {"idle", encode_optional_id(value.idle)},
+                                            {"placement", encode_actor_placement(value.placement)},
+                                            {"visible", value.visible},
+                                            {"presentationComplete", value.presentation_complete}}),
+                    value.expression_weight);
             } else if constexpr (std::is_same_v<T, SavedPresentationProp>) {
                 return jsoncons::json::object(
                     {{"instance", value.instance.text()},

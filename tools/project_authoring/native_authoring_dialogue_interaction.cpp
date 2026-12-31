@@ -119,6 +119,7 @@ Json stage_state(const Json& source)
     Json result = fields(source, {"profileId", "poseId", "expressionId", "appearanceId", "position",
                                   "offset", "scale", "visible"});
     result["character"] = reference(source.at("character"), "character");
+    lower_expression_weight(source, result);
     return result;
 }
 
@@ -131,6 +132,7 @@ Json media(const Json& source)
         Json result =
             fields(source, {"kind", "profileId", "poseId", "expressionId", "appearanceId"});
         result["character"] = reference(source.at("character"), "character");
+        lower_expression_weight(source, result);
         return result;
     }
     throw std::runtime_error("Unsupported Dialogue media kind '" + kind + "'.");
@@ -142,6 +144,7 @@ Json stage_mutation(const Json& source)
                                   "appearanceId", "position", "offset", "scale"});
     if (source.contains("character"))
         result["character"] = reference(source.at("character"), "character");
+    lower_expression_weight(source, result);
     return result;
 }
 
@@ -151,6 +154,7 @@ Json semantic_cue(const Json& cue)
     Json result = fields(cue, {"id", "kind", "position"});
     if (kind == "speaker-expression") {
         result["expressionId"] = cue.at("expressionId");
+        lower_expression_weight(cue, result);
     } else if (kind == "stage") {
         result["mutation"] = stage_mutation(cue.at("mutation"));
     } else if (kind == "media") {

@@ -289,6 +289,7 @@ Json transition_child(const Json& source)
         result.merge_or_update(static_cast<const Json&>(
             fields(source, {"slotId", "character", "action", "profileId", "poseId", "expressionId",
                             "appearanceId", "position", "offset", "scale"})));
+        lower_expression_weight(source, result);
     } else if (type == "set-layout") {
         result.merge_or_update(static_cast<const Json&>(
             fields(source, {"layout", "action", "scaleOverrides", "slot"})));
@@ -383,6 +384,7 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
             fields(step, {"owner", "slotId", "character", "action", "profileId", "poseId",
                           "expressionId", "appearanceId", "position", "offset", "scale",
                           "transition", "durationMs", "waitForCompletion", "skippable"})));
+        lower_expression_weight(step, result);
     } else if (type == "call-scene" || type == "start-detached-scene") {
         result.merge_or_update(static_cast<const Json&>(
             fields(step, {"scene", "inputs", "owner", "autosaveSafePoint"})));

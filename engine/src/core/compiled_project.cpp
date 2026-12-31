@@ -444,7 +444,9 @@ bool valid_scene_instruction(const compiled::SceneInstruction& instruction) noex
                 if (!enum_at_most(value.action, compiled::ActorCueAction::Expression) ||
                     !enum_at_most(value.position, compiled::ActorPosition::Custom) ||
                     !enum_at_most(value.transition, compiled::ActorTransition::Slide) ||
-                    !valid_vector(value.offset) || !finite(value.scale) || value.scale <= 0.0)
+                    !valid_vector(value.offset) || !finite(value.scale) || value.scale <= 0.0 ||
+                    (value.expression_weight &&
+                     !compiled::valid_expression_weight(*value.expression_weight)))
                     return false;
                 if (value.transition == compiled::ActorTransition::Slide &&
                     value.action != compiled::ActorCueAction::Show &&
@@ -528,7 +530,10 @@ bool valid_scene_instruction(const compiled::SceneInstruction& instruction) noex
                                            enum_at_most(mutation.position,
                                                         compiled::ActorPosition::Custom) &&
                                            valid_vector(mutation.offset) &&
-                                           finite(mutation.scale) && mutation.scale > 0.0;
+                                           finite(mutation.scale) && mutation.scale > 0.0 &&
+                                           (!mutation.expression_weight ||
+                                            compiled::valid_expression_weight(
+                                                *mutation.expression_weight));
                                 else if constexpr (std::is_same_v<
                                                        M, compiled::TransitionGroupLayoutMutation>)
                                     return enum_at_most(mutation.action,
@@ -1805,6 +1810,27 @@ FIND(map, maps, MapId, compiled::MapDefinition)
 #undef FIND
 
 namespace compiled {
+
+CharacterExpressionContributions
+character_expression_contributions(const CharacterDefinition& character,
+                                   const CharacterPresentationProfileId& profile,
+                                   const CharacterExpressionId& expression) noexcept
+{
+    const auto find = [&](const CharacterExpressionId& id) {
+        const auto entry = std::ranges::find(character.expressions, id, &CharacterExpression::id);
+        if (entry == character.expressions.end())
+            return static_cast<const CharacterProfileLayerOverrides*>(nullptr);
+        const auto found = std::ranges::find(entry->profiles, profile,
+                                             &CharacterProfileLayerOverrides::profile_id);
+        return found == entry->profiles.end() ? nullptr : &*found;
+    };
+    const auto* neutral = find(character.defaults.expression_id);
+    if (expression == character.defaults.expression_id)
+        return {neutral, nullptr};
+    if (const auto* selected = find(expression))
+        return {selected, neutral};
+    return {neutral, neutral};
+}
 
 CompiledProjectInput::CompiledProjectInput(ProjectIdentity identity_value,
                                            RuntimeSettings settings_value,

@@ -1262,6 +1262,21 @@ std::optional<Vector2> decode_vector2(Decoder& decoder, const jsoncons::json& va
     return x && y ? std::optional<Vector2>(Vector2{*x, *y}) : std::nullopt;
 }
 
+bool decode_expression_weight(Decoder& decoder, const jsoncons::json& owner,
+                              std::string_view pointer, std::optional<double>& weight)
+{
+    const auto* value = json_access::member(owner, "weight");
+    if (value == nullptr)
+        return true;
+    weight = decoder.finite_number(*value, pointer_child(pointer, "weight"));
+    if (weight && !valid_expression_weight(*weight)) {
+        decoder.error(k_code_number, "Expression weight must be between zero and one.",
+                      pointer_child(pointer, "weight"));
+        weight.reset();
+    }
+    return weight.has_value();
+}
+
 std::optional<NormalizedRect> decode_rect(Decoder& decoder, const jsoncons::json& value,
                                           std::string_view pointer)
 {

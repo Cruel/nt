@@ -59,6 +59,7 @@ struct FocusedStageOptions {
     std::optional<std::string> character_profile;
     std::optional<std::string> character_pose;
     std::optional<std::string> character_expression;
+    std::optional<double> character_expression_weight;
     std::optional<std::string> character_appearance;
     std::optional<std::string> character_idle;
     std::optional<std::string> character_gesture;

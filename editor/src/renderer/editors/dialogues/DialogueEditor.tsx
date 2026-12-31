@@ -13,6 +13,7 @@ import { recordSaveUnitId } from '@/project/save-unit-registry';
 import { RecursiveConditionEditor } from '@/components/conditions/ConditionEditor';
 import { GameplayCommandListEditor } from '@/components/gameplay-commands/GameplayCommandEditor';
 import { SourceEditor } from '@/components/source/SourceEditor';
+import { ExpressionWeightField, withExpressionWeight } from '@/components/ExpressionWeightField';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -92,6 +93,7 @@ const DIALOGUE_EDITOR_TAB_STATE_SCHEMA = 'noveltea.editor.tab-state.dialogue';
 type DialogueLineSegment = Extract<DialogueSegmentData, { type: 'line' }>;
 interface DialogueLinePresentationEditorView {
   speakerExpressionId?: string;
+  speakerExpressionWeight?: number;
   stage: DialogueStageMutation[];
   media: DialogueMediaMutation[];
 }
@@ -109,6 +111,7 @@ function presentationEditorView(segment: DialogueLineSegment): DialogueLinePrese
   );
   return {
     ...(expression ? { speakerExpressionId: expression.expressionId } : {}),
+    ...(expression?.weight === undefined ? {} : { speakerExpressionWeight: expression.weight }),
     stage: segment.cues
       .filter((cue): cue is Extract<DialogueLineCue, { kind: 'stage' }> => cue.kind === 'stage')
       .map((cue) => cue.mutation),
@@ -151,6 +154,9 @@ function cuesFromPresentationEditorView(
       kind: 'speaker-expression',
       position: oldExpression?.position ?? defaultPosition(),
       expressionId: presentation.speakerExpressionId,
+      ...(presentation.speakerExpressionWeight === undefined
+        ? {}
+        : { weight: presentation.speakerExpressionWeight }),
     });
   }
   presentation.stage.forEach((mutation, index) => {
@@ -1014,6 +1020,7 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
           poseId: state.poseId,
           expressionId: state.expressionId,
           appearanceId: state.appearanceId,
+          ...(state.weight === undefined ? {} : { weight: state.weight }),
         }
       : null;
   }
@@ -1402,6 +1409,16 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                             }}
                           />
                         </Label>
+                        <ExpressionWeightField
+                          value={slot.initial.weight}
+                          onChange={(weight) => {
+                            const initial = withExpressionWeight(slot.initial!, weight);
+                            const stageSlots = data.stageSlots.map((candidate, index) =>
+                              index === slotIndex ? { ...candidate, initial } : candidate,
+                            );
+                            commit({ ...data, stageSlots }, 'Update Stage Slot expression weight');
+                          }}
+                        />
                         <Label>
                           Appearance
                           <Input
@@ -1619,6 +1636,17 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                             />
                           </Label>
                         ))}
+                        <ExpressionWeightField
+                          value={slot.initial.weight}
+                          onChange={(weight) => {
+                            if (slot.initial?.kind !== 'character') return;
+                            const initial = withExpressionWeight(slot.initial, weight);
+                            const mediaSlots = data.mediaSlots.map((candidate, index) =>
+                              index === slotIndex ? { ...candidate, initial } : candidate,
+                            );
+                            commit({ ...data, mediaSlots }, 'Update Media Slot expression weight');
+                          }}
+                        />
                         <Label>
                           Appearance
                           <Input
@@ -3299,6 +3327,22 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                         }}
                       />
                     </Label>
+                    {activeSegment.presentation.speakerExpressionId ? (
+                      <ExpressionWeightField
+                        value={activeSegment.presentation.speakerExpressionWeight}
+                        onChange={(weight) => {
+                          const { speakerExpressionWeight: _, ...presentation } =
+                            activeSegment.presentation;
+                          replaceSegment(activeBlock, {
+                            ...activeSegment,
+                            presentation: {
+                              ...presentation,
+                              ...(weight === undefined ? {} : { speakerExpressionWeight: weight }),
+                            },
+                          });
+                        }}
+                      />
+                    ) : null}
                     {activeSegment.presentation.stage.map((mutation, mutationIndex) => (
                       <div key={`stage-${mutationIndex}`} className="space-y-2 rounded border p-2">
                         <div className="grid gap-2 @3xl:grid-cols-[1fr_1fr_auto]">
@@ -3435,6 +3479,24 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                                 />
                               </Label>
                             ))}
+                            <ExpressionWeightField
+                              value={mutation.weight}
+                              placeholder={
+                                mutation.expressionId || mutation.character ? '1' : 'preserve'
+                              }
+                              onChange={(weight) => {
+                                const stage = activeSegment.presentation.stage.map(
+                                  (candidate, index): DialogueStageMutation =>
+                                    index === mutationIndex
+                                      ? withExpressionWeight(candidate, weight)
+                                      : candidate,
+                                );
+                                replaceSegment(activeBlock, {
+                                  ...activeSegment,
+                                  presentation: { ...activeSegment.presentation, stage },
+                                });
+                              }}
+                            />
                             <Label>
                               Appearance
                               <Input

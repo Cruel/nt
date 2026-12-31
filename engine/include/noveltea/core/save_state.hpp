@@ -269,6 +269,7 @@ struct SavedActorPresentation {
     ActorLogicalPlacement placement;
     bool visible = false;
     bool presentation_complete = true;
+    double expression_weight = 1.0;
 };
 
 struct SavedPresentationProp {

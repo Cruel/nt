@@ -1,5 +1,6 @@
 #include "../support/json_catch_string_makers.hpp"
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/save_state.hpp"
@@ -669,6 +670,99 @@ TEST_CASE(
     REQUIRE(kernel->complete(presentation->owner, presentation->handle));
     REQUIRE(
         std::holds_alternative<core::FlowBudgetYieldOutcome>(kernel->run_until_blocked(1, "en")));
+}
+
+TEST_CASE("Scene Actor cues apply sparse Expression weights", "[character]")
+{
+    RuntimeFixture fixture;
+    auto document = load_fixture_document("scene-program.json");
+    auto& characters = document["definitions"]["characters"];
+    auto rival = characters[0];
+    rival["id"] = "rival";
+    characters.push_back(std::move(rival));
+    auto& events = document["definitions"]["scenes"][1]["program"]["events"];
+    const auto actor_event = events[1];
+    const auto transition_event = events[events.size() - 1];
+    REQUIRE(actor_event["instruction"]["kind"] == "actor-cue");
+    REQUIRE(transition_event["instruction"]["kind"] == "transition-group");
+    struct Step {
+        const char* character;
+        bool selects_expression;
+        std::optional<double> weight;
+        double expected;
+    };
+    const std::vector<Step> steps{
+        {"hero", true, 0.4, 0.4},   {"hero", false, std::nullopt, 0.4},
+        {"hero", false, 0.2, 0.2},  {"hero", true, std::nullopt, 1.0},
+        {"hero", false, 0.3, 0.3},  {"rival", false, std::nullopt, 1.0},
+        {"rival", false, 0.0, 0.0},
+    };
+    const bool grouped = GENERATE(false, true);
+    events = jsoncons::json::array();
+    for (std::size_t index = 0; index < steps.size(); ++index) {
+        const auto& step = steps[index];
+        auto cue = actor_event["instruction"];
+        cue.erase("condition");
+        cue["character"]["id"] = step.character;
+        cue["expressionId"] =
+            step.selects_expression ? jsoncons::json("neutral") : jsoncons::json::null();
+        if (step.weight)
+            cue["weight"] = *step.weight;
+        const auto name = "step-" + std::to_string(index);
+        auto event = grouped ? transition_event : actor_event;
+        event["id"] = name;
+        if (grouped) {
+            for (const auto* key :
+                 {"durationMs", "owner", "skippable", "transition", "waitForCompletion"})
+                cue.erase(key);
+            cue["id"] = "actor";
+            event["instruction"]["children"] = jsoncons::json::array({std::move(cue)});
+        } else {
+            event["instruction"] = std::move(cue);
+        }
+        event["instruction"]["id"] = name;
+        events.push_back(std::move(event));
+    }
+    // A Scene Actor slot is only valid for Characters that a plain Actor cue names.
+    for (const auto* character : {"hero", "rival"}) {
+        auto event = actor_event;
+        event["id"] = std::string("declare-") + character;
+        event["instruction"]["id"] = event["id"];
+        event["instruction"]["character"]["id"] = character;
+        events.push_back(std::move(event));
+    }
+    auto invalid = document;
+    auto& instruction = invalid["definitions"]["scenes"][1]["program"]["events"][0]["instruction"];
+    (grouped ? instruction["children"][0] : instruction)["weight"] = 1.5;
+    CHECK_FALSE(core::decode_compiled_project(invalid, "invalid-expression-weight.json"));
+
+    const auto project = decode_fixture_document(std::move(document), "weighted-actor-cues.json");
+    auto created = test_support::create_execution_kernel(project, fixture.runtime);
+    REQUIRE(created);
+    auto kernel = std::move(created).value();
+    // The first budgeted instruction enters the Scene.
+    REQUIRE(
+        std::holds_alternative<core::FlowBudgetYieldOutcome>(kernel->run_until_blocked(1, "en")));
+    for (std::size_t index = 0; index < steps.size(); ++index) {
+        CAPTURE(index, grouped);
+        const auto outcome = kernel->run_until_blocked(1, "en");
+        // A transition group publishes its target when the presentation commits. One that changes
+        // nothing completes at once.
+        if (const auto* blocked = std::get_if<core::FlowBlockedOutcome>(&outcome)) {
+            const auto* presentation =
+                std::get_if<core::PresentationFlowBlocker>(&blocked->blocker);
+            REQUIRE(presentation);
+            kernel->commit_pending_presentation();
+            REQUIRE(kernel->complete(presentation->owner, presentation->handle));
+            REQUIRE(std::holds_alternative<core::FlowBudgetYieldOutcome>(
+                kernel->run_until_blocked(1, "en")));
+        } else {
+            REQUIRE(std::holds_alternative<core::FlowBudgetYieldOutcome>(outcome));
+        }
+        REQUIRE_FALSE(kernel->state().actors().empty());
+        CHECK(kernel->state().actors().front().expression_weight == steps[index].expected);
+        CHECK(kernel->state().actors().front().character.text() == steps[index].character);
+    }
 }
 
 TEST_CASE("typed Scene failures preserve the stable cursor and stale resumes do not mutate state")

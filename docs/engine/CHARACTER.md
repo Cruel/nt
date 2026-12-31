@@ -23,6 +23,20 @@ A declared Character authoring record may attach one same-kind Archetype. Archet
 
 Actor cues change desired actor-occurrence state; they do not mutate `CharacterDefinition` or Character gameplay state. An omitted Profile, Pose, Expression, or Appearance selection preserves the current compatible desired value for an existing occurrence; changing Profile falls back to that Profile's default Pose when no Pose is supplied. An explicit Appearance action may clear Appearance. New occurrences start from Character defaults.
 
+Each occurrence has one selected Expression and an intensity, `weight`, in `[0, 1]` that defaults to `1`. It is accepted beside the Expression selection in Dialogue `speaker-expression` cues, Stage Slot initial states and `stage` mutations, Dialogue Character Media, Scene Actor cues including transition-group children, and the `weight` option of Lua `noveltea.presentation.set_actor`. Full intensity is omitted from YAML, compiled programs and saves.
+
+- Selecting an Expression without `weight` resets the intensity to `1`, even when the Expression ID is unchanged.
+- Omitting both keeps both. `weight` alone changes the intensity of the current Expression.
+- Replacing the Character starts from its default Expression at full intensity. `speakerSync` and off-screen speakers behave as they do without a weight.
+
+Beneath the selected Expression lies the Character's default Expression, and beneath the default Expression lies the Pose. Intensity blends from that underlying presentation to the selected one, so `0` shows only what lies beneath. An Expression with no contribution to the active Profile still falls back to the default Expression at full strength.
+
+- **Layered-2D** overrides are discrete. They apply at `0.5` or above, and the underlying overrides apply below it.
+- **Model** morphs, VRM expression weights and the facial clip blend continuously. A VRM `isBinary` expression still switches at `0.5`, after VRM override attenuation. The Expression layer holds one clip, so a selected clip replaces the default Expression's clip at any intensity above `0`. Changing only the intensity keeps the clip's phase.
+- **Material Applications** on a Model interpolate float, vector and color literals that both sides supply for the same Material. Material identity, textures and every other parameter switch at `0.5`.
+
+Direct Model playback `set-expression` weights are independent and are never scaled by this intensity.
+
 Each layered-2D Presentation Profile declares an ordered list of named layers and an optional semantic role for each layer. A Pose supplies the Profile's base composition for those layers: Visual/Material, transform, anchor, scale, and visibility. An Expression supplies sparse per-Profile layer overrides. If the selected Expression has no override set for the active Profile, resolution deliberately falls back to the Character's default Expression for that Profile. Appearance is an independent optional axis whose sparse per-Profile layer overrides are applied after Expression overrides; omitted layer fields leave the previously resolved layer field unchanged. The renderer consumes the resulting ordered layer vector directly, so trivial one-layer and arbitrary multi-layer Profiles use the same path. Material occurrence addressing uses stable layer IDs rather than hard-coded pose/expression sublayers.
 
 Presentation projection resolves the selected Profile/Pose/Expression/Appearance composition and selected idle definition into the immutable runtime snapshot. The world backend realizes `bob`, `sway`, and `pulse` loops against the selected gameplay or unscaled-presentation clock. Save state stores only admitted logical desired state: Profile, Pose, Expression, optional Appearance, optional idle, logical placement, visibility, and occurrence identity/ownership. Layer resources are reconstructed from immutable Character content after load. Loop epoch, phase, resolved renderer resources, transitions, and tween internals are excluded, so a fresh backend restarts reconstructible loops at phase zero.

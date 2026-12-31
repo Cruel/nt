@@ -1633,6 +1633,7 @@ describe('preview protocol validation', () => {
               offset: { x: -24, y: 10 },
               scale: 1,
               visible: true,
+              weight: 1,
             },
           },
         ],

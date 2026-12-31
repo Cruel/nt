@@ -2034,6 +2034,17 @@ Json lower_spatial_composition_value(Json value)
     return value;
 }
 
+void lower_expression_weight(const Json& source, Json& result)
+{
+    const auto weight = optional(source, "weight");
+    if (!weight.is_number())
+        return;
+    const auto expression = optional(source, "expressionId");
+    if (expression.is_string() && weight.as<double>() == 1.0)
+        return;
+    result["weight"] = weight;
+}
+
 Json lower_typography(const Json& typography)
 {
     Json result = typography;

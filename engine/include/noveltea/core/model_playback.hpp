@@ -114,6 +114,8 @@ struct ModelPoseLayerStep {
 struct ModelPoseOverrideStep {
     std::map<std::uint32_t, ModelNodeOverride> nodes;
     ModelMorphPose morphs;
+    // Opacity over the lower layers; a missing channel replaces them.
+    ModelMorphPose morph_blends = {};
     bool operator==(const ModelPoseOverrideStep&) const = default;
 };
 using ModelPoseCompositionStep = std::variant<ModelPoseLayerStep, ModelPoseOverrideStep>;
@@ -220,6 +222,8 @@ public:
     void snap_humanoid_disposable() noexcept;
     [[nodiscard]] bool pause(ModelEntryId id, bool paused);
     [[nodiscard]] bool seek(ModelEntryId id, double seconds);
+    // Sets the phase like seek, but keeps a running crossfade into the entry.
+    [[nodiscard]] bool resume_at(ModelEntryId id, double seconds);
     [[nodiscard]] bool stop(ModelEntryId id);
     // Remove the durable writer immediately while fading its visual contribution.
     [[nodiscard]] bool fade_out(ModelEntryId id, std::uint32_t fade_ms,

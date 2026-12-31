@@ -590,7 +590,8 @@ TEST_CASE("typed Dialogue Stage and Media Slots are self-contained retained pres
                    {"position", "left"},
                    {"offset", jsoncons::json::object({{"x", 0.0}, {"y", 0.0}})},
                    {"scale", 1.0},
-                   {"visible", true}})}}),
+                   {"visible", true},
+                   {"weight", 0.75}})}}),
     });
     intro["mediaSlots"] = jsoncons::json::array({
         jsoncons::json::object(
@@ -603,7 +604,8 @@ TEST_CASE("typed Dialogue Stage and Media Slots are self-contained retained pres
                    {"profileId", "stage"},
                    {"poseId", "default"},
                    {"expressionId", "neutral"},
-                   {"appearanceId", nullptr}})}}),
+                   {"appearanceId", nullptr},
+                   {"weight", 0.25}})}}),
     });
     auto& first_line = intro["program"]["blocks"][0]["segments"][0];
     first_line["cues"] = jsoncons::json::array({
@@ -620,7 +622,8 @@ TEST_CASE("typed Dialogue Stage and Media Slots are self-contained retained pres
         jsoncons::json::object({{"id", "speaker-expression"},
                                 {"kind", "speaker-expression"},
                                 {"position", jsoncons::json::object({{"offset", 0}, {"order", 1}})},
-                                {"expressionId", "angry"}}),
+                                {"expressionId", "angry"},
+                                {"weight", 0.4}}),
         jsoncons::json::object(
             {{"id", "media-hide"},
              {"kind", "media"},
@@ -654,6 +657,9 @@ TEST_CASE("typed Dialogue Stage and Media Slots are self-contained retained pres
     REQUIRE(initial.media_slots.size() == 1);
     REQUIRE(initial.media_slots[0].content);
     CHECK(initial.media_slots[0].visible);
+    CHECK(initial.stage_slots[0].value->expression_weight == 0.75);
+    CHECK(std::get<core::compiled::DialogueCharacterMedia>(*initial.media_slots[0].content)
+              .expression_weight == 0.25);
 
     require_input_blocker(kernel->run_until_blocked(100, "en"));
     const auto* compiled_intro = project.find_dialogue(core::DialogueId::create("intro").value());
@@ -676,6 +682,31 @@ TEST_CASE("typed Dialogue Stage and Media Slots are self-contained retained pres
           core::CharacterId::create("hero").value());
     CHECK(view.value().stage_slots[0].presentation->expression_id ==
           core::CharacterExpressionId::create("angry").value());
+    CHECK(view.value().stage_slots[0].presentation->expression_weight == 0.4);
+
+    const auto angry_id = core::CharacterExpressionId::create("angry").value();
+    const auto stage_weight = [&](std::optional<core::CharacterExpressionId> expression,
+                                  std::optional<double> weight) {
+        core::compiled::DialogueStageMutation mutation{
+            .slot_id = core::DialogueStageSlotId::create("speaker-left").value(),
+            .expression_id = std::move(expression),
+            .expression_weight = weight};
+        const std::vector<core::compiled::DialogueSemanticCue> cues{
+            core::compiled::DialogueStageCue{
+                core::DialogueCueId::create("weight").value(), {}, std::move(mutation)}};
+        REQUIRE(kernel->flow().apply_dialogue_cues(active_dialogue(*kernel).dialogue, position,
+                                                   core::CharacterId::create("hero").value(),
+                                                   cues));
+        const auto& value = active_dialogue(*kernel).stage_slots[0].value;
+        REQUIRE(value);
+        CHECK(value->expression_id == angry_id);
+        return value->expression_weight;
+    };
+    CHECK(stage_weight(std::nullopt, std::nullopt) == 0.4); // Omitting both preserves both.
+    CHECK(stage_weight(std::nullopt, 0.2) == 0.2);          // A weight alone adjusts intensity.
+    CHECK(stage_weight(angry_id, 0.6) == 0.6);
+    CHECK(stage_weight(angry_id, std::nullopt) == 1.0); // An ID alone resets it.
+    CHECK(stage_weight(std::nullopt, 0.3) == 0.3);
     CHECK(view.value().stage_slots[0].presentation->position ==
           core::compiled::ActorPosition::Right);
     CHECK(view.value().stage_slots[0].presentation->offset.x == 5.0);
@@ -700,6 +731,7 @@ TEST_CASE("typed Dialogue Stage and Media Slots are self-contained retained pres
     REQUIRE(view.value().stage_slots[0].presentation);
     CHECK(view.value().stage_slots[0].presentation->character ==
           core::CharacterId::create("rival").value());
+    CHECK(view.value().stage_slots[0].presentation->expression_weight == 1.0);
     CHECK(view.value().stage_slots[0].presentation->profile_id ==
           core::CharacterPresentationProfileId::create("stage").value());
     CHECK(view.value().stage_slots[0].presentation->pose_id ==

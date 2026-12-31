@@ -2207,13 +2207,18 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         current != nullptr ? current->idle : character->defaults.idle_id,
                         {value.position, value.offset, value.scale},
                         visible,
-                        true};
+                        true,
+                        false,
+                        core::compiled::updated_expression_weight(
+                            value.expression_id.has_value(), value.expression_weight,
+                            same_character ? current->expression_weight : 1.0)};
                     if (current != nullptr && *current == actor)
                         return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
                     if (value.transition == core::compiled::ActorTransition::Slide && current &&
                         (current->character != actor.character ||
                          current->profile != actor.profile || current->pose != actor.pose ||
                          current->expression != actor.expression ||
+                         current->expression_weight != actor.expression_weight ||
                          current->appearance != actor.appearance))
                         return fault(execution_error("presentation.actor_slide_semantics_invalid",
                                                      "Actor slide cannot change Character, "
@@ -4316,7 +4321,13 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                                                    : character->defaults.idle_id,
                                                 {item.position, item.offset, item.scale},
                                                 visible,
-                                                true}));
+                                                true,
+                                                false,
+                                                core::compiled::updated_expression_weight(
+                                                    item.expression_id.has_value(),
+                                                    item.expression_weight,
+                                                    same_character ? current->expression_weight
+                                                                   : 1.0)}));
                                 } else {
                                     const core::MountedLayoutPresentationKey key =
                                         core::ReservedLayoutMountKey{item.slot};
@@ -4473,7 +4484,8 @@ core::Result<core::SceneView, core::Diagnostics> RuntimeExecutor::scene_view() c
         const auto* scene_key = std::get_if<core::SceneActorKey>(&actor.key);
         if (scene_key != nullptr && scene_key->owner == owner)
             view.actors.push_back({actor.key, actor.character, actor.pose, actor.expression,
-                                   actor.placement, actor.visible, actor.presentation_complete});
+                                   actor.placement, actor.visible, actor.presentation_complete,
+                                   actor.expression_weight});
     }
     for (const auto& mount : m_state.mounted_layouts()) {
         if (core::presentation_authority(mount.owner) != core::PresentationAuthority::Gameplay ||

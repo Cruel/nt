@@ -8259,8 +8259,14 @@ evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
             const auto& clip_expressions =
                 (input.visual_humanoid ? *input.visual_humanoid : input.humanoid).expressions;
             auto desired = clip_expressions;
-            for (const auto& [name, weight] : model.expression_weights)
-                desired.insert_or_assign(name, static_cast<float>(weight));
+            for (const auto& [name, weight] : model.expression_weights) {
+                auto value = static_cast<float>(weight);
+                if (model.character)
+                    if (const auto blend = model.character->expression_blends.find(name);
+                        blend != model.character->expression_blends.end())
+                        value = std::lerp(desired[name], value, static_cast<float>(blend->second));
+                desired.insert_or_assign(name, value);
+            }
             if (model.character)
                 for (const auto& name : input.character_facial_expression_keys)
                     if (const auto sample = clip_expressions.find(name);

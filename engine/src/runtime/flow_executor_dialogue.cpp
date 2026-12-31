@@ -85,7 +85,8 @@ bool valid_stage_state(const CompiledProject& project,
            std::any_of(profile->poses.begin(), profile->poses.end(),
                        [&state](const auto& pose) { return pose.id == state.pose_id; }) &&
            has_expression(*character, state.expression_id) &&
-           has_appearance(*character, state.appearance_id) && state.scale > 0.0;
+           has_appearance(*character, state.appearance_id) && state.scale > 0.0 &&
+           compiled::valid_expression_weight(state.expression_weight);
 }
 
 const compiled::DialogueStageSlotDefinition*
@@ -114,7 +115,8 @@ bool valid_media(const CompiledProject& project, const compiled::DialogueMediaCo
                                                               compiled::ActorPosition::Center,
                                                               {0.0, 0.0},
                                                               1.0,
-                                                              true});
+                                                              true,
+                                                              value.expression_weight});
             }
         },
         content);
@@ -237,6 +239,9 @@ FlowExecutor::apply_dialogue_cues(const DialogueId& dialogue,
             value->pose_id = *mutation.pose_id;
         if (mutation.expression_id)
             value->expression_id = *mutation.expression_id;
+        value->expression_weight = compiled::updated_expression_weight(
+            mutation.expression_id.has_value(), mutation.expression_weight,
+            value->expression_weight);
         if (mutation.appearance_id)
             value->appearance_id = *mutation.appearance_id;
         if (mutation.position)
@@ -256,8 +261,8 @@ FlowExecutor::apply_dialogue_cues(const DialogueId& dialogue,
         slot->value = std::move(value);
         return Result<void, Diagnostics>::success();
     };
-    auto apply_speaker_expression =
-        [&](const CharacterExpressionId& expression) -> Result<void, Diagnostics> {
+    auto apply_speaker_expression = [&](const CharacterExpressionId& expression,
+                                        double weight) -> Result<void, Diagnostics> {
         if (!speaker)
             return Result<void, Diagnostics>::success();
         for (auto& slot : stage_slots) {
@@ -271,6 +276,7 @@ FlowExecutor::apply_dialogue_cues(const DialogueId& dialogue,
                     execution_error("execution.invalid_dialogue_speaker_expression",
                                     "Speaker Expression is unavailable on the speaking Character"));
             slot.value->expression_id = expression;
+            slot.value->expression_weight = weight;
         }
         return Result<void, Diagnostics>::success();
     };
@@ -308,7 +314,7 @@ FlowExecutor::apply_dialogue_cues(const DialogueId& dialogue,
         else if (const auto* value = std::get_if<compiled::DialogueMediaCue>(&cue))
             applied = apply_media(value->mutation);
         else if (const auto* value = std::get_if<compiled::DialogueSpeakerExpressionCue>(&cue))
-            applied = apply_speaker_expression(value->expression_id);
+            applied = apply_speaker_expression(value->expression_id, value->expression_weight);
         else if (const auto* value = std::get_if<compiled::DialogueGestureCue>(&cue)) {
             const auto slot =
                 std::find_if(stage_slots.begin(), stage_slots.end(),

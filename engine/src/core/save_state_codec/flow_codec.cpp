@@ -713,17 +713,19 @@ jsoncons::json encode_dialogue_stage_state(const DialogueStageSlotRuntimeState& 
     const std::array<std::string_view, 4> positions = {"left", "center", "right", "custom"};
     return jsoncons::json::object(
         {{"slot", slot.slot.text()},
-         {"value",
-          jsoncons::json::object(
-              {{"character", value.character.text()},
-               {"profileId", value.profile_id.text()},
-               {"poseId", value.pose_id.text()},
-               {"expressionId", value.expression_id.text()},
-               {"appearanceId", encode_optional_id(value.appearance_id)},
-               {"position", positions[static_cast<std::size_t>(value.position)]},
-               {"offset", jsoncons::json::object({{"x", value.offset.x}, {"y", value.offset.y}})},
-               {"scale", value.scale},
-               {"visible", value.visible}})}});
+         {"value", with_expression_weight(
+                       jsoncons::json::object(
+                           {{"character", value.character.text()},
+                            {"profileId", value.profile_id.text()},
+                            {"poseId", value.pose_id.text()},
+                            {"expressionId", value.expression_id.text()},
+                            {"appearanceId", encode_optional_id(value.appearance_id)},
+                            {"position", positions[static_cast<std::size_t>(value.position)]},
+                            {"offset", jsoncons::json::object(
+                                           {{"x", value.offset.x}, {"y", value.offset.y}})},
+                            {"scale", value.scale},
+                            {"visible", value.visible}}),
+                       value.expression_weight)}});
 }
 
 std::optional<DialogueStageSlotRuntimeState>
@@ -742,7 +744,7 @@ decode_dialogue_stage_state(Decoder& d, const jsoncons::json& value, std::string
     const auto state_pointer = child(pointer, "value");
     if (!d.object(*state_value, state_pointer,
                   {"character", "profileId", "poseId", "expressionId", "appearanceId", "position",
-                   "offset", "scale", "visible"}))
+                   "offset", "scale", "visible", "weight"}))
         return std::nullopt;
     const auto* character_value = d.member(*state_value, "character", state_pointer);
     const auto* profile_value = d.member(*state_value, "profileId", state_pointer);
@@ -801,14 +803,15 @@ decode_dialogue_stage_state(Decoder& d, const jsoncons::json& value, std::string
                              : std::nullopt;
     auto visible =
         visible_value ? d.boolean(*visible_value, child(state_pointer, "visible")) : std::nullopt;
+    const auto weight = decode_expression_weight(d, *state_value, state_pointer);
     if (!character || !profile || !pose || !expression || !appearance || !position || !offset ||
-        !scale || *scale <= 0.0 || !visible)
+        !scale || *scale <= 0.0 || !visible || !weight)
         return std::nullopt;
     return DialogueStageSlotRuntimeState{
         std::move(*slot),
         compiled::DialogueStageSlotState{
             std::move(*character), std::move(*profile), std::move(*pose), std::move(*expression),
-            std::move(appearance.value), *position, *offset, *scale, *visible}};
+            std::move(appearance.value), *position, *offset, *scale, *visible, *weight}};
 }
 
 jsoncons::json encode_dialogue_media_content(const compiled::DialogueMediaContent& content)
@@ -819,13 +822,15 @@ jsoncons::json encode_dialogue_media_content(const compiled::DialogueMediaConten
             if constexpr (std::is_same_v<T, compiled::DialogueImageMedia>)
                 return jsoncons::json::object({{"kind", "image"}, {"asset", value.asset.text()}});
             else
-                return jsoncons::json::object(
-                    {{"kind", "character"},
-                     {"character", value.character.text()},
-                     {"profileId", value.profile_id.text()},
-                     {"poseId", value.pose_id.text()},
-                     {"expressionId", value.expression_id.text()},
-                     {"appearanceId", encode_optional_id(value.appearance_id)}});
+                return with_expression_weight(
+                    jsoncons::json::object(
+                        {{"kind", "character"},
+                         {"character", value.character.text()},
+                         {"profileId", value.profile_id.text()},
+                         {"poseId", value.pose_id.text()},
+                         {"expressionId", value.expression_id.text()},
+                         {"appearanceId", encode_optional_id(value.appearance_id)}}),
+                    value.expression_weight);
         },
         content);
 }
@@ -851,7 +856,8 @@ decode_dialogue_media_content(Decoder& d, const jsoncons::json& value, std::stri
     }
     if (*kind == "character") {
         if (!d.object(value, pointer,
-                      {"kind", "character", "profileId", "poseId", "expressionId", "appearanceId"}))
+                      {"kind", "character", "profileId", "poseId", "expressionId", "appearanceId",
+                       "weight"}))
             return std::nullopt;
         const auto* character_value = d.member(value, "character", pointer);
         const auto* profile_value = d.member(value, "profileId", pointer);
@@ -874,10 +880,11 @@ decode_dialogue_media_content(Decoder& d, const jsoncons::json& value, std::stri
         auto appearance = appearance_value ? d.optional_id<CharacterAppearanceId>(
                                                  *appearance_value, child(pointer, "appearanceId"))
                                            : Decoder::OptionalId<CharacterAppearanceId>{};
-        return character && profile && pose && expression && appearance
+        const auto weight = decode_expression_weight(d, value, pointer);
+        return character && profile && pose && expression && appearance && weight
                    ? std::optional<compiled::DialogueMediaContent>(compiled::DialogueCharacterMedia{
                          std::move(*character), std::move(*profile), std::move(*pose),
-                         std::move(*expression), std::move(appearance.value)})
+                         std::move(*expression), std::move(appearance.value), *weight})
                    : std::nullopt;
     }
     d.error(k_variant, "Unknown Dialogue media kind '" + *kind + "'.", child(pointer, "kind"));

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { PreviewDisplayPreference } from './preview-display';
 import { assetKindValues, imageSamplingValues } from './project-schema/authoring-assets';
 import { shaderVariantSchema, type ShaderVariant } from './shader-variants';
-import { entityIdSchema } from './project-schema/authoring-common';
+import { entityIdSchema, expressionWeightSchema } from './project-schema/authoring-common';
 import {
   spatialTransformSchema,
   stageNamedInputRegionSchema,
@@ -303,6 +303,7 @@ export const characterPreviewInputsSchema = spatialPreviewInputsSchema.extend({
   profileId: entityIdSchema,
   poseId: entityIdSchema,
   expressionId: entityIdSchema,
+  weight: expressionWeightSchema,
   appearanceId: entityIdSchema.optional(),
   idleId: entityIdSchema.optional(),
   gestureId: entityIdSchema.optional(),

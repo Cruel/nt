@@ -142,6 +142,12 @@ const REVIEWED_FIELD_EFFECT_CODES =
 const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = Object.freeze([
   // Speech synchronization changes executable cue content, including reference edges.
   [/^\/(?:scenes|dialogues)\/\*\/data\/.*\/speechSync$/, OWNER],
+  // Character Expression intensity beside each expressionId selection.
+  [
+    /^\/dialogues\/\*\/data\/blocks\/\*\/segments\/\*\/cues\/\*\/mutation\/(?:content\/)?weight$/,
+    OWNER,
+  ],
+  [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/children\/\*\/weight$/, OWNER],
   // Spatial record identity and all descendants contribute to the immutable
   // Stage/Composition dependency graph; changing a Room mount changes its roots.
   [/^\/(?:stages|compositions|motion-tracks)\/\*\/id$/, SYMBOL],
@@ -1959,7 +1965,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     bootstrapModule: 'd01eb484',
     characters: 'cb6c4bd2',
     compositions: 'c837cbf4',
-    dialogues: 'a012245c',
+    dialogues: '1d17406a',
     entrypoint: 'a61673d4',
     export: 'a3c1d6b3',
     inputActions: '3b0ea2c1',
@@ -1977,7 +1983,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     profiles: '1bd1be66',
     project: 'da3be83d',
     rooms: 'a9a47cb0',
-    scenes: 'cb1996c2',
+    scenes: '98b3792d',
     schema: '63fb9bb9',
     scripts: 'ed763f32',
     sessionStages: '664fb502',

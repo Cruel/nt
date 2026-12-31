@@ -76,7 +76,7 @@ decode_dialogue_media(Decoder& decoder, const jsoncons::json& value, std::string
     if (*kind == "character") {
         decoder.object(
             value, pointer,
-            {"appearanceId", "character", "expressionId", "kind", "poseId", "profileId"});
+            {"appearanceId", "character", "expressionId", "kind", "poseId", "profileId", "weight"});
         const auto* character_value = decoder.member(value, "character", pointer);
         const auto* profile_value = decoder.member(value, "profileId", pointer);
         const auto* pose_value = decoder.member(value, "poseId", pointer);
@@ -104,10 +104,12 @@ decode_dialogue_media(Decoder& decoder, const jsoncons::json& value, std::string
                                                            pointer_child(pointer, "appearanceId"));
             appearance_ok = appearance.has_value();
         }
-        return character && profile && pose && expression && appearance_ok
+        std::optional<double> weight;
+        const bool weight_ok = decode_expression_weight(decoder, value, pointer, weight);
+        return character && profile && pose && expression && appearance_ok && weight_ok
                    ? std::optional<DialogueMediaContent>(DialogueCharacterMedia{
                          std::move(*character), std::move(*profile), std::move(*pose),
-                         std::move(*expression), std::move(appearance)})
+                         std::move(*expression), std::move(appearance), weight.value_or(1.0)})
                    : std::nullopt;
     }
     decoder.error(k_code_variant, "Unknown Dialogue media variant '" + *kind + "'.",
@@ -120,7 +122,7 @@ decode_dialogue_stage_state(Decoder& decoder, const jsoncons::json& value, std::
 {
     if (!decoder.object(value, pointer,
                         {"appearanceId", "character", "expressionId", "offset", "poseId",
-                         "position", "profileId", "scale", "visible"}))
+                         "position", "profileId", "scale", "visible", "weight"}))
         return std::nullopt;
     const auto* character_value = decoder.member(value, "character", pointer);
     const auto* profile_value = decoder.member(value, "profileId", pointer);
@@ -170,12 +172,14 @@ decode_dialogue_stage_state(Decoder& decoder, const jsoncons::json& value, std::
                       pointer_child(pointer, "scale"));
         scale.reset();
     }
+    std::optional<double> weight;
+    const bool weight_ok = decode_expression_weight(decoder, value, pointer, weight);
     return character && profile && pose && expression && appearance_ok && position && offset &&
-                   scale && visible
+                   scale && visible && weight_ok
                ? std::optional<DialogueStageSlotState>(DialogueStageSlotState{
                      std::move(*character), std::move(*profile), std::move(*pose),
                      std::move(*expression), std::move(appearance), *position, *offset, *scale,
-                     *visible})
+                     *visible, weight.value_or(1.0)})
                : std::nullopt;
 }
 
@@ -217,7 +221,7 @@ decode_dialogue_line_presentation(Decoder& decoder, const jsoncons::json& value,
                       decoder.object(mutation, mutation_pointer,
                                      {"action", "appearanceId", "character", "expressionId",
                                       "offset", "poseId", "position", "profileId", "scale",
-                                      "slotId"});
+                                      "slotId", "weight"});
                       const auto* slot_value = decoder.member(mutation, "slotId", mutation_pointer);
                       const auto* action_value =
                           decoder.member(mutation, "action", mutation_pointer);
@@ -309,6 +313,9 @@ decode_dialogue_line_presentation(Decoder& decoder, const jsoncons::json& value,
                           }
                           result.scale = *decoded;
                       }
+                      if (!decode_expression_weight(decoder, mutation, mutation_pointer,
+                                                    result.expression_weight))
+                          return std::nullopt;
                       return result;
                   })
             : std::nullopt;
@@ -398,15 +405,18 @@ std::optional<DialogueSemanticCue> decode_dialogue_semantic_cue(Decoder& decoder
         return std::nullopt;
 
     if (*kind == "speaker-expression") {
-        decoder.object(value, pointer, {"expressionId", "id", "kind", "position"});
+        decoder.object(value, pointer, {"expressionId", "id", "kind", "position", "weight"});
         const auto* expression_value = decoder.member(value, "expressionId", pointer);
         auto expression = expression_value
                               ? decoder.id<CharacterExpressionId>(
                                     *expression_value, pointer_child(pointer, "expressionId"))
                               : std::nullopt;
-        return expression ? std::optional<DialogueSemanticCue>(DialogueSpeakerExpressionCue{
-                                std::move(*id), *position, std::move(*expression)})
-                          : std::nullopt;
+        std::optional<double> weight;
+        const bool weight_ok = decode_expression_weight(decoder, value, pointer, weight);
+        return expression && weight_ok
+                   ? std::optional<DialogueSemanticCue>(DialogueSpeakerExpressionCue{
+                         std::move(*id), *position, std::move(*expression), weight.value_or(1.0)})
+                   : std::nullopt;
     }
     if (*kind == "gesture") {
         decoder.object(

@@ -1268,7 +1268,7 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
     if (*kind == "actor-cue") {
         SCENE_FIELDS("action", "appearanceId", "character", "durationMs", "expressionId", "offset",
                      "owner", "poseId", "position", "profileId", "scale", "skippable", "slotId",
-                     "transition", "waitForCompletion");
+                     "transition", "waitForCompletion", "weight");
         const auto* action_value = decoder.member(value, "action", pointer);
         const auto* character_value = decoder.member(value, "character", pointer);
         const auto* profile_value = decoder.member(value, "profileId", pointer);
@@ -1386,6 +1386,9 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                 transition.reset();
             }
         }
+        std::optional<double> weight;
+        if (!decode_expression_weight(decoder, value, pointer, weight))
+            return std::nullopt;
         if (!action || !character || !profile_ok || !expression_ok || !appearance_ok || !offset ||
             !owner || !pose_ok || !position || !scale || !skippable || !slot || !transition ||
             !duration || !waits)
@@ -1409,7 +1412,8 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                                    *transition,
                                    *duration,
                                    std::move(wait),
-                                   *skippable};
+                                   *skippable,
+                                   weight};
     }
     if (*kind == "call-scene" || *kind == "start-detached-scene") {
         const bool detached = *kind == "start-detached-scene";
@@ -3464,7 +3468,8 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                               if (!decoder.object(child, child_pointer,
                                                   {"action", "appearanceId", "character",
                                                    "expressionId", "id", "kind", "offset", "poseId",
-                                                   "position", "profileId", "scale", "slotId"}))
+                                                   "position", "profileId", "scale", "slotId",
+                                                   "weight"}))
                                   return std::nullopt;
                               const auto* action_value =
                                   decoder.member(child, "action", child_pointer);
@@ -3562,6 +3567,9 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                                                            *slot_value,
                                                            pointer_child(child_pointer, "slotId"))
                                                      : std::nullopt;
+                              std::optional<double> weight;
+                              if (!decode_expression_weight(decoder, child, child_pointer, weight))
+                                  return std::nullopt;
                               if (!action || !character || !profile_ok || !expression_ok ||
                                   !appearance_ok || !offset || !pose_ok || !position || !scale ||
                                   !slot)
@@ -3576,7 +3584,8 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                                                                   std::move(pose),
                                                                   *position,
                                                                   *scale,
-                                                                  std::move(*slot)};
+                                                                  std::move(*slot),
+                                                                  weight};
                           }
                           if (*child_kind == "set-layout") {
                               if (!decoder.object(child, child_pointer,

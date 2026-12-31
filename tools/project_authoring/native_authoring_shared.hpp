@@ -64,6 +64,9 @@ lower_focused_character_definition(const jsoncons::json& admitted_project,
     bool include_archetype_stacks = true, const ModelAttachmentLowerer& lower_model = {},
     core::Diagnostics* warnings = nullptr);
 [[nodiscard]] jsoncons::json lower_typography(const jsoncons::json& typography);
+// Copies the authored Expression intensity. Full intensity is implicit wherever an Expression is
+// selected; a weight alone adjusts the current selection and stays explicit.
+void lower_expression_weight(const jsoncons::json& source, jsoncons::json& result);
 [[nodiscard]] jsoncons::json lower_spatial_composition_value(jsoncons::json value);
 // Layout resource contracts without gameplay/message rewriting, for focused
 // presentation. The caller selects the static initialization policy.

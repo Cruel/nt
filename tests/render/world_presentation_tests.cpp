@@ -1422,6 +1422,20 @@ TEST_CASE("Model Character Expression fade interpolates only its static morph ch
     REQUIRE(
         stage_detail::sample_realized_character_model_pose(inputs, state, state.playback, false));
     CHECK_FALSE(inputs.visual_clip_morphs);
+
+    // A partial intensity fades toward its blended value, and capture reports absolute weights.
+    state.semantic.expression.morph_blends = {{{0, 0}, .5f}};
+    REQUIRE(stage_detail::sample_realized_character_model_pose(inputs, state, state.playback));
+    CHECK(inputs.clip_morphs.at({0, 0}) == Catch::Approx(.5));
+    REQUIRE(inputs.visual_clip_morphs);
+    CHECK(inputs.visual_clip_morphs->at({0, 0}) == Catch::Approx(.45));
+    state.expression_from.reset();
+    const ModelPlaybackSampleSource source{*prepared, {}, {}, inputs.morph_defaults, {}, {}};
+    const auto displayed =
+        stage_detail::displayed_character_model_semantics(source, state, state.playback);
+    REQUIRE(displayed);
+    CHECK(displayed->expression.morphs.at({0, 0}) == Catch::Approx(.5));
+    CHECK(displayed->expression.morph_blends.empty());
 }
 
 TEST_CASE("Model Character automatic morphs and clips remain sparse and visual-only",

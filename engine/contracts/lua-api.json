@@ -6358,7 +6358,7 @@
             "GameplayLayoutEvent",
             "Tooling"
           ],
-          "description": "Sets an owner-scoped desired actor presentation.",
+          "description": "Sets an owner-scoped desired actor presentation. options.weight sets the Expression intensity in [0, 1], default 1.",
           "capabilityGroup": "Presentation"
         },
         {

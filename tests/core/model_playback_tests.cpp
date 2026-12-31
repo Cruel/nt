@@ -299,6 +299,15 @@ TEST_CASE("Character Model semantics interleave static overrides with ordered cl
     CHECK(inputs.clips[0].position == Vec3{5, 0, 0});
     CHECK(inputs.clip_morphs.at({0, 0}) == Catch::Approx(.9));
     CHECK(inputs.clip_morphs.at({0, 1}) == Catch::Approx(.8));
+
+    // A blended Expression morph mixes with the lower layers, or the rest value without any.
+    CharacterModelPresentation blended{semantic.character, semantic.profile};
+    blended.pose.morphs[{0, 0}] = .2f;
+    blended.expression.morphs = {{{0, 0}, 1.f}, {{0, 2}, .75f}};
+    blended.expression.morph_blends = {{{0, 0}, .25f}, {{0, 2}, .5f}};
+    REQUIRE(sample_character_model_playback_inputs(inputs, blended, ModelPlayback{}));
+    CHECK(inputs.clip_morphs.at({0, 0}) == Catch::Approx(.4));
+    CHECK(inputs.clip_morphs.at({0, 2}) == Catch::Approx(.5));
 }
 
 TEST_CASE("Model layers preserve sparse channels and blend in layer order", "[model-ozz]")
