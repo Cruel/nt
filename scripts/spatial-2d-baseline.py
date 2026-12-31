@@ -4,10 +4,10 @@
 import argparse
 import hashlib
 import json
-import re
 import math
 from pathlib import Path
 import platform
+import re
 import shutil
 import statistics
 import subprocess
@@ -25,6 +25,7 @@ ROOM_STAGE_REVISION = "06bdc3eb2f76bdf946318af1e1e27000ee8d2324"
 BARE_REFERENCE_REVISION = "b37488dbbed4f5157f3f3db61d95465b6db33d2a"
 CANONICAL_YAML_REVISION = "6137b607bba82d68167e846fc5e7b6393a4b039a"
 SPATIAL_BINDING_REVISION = "5eb98a03f4c1dd762e4fa3481b398f60adf03629"
+CUE_POSITION_REVISION = "e24fbce545b7b198d6203eb85d9206a7c944c8b8"
 PREPARATION_PATHS = (
     "project.yaml", "typography.yaml",
     "records/dialogues/active-text.yaml", "records/dialogues/stress-text.yaml",
@@ -88,7 +89,7 @@ CUE = """          cues:
             - id: shake
               kind: camera
               position:
-                start: 0
+                offset: 0
                 order: 0
               emphasis:
                 kind: shake
@@ -239,6 +240,33 @@ def make_fixture(source, destination, active):
         DIALOGUE + (CUE if active else ""), encoding="utf-8")
 
 
+def prepare_cue_positions(fixture, revision):
+    """Rename code-point Cue offsets to grapheme starts for candidates after the cutover.
+
+    Every Cue in the pinned Feature Lab sits at zero or in ASCII text without markup, so both
+    spellings give the same number.
+    """
+    cutover = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", CUE_POSITION_REVISION, revision], cwd=ROOT)
+    if cutover.returncode == 1:
+        return None
+    cutover.check_returncode()
+    files = []
+    for path in sorted((fixture / "records/dialogues").glob("*.yaml")):
+        before = path.read_bytes()
+        after = re.sub(rb"(?m)^( {14}position:\n {16})offset: (\d+)$", rb"\1start: \2", before)
+        if re.search(rb"(?m)^ +offset: \d+$", after):
+            raise RuntimeError(f"Pinned Cue position preparation precondition failed: {path.name}")
+        if after != before:
+            path.write_bytes(after)
+            files.append({"path": str(path.relative_to(fixture)),
+                          "before_sha256": digest(before), "after_sha256": digest(after)})
+    if not files:
+        raise RuntimeError("Pinned Cue position preparation found no Cues")
+    return {"mode": "displayed-grapheme-start-v1", "revision": CUE_POSITION_REVISION,
+            "files": files}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="New report directory")
@@ -316,6 +344,9 @@ def main():
                 binding = prepare_spatial_binding(fixture, revision)
                 if binding is not None:
                     manifest.setdefault("spatial_binding_preparation", {})[name] = binding
+                cues = prepare_cue_positions(fixture, revision)
+                if cues is not None:
+                    manifest.setdefault("cue_position_preparation", {})[name] = cues
                 canonical = prepare_canonical_yaml(fixture, revision)
                 if canonical is not None:
                     manifest.setdefault("canonical_yaml_preparation", {})[name] = canonical

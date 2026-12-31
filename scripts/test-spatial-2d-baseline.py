@@ -72,6 +72,20 @@ class Preparation(unittest.TestCase):
             self.assertEqual((fixture / path).read_text(), text.replace("panSource:", "spatialBinding:"))
         self.assertEqual((fixture / "records/scenes/spatial-benchmark.yaml").read_text(), baseline.SCENE)
 
+    def test_cue_positions_are_renamed_only_after_the_grapheme_cutover(self):
+        self.assertIsNone(
+            baseline.prepare_cue_positions(self.source, baseline.SPATIAL_BINDING_REVISION))
+        fixture = self.root / "active"
+        baseline.make_fixture(self.source, fixture, True)
+        dialogues = {str(p.relative_to(fixture)): p.read_text()
+                     for p in (fixture / "records/dialogues").glob("*.yaml")}
+        report = baseline.prepare_cue_positions(fixture, baseline.CUE_POSITION_REVISION)
+        self.assertIn("records/dialogues/spatial-benchmark.yaml",
+                      {entry["path"] for entry in report["files"]})
+        for path, text in dialogues.items():
+            self.assertEqual((fixture / path).read_text(),
+                             text.replace("                offset: ", "                start: "))
+
     def test_modified_archive_rejected_before_writing(self):
         p = self.source / "shaders/lab-text.fs.sc"
         p.write_bytes(p.read_bytes() + b"\n")
