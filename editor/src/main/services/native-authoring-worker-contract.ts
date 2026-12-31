@@ -1,5 +1,10 @@
 import { z } from 'zod';
 import { workingValidationOfferSchema } from '../../shared/working-validation-worker-contract';
+import {
+  speechFingerprintSchema,
+  speechTrackKeySchema,
+} from '../../shared/project-schema/authoring-speech';
+import { entityIdSchema } from '../../shared/project-schema/authoring-common';
 import { workingValidationFailureCodeSchema } from './working-validation-error';
 import {
   compositionPreviewInputsSchema,
@@ -57,6 +62,26 @@ const workingSnapshotFields = {
 };
 
 export const nativeAuthoringRecordSnapshotSchema = z.object(workingSnapshotFields).strict();
+
+/** The words one Voice Cue covers, and what its timing must match to be current. */
+export const nativeSpeechTextSchema = z
+  .object({
+    units: z.array(z.string()).min(1),
+    spanStart: z.number().int().nonnegative(),
+    displayFingerprint: speechFingerprintSchema,
+    spokenFingerprint: speechFingerprintSchema,
+    recordingFingerprint: speechFingerprintSchema,
+  })
+  .strict();
+export const nativeSpeechTextReplySchema = z
+  .object({
+    workingRevision: z.number().int().nonnegative(),
+    speechText: nativeSpeechTextSchema.nullable(),
+    error: z.string().nullable(),
+  })
+  .strict();
+export type NativeSpeechText = z.infer<typeof nativeSpeechTextSchema>;
+export type NativeSpeechTextReply = z.infer<typeof nativeSpeechTextReplySchema>;
 
 export const nativeSaveUnitPathsSchema = z
   .object({
@@ -650,6 +675,7 @@ export const nativeAuthoringEventSchema = z.discriminatedUnion('type', [
         nativeWorkingDiagnosticLocationsSchema,
         nativeSemanticGraphReplySchema,
         nativeSaveUnitPathsSchema,
+        nativeSpeechTextReplySchema,
         z.null(),
       ]),
     })
@@ -726,6 +752,15 @@ export const nativeAuthoringCommandSchema = z.discriminatedUnion('operation', [
       operation: z.literal('semanticGraph'),
       expectedRevision: z.number().int().nonnegative(),
       knownGraphGeneration: z.number().int().nonnegative().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      requestId: z.number().int().positive(),
+      operation: z.literal('speechText'),
+      expectedRevision: z.number().int().nonnegative(),
+      assetId: entityIdSchema,
+      key: speechTrackKeySchema,
     })
     .strict(),
   z

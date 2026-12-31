@@ -27,6 +27,7 @@ import { cn } from '@/lib/utils';
 import { buildJsonPointer, getJsonAtPointer, hasJsonAtPointer } from '@/project/json-pointer';
 import { jsonValuesEqual } from '@/project/json-value';
 import { nativePathIsDirty } from '@/project/native-dirty-index';
+import { useCommandStore } from '@/commands/command-store';
 import { useProjectStore } from '@/project/project-store';
 import { useOptionalPreviewHostPool } from '@/preview/preview-host-pool';
 import { speechSaveUnitId } from '@/project/save-unit-registry';
@@ -35,9 +36,11 @@ import type { DialogueLineCue } from '../../../shared/project-schema/authoring-d
 import type {
   RevealTimingMarker,
   RevealTimingTrack,
-  SpeechSidecar,
   SpeechRecording,
+  SpeechSidecar,
+  SpeechTrackKey,
 } from '../../../shared/project-schema/authoring-speech';
+import type { NativeSpeechText } from '../../../main/services/native-authoring-worker-contract';
 import type { CuePosition } from '../../../shared/project-schema/displayed-text';
 import {
   audioWaveformResources,
@@ -48,6 +51,7 @@ import {
   detectOnsetsAndPeaks,
   evaluateSpeechScrub,
   exportSpeechSidecarJson,
+  fitTimingMarkers,
   generateRevealTimingMarkers,
   importSpeechSidecarJson,
   isTrackStale,
@@ -60,11 +64,9 @@ import {
   snapTimeMs,
   timeAtGrapheme,
   wordBoundaryGraphemes,
-  ZERO_SPEECH_FINGERPRINT,
   type SpeechRevealMode,
   type SpeechScrubEvaluation,
   type SpeechSnapOptions,
-  type SpeechTrackKey,
 } from './speech-waveform-model';
 
 type AudioStatus =
@@ -106,8 +108,6 @@ export interface SpeechWaveformEditorProps {
   sidecar: SpeechSidecar | undefined;
   trackKey: SpeechTrackKey;
   track: RevealTimingTrack | undefined;
-  /** Displayed grapheme unit labels for the aligned Line text. */
-  units: readonly string[];
   /** Line cues projected onto the waveform lane (Expression spans, point cues, Voice). */
   cues?: readonly DialogueLineCue[];
   /** Offset from the start of the recording where this Voice Cue begins. */
@@ -119,13 +119,15 @@ export interface SpeechWaveformEditorProps {
   /** Synchronized cue boundary drag callback (updates Dialogue/Localization atomically). */
   onCuePositionChange?: (cueId: string, position: CuePosition) => void;
   /** Commits updated markers for the current track under `speech:<assetId>`. */
-  onCommitTrack: (track: RevealTimingTrack, label: string) => Promise<boolean> | boolean;
+  onCommitTrack: (
+    track: RevealTimingTrack,
+    label: string,
+    recording: SpeechRecording,
+  ) => Promise<boolean> | boolean;
   /** Commits a full validated sidecar replacement from canonical JSON import. */
   onImportSidecar: (sidecar: SpeechSidecar) => Promise<boolean> | boolean;
   /** Optional stale-track discard handler. */
   onDiscardTrack?: () => Promise<boolean> | boolean;
-  /** Optional stale-track manual acceptance handler (clears stale recording badge, keeps markers). */
-  onMarkTrackAdjusted?: () => Promise<boolean> | boolean;
   /** Deterministic scrub callback for focused preview hosts (no side effects). */
   onScrub?: (evaluation: SpeechScrubEvaluation) => void;
   ownerTabId?: string;
@@ -153,6 +155,38 @@ function sampleRecordingRms(buffer: AudioBuffer | undefined, timeMs: number): nu
 }
 
 const EMPTY_MARKERS: readonly RevealTimingMarker[] = [];
+const EMPTY_UNITS: readonly string[] = [];
+const NO_SPEECH_TEXT: { text: NativeSpeechText | null; error: string | null } = {
+  text: null,
+  error: null,
+};
+
+/** Reads one Voice Cue's text from the host again after every accepted Project edit. */
+function useSpeechText(sessionId: string | null, assetId: string, key: SpeechTrackKey) {
+  const revision = useCommandStore((state) => state.nativeWorkingRevision);
+  const { dialogue, line, voiceCue, textLocale } = key;
+  const [state, setState] = useState(NO_SPEECH_TEXT);
+  useEffect(() => {
+    let canceled = false;
+    setState((previous) => (previous.text || previous.error ? NO_SPEECH_TEXT : previous));
+    if (!sessionId || typeof window.noveltea?.nativeProjectSpeechText !== 'function') return;
+    window.noveltea
+      .nativeProjectSpeechText(sessionId, assetId, { dialogue, line, voiceCue, textLocale })
+      .then(
+        (reply) => {
+          if (!canceled) setState({ text: reply.speechText, error: reply.error });
+        },
+        (error: unknown) => {
+          if (!canceled)
+            setState({ text: null, error: error instanceof Error ? error.message : String(error) });
+        },
+      );
+    return () => {
+      canceled = true;
+    };
+  }, [assetId, dialogue, line, revision, sessionId, textLocale, voiceCue]);
+  return state;
+}
 
 function formatMs(ms: number): string {
   const clamped = Math.max(0, Math.round(ms));
@@ -168,7 +202,6 @@ export function SpeechWaveformEditor({
   sidecar,
   trackKey,
   track,
-  units,
   cues = [],
   cueStartMs = 0,
   authoredDurationSeconds,
@@ -178,7 +211,6 @@ export function SpeechWaveformEditor({
   onCommitTrack,
   onImportSidecar,
   onDiscardTrack,
-  onMarkTrackAdjusted,
   onScrub,
   ownerTabId,
   renderVisemes,
@@ -260,7 +292,10 @@ export function SpeechWaveformEditor({
     ),
   );
   const visibleMarkers = dragMarkers ?? track?.markers ?? EMPTY_MARKERS;
-  const stale = Boolean(track && sidecar && isTrackStale(track, sidecar));
+  const { text: speechText, error: speechTextError } = useSpeechText(sessionId, assetId, trackKey);
+  const units = speechText?.units ?? EMPTY_UNITS;
+  const spanStart = speechText?.spanStart ?? 0;
+  const stale = Boolean(track && sidecar && isTrackStale(track, sidecar, speechText));
   const totalGraphemes = units.length;
 
   const viewDurationMs = Math.max(50, durationMs / Math.max(1, zoom));
@@ -273,9 +308,9 @@ export function SpeechWaveformEditor({
   const wordTimes = useMemo(
     () =>
       visibleMarkers.length > 0
-        ? wordBoundaries.map((g) => cueStartMs + timeAtGrapheme(visibleMarkers, g, durationMs))
+        ? wordBoundaries.map((g) => timeAtGrapheme(visibleMarkers, g, durationMs))
         : [],
-    [cueStartMs, durationMs, visibleMarkers, wordBoundaries],
+    [durationMs, visibleMarkers, wordBoundaries],
   );
   const effectiveCues = useMemo(
     () =>
@@ -287,8 +322,8 @@ export function SpeechWaveformEditor({
     [cues, dragCuePosition],
   );
   const projectedCues = useMemo(
-    () => projectCueRanges(effectiveCues, visibleMarkers, cueStartMs, durationMs),
-    [cueStartMs, durationMs, effectiveCues, visibleMarkers],
+    () => projectCueRanges(effectiveCues, visibleMarkers, spanStart, durationMs),
+    [durationMs, effectiveCues, spanStart, visibleMarkers],
   );
 
   const scrubEvaluation = useMemo(
@@ -299,9 +334,9 @@ export function SpeechWaveformEditor({
         timeMs: playheadMs,
         revealMode,
         totalGraphemes,
-        cueStartMs,
+        spanStart,
       }),
-    [cueStartMs, effectiveCues, playheadMs, revealMode, totalGraphemes, visibleMarkers],
+    [effectiveCues, playheadMs, revealMode, spanStart, totalGraphemes, visibleMarkers],
   );
 
   useEffect(() => {
@@ -571,35 +606,43 @@ export function SpeechWaveformEditor({
     viewStartMs,
   ]);
 
-  function makeTrack(markers: RevealTimingMarker[]): RevealTimingTrack {
-    return {
-      dialogue: trackKey.dialogue,
-      line: trackKey.line,
-      voiceCue: trackKey.voiceCue,
-      textLocale: trackKey.textLocale,
-      displayFingerprint: track?.displayFingerprint ?? ZERO_SPEECH_FINGERPRINT,
-      spokenFingerprint: track?.spokenFingerprint ?? ZERO_SPEECH_FINGERPRINT,
-      ...(track?.recording ? { recording: track.recording } : {}),
-      markers,
-    };
-  }
-
-  async function commitMarkers(markers: RevealTimingMarker[], label: string) {
-    await onCommitTrack(makeTrack(markers), label);
+  // New, regenerated and accepted tracks are made for the current text. Moving a marker is not an
+  // acceptance, so a stale track stays stale until the author says otherwise.
+  async function commitMarkers(
+    markers: readonly RevealTimingMarker[],
+    label: string,
+    accept = !track,
+  ) {
+    if (accept && !speechText) return;
+    const recording =
+      sidecar && (!accept || sidecar.recording.fingerprint === speechText!.recordingFingerprint)
+        ? sidecar.recording
+        : { fingerprint: speechText!.recordingFingerprint, durationMs };
+    const next: RevealTimingTrack =
+      accept || !track
+        ? {
+            ...trackKey,
+            displayFingerprint: speechText!.displayFingerprint,
+            spokenFingerprint: speechText!.spokenFingerprint,
+            markers: fitTimingMarkers(markers, totalGraphemes),
+          }
+        : { ...track, markers: [...markers] };
+    await onCommitTrack(next, label, recording);
   }
 
   function handleGenerateDraft() {
-    const lockedMarkers = visibleMarkers.filter((marker) => marker.locked === true);
-    const nextMarkers = generateRevealTimingMarkers({
-      graphemeCount: Math.max(1, totalGraphemes),
-      durationMs,
-      cueStartMs,
-      peaks,
-      lockedMarkers,
-    });
-    const nextTrack = makeTrack(nextMarkers);
-    delete nextTrack.recording;
-    void onCommitTrack(nextTrack, t('speechWaveform.commands.generate'));
+    void commitMarkers(
+      generateRevealTimingMarkers({
+        graphemeCount: totalGraphemes,
+        durationMs,
+        cueStartMs,
+        peaks,
+        // Locked positions only have a meaning in the text and recording they were corrected for.
+        lockedMarkers: stale ? [] : visibleMarkers.filter((marker) => marker.locked === true),
+      }),
+      t('speechWaveform.commands.generate'),
+      true,
+    );
   }
 
   function handleAddMarkerAtPlayhead() {
@@ -630,9 +673,10 @@ export function SpeechWaveformEditor({
   }
 
   function handleExportJson() {
+    if (!sidecar && !speechText) return;
     const exportPayload: SpeechSidecar = sidecar ?? {
-      recording: { fingerprint: ZERO_SPEECH_FINGERPRINT, durationMs },
-      revealTimingTracks: track ? [track] : [],
+      recording: { fingerprint: speechText!.recordingFingerprint, durationMs },
+      revealTimingTracks: [],
     };
     const json = exportSpeechSidecarJson(exportPayload);
     const blob = new Blob([json], { type: 'application/json' });
@@ -692,11 +736,9 @@ export function SpeechWaveformEditor({
     } else if (drag.kind === 'cue-edge') {
       const cue = cues.find((c) => c.id === drag.cueId);
       if (!cue) return;
-      const localMs = Math.max(0, snapped - cueStartMs);
-      const nextGrapheme = Math.max(
-        0,
-        Math.min(totalGraphemes, Math.round(revealPositionAtTime(visibleMarkers, localMs))),
-      );
+      const nextGrapheme =
+        spanStart +
+        Math.min(totalGraphemes, Math.round(revealPositionAtTime(visibleMarkers, snapped)));
       const position: CuePosition =
         drag.edge === 'start'
           ? {
@@ -732,8 +774,8 @@ export function SpeechWaveformEditor({
     }
   }
 
-  const revealedText = units.slice(0, scrubEvaluation.revealedGrapheme).join('');
-  const unrevealedText = units.slice(scrubEvaluation.revealedGrapheme).join('');
+  const revealedText = units.slice(0, scrubEvaluation.revealedGrapheme - spanStart).join('');
+  const unrevealedText = units.slice(scrubEvaluation.revealedGrapheme - spanStart).join('');
 
   return (
     <section
@@ -777,6 +819,7 @@ export function SpeechWaveformEditor({
             type="button"
             size="sm"
             variant="outline"
+            disabled={!speechText}
             onClick={handleGenerateDraft}
             data-testid="speech-waveform-generate"
           >
@@ -825,20 +868,31 @@ export function SpeechWaveformEditor({
         >
           <span>{t('speechWaveform.stale.description')}</span>
           <div className="flex flex-wrap gap-1">
-            <Button type="button" size="sm" variant="outline" onClick={handleGenerateDraft}>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!speechText}
+              onClick={handleGenerateDraft}
+            >
               <RotateCcw className="mr-1 h-3 w-3" />
               {t('speechWaveform.stale.regenerate')}
             </Button>
-            {onMarkTrackAdjusted && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => void onMarkTrackAdjusted()}
-              >
-                {t('speechWaveform.stale.adjustManually')}
-              </Button>
-            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!speechText}
+              onClick={() =>
+                void commitMarkers(
+                  visibleMarkers,
+                  t('speechWaveform.commands.adjustManually'),
+                  true,
+                )
+              }
+            >
+              {t('speechWaveform.stale.adjustManually')}
+            </Button>
             <Button
               type="button"
               size="sm"
@@ -859,6 +913,12 @@ export function SpeechWaveformEditor({
             )}
           </div>
         </div>
+      )}
+
+      {speechTextError && (
+        <p className="text-xs text-muted-foreground" data-testid="speech-text-unavailable">
+          {t('speechWaveform.errors.textUnavailable', { message: speechTextError })}
+        </p>
       )}
 
       {importError && (
@@ -1221,7 +1281,7 @@ export function SpeechWaveformEditor({
         </div>
         <div className="flex flex-wrap items-center gap-2 text-[11px]">
           <Badge variant="outline" className="font-mono text-[10px]">
-            {scrubEvaluation.revealedGrapheme}/{totalGraphemes}
+            {scrubEvaluation.revealedGrapheme - spanStart}/{totalGraphemes}
           </Badge>
           {scrubEvaluation.activeExpressionId && (
             <Badge

@@ -1187,6 +1187,17 @@ napi_value call(napi_env env, napi_callback_info info)
             }
             return js_string(env, sources.to_string());
         }
+        if (name == "speechText") {
+            std::int64_t revision = -1;
+            if (argc != 7 || napi_get_value_int64(env, argv[1], &revision) != napi_ok ||
+                revision < 0)
+                throw std::runtime_error("Invalid speech text operation arguments.");
+            return js_string(env,
+                             session.project->speech_text(
+                                 static_cast<std::uint64_t>(revision), string_arg(env, argv[2]),
+                                 string_arg(env, argv[3]), string_arg(env, argv[4]),
+                                 string_arg(env, argv[5]), string_arg(env, argv[6])));
+        }
         if (name == "semanticGraph") {
             if (argc != 2 && argc != 3)
                 throw std::runtime_error("Native semantic graph requires a working revision.");
@@ -1567,6 +1578,7 @@ napi_value initialize(napi_env env, napi_value exports)
                                     "saveTextSources",
                                     "sourceAnalyses",
                                     "semanticGraph",
+                                    "speechText",
                                     "prepareWorking",
                                     "prepareCompleteWorking",
                                     "prepareFocusedWorking",

@@ -61,6 +61,7 @@ export const IPC_CHANNELS = {
   NATIVE_PROJECT_VALIDATE: 'noveltea:native-project-validate',
   NATIVE_PROJECT_VALIDATION_EVENT: 'noveltea:native-project-validation-event',
   NATIVE_PROJECT_SEMANTIC_GRAPH: 'noveltea:native-project-semantic-graph',
+  NATIVE_PROJECT_SPEECH_TEXT: 'noveltea:native-project-speech-text',
   NATIVE_PROJECT_PREPARE_RUNTIME: 'noveltea:native-project-prepare-runtime',
   NATIVE_PROJECT_RELEASE_RUNTIME: 'noveltea:native-project-release-runtime',
   NATIVE_PROJECT_STAGE_RUNTIME_VIDEO: 'noveltea:native-project-stage-runtime-video',

@@ -166,6 +166,12 @@ interface NovelTeaElectronApiContract {
     expectedRevision: number,
     knownGraphGeneration?: number,
   ): Promise<import('../main/services/native-authoring-worker-contract').NativeSemanticGraphReply>;
+  /** Text and fingerprints of one Voice Cue in the working Project. */
+  nativeProjectSpeechText(
+    projectSessionId: string,
+    assetId: string,
+    key: import('./project-schema/authoring-speech').SpeechTrackKey,
+  ): Promise<import('../main/services/native-authoring-worker-contract').NativeSpeechTextReply>;
   nativeProjectReconcile(
     projectSessionId: string,
     expectedRevision: number,

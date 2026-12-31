@@ -114,6 +114,7 @@ SpeechRealization realize_span(const core::RichTextDocument& document,
                                std::vector<std::string> units, std::size_t begin, std::size_t end)
 {
     SpeechRealization result;
+    result.start = begin;
     const auto projection = core::extract_spoken_text(document);
     const bool at_text_end = end == units.size();
     std::string spoken;

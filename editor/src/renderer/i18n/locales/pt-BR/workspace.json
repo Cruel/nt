@@ -4378,7 +4378,7 @@
     "dirty": "Não salvo",
     "stale": {
       "badge": "Desatualizado",
-      "description": "Esta trilha de tempo foi criada para outra gravação. Repare-a antes de publicar.",
+      "description": "Este tempo não corresponde mais à gravação, ao texto ou à pronúncia. O jogo o ignora até que seja corrigido.",
       "regenerate": "Regenerar",
       "adjustManually": "Ajustar manualmente",
       "importReplacement": "Importar substituição",
@@ -4441,6 +4441,7 @@
       "unavailable": "A prévia de áudio não está disponível. Os marcadores continuam editáveis."
     },
     "errors": {
+      "textUnavailable": "O tempo de fala não está disponível: {{message}}",
       "importFailed": "Não foi possível importar o JSON do Speech Sidecar: {{message}}"
     },
     "commands": {

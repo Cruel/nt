@@ -70,6 +70,7 @@ import {
   nativeProjectSaveUnitArgumentsSchema,
   nativeProjectUseDiskUnitArgumentsSchema,
   nativeProjectSemanticGraphArgumentsSchema,
+  nativeProjectSpeechTextArgumentsSchema,
   nativeProjectFullValidateArgumentsSchema,
   noArgumentsSchema,
   openExternalArgumentsSchema,
@@ -1926,6 +1927,16 @@ void app.whenReady().then(async () => {
         expectedRevision,
         knownGraphGeneration,
       );
+    },
+  );
+
+  guardedIpc.handle(
+    IPC_CHANNELS.NATIVE_PROJECT_SPEECH_TEXT,
+    (arguments_) => nativeProjectSpeechTextArgumentsSchema.parse(arguments_),
+    (projectSessionId, assetId, key) => {
+      if (!nativeEditorAdmission)
+        throw new Error('Speech text is not enabled for this editor.');
+      return nativeEditorAdmission.speechText(projectSessionId, assetId, key);
     },
   );
 

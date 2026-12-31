@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
 import '@/i18n';
@@ -9,15 +9,14 @@ import {
   exportSpeechSidecarJson,
   generateRevealTimingMarkers,
   importSpeechSidecarJson,
+  projectCueRanges,
   revealPositionAtTime,
   snapTimeMs,
   timeAtGrapheme,
-  ZERO_SPEECH_FINGERPRINT,
   visemeSampleWindow,
   withVisemeTrack,
 } from '@/components/speech-waveform/speech-waveform-model';
 import { SpeechWaveformEditor } from '@/components/speech-waveform/SpeechWaveformEditor';
-import { displayedTextLabels } from '../../shared/project-schema/displayed-text';
 import type { DialogueLineCue } from '../../shared/project-schema/authoring-dialogues';
 import type {
   RevealTimingTrack,
@@ -215,6 +214,59 @@ describe('speech waveform model', () => {
     }
   });
 
+  it('samples a trimmed mid-Line Voice span in Line positions, the same way on every seek', () => {
+    // The recording starts at 2 s and speaks displayed units 4 to 9.
+    const markers = [
+      { timeMs: 2000, grapheme: 0 },
+      { timeMs: 3000, grapheme: 5 },
+    ];
+    const sample = (timeMs: number) =>
+      evaluateSpeechScrub({
+        cues: expressionCues,
+        markers,
+        timeMs,
+        revealMode: 'ordinary',
+        totalGraphemes: 5,
+        spanStart: 4,
+      });
+    const first = sample(2400);
+    expect(first).toMatchObject({ revealedGrapheme: 6, activeExpressionId: 'smile' });
+    expect(sample(3000)).toMatchObject({ revealedGrapheme: 9, activeExpressionId: 'angry' });
+    expect(sample(0)).toMatchObject({ revealedGrapheme: 4 });
+    expect(sample(2400)).toEqual(first);
+    expect(projectCueRanges(expressionCues, markers, 4, 3000)[1]).toMatchObject({
+      startMs: 2000,
+      endMs: 2600,
+    });
+  });
+
+  it('keeps the other tracks stale when one is accepted for a new recording', () => {
+    const other = makeTrack({ textLocale: 'fr' });
+    const accepted = makeTrack();
+    const recording = { fingerprint: fp('b'), durationMs: 1200 };
+    const [patch] = buildUpsertSpeechTrackPatches({
+      assetId: 'voice-clip',
+      existingSidecar: {
+        recording: { fingerprint: fp('0'), durationMs: 1000 },
+        revealTimingTracks: [accepted, other],
+      },
+      assetHasSidecarFlag: true,
+      recording,
+      track: accepted,
+    });
+    expect(patch).toMatchObject({
+      op: 'replace',
+      path: '/speech/voice-clip',
+      value: {
+        recording,
+        revealTimingTracks: [
+          accepted,
+          { ...other, recording: { fingerprint: fp('0'), durationMs: 1000 } },
+        ],
+      },
+    });
+  });
+
   it('round-trips canonical interchange JSON and rejects malformed input', () => {
     const unsorted: SpeechSidecar = {
       recording: { fingerprint: fp('0'), durationMs: 1000 },
@@ -238,7 +290,7 @@ describe('speech waveform model', () => {
       assetId: 'voice-clip',
       existingSidecar: undefined,
       assetHasSidecarFlag: false,
-      durationMs: 1000,
+      recording: { fingerprint: fp('a'), durationMs: 1000 },
       track: makeTrack(),
     });
     expect(patches).toEqual([
@@ -247,7 +299,7 @@ describe('speech waveform model', () => {
         op: 'add',
         path: '/speech/voice-clip',
         value: expect.objectContaining({
-          recording: { fingerprint: ZERO_SPEECH_FINGERPRINT, durationMs: 1000 },
+          recording: { fingerprint: fp('a'), durationMs: 1000 },
         }),
       }),
     ]);
@@ -255,54 +307,63 @@ describe('speech waveform model', () => {
 });
 
 describe('SpeechWaveformEditor component', () => {
-  it('binds speech:<asset-id> Save unit, renders stale-track repair actions, and handles generation/discard', () => {
-    const staleTrack = makeTrack({
-      recording: { fingerprint: fp('f'), durationMs: 900 },
+  it('repairs a stale track with the text and recording reported by the host', async () => {
+    const staleTrack = makeTrack({ displayFingerprint: fp('9') });
+    const text = {
+      units: [...'Hi Bob!!'],
+      spanStart: 0,
+      displayFingerprint: fp('1'),
+      spokenFingerprint: fp('2'),
+      recordingFingerprint: fp('0'),
+    };
+    Object.defineProperty(window, 'noveltea', {
+      configurable: true,
+      value: {
+        nativeProjectSpeechText: async () => ({
+          workingRevision: 1,
+          speechText: text,
+          error: null,
+        }),
+      },
     });
     const onCommitTrack = vi.fn().mockReturnValue(true);
     const onDiscardTrack = vi.fn().mockReturnValue(true);
-    const onMarkTrackAdjusted = vi.fn().mockReturnValue(true);
-    const onImportSidecar = vi.fn().mockReturnValue(true);
-    const onScrub = vi.fn();
-
     render(
       <SpeechWaveformEditor
-        sessionId={null}
+        sessionId="project-session"
         assetId="hero-line"
         assetLabel="Hero Line"
         sidecar={makeSidecar(staleTrack)}
-        trackKey={{
-          dialogue: 'intro',
-          line: 'hello',
-          voiceCue: 'voice-1',
-          textLocale: 'en',
-        }}
+        trackKey={{ dialogue: 'intro', line: 'hello', voiceCue: 'voice-1', textLocale: 'en' }}
         track={staleTrack}
-        units={displayedTextLabels('Hello Bob!', 'plain')}
         cues={expressionCues}
         onCommitTrack={onCommitTrack}
         onDiscardTrack={onDiscardTrack}
-        onMarkTrackAdjusted={onMarkTrackAdjusted}
-        onImportSidecar={onImportSidecar}
-        onScrub={onScrub}
+        onImportSidecar={vi.fn()}
       />,
     );
 
     const root = screen.getByTestId('speech-waveform-editor');
     expect(root.getAttribute('data-save-unit')).toBe('speech:hero-line');
-    expect(screen.getByTestId('speech-waveform-stale-banner')).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Adjust manually' }));
-    expect(onMarkTrackAdjusted).toHaveBeenCalledTimes(1);
+    // The recording matches, so only the host can tell that the text changed.
+    expect(await screen.findByTestId('speech-waveform-stale-banner')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     expect(onDiscardTrack).toHaveBeenCalledTimes(1);
 
+    fireEvent.click(screen.getByRole('button', { name: 'Adjust manually' }));
     fireEvent.click(screen.getByTestId('speech-waveform-generate'));
-    expect(onCommitTrack).toHaveBeenCalledTimes(1);
-    const generatedTrack = onCommitTrack.mock.calls[0]?.[0] as RevealTimingTrack;
-    expect(generatedTrack.recording).toBeUndefined();
-    expect(generatedTrack.markers).toContainEqual({ timeMs: 0, grapheme: 0, locked: true });
-    expect(onScrub).toHaveBeenCalled();
+    await waitFor(() => expect(onCommitTrack).toHaveBeenCalledTimes(2));
+    const [adjusted, generated] = onCommitTrack.mock.calls.map(
+      ([track]) => track as RevealTimingTrack,
+    );
+    for (const track of [adjusted!, generated!]) {
+      expect(track).toMatchObject({ displayFingerprint: fp('1'), spokenFingerprint: fp('2') });
+      expect(track.markers.at(-1)?.grapheme).toBe(8);
+    }
+    expect(adjusted!.markers[1]).toEqual({ timeMs: 500, grapheme: 5 });
+    // Locks were made for the old text.
+    expect(generated!.markers.some((marker) => marker.locked)).toBe(false);
+    expect(onCommitTrack.mock.calls[0]?.[2]).toEqual({ fingerprint: fp('0'), durationMs: 1000 });
   });
 });

@@ -1,6 +1,7 @@
 import type { JsonPatchOperation } from '../../renderer/project/json-patch';
 import { diffJsonDocuments } from '../../renderer/project/project-external-reconciliation';
 import type { JsonValue } from '../../renderer/project/json-value';
+import type { SpeechTrackKey } from '../../shared/project-schema/authoring-speech';
 import { isAuthoringCollectionKey } from '../../shared/project-schema/authoring-collections';
 import {
   nativeDirtyPathsForOwner,
@@ -16,6 +17,7 @@ import type { PatchAck } from './native-authoring-worker-contract';
 import type {
   NativeSemanticGraph,
   NativeSemanticGraphReply,
+  NativeSpeechTextReply,
 } from './native-authoring-worker-contract';
 import type { NativeAuthoringSessionBridge } from './native-authoring-session-bridge';
 import type {
@@ -475,6 +477,18 @@ export class NativeAuthoringWorkingProject {
       )
         throw new Error('Native graph query returned a stale working revision.');
       return freezeNativeDto(result);
+    });
+  }
+
+  async speechText(assetId: string, key: SpeechTrackKey): Promise<NativeSpeechTextReply> {
+    return this.serial(async () => {
+      if (!this.view) throw new Error('Native working Project has not opened.');
+      return this.bridge.request({
+        operation: 'speechText',
+        expectedRevision: this.view.workingRevision,
+        assetId,
+        key,
+      });
     });
   }
 

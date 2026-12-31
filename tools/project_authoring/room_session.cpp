@@ -4721,6 +4721,92 @@ std::vector<SpeechSidecarSource> ProjectSession::speech_sidecar_sources() const
     return result;
 }
 
+std::string ProjectSession::speech_recording_fingerprint(const std::string& path) const
+{
+    const auto* revisions = source_authority_->scoped_revisions_view();
+    const auto physical = revisions ? revisions->find(path) : decltype(revisions->end()){};
+    const bool known = revisions && physical != revisions->end();
+    if (const auto cached = speech_recordings_.find(path);
+        known && cached != speech_recordings_.end() && cached->second.first == physical->second)
+        return cached->second.second;
+    std::error_code missing;
+    if (!std::filesystem::is_regular_file(root_ / path, missing))
+        return {}; // The Asset check reports a missing file.
+    auto fingerprint = exact_source_revision(read_bytes(root_ / path));
+    if (known)
+        speech_recordings_.insert_or_assign(path, std::pair{physical->second, fingerprint});
+    return fingerprint;
+}
+
+std::string ProjectSession::speech_text(std::uint64_t expected_revision,
+                                        const std::string& audio_asset, const std::string& dialogue,
+                                        const std::string& line, const std::string& voice_cue,
+                                        const std::string& text_locale)
+{
+    Json result = Json::object();
+    result["workingRevision"] = working_revision_;
+    result["speechText"] = Json::null();
+    result["error"] = Json::null();
+    const auto fail = [&](std::string message) {
+        result["error"] = std::move(message);
+        return result.to_string();
+    };
+    if (expected_revision != working_revision_)
+        return fail("The Project changed during this request.");
+    if (!localization_cache_)
+        localization_cache_ = validate_working_localization();
+    if (!localization_cache_->accepted)
+        return fail("The Project localization is not valid.");
+    const auto resolve = [&](std::string_view family,
+                             std::string_view id) -> std::optional<std::string> {
+        const auto owner = std::string(family) + "/" + std::string(id);
+        if (deleted_records_.contains(owner) || !is_id(id))
+            return std::nullopt;
+        RoomSessionSnapshot record;
+        if (const auto edited = records_.find(owner); edited != records_.end()) {
+            record = edited->second->snapshot();
+        } else {
+            std::string error;
+            const auto saved =
+                RoomSession::open_record(root_, std::string(family), std::string(id), error);
+            if (!saved)
+                return std::nullopt;
+            record = saved->snapshot();
+        }
+        return record.valid ? std::optional(record.normalized_json) : std::nullopt;
+    };
+    const auto asset = resolve("assets", audio_asset);
+    if (!asset)
+        return fail("The Audio Asset does not exist or is not valid.");
+    const auto data = Json::parse(*asset).at("data");
+    if (data.at("kind") != "audio")
+        return fail("The Asset is not an Audio Asset.");
+    const auto recording =
+        speech_recording_fingerprint(data.at("source").at("path").as<std::string>());
+    if (recording.empty())
+        return fail("The recording file does not exist.");
+    SpeechProject project(localization_cache_->effective_json, resolve);
+    const auto& cues = project.voice_cues(dialogue);
+    const auto cue = std::ranges::find_if(
+        cues, [&](const auto& item) { return item.line == line && item.cue == voice_cue; });
+    if (cue == cues.end())
+        return fail("The Dialogue, Line or Voice Cue does not exist.");
+    std::string error;
+    const auto text = project.realize(*cue, text_locale, error);
+    if (!text)
+        return fail(std::move(error));
+    Json value = Json::object();
+    value["units"] = Json::array();
+    for (const auto& unit : text->units)
+        value["units"].push_back(unit);
+    value["spanStart"] = text->start;
+    value["displayFingerprint"] = text->display_fingerprint;
+    value["spokenFingerprint"] = text->spoken_fingerprint;
+    value["recordingFingerprint"] = recording;
+    result["speechText"] = std::move(value);
+    return result.to_string();
+}
+
 void ProjectSession::append_speech_diagnostics(
     RoomSessionSnapshot& state,
     const std::function<std::optional<std::string>(std::string_view, std::string_view)>& resolve)
@@ -4773,20 +4859,7 @@ void ProjectSession::append_speech_diagnostics(
     if (input.sidecars.empty() && input.declared_assets.empty() && input.dialogues.empty())
         return;
     input.recording_fingerprint = [&](const std::string& asset) {
-        const auto& path = recordings.at(asset);
-        const auto* revisions = source_authority_->scoped_revisions_view();
-        const auto physical = revisions ? revisions->find(path) : decltype(revisions->end()){};
-        const bool known = revisions && physical != revisions->end();
-        if (const auto cached = speech_recordings_.find(path);
-            known && cached != speech_recordings_.end() && cached->second.first == physical->second)
-            return cached->second.second;
-        std::error_code missing;
-        if (!std::filesystem::is_regular_file(root_ / path, missing))
-            return std::string{}; // The Asset check reports a missing file.
-        auto fingerprint = exact_source_revision(read_bytes(root_ / path));
-        if (known)
-            speech_recordings_.insert_or_assign(path, std::pair{physical->second, fingerprint});
-        return fingerprint;
+        return speech_recording_fingerprint(recordings.at(asset));
     };
     SpeechProject project(localization_cache_->effective_json, resolve);
     const auto speech = validate_project_speech(project, input);

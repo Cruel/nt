@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import path from 'node:path';
 import { yamlCommentImpacts } from '../../shared/project-workspace/yaml-comment-impact';
+import type { SpeechTrackKey } from '../../shared/project-schema/authoring-speech';
 import type { AuthoringProject } from '../../shared/project-schema/authoring-project';
 import { canonicalProjectPersistenceContentJson } from '../../shared/project-schema/editor-project-state';
 import { projectFromNativeCompletePreparation } from './native-authoring-runtime-preparation';
@@ -197,6 +198,7 @@ export class NativeEditorSessionController {
           | 'locateWorkingDiagnostics'
           | 'observeValidationSources'
           | 'hasStagedTextSource'
+          | 'speechText'
         >
       >,
     private readonly checkpoints: Pick<
@@ -1379,6 +1381,17 @@ export class NativeEditorSessionController {
     )
       throw new Error('Native Project graph completed for a superseded session or revision.');
     return graph;
+  }
+
+  async speechText(projectSessionId: string, assetId: string, key: SpeechTrackKey) {
+    if (!this.isAdmitted(projectSessionId) || !this.working.speechText)
+      throw new Error('Speech text requires the active admitted session.');
+    const generation = this.generation;
+    this.authority.requireActiveProjectRoot(projectSessionId);
+    const reply = await this.working.speechText(assetId, key);
+    if (generation !== this.generation || !this.isAdmitted(projectSessionId))
+      throw new Error('Speech text completed for a superseded session.');
+    return reply;
   }
 
   /** The first mutation boundary for native-backed renderer commands. It is

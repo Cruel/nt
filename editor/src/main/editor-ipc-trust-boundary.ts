@@ -32,6 +32,7 @@ import {
 } from '../shared/project-schema/authoring-assets';
 import { authoringCollectionKeys } from '../shared/project-schema/authoring-collections';
 import { entityIdSchema } from '../shared/project-schema/authoring-common';
+import { speechTrackKeySchema } from '../shared/project-schema/authoring-speech';
 import { nativeTextReconciliationOwner } from '../shared/native-external-source-owners';
 import { editorProjectStateSchema } from '../shared/project-schema/editor-project-state';
 import {
@@ -810,6 +811,11 @@ export const nativeProjectSemanticGraphArgumentsSchema = z
     revision,
     known,
   ]);
+export const nativeProjectSpeechTextArgumentsSchema = z.tuple([
+  projectSessionIdSchema,
+  entityIdSchema,
+  speechTrackKeySchema,
+]);
 export const nativeProjectFullValidateArgumentsSchema = z.tuple([
   projectSessionIdSchema,
   z.number().int().nonnegative(),

@@ -12,6 +12,7 @@ import {
   nativePatchAckSchema,
   assertPatchAck,
   nativeSaveUnitPathsSchema,
+  nativeSpeechTextReplySchema,
   nativeAuthoringPreparationSchema,
   nativeFocusedWorkingPreparationSchema,
   nativeAuthoringSnapshotSchema,
@@ -94,6 +95,15 @@ interface NativeBinding {
     editorProjection: boolean,
   ): string;
   semanticGraph(handle: unknown, revision: number, knownGraphGeneration?: number): string;
+  speechText(
+    handle: unknown,
+    revision: number,
+    assetId: string,
+    dialogue: string,
+    line: string,
+    voiceCue: string,
+    textLocale: string,
+  ): string;
   stageTextSource(
     handle: unknown,
     revision: number,
@@ -237,6 +247,26 @@ parent.on('message', async (raw: unknown) => {
       validationRequestId = command.requestId;
     let result: NativeAuthoringEvent & { type: 'response' };
     switch (command.operation) {
+      case 'speechText':
+        result = {
+          ...identity,
+          type: 'response',
+          requestId: command.requestId,
+          result: nativeSpeechTextReplySchema.parse(
+            JSON.parse(
+              binding.speechText(
+                handle,
+                command.expectedRevision,
+                command.assetId,
+                command.key.dialogue,
+                command.key.line,
+                command.key.voiceCue,
+                command.key.textLocale,
+              ),
+            ),
+          ),
+        };
+        break;
       case 'semanticGraph': {
         const graph = nativeSemanticGraphReplySchema.parse({
           ...JSON.parse(

@@ -286,8 +286,10 @@ The Dialogue editor supports:
   beneath voiced Lines in the Dialogue Editor and inside the Audio Asset Editor, edits the single
   shared `speech:<audio-asset-id>` Save unit with zoom/pan/selection/audition/snapping/locked
   markers/canonical JSON import-export/stale-track repair, keeps Expression spans synchronized with
-  the text lane, and scrubs reveal (`ordinary`, `instant`, `click-ahead`) deterministically via
-  `set-focused-preview-sample-time` (`revealMode`) without dispatching gameplay or audio cues;
+  the text lane, and samples reveal and the selected Expression at any time (`ordinary`, `instant`,
+  `click-ahead`) without dispatching gameplay or audio cues. The sample is shown in the waveform
+  editor as text and an Expression ID; it does not drive a rendered preview. Text, span and
+  fingerprints come from the host (`speechText`), so a track is current exactly when validation says so;
 - child Scene target/input/UI-policy editing and Handoff payload/condition editing;
 - ordered Choice edge creation, editing, reordering, deletion, and safe edge-ID rename;
 - typed text-source, Character, Condition, shared Gameplay Command, show-once, logging, autosave, and completion fields;

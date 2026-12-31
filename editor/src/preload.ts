@@ -178,6 +178,8 @@ const api: NovelTeaElectronApi = {
       expectedRevision,
       ...(knownGraphGeneration === undefined ? [] : [knownGraphGeneration]),
     ),
+  nativeProjectSpeechText: (projectSessionId, assetId, key) =>
+    invokeGuarded(IPC_CHANNELS.NATIVE_PROJECT_SPEECH_TEXT, projectSessionId, assetId, key),
   nativeProjectReconcile: (projectSessionId, expectedRevision, owner) =>
     invokeGuarded(IPC_CHANNELS.NATIVE_PROJECT_RECONCILE, projectSessionId, expectedRevision, owner),
   nativeProjectImportWorkingSources: (projectSessionId, expectedRevision) =>

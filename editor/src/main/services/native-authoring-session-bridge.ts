@@ -10,6 +10,7 @@ import {
   assertNativeSemanticGraphReply,
   type NativeSemanticGraph,
   type NativeSemanticGraphReply,
+  type NativeSpeechTextReply,
   type PatchAck,
   type NativeAuthoringCleanValidation,
   type NativeAuthoringWorkingValidation,
@@ -229,6 +230,7 @@ export class NativeAuthoringSessionBridge {
   request(
     command: Extract<Command, { operation: 'semanticGraph' }>,
   ): Promise<NativeSemanticGraphReply>;
+  request(command: Extract<Command, { operation: 'speechText' }>): Promise<NativeSpeechTextReply>;
   request(
     command: Extract<Command, { operation: 'validateClean' }>,
   ): Promise<NativeAuthoringCleanValidation>;
@@ -253,6 +255,7 @@ export class NativeAuthoringSessionBridge {
           | 'workingValidationProjection'
           | 'locateWorkingDiagnostics'
           | 'semanticGraph'
+          | 'speechText'
           | 'patch';
       }
     >,
@@ -265,6 +268,7 @@ export class NativeAuthoringSessionBridge {
       | NativeAuthoringWorkingValidation
       | WorkingValidationOffer
       | Located
+      | NativeSpeechTextReply
       | PatchAck
     >
   >;
@@ -400,6 +404,11 @@ export class NativeAuthoringSessionBridge {
           this.fail(state, error instanceof Error ? error : new Error(String(error)));
           return;
         }
+      }
+      const speechReply = result !== null && 'speechText' in result;
+      if ((pending.command.operation === 'speechText') !== speechReply) {
+        this.fail(state, new Error('Unexpected native speech text response.'));
+        return;
       }
       const graphReply = result !== null && 'graphGeneration' in result && 'mode' in result;
       const focusedReply = result !== null && 'localizedAssets' in result;

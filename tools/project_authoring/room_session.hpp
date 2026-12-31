@@ -459,6 +459,11 @@ public:
     // Read-only, revision-pinned semantic evidence from the resident native
     // Project. This deliberately does not require unrelated records to pass
     // semantic validation; incomplete owners are explicitly reported.
+    // What timing of this Voice Cue must match to be current, as JSON, for the waveform editor.
+    // `error` says why the cue cannot have timing.
+    std::string speech_text(std::uint64_t expected_revision, const std::string& audio_asset,
+                            const std::string& dialogue, const std::string& line,
+                            const std::string& voice_cue, const std::string& text_locale);
     std::string semantic_graph(std::uint64_t expected_revision,
                                std::optional<std::uint64_t> known_generation = std::nullopt);
     struct GraphProof {
@@ -677,6 +682,8 @@ private:
     void append_text_source_diagnostics(RoomSessionSnapshot& state) const;
     // Every Speech Sidecar with its working content, sorted by Audio Asset.
     std::vector<SpeechSidecarSource> speech_sidecar_sources() const;
+    // Fingerprint of a recording by Project path, or empty when the file is missing.
+    std::string speech_recording_fingerprint(const std::string& path) const;
     void append_speech_diagnostics(
         RoomSessionSnapshot& state,
         const std::function<std::optional<std::string>(std::string_view, std::string_view)>&

@@ -2,11 +2,13 @@ import {
   speechSidecarSchema,
   type RevealTimingMarker,
   type RevealTimingTrack,
-  type SpeechSidecar,
   type SpeechRecording,
+  type SpeechSidecar,
+  type SpeechTrackKey,
   type VisemeTrack,
   type VisemeKeyframe,
 } from '../../../shared/project-schema/authoring-speech';
+import type { NativeSpeechText } from '../../../main/services/native-authoring-worker-contract';
 import type { DialogueLineCue } from '../../../shared/project-schema/authoring-dialogues';
 import type { CuePosition } from '../../../shared/project-schema/displayed-text';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
@@ -15,13 +17,6 @@ import { toJsonValue } from '@/project/json-value';
 import type { JsonPatchOperation } from '@/project/json-patch';
 
 export type SpeechRevealMode = 'ordinary' | 'instant' | 'click-ahead';
-
-export interface SpeechTrackKey {
-  dialogue: string;
-  line: string;
-  voiceCue: string;
-  textLocale: string;
-}
 
 export interface SpeechSnapOptions {
   enabled: boolean;
@@ -106,11 +101,34 @@ export function sameSpeechTrackKey(a: SpeechTrackKey, b: SpeechTrackKey): boolea
   );
 }
 
-/** Placeholder fingerprint for draft tracks created in the editor before native host hashing. */
-export const ZERO_SPEECH_FINGERPRINT = `xxh3-128:${'0'.repeat(32)}`;
+/** Whether the host would leave this track out of the game. `text` is null while it is unknown. */
+export function isTrackStale(
+  track: RevealTimingTrack,
+  sidecar: SpeechSidecar,
+  text: NativeSpeechText | null,
+): boolean {
+  if (track.recording) return true;
+  return (
+    text !== null &&
+    (track.displayFingerprint !== text.displayFingerprint ||
+      track.spokenFingerprint !== text.spokenFingerprint ||
+      sidecar.recording.fingerprint !== text.recordingFingerprint)
+  );
+}
 
-export function isTrackStale(track: RevealTimingTrack, sidecar: SpeechSidecar): boolean {
-  return Boolean(track.recording && track.recording.fingerprint !== sidecar.recording.fingerprint);
+/** Keeps markers usable when the text they were made for became shorter. */
+export function fitTimingMarkers(
+  markers: readonly RevealTimingMarker[],
+  graphemeCount: number,
+): RevealTimingMarker[] {
+  const result: RevealTimingMarker[] = [];
+  for (const marker of markers) {
+    const grapheme = Math.min(marker.grapheme, graphemeCount);
+    const previous = result[result.length - 1];
+    if (previous && previous.timeMs === marker.timeMs && previous.grapheme === grapheme) continue;
+    result.push({ ...marker, grapheme });
+  }
+  return result;
 }
 
 /** Mirrors `noveltea::core::reveal_timing_position`: linear between markers, clamped outside, last wins on equal time. */
@@ -487,19 +505,19 @@ export function wordBoundaryGraphemes(units: readonly string[]): number[] {
 export function projectCueRanges(
   cues: readonly DialogueLineCue[],
   markers: readonly RevealTimingMarker[],
-  cueStartMs: number,
+  spanStart: number,
   durationMs: number,
 ): ProjectedCueRange[] {
   return cues.map((cue) => {
     const startMs = Math.max(
       0,
-      Math.min(durationMs, cueStartMs + timeAtGrapheme(markers, cue.position.start, durationMs)),
+      Math.min(durationMs, timeAtGrapheme(markers, cue.position.start - spanStart, durationMs)),
     );
     const isSpan = cue.position.end !== undefined;
     const endMs = isSpan
       ? Math.max(
           startMs,
-          Math.min(durationMs, cueStartMs + timeAtGrapheme(markers, cue.position.end!, durationMs)),
+          Math.min(durationMs, timeAtGrapheme(markers, cue.position.end! - spanStart, durationMs)),
         )
       : undefined;
     return {
@@ -527,17 +545,19 @@ export function evaluateSpeechScrub(options: {
   markers: readonly RevealTimingMarker[];
   timeMs: number;
   revealMode: SpeechRevealMode;
+  /** Length of the Voice Cue's span, and where it starts in the Line. */
   totalGraphemes: number;
-  cueStartMs?: number;
+  spanStart?: number;
 }): SpeechScrubEvaluation {
   const { cues, markers, timeMs, revealMode, totalGraphemes } = options;
-  const cueStartMs = options.cueStartMs ?? 0;
-  const voiceGrapheme =
-    markers.length > 0 ? revealPositionAtTime(markers, Math.max(0, timeMs - cueStartMs)) : 0;
+  // Markers hold recording times and count from the start of the span. Cues count from the Line.
+  const spanStart = options.spanStart ?? 0;
+  const spanEnd = spanStart + totalGraphemes;
+  const voiceGrapheme = spanStart + revealPositionAtTime(markers, timeMs);
   const revealedGrapheme =
     revealMode === 'ordinary'
-      ? Math.max(0, Math.min(totalGraphemes, Math.floor(voiceGrapheme)))
-      : totalGraphemes;
+      ? Math.max(spanStart, Math.min(spanEnd, Math.floor(voiceGrapheme)))
+      : spanEnd;
 
   // Latest durable baseline point expression at or before the revealed position.
   let baselineExpression: DialogueLineCue | null = null;
@@ -547,7 +567,8 @@ export function evaluateSpeechScrub(options: {
     if (cue.kind !== 'speaker-expression' || cue.position.end !== undefined) continue;
     const order = cue.position.order ?? 0;
     if (
-      cue.position.start <= revealedGrapheme &&
+      // Instant reveal shows the whole Line, so it also crosses cues after this span.
+      (revealMode !== 'ordinary' || cue.position.start <= revealedGrapheme) &&
       (cue.position.start > baselinePos ||
         (cue.position.start === baselinePos && order >= baselineOrder))
     ) {
@@ -731,16 +752,14 @@ export function buildUpsertSpeechTrackPatches(options: {
   assetId: string;
   existingSidecar: SpeechSidecar | undefined;
   assetHasSidecarFlag: boolean;
-  durationMs: number;
+  /** The recording that the track was made or accepted for. */
+  recording: SpeechRecording;
   track: RevealTimingTrack;
 }): JsonPatchOperation[] {
-  const { assetId, existingSidecar, assetHasSidecarFlag, durationMs, track } = options;
+  const { assetId, existingSidecar, assetHasSidecarFlag, recording, track } = options;
   if (!existingSidecar) {
     const sidecar: SpeechSidecar = {
-      recording: {
-        fingerprint: ZERO_SPEECH_FINGERPRINT,
-        durationMs: Math.max(1, Math.round(durationMs)),
-      },
+      recording,
       revealTimingTracks: [track],
     };
     const patches: JsonPatchOperation[] = [];
@@ -768,6 +787,30 @@ export function buildUpsertSpeechTrackPatches(options: {
           at === index ? track : candidate,
         )
       : [...existingSidecar.revealTimingTracks, track];
+  const former = existingSidecar.recording;
+  if (former.fingerprint !== recording.fingerprint) {
+    // Other tracks stay stale: each names the recording it was made for until that one returns.
+    const rebase = <T extends { recording?: SpeechRecording }>(other: T): T => {
+      const { recording: own = former, ...rest } = other;
+      return (own.fingerprint === recording.fingerprint ? rest : { ...rest, recording: own }) as T;
+    };
+    return [
+      {
+        op: 'replace',
+        path: buildJsonPointer(['speech', assetId]),
+        value: toJsonValue({
+          ...existingSidecar,
+          recording,
+          revealTimingTracks: nextTracks.map((candidate) =>
+            candidate === track ? track : rebase(candidate),
+          ),
+          ...(existingSidecar.visemeTrack
+            ? { visemeTrack: rebase(existingSidecar.visemeTrack) }
+            : {}),
+        }),
+      },
+    ];
+  }
   return [
     {
       op: 'replace',
@@ -808,25 +851,6 @@ export function buildDiscardSpeechTrackPatches(
   const nextTracks = existingSidecar.revealTimingTracks.filter(
     (track) => !sameSpeechTrackKey(track, key),
   );
-  return [
-    {
-      op: 'replace',
-      path: buildJsonPointer(['speech', assetId, 'revealTimingTracks']),
-      value: toJsonValue(nextTracks),
-    },
-  ];
-}
-
-export function buildRebaseSpeechTrackCurrentPatches(
-  assetId: string,
-  existingSidecar: SpeechSidecar,
-  key: SpeechTrackKey,
-): JsonPatchOperation[] {
-  const nextTracks = existingSidecar.revealTimingTracks.map((track) => {
-    if (!sameSpeechTrackKey(track, key)) return track;
-    const { recording: _removed, ...rest } = track;
-    return rest;
-  });
   return [
     {
       op: 'replace',

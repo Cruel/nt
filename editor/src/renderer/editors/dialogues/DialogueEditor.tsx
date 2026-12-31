@@ -21,7 +21,6 @@ import type { JsonValue } from '@/project/json-value';
 import { SpeechWaveformEditor } from '@/components/speech-waveform/SpeechWaveformEditor';
 import {
   buildDiscardSpeechTrackPatches,
-  buildRebaseSpeechTrackCurrentPatches,
   buildReplaceSpeechSidecarPatches,
   buildUpsertSpeechTrackPatches,
   sameSpeechTrackKey,
@@ -2596,12 +2595,6 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                       );
                       const assetHasSidecarFlag = voiceAssetData?.speechSidecar === true;
                       const authoredDurationSeconds = voiceAssetData?.preview?.durationSeconds;
-                      const durationMs = Math.max(
-                        1,
-                        Math.round(
-                          sidecar?.recording.durationMs ?? (authoredDurationSeconds ?? 1) * 1000,
-                        ),
-                      );
                       const saveUnitId = speechSaveUnitId(voiceAssetId);
                       return (
                         <SpeechWaveformEditor
@@ -2611,7 +2604,6 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                           sidecar={sidecar}
                           trackKey={trackKey}
                           track={track}
-                          units={activeCueLabels ?? []}
                           cues={activeSegment.cues}
                           cueStartMs={activeVoiceCue.startMs ?? 0}
                           authoredDurationSeconds={authoredDurationSeconds}
@@ -2627,12 +2619,12 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                               t('cueText.commands.move'),
                             )
                           }
-                          onCommitTrack={async (nextTrack, label) => {
+                          onCommitTrack={async (nextTrack, label, recording) => {
                             const patches = buildUpsertSpeechTrackPatches({
                               assetId: voiceAssetId,
                               existingSidecar: sidecar,
                               assetHasSidecarFlag,
-                              durationMs,
+                              recording,
                               track: nextTrack,
                             });
                             const result = await executeCommand({
@@ -2671,25 +2663,6 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                                   const result = await executeCommand({
                                     type: 'project.applyPatch',
                                     label: t('speechWaveform.commands.discard'),
-                                    payload: patches as unknown as JsonValue,
-                                    originSaveUnitId: saveUnitId,
-                                    persistencePolicy: 'manual-save',
-                                  });
-                                  return result.ok;
-                                }
-                              : undefined
-                          }
-                          onMarkTrackAdjusted={
-                            sidecar && track
-                              ? async () => {
-                                  const patches = buildRebaseSpeechTrackCurrentPatches(
-                                    voiceAssetId,
-                                    sidecar,
-                                    trackKey,
-                                  );
-                                  const result = await executeCommand({
-                                    type: 'project.applyPatch',
-                                    label: t('speechWaveform.commands.adjustManually'),
                                     payload: patches as unknown as JsonValue,
                                     originSaveUnitId: saveUnitId,
                                     persistencePolicy: 'manual-save',

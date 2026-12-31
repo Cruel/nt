@@ -4331,7 +4331,7 @@
     "dirty": "Unsaved",
     "stale": {
       "badge": "Stale",
-      "description": "This timing track was made for a different recording. Repair it before shipping.",
+      "description": "This timing no longer matches the recording, text or pronunciation. The game ignores it until you repair it.",
       "regenerate": "Regenerate",
       "adjustManually": "Adjust manually",
       "importReplacement": "Import replacement",
@@ -4394,6 +4394,7 @@
       "unavailable": "Audio preview is unavailable. Timing markers remain editable."
     },
     "errors": {
+      "textUnavailable": "Timing is unavailable: {{message}}",
       "importFailed": "Could not import Speech Sidecar JSON: {{message}}"
     },
     "commands": {
