@@ -258,9 +258,9 @@ TEST_CASE("locale commit re-realizes the returned Lua Message when other managed
     CHECK(unchanged_runs.value());
 }
 
-TEST_CASE("locale commit uses captured Lua Message identity for translated Dialogue Cue positions")
+TEST_CASE("translated Expression spans do not reorder Dialogue events across a locale change")
 {
-    auto project = make_localized_lua_dialogue_cue_project();
+    auto project = make_repositioned_expression_span_project();
     test_support::MemoryScriptSource sources;
     ScriptRuntime runtime;
     REQUIRE(runtime.initialize({&sources}));
@@ -281,19 +281,23 @@ TEST_CASE("locale commit uses captured Lua Message identity for translated Dialo
     const auto dialogue = initial.dialogue->dialogue;
     const auto segment = *initial.dialogue->segment;
 
-    auto halfway = session->dispatch(core::RuntimeInputMessage{
-        core::AdvanceDialogueRevealInput{frame, dialogue, segment, 0.5, false}});
-    REQUIRE(halfway.diagnostics.empty());
-    CHECK(presentation.audio_operations.empty());
+    // The Spanish span starts at 5, after the later sound at 2, and must not hold it back.
+    REQUIRE(session->commit_locale("es").diagnostics.empty());
+    REQUIRE(session->reconcile_committed_locale_cues().diagnostics.empty());
+    const auto reveal = [&](double progress) {
+        const auto result = session->dispatch(core::RuntimeInputMessage{
+            core::AdvanceDialogueRevealInput{frame, dialogue, segment, progress, false}});
+        CHECK(result.diagnostics.empty());
+        return presentation.audio_operations.size();
+    };
+    CHECK(reveal(0.1) == 0);
+    CHECK(reveal(0.2) == 1);
 
-    auto changed = session->commit_locale("es");
-    REQUIRE(changed.diagnostics.empty());
-    CHECK(presentation.audio_operations.empty());
-    auto reconciled = session->reconcile_committed_locale_cues();
-    REQUIRE(reconciled.diagnostics.empty());
-    REQUIRE(presentation.audio_operations.size() == 1);
-    CHECK(presentation.audio_operations.back().purpose ==
-          core::compiled::AudioPurpose::SoundEffect);
+    // English places the sound at 8, but the crossed cue stays crossed.
+    REQUIRE(session->commit_locale("en").diagnostics.empty());
+    REQUIRE(session->reconcile_committed_locale_cues().diagnostics.empty());
+    CHECK(reveal(0.2) == 1);
+    CHECK(reveal(1.0) == 1);
 }
 
 TEST_CASE("locale commit re-realizes an active Scene choice without re-executing Lua")

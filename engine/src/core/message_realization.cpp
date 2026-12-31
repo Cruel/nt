@@ -404,7 +404,8 @@ std::optional<std::string> format_value(const MessageArgumentValue& value,
 std::optional<std::string> interpolate(const compiled::LocalizationEntry& entry,
                                        const std::vector<MessageArgument>& arguments,
                                        const compiled::Localization& localization,
-                                       std::string_view locale, TextMarkup markup)
+                                       std::string_view locale, TextMarkup markup,
+                                       std::vector<std::string>* atoms)
 {
     if (entry.arguments.empty())
         return arguments.empty() ? std::optional<std::string>{entry.value} : std::nullopt;
@@ -447,6 +448,12 @@ std::optional<std::string> interpolate(const compiled::LocalizationEntry& entry,
             });
             if (value == values.end())
                 return std::nullopt;
+            if (atoms) {
+                atoms->push_back(value->second);
+                output += kMessageArgumentAtom;
+                index = close + 1;
+                continue;
+            }
             output.append(markup == TextMarkup::ActiveText ? escape_rich_text_literal(value->second)
                                                            : value->second);
             index = close + 1;
@@ -587,7 +594,8 @@ const MessageArgument* find_argument(const std::vector<MessageArgument>& argumen
 std::optional<std::string> realize_pattern(const compiled::LocalizationEntry& entry,
                                            const std::vector<MessageArgument>& arguments,
                                            const compiled::Localization& localization,
-                                           std::string_view locale, TextMarkup markup)
+                                           std::string_view locale, TextMarkup markup,
+                                           std::vector<std::string>* atoms)
 {
     if (!entry.pattern || entry.pattern->nodes.empty() ||
         entry.pattern->root >= entry.pattern->nodes.size())
@@ -602,7 +610,7 @@ std::optional<std::string> realize_pattern(const compiled::LocalizationEntry& en
             auto leaf = entry;
             leaf.value = node.text;
             leaf.pattern.reset();
-            return interpolate(leaf, arguments, localization, locale, markup);
+            return interpolate(leaf, arguments, localization, locale, markup, atoms);
         }
 
         const auto* argument = find_argument(arguments, node.argument);
@@ -688,14 +696,28 @@ MessageRealizer::resolved_entry(MessageId message_id, std::string_view locale) c
 std::optional<RealizedMessage>
 MessageRealizer::realize(const MessageRealizationRequest& request) const
 {
+    return realize(request, nullptr);
+}
+
+std::optional<RealizedMessage>
+MessageRealizer::realize_with_argument_atoms(const MessageRealizationRequest& request,
+                                             std::vector<std::string>& atoms) const
+{
+    atoms.clear();
+    return realize(request, &atoms);
+}
+
+std::optional<RealizedMessage> MessageRealizer::realize(const MessageRealizationRequest& request,
+                                                        std::vector<std::string>* atoms) const
+{
     const auto requested =
         request.locale.empty() ? std::string_view{m_localization.default_locale} : request.locale;
     if (const auto negotiated = supported_locale(m_localization, requested)) {
         if (const auto* entry = find_message(m_localization, *negotiated, request.message_id)) {
             auto text = entry->pattern ? realize_pattern(*entry, request.arguments, m_localization,
-                                                         *negotiated, request.markup)
+                                                         *negotiated, request.markup, atoms)
                                        : interpolate(*entry, request.arguments, m_localization,
-                                                     *negotiated, request.markup);
+                                                     *negotiated, request.markup, atoms);
             if (!text)
                 return std::nullopt;
             return RealizedMessage{std::move(*text), *negotiated};
@@ -704,10 +726,11 @@ MessageRealizer::realize(const MessageRealizationRequest& request) const
 
     if (const auto* source =
             find_message(m_localization, m_localization.source_locale, request.message_id)) {
-        auto text = source->pattern ? realize_pattern(*source, request.arguments, m_localization,
-                                                      m_localization.source_locale, request.markup)
-                                    : interpolate(*source, request.arguments, m_localization,
-                                                  m_localization.source_locale, request.markup);
+        auto text = source->pattern
+                        ? realize_pattern(*source, request.arguments, m_localization,
+                                          m_localization.source_locale, request.markup, atoms)
+                        : interpolate(*source, request.arguments, m_localization,
+                                      m_localization.source_locale, request.markup, atoms);
         if (!text)
             return std::nullopt;
         return RealizedMessage{std::move(*text), m_localization.source_locale};

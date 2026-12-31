@@ -15,7 +15,7 @@ data:
           cues:
             - id: host-voice
               position:
-                offset: 0
+                start: 0
               kind: voice
               asset: pilot-voice-audio
               gain: 0.5
@@ -30,7 +30,7 @@ data:
           cues:
             - id: backdrop-chime
               position:
-                offset: 0
+                start: 0
               kind: sound-effect
               asset: pilot-cue-audio
               gain: 0.5

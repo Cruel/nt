@@ -9,11 +9,7 @@ import {
   isInterruptPayloadOperand,
   validateDialogueInterrupts,
 } from './authoring-dialogue-interrupts';
-import {
-  entityIdSchema,
-  expressionWeightSchema,
-  layoutContractIdSchema,
-} from './authoring-common';
+import { entityIdSchema, expressionWeightSchema, layoutContractIdSchema } from './authoring-common';
 import { narrativeRefsField } from './authoring-narrative-references';
 import {
   assetRefSchema,
@@ -33,6 +29,7 @@ import {
   type GameplayCommand,
   type TextContent,
 } from './authoring-flow';
+import { displayedTextLength, projectActiveText, validateCuePlacements } from './displayed-text';
 import { parseCharacterData } from './authoring-characters';
 import { audioSpatialTargetIssues } from './authoring-rooms';
 import { parseSceneData } from './authoring-scenes';
@@ -163,23 +160,11 @@ const dialogueMediaMutationSchema = strict({
 });
 
 const dialogueCuePositionSchema = strict({
-  offset: z.number().int().nonnegative(),
+  start: z.number().int().nonnegative(),
+  end: z.number().int().positive().optional(),
   order: z.number().int().nonnegative(),
 });
 
-const dialogueActiveTextCueSchema = strict({
-  id: entityIdSchema,
-  kind: z.literal('active-text'),
-  position: dialogueCuePositionSchema,
-  token: z.string().min(1),
-});
-const dialogueInvalidMarkupCueSchema = strict({
-  id: entityIdSchema,
-  kind: z.literal('invalid-markup'),
-  position: dialogueCuePositionSchema,
-  token: z.string().min(1),
-  message: z.string().min(1),
-});
 const dialogueSpeakerExpressionCueSchema = strict({
   id: entityIdSchema,
   kind: z.literal('speaker-expression'),
@@ -355,8 +340,6 @@ const dialogueModelPlaybackCueSchema = nativeOperation(
 );
 
 export const dialogueLineCueSchema = z.discriminatedUnion('kind', [
-  dialogueActiveTextCueSchema,
-  dialogueInvalidMarkupCueSchema,
   dialogueSpeakerExpressionCueSchema,
   dialogueStageCueSchema,
   dialogueMediaCueSchema,
@@ -622,8 +605,9 @@ export const dialogueDataSchema = withSchemaDocumentation(
   }),
   {
     constraints: [
-      'Dialogue cue position.offset counts Unicode code points in the inline source text, not UTF-8 bytes or UTF-16 code units.',
-      'Positioned Dialogue cues currently require an inline text source, and each (offset, order) pair must be unique within one line segment.',
+      'Dialogue cue position.start, position.end and position.order default to 0, absent and 0. start and end count displayed graphemes from zero: ActiveText tags count nothing, an icon counts one, and a Message argument counts one. end is exclusive and greater than start.',
+      'Only speaker-expression and voice cues may set position.end. Cues at one start need distinct order values, Voice spans in one Line cannot overlap, and Expression spans in one Line cannot overlap.',
+      'Positions cannot exceed the displayed length of the Line. Lua text accepts only start 0 without an end.',
       'Sequence blocks admit at most one outgoing next edge and no choice edges; Choice blocks require at least one outgoing choice edge and admit no next edges; Redirect and Comment blocks cannot own outgoing edges.',
       'Interrupt route IDs are unique across the Dialogue. The first matching route wins, searching Line, Sequence, then Dialogue scope; a disabled scope hides its own and broader routes.',
       'Only a Layout Signal source can supply a payload. Its payload fields match the interrupt fields by name and must be required and non-nullable.',
@@ -1098,11 +1082,27 @@ export function validateDialogueData(
           validateCharacter(segment.speaker, `${segmentPath}/speaker`);
           validateCondition(segment.condition, `${segmentPath}/condition`);
           validateEffects(segment.effects, `${segmentPath}/effects`);
-          const inlineLength =
-            segment.text.source.kind === 'inline'
-              ? Array.from(segment.text.source.text).length
-              : null;
-          const occupiedPositions = new Set<string>();
+          // Localization validation owns the range of a named Message. Generated text has no
+          // authored coordinates beyond the line start.
+          const { source, markup } = segment.text;
+          // The player shows malformed tags as literal text.
+          if (source.kind === 'inline' && markup === 'active-text') {
+            const [malformed] = projectActiveText(source.text).diagnostics;
+            if (malformed)
+              diagnostics.push(
+                diagnostic(`${segmentPath}/text`, `Malformed ActiveText: ${malformed.message}`),
+              );
+          }
+          const displayedLength =
+            source.kind === 'inline'
+              ? displayedTextLength(source.text, markup)
+              : source.kind === 'lua-expression'
+                ? 0
+                : null;
+          for (const issue of validateCuePlacements(segment.cues, displayedLength, false))
+            diagnostics.push(
+              diagnostic(`${segmentPath}/cues/${issue.index}/position`, issue.message),
+            );
           segment.cues.forEach((cue, cueIndex) => {
             const cuePath = `${segmentPath}/cues/${cueIndex}`;
             if (cueIds.has(cue.id))
@@ -1110,45 +1110,6 @@ export function validateDialogueData(
                 diagnostic(`${cuePath}/id`, `Duplicate Dialogue cue ID '${cue.id}'.`),
               );
             cueIds.add(cue.id);
-            if (inlineLength === null) {
-              diagnostics.push(
-                diagnostic(
-                  cuePath,
-                  'Positioned Dialogue cues currently require an inline text source.',
-                ),
-              );
-            } else if (cue.position.offset > inlineLength) {
-              diagnostics.push(
-                diagnostic(
-                  `${cuePath}/position/offset`,
-                  `Cue offset ${cue.position.offset} is beyond the line text length ${inlineLength}.`,
-                ),
-              );
-            }
-            const positionKey = `${cue.position.offset}:${cue.position.order}`;
-            if (occupiedPositions.has(positionKey))
-              diagnostics.push(
-                diagnostic(
-                  `${cuePath}/position/order`,
-                  `Cue position ${cue.position.offset}:${cue.position.order} is already occupied.`,
-                ),
-              );
-            occupiedPositions.add(positionKey);
-
-            if (cue.kind === 'active-text') {
-              if (segment.text.markup !== 'active-text')
-                diagnostics.push(
-                  diagnostic(
-                    cuePath,
-                    'ActiveText presentation cues require ActiveText markup mode.',
-                  ),
-                );
-              return;
-            }
-            if (cue.kind === 'invalid-markup') {
-              diagnostics.push(diagnostic(cuePath, `Malformed Dialogue markup: ${cue.message}`));
-              return;
-            }
             if (cue.kind === 'speaker-expression') return;
             if (cue.kind === 'audio-filter') {
               if (cue.target.kind === 'instance' && cue.target.instanceOwner === 'room')

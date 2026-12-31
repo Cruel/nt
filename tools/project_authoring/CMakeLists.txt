@@ -116,6 +116,26 @@ target_link_libraries(noveltea_project_authoring_yaml PRIVATE noveltea_authoring
 target_link_libraries(noveltea_project_authoring_yaml PRIVATE fyaml_static)
 target_compile_definitions(noveltea_project_authoring_yaml PUBLIC
     NOVELTEA_ENABLE_VALIDATION_COUNTERS=${NOVELTEA_VALIDATION_COUNTERS_VALUE})
+# Dialogue cue placement shares the engine's ActiveText and grapheme code. The standalone build has no
+# engine targets, so it compiles only those sources.
+if(TARGET noveltea_domain)
+    set(NOVELTEA_AUTHORING_DISPLAYED_TEXT noveltea_domain)
+else()
+    include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NovelTeaText.cmake")
+    include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NovelTeaFastFloat.cmake")
+    noveltea_provide_libunibreak_source()
+    noveltea_provide_fast_float_source()
+    set_target_properties(unibreak PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    add_library(noveltea_authoring_displayed_text STATIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../engine/src/core/displayed_text.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../engine/src/core/rich_text.cpp")
+    set_target_properties(noveltea_authoring_displayed_text PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_compile_features(noveltea_authoring_displayed_text PUBLIC cxx_std_20)
+    target_include_directories(noveltea_authoring_displayed_text PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../engine/include")
+    target_link_libraries(noveltea_authoring_displayed_text PRIVATE libunibreak::libunibreak FastFloat::fast_float)
+    set(NOVELTEA_AUTHORING_DISPLAYED_TEXT noveltea_authoring_displayed_text)
+endif()
 # Native Room session remains independent of editor, CLI daemon, and runtime linkage.
 add_library(noveltea_project_authoring_session STATIC room_session.cpp clean_validation_cache.cpp preview_preparation.cpp semantic_graph.cpp property_semantics.cpp character_archetype_semantics.cpp interactable_inventory_semantics.cpp dialogue_scene_semantics.cpp verb_interaction_semantics.cpp test_semantics.cpp asset_animation_semantics.cpp material_semantics.cpp localization_semantics.cpp source_analysis.cpp source_authority.cpp yaml_transaction.cpp)
 set_target_properties(noveltea_project_authoring_session PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -123,7 +143,7 @@ target_compile_features(noveltea_project_authoring_session PUBLIC cxx_std_20)
 target_include_directories(noveltea_project_authoring_session PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_include_directories(noveltea_project_authoring_session PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(noveltea_project_authoring_session PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../engine/include")
-target_link_libraries(noveltea_project_authoring_session PRIVATE noveltea_authoring_jsoncons)
+target_link_libraries(noveltea_project_authoring_session PRIVATE noveltea_authoring_jsoncons ${NOVELTEA_AUTHORING_DISPLAYED_TEXT})
 target_link_libraries(noveltea_project_authoring_session PUBLIC noveltea_project_authoring_yaml noveltea_project_authoring_contracts noveltea_xxhash)
 if(APPLE)
     # FSEvents is host-only and used by the resident authoring source monitor.

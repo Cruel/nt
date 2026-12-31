@@ -327,7 +327,7 @@ TEST_CASE("Dialogue fast-forward suppresses unreached disposable audio and skipp
         {jsoncons::json::object(
              {{"id", "sfx"},
               {"kind", "sound-effect"},
-              {"position", jsoncons::json::object({{"offset", 1}, {"order", 0}})},
+              {"position", jsoncons::json::object({{"start", 1}, {"order", 0}})},
               {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-voice"}})},
               {"pausePolicy", "gameplay"},
               {"gain", 1.0},
@@ -339,7 +339,7 @@ TEST_CASE("Dialogue fast-forward suppresses unreached disposable audio and skipp
          jsoncons::json::object(
              {{"id", "voice"},
               {"kind", "voice"},
-              {"position", jsoncons::json::object({{"offset", 2}, {"order", 0}})},
+              {"position", jsoncons::json::object({{"start", 2}, {"order", 0}})},
               {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-voice"}})},
               {"pausePolicy", "gameplay"},
               {"gain", 1.0},
@@ -349,7 +349,7 @@ TEST_CASE("Dialogue fast-forward suppresses unreached disposable audio and skipp
          jsoncons::json::object(
              {{"id", "camera"},
               {"kind", "camera"},
-              {"position", jsoncons::json::object({{"offset", 3}, {"order", 0}})},
+              {"position", jsoncons::json::object({{"start", 3}, {"order", 0}})},
               {"emphasis", jsoncons::json::object(
                                {{"kind", "shake"},
                                 {"amplitude", jsoncons::json::object({{"x", 4.0}, {"y", 2.0}})},
@@ -383,7 +383,7 @@ TEST_CASE("Dialogue camera cue emits one typed finite operation at its reveal po
         jsoncons::json::array({jsoncons::json::object(
             {{"id", "camera"},
              {"kind", "camera"},
-             {"position", jsoncons::json::object({{"offset", 1}, {"order", 0}})},
+             {"position", jsoncons::json::object({{"start", 1}, {"order", 0}})},
              {"emphasis", jsoncons::json::object(
                               {{"kind", "punch"},
                                {"translation", jsoncons::json::object({{"x", 6.0}, {"y", -3.0}})},

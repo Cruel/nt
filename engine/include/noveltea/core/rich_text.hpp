@@ -175,6 +175,9 @@ struct RichTextTimelineItem {
 
 [[nodiscard]] RichTextDocument parse_rich_text(std::string_view text,
                                                const RichTextParseOptions& options = {});
+// Byte offset of each grapheme start, using the same segmentation as text playback.
+[[nodiscard]] std::vector<std::size_t> rich_text_grapheme_starts(std::string_view text,
+                                                                 std::string_view language = "und");
 [[nodiscard]] SpokenTextProjection extract_spoken_text(const RichTextDocument& document,
                                                        std::string_view language = "und");
 [[nodiscard]] SpokenTextProjection extract_spoken_text(std::string_view text,

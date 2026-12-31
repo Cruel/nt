@@ -312,7 +312,7 @@ void certify(const std::filesystem::path& source)
         const auto dialogue_source = open_yaml_source(contents(fixture.root / dialogue_path));
         require(dialogue_source.accepted, "Dialogue cue source decodes");
         auto dialogue = Json::parse(dialogue_source.source_json);
-        dialogue["data"]["blocks"][0]["segments"][1]["cues"][1]["position"]["offset"] = 41;
+        dialogue["data"]["blocks"][0]["segments"][1]["cues"][1]["position"]["start"] = 41;
         records[dialogue_path] = dialogue.to_string();
         (void)check(locales, records, std::nullopt);
         records.erase(dialogue_path);
@@ -814,7 +814,7 @@ void certify(const std::filesystem::path& source)
         Json cues = Json::array();
         Json cue = Json::object();
         cue["id"] = "shake";
-        cue["position"] = Json::parse(R"({"offset":0,"order":0})");
+        cue["position"] = Json::parse(R"({"start":0,"order":0})");
         cues.push_back(cue);
         corrected["25700000-0000-4000-8000-000000000001"]["dialogueCues"] = std::move(cues);
         std::map<std::string, std::string> corrected_locales{
@@ -834,6 +834,62 @@ void certify(const std::filesystem::path& source)
                 std::cerr << "Repaired Cue diagnostic: " << issue.path << " [" << issue.code << "] "
                           << issue.message << "\n";
         require(repaired.accepted, "Correct Dialogue Cue translation clears native error");
+
+        dialogue["data"]["blocks"][0]["segments"][0]["cues"] = Json::parse(R"([
+            {"id":"first","kind":"camera","emphasis":{"kind":"flash","color":"#fff","opacity":1,"durationMs":1}},
+            {"id":"second","kind":"camera","position":{"start":1},
+             "emphasis":{"kind":"flash","color":"#fff","opacity":1,"durationMs":1}},
+            {"id":"phrase","kind":"speaker-expression","expressionId":"smile",
+             "position":{"end":2,"order":1}}])");
+        std::ofstream(dialogue_file, std::ios::trunc) << dialogue.to_string();
+        const auto place = [&](const char* placements) {
+            auto locales = corrected_locales;
+            for (auto& [path, content] : locales) {
+                auto target = Json::parse(content);
+                target["25700000-0000-4000-8000-000000000001"]["dialogueCues"] =
+                    Json::parse(placements);
+                content = target.to_string();
+            }
+            return validate_project_localization(cues_fixture.root, locales);
+        };
+        struct PlacementCase {
+            const char* placements;
+            const char* code;
+        };
+        for (const auto& item : std::vector<PlacementCase>{
+                 // Listing order is free, and a temporary span can pass later events.
+                 {R"([{"id":"phrase","position":{"start":3,"end":5,"order":0}},
+                      {"id":"second","position":{"start":2,"order":0}},
+                      {"id":"first","position":{"start":0,"order":0}}])",
+                  nullptr},
+                 {R"([{"id":"first","position":{"start":2,"order":0}},
+                      {"id":"second","position":{"start":0,"order":0}},
+                      {"id":"phrase","position":{"start":3,"end":5,"order":0}}])",
+                  "localization.translation.dialogue-cue-placement-order"},
+                 {R"([{"id":"first","position":{"start":0,"order":0}},
+                      {"id":"second","position":{"start":1,"order":0}}])",
+                  "localization.translation.dialogue-cue-contract-mismatch"},
+                 {R"([{"id":"first","position":{"start":0,"order":0}},
+                      {"id":"second","position":{"start":1,"order":0}},
+                      {"id":"phrase","position":{"start":3,"order":0}}])",
+                  "localization.translation.dialogue-cue-form-mismatch"},
+                 {R"([{"id":"first","position":{"start":0,"order":0}},
+                      {"id":"second","position":{"start":999,"order":0}},
+                      {"id":"phrase","position":{"start":3,"end":5,"order":0}}])",
+                  "localization.translation.dialogue-cue-out-of-range"}}) {
+            const auto checked = place(item.placements);
+            if (!item.code) {
+                require(checked.accepted, "Repositioned Expression span is a valid translation");
+                continue;
+            }
+            require(!checked.accepted && std::ranges::any_of(checked.diagnostics,
+                                                             [&](const auto& issue) {
+                                                                 return issue.code == item.code;
+                                                             }),
+                    item.code);
+        }
+        require(!place(R"([{"id":"first","position":{"offset":0,"order":0}}])").accepted,
+                "Retired cue offsets are rejected");
     }
 
     const auto changed_policy = validate_project_localization(

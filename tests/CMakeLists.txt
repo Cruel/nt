@@ -250,6 +250,7 @@ set(NOVELTEA_CONTENT_TEST_SOURCES
     core/player_bootstrap_tests.cpp
     core/player_profile_tests.cpp
     core/package_export_storage_tests.cpp
+    core/displayed_text_tests.cpp
     core/rich_text_tests.cpp
     core/runtime_user_settings_tests.cpp
     render/material_asset_tests.cpp

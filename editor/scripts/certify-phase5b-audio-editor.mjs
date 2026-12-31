@@ -59,11 +59,11 @@ scene.events = [
 ];
 const dialogue = defaultDialogueData('Smoke Dialogue');
 dialogue.blocks[0].segments[0].cues = [
-  { id: 'filter', kind: 'audio-filter', position: { offset: 0, order: 0 }, ...filter },
+  { id: 'filter', kind: 'audio-filter', position: { start: 0, order: 0 }, ...filter },
   {
     id: 'voice',
     kind: 'voice',
-    position: { offset: 0, order: 1 },
+    position: { start: 0, order: 1 },
     asset: ref,
     pausePolicy: 'gameplay',
     gain: 1,

@@ -11,6 +11,7 @@ import {
   validateDialogueData,
   type DialogueData,
   type DialogueLineCue,
+  type DialogueSegmentData,
 } from '../../shared/project-schema/authoring-dialogues';
 import { inlineTextContent } from '../../shared/project-schema/authoring-flow';
 import { defaultLayoutData, layoutDataSchema } from '../../shared/project-schema/authoring-layouts';
@@ -20,14 +21,13 @@ import {
   decodeSparseRecordYaml,
   encodeSparseRecordYaml,
 } from '../../shared/project-workspace/sparse-record-yaml-source';
-import {
-  parseDialogueCueMarkup,
-  serializeDialogueCueMarkup,
-} from '../../shared/project-schema/dialogue-cue-markup';
+import { projectActiveText } from '../../shared/project-schema/displayed-text';
 import {
   buildDialoguePreviewDocumentData,
   dialoguePreviewRevision,
 } from '../../shared/project-schema/dialogue-project';
+
+type DialogueLineSegment = Extract<DialogueSegmentData, { type: 'line' }>;
 
 const interruptDialogue = () =>
   dialogueDataSchema.parse({
@@ -190,11 +190,11 @@ describe('authoring dialogues schema', () => {
       expect(messages(edit)).toEqual(expect.arrayContaining([expect.stringContaining(expected)]));
   });
 
-  it('preserves typed audio filter cues through semantic markup', () => {
+  it('applies typed audio filter cue defaults', () => {
     const cue = dialogueLineCueSchema.parse({
       id: 'muffle',
       kind: 'audio-filter',
-      position: { offset: 2, order: 0 },
+      position: { start: 2, order: 0 },
       action: 'upsert',
       filterKind: 'reverb',
       target: { kind: 'instance', instanceId: 'radio', instanceOwner: 'session' },
@@ -204,9 +204,6 @@ describe('authoring dialogues schema', () => {
       params: { roomSize: 0.6, damping: 0.2, wet: 0.35, width: 1 },
       fadeMs: 0,
     });
-    const parsed = parseDialogueCueMarkup(serializeDialogueCueMarkup('Hi!', [cue]));
-    expect(parsed.diagnostics).toEqual([]);
-    expect(parsed.cues).toEqual([cue]);
     expect(dialogueLineCueSchema.safeParse({ ...cue, owner: 'session' }).success).toBe(false);
   });
   it('rejects unresolved named Room audio filter cue targets', () => {
@@ -220,7 +217,7 @@ describe('authoring dialogues schema', () => {
       dialogueLineCueSchema.parse({
         id: 'filter',
         kind: 'audio-filter',
-        position: { offset: 1, order: 0 },
+        position: { start: 1, order: 0 },
         action: 'remove',
         filterKind: 'all',
         target: {
@@ -286,31 +283,85 @@ describe('authoring dialogues schema', () => {
     );
   });
 
-  it('round-trips ActiveText and semantic markup through one positioned cue model', () => {
-    const source =
-      '[b]Hi[nt-cue id=pose kind=speaker-expression data=%7B%22expressionId%22%3A%22angry%22%7D] there[/b]';
-    const parsed = parseDialogueCueMarkup(source);
-    expect(parsed.diagnostics).toEqual([]);
-    expect(parsed.text).toBe('Hi there');
-    expect(parsed.cues).toEqual([
-      expect.objectContaining({
-        kind: 'active-text',
-        position: { offset: 0, order: 0 },
-        token: '[b]',
-      }),
-      expect.objectContaining({
-        id: 'pose',
-        kind: 'speaker-expression',
-        position: { offset: 2, order: 0 },
-        expressionId: 'angry',
-      }),
-      expect.objectContaining({
-        kind: 'active-text',
-        position: { offset: 8, order: 0 },
-        token: '[/b]',
-      }),
+  it('validates structured placements and rejects retired cue shapes', () => {
+    const project = createAuthoringProject();
+    const messages = (text: DialogueLineSegment['text'], cues: unknown[]) => {
+      const data = defaultDialogueData('Intro');
+      const block = data.blocks[0]!;
+      if (block.type !== 'sequence' || block.segments[0]?.type !== 'line')
+        throw new Error('Expected default line.');
+      block.segments[0].text = text;
+      block.segments[0].cues = cues as DialogueLineCue[];
+      expect(dialogueDataSchema.safeParse(data).success).toBe(true);
+      return validateDialogueData(project, 'intro', { id: 'intro', label: 'Intro', data })
+        .filter((item) => /\/(?:position|text)$/.test(item.path))
+        .map((item) => item.message);
+    };
+    const expression = (id: string, position: object) => ({
+      id,
+      kind: 'speaker-expression',
+      position,
+      expressionId: 'angry',
+    });
+    const text = inlineTextContent('[b]Hi[/b] {name}', 'active-text');
+    expect(
+      messages(text, [
+        expression('point', { start: 0, order: 0 }),
+        expression('span', { start: 0, end: 4, order: 1 }),
+      ]),
+    ).toEqual([]);
+    expect(messages(text, [expression('late', { start: 5, order: 0 })])).toEqual([
+      expect.stringContaining('exceeds the displayed text length 4'),
     ]);
-    expect(serializeDialogueCueMarkup(parsed.text, parsed.cues)).toBe(source);
+    const lua: DialogueLineSegment['text'] = {
+      markup: 'plain',
+      source: {
+        kind: 'lua-expression',
+        source: 'return "Hi"',
+        additionalDependencies: { targets: [] },
+      },
+    } as never;
+    expect(messages(lua, [expression('start', { start: 0, order: 0 })])).toEqual([]);
+    expect(messages(lua, [expression('span', { start: 0, end: 1, order: 0 })])).toHaveLength(1);
+
+    const cue = expression('pose', { start: 0, order: 0 });
+    expect(dialogueLineCueSchema.safeParse(cue).success).toBe(true);
+    for (const retired of [
+      { ...cue, position: { offset: 0, order: 0 } },
+      { ...cue, position: { start: 0, offset: 0, order: 0 } },
+      { id: 'tag', kind: 'active-text', position: { start: 0, order: 0 }, token: '[b]' },
+      { id: 'bad', kind: 'invalid-markup', position: cue.position, token: '[x', message: 'x' },
+    ])
+      expect(dialogueLineCueSchema.safeParse(retired).success).toBe(false);
+    expect(
+      messages(
+        { source: { kind: 'inline', text: 'Hi [nt-cue id=pose]' }, markup: 'active-text' },
+        [],
+      ),
+    ).toEqual([expect.stringContaining('Malformed ActiveText')]);
+  });
+
+  it('keeps cue placements sparse in YAML', () => {
+    const data = defaultDialogueData('Intro');
+    const block = data.blocks[0]!;
+    if (block.type !== 'sequence' || block.segments[0]?.type !== 'line')
+      throw new Error('Expected default line.');
+    block.segments[0].text = inlineTextContent('Hello');
+    const cue = { kind: 'speaker-expression' as const, expressionId: 'angry', weight: 1 };
+    block.segments[0].cues = [
+      { ...cue, id: 'default', position: { start: 0, order: 0 } },
+      { ...cue, id: 'ordered', position: { start: 0, order: 1 } },
+      { ...cue, id: 'span', position: { start: 2, end: 5, order: 0 } },
+    ];
+    const yaml = encodeSparseRecordYaml('dialogues', {
+      id: 'intro',
+      label: 'Intro',
+      data,
+    } as never);
+    expect(yaml.match(/position:/g)).toHaveLength(2);
+    expect(yaml).toMatch(/position:\s+order: 1/);
+    expect(yaml).toMatch(/position:\s+start: 2\s+end: 5/);
+    expect(decodeSparseRecordYaml('dialogues', yaml)).toMatchObject({ data });
   });
 
   it('keeps Expression weights sparse in YAML and bounded in the schema', () => {
@@ -351,7 +402,7 @@ describe('authoring dialogues schema', () => {
       const block = data.blocks[0]!;
       if (block.type !== 'sequence' || block.segments[0]?.type !== 'line')
         throw new Error('Expected default line.');
-      const position = { offset: 0, order: 0 };
+      const position = { start: 0, order: 0 };
       block.segments[0].cues = [
         {
           id: 'speaker',
@@ -363,7 +414,7 @@ describe('authoring dialogues schema', () => {
         {
           id: 'media',
           kind: 'media',
-          position: { offset: 0, order: 1 },
+          position: { start: 0, order: 1 },
           mutation: {
             slotId: 'portrait',
             action: 'update',
@@ -391,7 +442,7 @@ describe('authoring dialogues schema', () => {
       {
         id: 'stage',
         kind: 'stage',
-        position: { offset: 0, order: 0 },
+        position: { start: 0, order: 0 },
         mutation: { slotId: 'left', action: 'update', weight: 1 },
       },
     ];
@@ -401,25 +452,18 @@ describe('authoring dialogues schema', () => {
       expect(dialogueDataSchema.safeParse(build(invalid).data).success).toBe(false);
   });
 
-  it('round-trips escaped brackets as literal dialogue text', () => {
-    const source = '[[label|id]] [obj=key]Key[/obj]';
-    const parsed = parseDialogueCueMarkup(source);
-    expect(parsed.text).toBe('[label|id] Key');
-    expect(parsed.cues).toEqual([
-      expect.objectContaining({ kind: 'active-text', token: '[obj=key]' }),
-      expect.objectContaining({ kind: 'active-text', token: '[/obj]' }),
-    ]);
-    expect(parsed.diagnostics).toEqual([]);
-    expect(serializeDialogueCueMarkup(parsed.text, parsed.cues)).toBe(source);
-  });
-
-  it('validates and round-trips [say] pronunciation markup consistently with ActiveText', () => {
-    const source =
-      'Hello [say="Doctor"][b]Dr.[/b][/say] [say="a[b]c \\"q\\" \\\\s"]X[/say] [[say="lit"]]y[[/say]]';
-    const parsed = parseDialogueCueMarkup(source);
-    expect(parsed.diagnostics).toEqual([]);
-    expect(parsed.text).toBe('Hello Dr. X [say="lit"]y[/say]');
-    expect(serializeDialogueCueMarkup(parsed.text, parsed.cues)).toBe(source);
+  it('projects [say] pronunciation markup and escaped brackets consistently with ActiveText', () => {
+    const escaped = projectActiveText('[[label|id]] [obj=key]Key[/obj]');
+    expect(escaped).toMatchObject({
+      text: '[label|id] Key',
+      tags: ['[obj=key]', '[/obj]'],
+      diagnostics: [],
+    });
+    const spoken = projectActiveText(
+      'Hello [say="Doctor"][b]Dr.[/b][/say] [say="a[b]c \\"q\\" \\\\s"]X[/say] [[say="lit"]]y[[/say]]',
+    );
+    expect(spoken.diagnostics).toEqual([]);
+    expect(spoken.text).toBe('Hello Dr. X [say="lit"]y[/say]');
 
     for (const invalid of [
       '[say=""]Dr.[/say]',
@@ -439,52 +483,11 @@ describe('authoring dialogues schema', () => {
       '[say="a"]x[page]y[/say]',
       '[say="a"]x[icon=coin]y[/say]',
     ]) {
-      expect(parseDialogueCueMarkup(invalid).diagnostics.length, invalid).toBeGreaterThan(0);
+      expect(projectActiveText(invalid).diagnostics.length, invalid).toBeGreaterThan(0);
     }
-
-    expect(
-      parseDialogueCueMarkup('[say="Doctor"]Dr.[/say]', { staticText: true }).diagnostics.length,
-    ).toBeGreaterThan(0);
   });
 
-  it('retains malformed source markup as an actionable invalid cue', () => {
-    const parsed = parseDialogueCueMarkup('Hello [nt-cue id=broken]');
-    expect(parsed.text).toBe('Hello ');
-    expect(parsed.diagnostics).toEqual([
-      expect.objectContaining({
-        offset: 6,
-        message: expect.stringContaining('requires id, kind, and data'),
-      }),
-    ]);
-    expect(parsed.cues).toEqual([
-      expect.objectContaining({
-        kind: 'invalid-markup',
-        position: { offset: 6, order: 0 },
-        token: '[nt-cue id=broken]',
-      }),
-    ]);
-    expect(serializeDialogueCueMarkup(parsed.text, parsed.cues)).toBe('Hello [nt-cue id=broken]');
-
-    const project = createAuthoringProject();
-    const data = defaultDialogueData('Intro');
-    const block = data.blocks[0]!;
-    if (block.type !== 'sequence' || block.segments[0]?.type !== 'line')
-      throw new Error('Expected default line.');
-    block.segments[0].text = inlineTextContent(parsed.text);
-    block.segments[0].cues = parsed.cues;
-    project.dialogues.intro = { id: 'intro', label: 'Intro', data };
-    expect(validateDialogueData(project, 'intro', project.dialogues.intro)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          path: '/dialogues/intro/data/blocks/0/segments/0/cues/0',
-          severity: 'error',
-          message: expect.stringContaining('Malformed Dialogue markup'),
-        }),
-      ]),
-    );
-  });
-
-  it('round-trips and validates Voice SFX and camera cues through preview dependencies', () => {
+  it('validates Voice SFX and camera cues through preview dependencies', () => {
     const project = createAuthoringProject();
     project.assets.voice = {
       id: 'voice',
@@ -510,7 +513,7 @@ describe('authoring dialogues schema', () => {
       {
         id: 'voice',
         kind: 'voice',
-        position: { offset: 1, order: 0 },
+        position: { start: 1, order: 0 },
         asset: { $ref: { collection: 'assets', id: 'voice' } },
         pausePolicy: 'gameplay',
         gain: 0.8,
@@ -523,7 +526,7 @@ describe('authoring dialogues schema', () => {
       {
         id: 'sfx',
         kind: 'sound-effect',
-        position: { offset: 2, order: 0 },
+        position: { start: 2, order: 0 },
         asset: { $ref: { collection: 'assets', id: 'voice' } },
         pausePolicy: 'owner',
         gain: 0.5,
@@ -536,7 +539,7 @@ describe('authoring dialogues schema', () => {
       {
         id: 'camera',
         kind: 'camera',
-        position: { offset: 3, order: 0 },
+        position: { start: 3, order: 0 },
         emphasis: {
           kind: 'shake',
           amplitude: { x: 4, y: 2 },
@@ -551,11 +554,6 @@ describe('authoring dialogues schema', () => {
     project.dialogues.intro = { id: 'intro', label: 'Intro', data };
 
     expect(validateDialogueData(project, 'intro', project.dialogues.intro)).toEqual([]);
-    const source = serializeDialogueCueMarkup('ABCDE', cues);
-    const parsed = parseDialogueCueMarkup(source);
-    expect(parsed.diagnostics).toEqual([]);
-    expect(parsed.text).toBe('ABCDE');
-    expect(parsed.cues).toEqual(cues);
     expect(buildDialoguePreviewDocumentData(project, 'intro')).toMatchObject({
       selectedSegment: { cues },
     });
@@ -752,7 +750,7 @@ describe('authoring dialogues schema', () => {
       throw new Error('Expected default line.');
     const asset = { $ref: { collection: 'assets' as const, id: 'voice' } };
     const shared = {
-      position: { offset: 0, order: 0 },
+      position: { start: 0, order: 0 },
       asset,
       pausePolicy: 'gameplay' as const,
       gain: 1,
@@ -849,25 +847,25 @@ describe('authoring dialogues schema', () => {
       {
         id: 'speaker-expression',
         kind: 'speaker-expression',
-        position: { offset: 0, order: 0 },
+        position: { start: 0, order: 0 },
         expressionId: 'neutral',
       },
       {
         id: 'stage-update',
         kind: 'stage',
-        position: { offset: 0, order: 1 },
+        position: { start: 0, order: 1 },
         mutation: { slotId: 'left-speaker', action: 'update', position: 'center', scale: 1.1 },
       },
       {
         id: 'stage-show',
         kind: 'stage',
-        position: { offset: 0, order: 2 },
+        position: { start: 0, order: 2 },
         mutation: { slotId: 'left-speaker', action: 'show' },
       },
       {
         id: 'media-hide',
         kind: 'media',
-        position: { offset: 0, order: 3 },
+        position: { start: 0, order: 3 },
         mutation: { slotId: 'portrait', action: 'hide' },
       },
     ];
@@ -889,7 +887,7 @@ describe('authoring dialogues schema', () => {
       {
         id: 'bad-stage',
         kind: 'stage',
-        position: { offset: 0, order: 0 },
+        position: { start: 0, order: 0 },
         mutation: { slotId: 'missing-slot', action: 'hide' },
       },
     ];

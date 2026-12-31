@@ -1424,32 +1424,32 @@ TEST_CASE("Dialogue Model cues share foreground arbitration and atomically cross
         (*dialogue)["mediaSlots"] = jsoncons::json::array();
         auto seek = model_instruction("cue-seek", "seek", "left");
         seek["seconds"] = 1.25;
-        seek["position"] = jsoncons::json::object({{"offset", 1}, {"order", 0}});
+        seek["position"] = jsoncons::json::object({{"start", 1}, {"order", 0}});
         auto play = model_instruction("cue-play", "play", "right");
         play["replace"] = true;
         play["loopMode"] = "once";
-        play["position"] = jsoncons::json::object({{"offset", 3}, {"order", 0}});
+        play["position"] = jsoncons::json::object({{"start", 3}, {"order", 0}});
         auto expression = model_instruction("cue-expression", "set-expression", "left");
         expression.erase("clip");
         expression["expression"] = "happy";
         expression["expressionWeight"] = .25;
-        expression["position"] = jsoncons::json::object({{"offset", 2}, {"order", 0}});
+        expression["position"] = jsoncons::json::object({{"start", 2}, {"order", 0}});
         auto gaze = model_instruction("cue-gaze", "set-gaze", "left");
         gaze.erase("clip");
         gaze["gaze"] = jsoncons::json::object({{"kind", "none"}});
-        gaze["position"] = jsoncons::json::object({{"offset", 3}, {"order", 1}});
+        gaze["position"] = jsoncons::json::object({{"start", 3}, {"order", 1}});
         auto ik = model_instruction("cue-ik", "set-ik", "left");
         ik.erase("clip");
         ik["ik"] = noveltea::core::json_access::parse(R"([{"binding":{"limb":"leftArm"},
             "target":{"kind":"worldPoint","position":[1,2,3]}}])")
                        .value();
-        ik["position"] = jsoncons::json::object({{"offset", 3}, {"order", 2}});
+        ik["position"] = jsoncons::json::object({{"start", 3}, {"order", 2}});
         auto external = model_instruction("cue-vrma", "play", "left");
         external["clip"] = "Happy";
         external["clipAsset"] = jsoncons::json::object({{"kind", "asset"}, {"id", "model-motion"}});
         external["layer"] = 7;
         external["loopMode"] = "once";
-        external["position"] = jsoncons::json::object({{"offset", 3}, {"order", 3}});
+        external["position"] = jsoncons::json::object({{"start", 3}, {"order", 3}});
         (*dialogue)["program"] = jsoncons::json::object(
             {{"entryBlockId", "start"},
              {"edges", jsoncons::json::array()},

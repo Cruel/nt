@@ -73,6 +73,47 @@ function(noveltea_provide_freetype_dependency)
     endif()
 endfunction()
 
+# Also used by the standalone authoring build, which has no package manager.
+function(noveltea_provide_libunibreak_source)
+    if(TARGET libunibreak::libunibreak)
+        return()
+    endif()
+    include(FetchContent)
+    noveltea_fetchcontent_declare(
+        libunibreak_src
+        URL https://github.com/adah1972/libunibreak/archive/libunibreak_7_0.tar.gz
+        URL_HASH SHA512=50271605be1645698df7ef5b97ae6bbc75b7228ea1aa26a261f33afd8e264e63c37c190d8d7f3a93f87d60b627a68ec90f2f7f55ef08486e5a8bd667c4a372f6
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    )
+    FetchContent_GetProperties(libunibreak_src)
+    if(NOT libunibreak_src_POPULATED)
+        if(POLICY CMP0169)
+            cmake_policy(PUSH)
+            cmake_policy(SET CMP0169 OLD)
+        endif()
+        FetchContent_Populate(libunibreak_src)
+        if(POLICY CMP0169)
+            cmake_policy(POP)
+        endif()
+        add_library(unibreak STATIC
+            "${libunibreak_src_SOURCE_DIR}/src/linebreak.c"
+            "${libunibreak_src_SOURCE_DIR}/src/linebreakdata.c"
+            "${libunibreak_src_SOURCE_DIR}/src/linebreakdef.c"
+            "${libunibreak_src_SOURCE_DIR}/src/wordbreak.c"
+            "${libunibreak_src_SOURCE_DIR}/src/wordbreakdata.c"
+            "${libunibreak_src_SOURCE_DIR}/src/graphemebreak.c"
+            "${libunibreak_src_SOURCE_DIR}/src/graphemebreakdata.c"
+            "${libunibreak_src_SOURCE_DIR}/src/emojidef.c"
+            "${libunibreak_src_SOURCE_DIR}/src/eastasianwidthdef.c"
+            "${libunibreak_src_SOURCE_DIR}/src/eastasianwidthdata.c"
+            "${libunibreak_src_SOURCE_DIR}/src/unibreakbase.c"
+            "${libunibreak_src_SOURCE_DIR}/src/unibreakdef.c"
+        )
+        target_include_directories(unibreak PUBLIC "${libunibreak_src_SOURCE_DIR}/src")
+        add_library(libunibreak::libunibreak ALIAS unibreak)
+    endif()
+endfunction()
+
 function(noveltea_provide_text_dependencies)
     noveltea_provide_freetype_dependency()
 
@@ -93,41 +134,8 @@ function(noveltea_provide_text_dependencies)
         FetchContent_MakeAvailable(SheenBidi)
     endif()
 
-    if((EMSCRIPTEN OR CMAKE_SYSTEM_NAME STREQUAL "Android") AND NOT TARGET libunibreak::libunibreak)
-        include(FetchContent)
-        noveltea_fetchcontent_declare(
-            libunibreak_src
-            URL https://github.com/adah1972/libunibreak/archive/libunibreak_7_0.tar.gz
-            URL_HASH SHA512=50271605be1645698df7ef5b97ae6bbc75b7228ea1aa26a261f33afd8e264e63c37c190d8d7f3a93f87d60b627a68ec90f2f7f55ef08486e5a8bd667c4a372f6
-            DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-        )
-        FetchContent_GetProperties(libunibreak_src)
-        if(NOT libunibreak_src_POPULATED)
-            if(POLICY CMP0169)
-                cmake_policy(PUSH)
-                cmake_policy(SET CMP0169 OLD)
-            endif()
-            FetchContent_Populate(libunibreak_src)
-            if(POLICY CMP0169)
-                cmake_policy(POP)
-            endif()
-            add_library(unibreak STATIC
-                "${libunibreak_src_SOURCE_DIR}/src/linebreak.c"
-                "${libunibreak_src_SOURCE_DIR}/src/linebreakdata.c"
-                "${libunibreak_src_SOURCE_DIR}/src/linebreakdef.c"
-                "${libunibreak_src_SOURCE_DIR}/src/wordbreak.c"
-                "${libunibreak_src_SOURCE_DIR}/src/wordbreakdata.c"
-                "${libunibreak_src_SOURCE_DIR}/src/graphemebreak.c"
-                "${libunibreak_src_SOURCE_DIR}/src/graphemebreakdata.c"
-                "${libunibreak_src_SOURCE_DIR}/src/emojidef.c"
-                "${libunibreak_src_SOURCE_DIR}/src/eastasianwidthdef.c"
-                "${libunibreak_src_SOURCE_DIR}/src/eastasianwidthdata.c"
-                "${libunibreak_src_SOURCE_DIR}/src/unibreakbase.c"
-                "${libunibreak_src_SOURCE_DIR}/src/unibreakdef.c"
-            )
-            target_include_directories(unibreak PUBLIC "${libunibreak_src_SOURCE_DIR}/src")
-            add_library(libunibreak::libunibreak ALIAS unibreak)
-        endif()
+    if(EMSCRIPTEN OR CMAKE_SYSTEM_NAME STREQUAL "Android")
+        noveltea_provide_libunibreak_source()
     endif()
 
     if((EMSCRIPTEN OR CMAKE_SYSTEM_NAME STREQUAL "Android") AND NOT TARGET harfbuzz::harfbuzz)

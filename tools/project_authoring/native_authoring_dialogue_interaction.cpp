@@ -1,6 +1,7 @@
 #include "native_authoring_programs.hpp"
 #include <noveltea/core/json_access.hpp>
 
+#include "dialogue_cue_placement.hpp"
 #include "native_authoring_messages.hpp"
 #include "native_authoring_shared.hpp"
 
@@ -305,21 +306,11 @@ Json sequence_segments(const Json& project, const NativeMessageProjection& messa
                     lower_authoring_text(project, messages, segment.at("text"), path + "/text");
                 Json cues = Json::array();
                 for (const auto& cue : array(segment, "cues").array_range())
-                    if (str(cue, "kind") != "active-text" && str(cue, "kind") != "invalid-markup")
-                        cues.push_back(semantic_cue(cue));
+                    cues.push_back(semantic_cue(cue));
                 // Authored cue array order is not runtime order. Preserve both
                 // position dimensions, then sort by stable semantic cue ID.
                 std::sort(cues.array_range().begin(), cues.array_range().end(),
-                          [](const Json& left, const Json& right) {
-                              const auto& a = left.at("position");
-                              const auto& b = right.at("position");
-                              if (a.at("offset") != b.at("offset"))
-                                  return a.at("offset") < b.at("offset");
-                              if (a.at("order") != b.at("order"))
-                                  return a.at("order") < b.at("order");
-                              return left.at("id").as<std::string>() <
-                                     right.at("id").as<std::string>();
-                          });
+                          authoring::dialogue_cue_source_order<Json>);
                 result["cues"] = std::move(cues);
                 result["effects"] =
                     commands(project, messages, array(segment, "effects"), path + "/effects");

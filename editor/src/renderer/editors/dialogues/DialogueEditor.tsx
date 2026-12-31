@@ -79,9 +79,10 @@ import {
 import { isAuthoringProjectView } from '../../../shared/project-schema/authoring-project-view';
 import { parseSceneData } from '../../../shared/project-schema/authoring-scenes';
 import {
-  parseDialogueCueMarkup,
-  serializeDialogueCueMarkup,
-} from '../../../shared/project-schema/dialogue-cue-markup';
+  compareCuePositions,
+  rebaseCuePlacements,
+  supportsCueSpan,
+} from '../../../shared/project-schema/displayed-text';
 import {
   buildDialoguePreviewDocumentData,
   dialoguePreviewRevision,
@@ -104,11 +105,16 @@ type DialogueEditorSegment =
   | Exclude<DialogueSegmentData, { type: 'line' }>
   | DialogueLineEditorSegment;
 
-function presentationEditorView(segment: DialogueLineSegment): DialogueLinePresentationEditorView {
-  const expression = segment.cues.find(
+/** The Line presentation controls edit the first durable Expression cue, never a temporary span. */
+function baselineExpression(segment: DialogueLineSegment) {
+  return segment.cues.find(
     (cue): cue is Extract<DialogueLineCue, { kind: 'speaker-expression' }> =>
-      cue.kind === 'speaker-expression',
+      cue.kind === 'speaker-expression' && cue.position.end === undefined,
   );
+}
+
+function presentationEditorView(segment: DialogueLineSegment): DialogueLinePresentationEditorView {
+  const expression = baselineExpression(segment);
   return {
     ...(expression ? { speakerExpressionId: expression.expressionId } : {}),
     ...(expression?.weight === undefined ? {} : { speakerExpressionWeight: expression.weight }),
@@ -125,16 +131,9 @@ function cuesFromPresentationEditorView(
   segment: DialogueLineSegment,
   presentation: DialogueLinePresentationEditorView,
 ): DialogueLineCue[] {
+  const oldExpression = baselineExpression(segment);
   const retained: DialogueLineCue[] = segment.cues.filter(
-    (cue) =>
-      cue.kind === 'active-text' ||
-      cue.kind === 'invalid-markup' ||
-      cue.kind === 'gesture' ||
-      cue.kind === 'voice' ||
-      cue.kind === 'sound-effect' ||
-      cue.kind === 'audio-filter' ||
-      cue.kind === 'model-playback' ||
-      cue.kind === 'camera',
+    (cue) => cue !== oldExpression && cue.kind !== 'stage' && cue.kind !== 'media',
   );
   const oldStage = segment.cues.filter(
     (cue): cue is Extract<DialogueLineCue, { kind: 'stage' }> => cue.kind === 'stage',
@@ -142,12 +141,8 @@ function cuesFromPresentationEditorView(
   const oldMedia = segment.cues.filter(
     (cue): cue is Extract<DialogueLineCue, { kind: 'media' }> => cue.kind === 'media',
   );
-  const oldExpression = segment.cues.find(
-    (cue): cue is Extract<DialogueLineCue, { kind: 'speaker-expression' }> =>
-      cue.kind === 'speaker-expression',
-  );
   let nextOrder = Math.max(-1, ...segment.cues.map((cue) => cue.position.order)) + 1;
-  const defaultPosition = () => ({ offset: 0, order: nextOrder++ });
+  const defaultPosition = () => ({ start: 0, order: nextOrder++ });
   if (presentation.speakerExpressionId) {
     retained.push({
       id: oldExpression?.id ?? 'speaker-expression',
@@ -177,10 +172,7 @@ function cuesFromPresentationEditorView(
       mutation,
     });
   });
-  return retained.sort(
-    (left, right) =>
-      left.position.offset - right.position.offset || left.position.order - right.position.order,
-  );
+  return retained.sort((left, right) => compareCuePositions(left.position, right.position));
 }
 
 interface DialogueEditorTabStatePayload {
@@ -2112,10 +2104,7 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                       }
                       value={
                         activeSegment.text.source.kind === 'inline'
-                          ? serializeDialogueCueMarkup(
-                              activeSegment.text.source.text,
-                              activeSegment.cues,
-                            )
+                          ? activeSegment.text.source.text
                           : textValue(activeSegment.text)
                       }
                       onChange={(value) => {
@@ -2126,15 +2115,12 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                           });
                           return;
                         }
-                        const parsed = parseDialogueCueMarkup(value);
                         const { presentation: _, ...line } = activeSegment;
+                        const { source, markup } = activeSegment.text;
                         replaceSegment(activeBlock, {
                           ...line,
-                          text: {
-                            ...line.text,
-                            source: { kind: 'inline', text: parsed.text },
-                          },
-                          cues: parsed.cues,
+                          text: { ...line.text, source: { kind: 'inline', text: value } },
+                          cues: rebaseCuePlacements(line.cues, source.text, value, markup),
                         });
                       }}
                     />
@@ -2144,8 +2130,8 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                       <div>
                         <h4 className="text-xs font-medium">Cue timeline</h4>
                         <p className="text-xs text-muted-foreground">
-                          Offsets are Unicode code-point positions in the plain line text. Order
-                          resolves cues at the same offset.
+                          Positions count displayed characters; an icon or Message argument counts
+                          as one. Order resolves cues at the same start. Set End to make a span.
                         </p>
                       </div>
                       <div className="flex flex-wrap gap-1">
@@ -2167,7 +2153,7 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                               id: nextUniqueId(existingIds, 'voice-cue'),
                               kind: 'voice',
                               position: {
-                                offset: 0,
+                                start: 0,
                                 order:
                                   Math.max(
                                     -1,
@@ -2207,7 +2193,7 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                               id: nextUniqueId(existingIds, 'sfx-cue'),
                               kind: 'sound-effect',
                               position: {
-                                offset: 0,
+                                start: 0,
                                 order:
                                   Math.max(
                                     -1,
@@ -2250,7 +2236,7 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                                 id: nextUniqueId(ids, 'audio-filter'),
                                 kind: 'audio-filter',
                                 position: {
-                                  offset: 0,
+                                  start: 0,
                                   order:
                                     Math.max(
                                       -1,
@@ -2287,7 +2273,7 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                                 id: nextUniqueId(ids, 'model-playback'),
                                 kind: 'model-playback',
                                 position: {
-                                  offset: 0,
+                                  start: 0,
                                   order:
                                     Math.max(
                                       -1,
@@ -2323,7 +2309,7 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                               id: nextUniqueId(existingIds, 'camera-cue'),
                               kind: 'camera',
                               position: {
-                                offset: 0,
+                                start: 0,
                                 order:
                                   Math.max(
                                     -1,
@@ -2365,7 +2351,7 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                               id: nextUniqueId(existingIds, 'gesture-cue'),
                               kind: 'gesture',
                               position: {
-                                offset: 0,
+                                start: 0,
                                 order:
                                   Math.max(
                                     -1,
@@ -2392,13 +2378,13 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                     ) : null}
                     {activeSegment.cues.map((cue, cueIndex) => (
                       <div key={cue.id} className="space-y-2 rounded border p-2">
-                        <div className="grid gap-2 @3xl:grid-cols-[1fr_8rem_8rem_auto]">
+                        <div className="grid gap-2 @3xl:grid-cols-[1fr_7rem_7rem_7rem_auto]">
                           <Label>
                             Cue ID / kind
                             <Input value={`${cue.id} · ${cue.kind}`} readOnly />
                           </Label>
                           <Label>
-                            Offset
+                            Start
                             <SemanticNumberInput
                               collection="dialogues"
                               recordId={activeDialogueId}
@@ -2410,26 +2396,50 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                                 'cues',
                                 '@' + cue.id,
                                 'position',
-                                'offset',
+                                'start',
                               ]}
                               mode="integer"
                               min="0"
-                              value={cue.position.offset}
+                              value={cue.position.start}
                               onChange={(event) => {
-                                const offset = Number(event.currentTarget.value);
-                                if (!Number.isInteger(offset) || offset < 0) return;
-                                replaceLineCues(
-                                  activeBlock,
-                                  activeSegment,
-                                  activeSegment.cues.map((candidate, index) =>
-                                    index === cueIndex
-                                      ? {
-                                          ...candidate,
-                                          position: { ...candidate.position, offset },
-                                        }
-                                      : candidate,
-                                  ),
-                                );
+                                const start = Number(event.currentTarget.value);
+                                if (!Number.isInteger(start) || start < 0) return;
+                                replaceLineCueAt(activeBlock, activeSegment, cueIndex, {
+                                  ...cue,
+                                  position: { ...cue.position, start },
+                                });
+                              }}
+                            />
+                          </Label>
+                          <Label>
+                            End
+                            <SemanticNumberInput
+                              collection="dialogues"
+                              recordId={activeDialogueId}
+                              pathParts={[
+                                'blocks',
+                                '@' + activeBlock.id,
+                                'segments',
+                                '@' + activeSegment.id,
+                                'cues',
+                                '@' + cue.id,
+                                'position',
+                                'end',
+                              ]}
+                              mode="integer"
+                              min="1"
+                              placeholder="Point"
+                              disabled={!supportsCueSpan(cue.kind)}
+                              value={cue.position.end ?? ''}
+                              onChange={(event) => {
+                                const { end: _end, ...position } = cue.position;
+                                const raw = event.currentTarget.value.trim();
+                                const end = Number(raw);
+                                if (raw && (!Number.isInteger(end) || end < 1)) return;
+                                replaceLineCueAt(activeBlock, activeSegment, cueIndex, {
+                                  ...cue,
+                                  position: raw ? { ...position, end } : position,
+                                });
                               }}
                             />
                           </Label>
@@ -3245,9 +3255,6 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                               </div>
                             ) : null}
                           </div>
-                        ) : null}
-                        {cue.kind === 'invalid-markup' ? (
-                          <p className="text-xs text-destructive">{cue.message}</p>
                         ) : null}
                       </div>
                     ))}

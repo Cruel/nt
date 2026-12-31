@@ -424,7 +424,7 @@ TEST_CASE("headless audio filter expectations follow foreground owner precedence
       "program":{"entryBlockId":"start","edges":[],"blocks":[{
         "id":"start","kind":"sequence","defaultSpeaker":null,"segments":[
           {"id":"first","kind":"line","autosaveSafePoint":false,"effects":[],
-           "cues":[{"id":"dialogue-filter","kind":"audio-filter","position":{"offset":0,"order":0},
+           "cues":[{"id":"dialogue-filter","kind":"audio-filter","position":{"start":0,"order":0},
                     "action":"upsert","target":{"kind":"bus","purpose":"ambience"},
                     "filterKind":"low-pass","params":{"cutoffHz":200,"order":2,"wet":1},"fadeMs":0}],
            "logged":true,"showOnce":false,"speaker":null,

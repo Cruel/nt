@@ -65,6 +65,10 @@ Its data model is `editor/src/shared/project-schema/authoring-localization.ts`.
   translation. Inherited text is read-only until the author creates an override for the whole Message.
 - **Use source intentionally** counts as translated, not Missing, and can be inherited.
 - Falling back to source text at runtime does not make a translation complete.
+- A Dialogue Line's translation carries its own cue positions, edited as Start, End and Order beside the
+  text. Editing the text moves them with the words they mark. Missing, duplicate, out-of-range, reordered or
+  overlapping positions are listed per cue and block Reviewed until fixed. See
+  [Dialogue](../engine/DIALOGUE.md#lines-choices-and-policy) for the rules.
 - Compiling copies inherited Messages into each language, so Messages do not follow the parent language at
   runtime. The engine tries the exact language, then a less specific one (`fr-CA`, then `fr`), then the
   source text (`MessageRealizer` in `engine/src/core/message_realization.cpp`). Localized Assets,

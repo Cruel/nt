@@ -52,12 +52,19 @@ import {
 } from '../../../shared/authoring-localization-reconcile';
 import {
   createLocalizationTranslation,
+  dialogueCuePlacements,
   createUseSourceLocalizationTarget,
   effectiveLocalizationTarget,
   localizationMessageWorkflowViews,
   localizationTargetWorkflowView,
   type LocalizationMessageWorkflowView,
 } from '../../../shared/authoring-localization-workflow';
+import {
+  cuePlacementFingerprint,
+  displayedMessageLength,
+  rebaseCuePlacements,
+  validateCuePlacements,
+} from '../../../shared/project-schema/displayed-text';
 import {
   createLocalizedAssetVariant,
   isLocalizableAssetKind,
@@ -884,7 +891,12 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
     const translation = createLocalizationTranslation(view, value, 'human');
     if (existing?.pattern !== undefined) translation.pattern = structuredClone(existing.pattern);
     if (existing?.dialogueCues !== undefined)
-      translation.dialogueCues = existing.dialogueCues.map((cue) => structuredClone(cue));
+      translation.dialogueCues = rebaseCuePlacements(
+        existing.dialogueCues,
+        existing.text,
+        value,
+        view.dialogueMarkup ?? 'plain',
+      );
     if (!localeTranslations) {
       void run(t('localizationEditor.commands.translateMessage', { locale }), [
         { op: 'add', path: localePath, value: { [view.id]: translation } },
@@ -899,13 +911,13 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
   function setDialogueCuePosition(
     view: MessageView,
     cueId: string,
-    field: 'offset' | 'order',
+    field: 'start' | 'end' | 'order',
     value: number,
   ) {
     const locale = effectiveTargetLocale;
     const existing = localization.translations[locale]?.[view.id];
     if (!locale || !existing || existing.useSource || !view.dialogueCues) return;
-    const cues = (existing.dialogueCues ?? view.dialogueCues).map((cue) => structuredClone(cue));
+    const cues = dialogueCuePlacements(existing.dialogueCues ?? view.dialogueCues);
     const index = cues.findIndex((cue) => cue.id === cueId);
     if (index < 0) return;
     if (cues[index]!.position[field] === value && existing.dialogueCues !== undefined) return;
@@ -916,27 +928,29 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
     ]);
   }
 
-  function dialogueCuesReviewable(view: MessageView, translation: LocalizationTranslation) {
-    if (!view.dialogueCues) return translation.dialogueCues === undefined;
-    const cues = translation.dialogueCues ?? [];
-    if (
-      cues.length !== view.dialogueCues.length ||
-      cues.some((cue, index) => cue.id !== view.dialogueCues![index]?.id)
-    )
-      return false;
-    const textLength = Array.from(translation.text).length;
-    let previous: { offset: number; order: number } | null = null;
-    for (const cue of cues) {
-      if (cue.position.offset > textLength) return false;
-      if (
-        previous &&
-        (cue.position.offset < previous.offset ||
-          (cue.position.offset === previous.offset && cue.position.order <= previous.order))
-      )
-        return false;
-      previous = cue.position;
-    }
-    return true;
+  function dialogueCueIssues(view: MessageView, translation: LocalizationTranslation) {
+    const placed = translation.dialogueCues ?? [];
+    const issues: string[] = [];
+    // Evaluate in source order, because the source owns the order of events.
+    const cues = (view.dialogueCues ?? []).flatMap((source) => {
+      const matches = placed.filter((cue) => cue.id === source.id);
+      const cue = matches[0];
+      if (!cue || matches.length > 1) return [];
+      if ((cue.position.end === undefined) !== (source.position.end === undefined))
+        issues.push(t('localizationEditor.translations.cueForm', { id: source.id }));
+      return [{ id: cue.id, kind: source.kind, position: cue.position }];
+    });
+    if (cues.length !== (view.dialogueCues?.length ?? 0) || cues.length !== placed.length)
+      issues.push(t('localizationEditor.translations.cueContract'));
+    for (const issue of validateCuePlacements(
+      cues,
+      displayedMessageLength(translation, view.dialogueMarkup ?? 'plain'),
+      true,
+    ))
+      issues.push(
+        t(`localizationEditor.translations.cueIssues.${issue.code}`, { id: cues[issue.index]!.id }),
+      );
+    return issues;
   }
 
   function acceptTranslation(view: MessageView) {
@@ -964,7 +978,7 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
       nativeProjectDiagnosticsReady() &&
       !translation.useSource &&
       translation.sourceFingerprint === view.sourceFingerprint &&
-      dialogueCuesReviewable(view, translation) &&
+      dialogueCueIssues(view, translation).length === 0 &&
       !validation.some(
         (diagnostic) => diagnostic.severity === 'error' && diagnostic.path.startsWith(path),
       )
@@ -2953,8 +2967,8 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
                                         ) ?? sourceCue;
                                       return (
                                         <div
-                                          key={`${sourceCue.id}:${cue.position.offset}:${cue.position.order}`}
-                                          className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] items-end gap-2"
+                                          key={cuePlacementFingerprint(cue)}
+                                          className="grid grid-cols-[minmax(0,1fr)_repeat(3,5.5rem)] items-end gap-2"
                                         >
                                           <div
                                             className="min-w-0 truncate text-xs"
@@ -2962,76 +2976,54 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
                                           >
                                             {sourceCue.id}
                                           </div>
-                                          <div className="space-y-1">
-                                            <Label className="text-[11px]">
-                                              {t('localizationEditor.labels.offset')}
-                                            </Label>
-                                            <Input
-                                              type="number"
-                                              min={0}
-                                              step={1}
-                                              aria-label={t(
-                                                'localizationEditor.translations.cueOffsetAria',
-                                                {
-                                                  id: sourceCue.id,
-                                                },
-                                              )}
-                                              defaultValue={cue.position.offset}
-                                              disabled={effective.inherited || !localTranslation}
-                                              onBlur={(event) => {
-                                                const value = Number.parseInt(
-                                                  event.currentTarget.value,
-                                                  10,
-                                                );
-                                                if (Number.isInteger(value) && value >= 0)
-                                                  setDialogueCuePosition(
-                                                    view,
-                                                    sourceCue.id,
-                                                    'offset',
-                                                    value,
-                                                  );
-                                              }}
-                                            />
-                                          </div>
-                                          <div className="space-y-1">
-                                            <Label className="text-[11px]">
-                                              {t('localizationEditor.labels.order')}
-                                            </Label>
-                                            <Input
-                                              type="number"
-                                              min={0}
-                                              step={1}
-                                              aria-label={t(
-                                                'localizationEditor.translations.cueOrderAria',
-                                                {
-                                                  id: sourceCue.id,
-                                                },
-                                              )}
-                                              defaultValue={cue.position.order}
-                                              disabled={effective.inherited || !localTranslation}
-                                              onBlur={(event) => {
-                                                const value = Number.parseInt(
-                                                  event.currentTarget.value,
-                                                  10,
-                                                );
-                                                if (Number.isInteger(value) && value >= 0)
-                                                  setDialogueCuePosition(
-                                                    view,
-                                                    sourceCue.id,
-                                                    'order',
-                                                    value,
-                                                  );
-                                              }}
-                                            />
-                                          </div>
+                                          {(['start', 'end', 'order'] as const).map((field) =>
+                                            field === 'end' && cue.position.end === undefined ? (
+                                              <span key={field} />
+                                            ) : (
+                                              <div key={field} className="space-y-1">
+                                                <Label className="text-[11px]">
+                                                  {t(`localizationEditor.labels.cue.${field}`)}
+                                                </Label>
+                                                <Input
+                                                  type="number"
+                                                  min={0}
+                                                  step={1}
+                                                  aria-label={t(
+                                                    `localizationEditor.translations.cueAria.${field}`,
+                                                    { id: sourceCue.id },
+                                                  )}
+                                                  defaultValue={cue.position[field]}
+                                                  disabled={
+                                                    effective.inherited || !localTranslation
+                                                  }
+                                                  onBlur={(event) => {
+                                                    const value = Number.parseInt(
+                                                      event.currentTarget.value,
+                                                      10,
+                                                    );
+                                                    if (
+                                                      Number.isInteger(value) &&
+                                                      value >= (field === 'end' ? 1 : 0)
+                                                    )
+                                                      setDialogueCuePosition(
+                                                        view,
+                                                        sourceCue.id,
+                                                        field,
+                                                        value,
+                                                      );
+                                                  }}
+                                                />
+                                              </div>
+                                            ),
+                                          )}
                                         </div>
                                       );
                                     })}
-                                    {!dialogueCuesReviewable(view, translation) && (
-                                      <p className="text-xs text-destructive">
-                                        {t('localizationEditor.translations.cueValidation')}
+                                    {dialogueCueIssues(view, translation).map((issue) => (
+                                      <p key={issue} className="text-xs text-destructive">
+                                        {issue}
                                       </p>
-                                    )}
+                                    ))}
                                   </div>
                                 )}
                               <div className="flex flex-wrap gap-2 pt-1">

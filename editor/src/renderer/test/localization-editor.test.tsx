@@ -774,7 +774,7 @@ describe('LocalizationEditor', () => {
       {
         id: 'camera',
         kind: 'camera',
-        position: { offset: 4, order: 0 },
+        position: { start: 4, order: 0 },
         emphasis: {
           kind: 'flash',
           color: '#ffffff',
@@ -795,7 +795,7 @@ describe('LocalizationEditor', () => {
     project.localization.translations.es = {
       [message.id]: {
         ...createLocalizationTranslation(workflow, 'Traducido'),
-        dialogueCues: [{ id: 'camera', position: { offset: 99, order: 0 } }],
+        dialogueCues: [{ id: 'camera', position: { start: 99, order: 0 } }],
       },
     };
     admitNativeRendererCommandFixture(project);
@@ -803,13 +803,13 @@ describe('LocalizationEditor', () => {
     render(<LocalizationEditor tab={tab} />);
     await user.click(screen.getByRole('button', { name: 'Translations' }));
     await user.click(screen.getByRole('button', { name: 'Expand ABCDE' }));
-    expect(screen.getByLabelText('Cue camera offset')).toHaveValue(99);
-    expect(screen.getByText(/Cue placements must preserve every Cue/i)).toBeInTheDocument();
+    expect(screen.getByLabelText('Cue camera start')).toHaveValue(99);
+    expect(screen.getByText('Cue camera is beyond the displayed text.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Mark reviewed' })).toBeDisabled();
 
-    const offset = screen.getByLabelText('Cue camera offset');
-    await user.clear(offset);
-    await user.type(offset, '2');
+    const start = screen.getByLabelText('Cue camera start');
+    await user.clear(start);
+    await user.type(start, '2');
     await user.tab();
     await waitFor(() =>
       expect(

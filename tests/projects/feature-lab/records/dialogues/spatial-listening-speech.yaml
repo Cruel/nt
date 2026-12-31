@@ -15,7 +15,7 @@ data:
           cues:
             - id: pan-voice
               position:
-                offset: 0
+                start: 0
               kind: voice
               asset: pilot-voice-audio
               gain: 0.8
@@ -31,7 +31,7 @@ data:
           cues:
             - id: spatial-voice
               position:
-                offset: 0
+                start: 0
               kind: voice
               asset: pilot-voice-audio
               gain: 0.8

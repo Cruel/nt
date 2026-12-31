@@ -385,7 +385,7 @@
                       "id": "expression",
                       "kind": "speaker-expression",
                       "position": {
-                        "offset": 0,
+                        "start": 0,
                         "order": 0
                       }
                     },
@@ -397,7 +397,7 @@
                         "slotId": "hero-stage"
                       },
                       "position": {
-                        "offset": 1,
+                        "start": 1,
                         "order": 0
                       }
                     },
@@ -409,7 +409,7 @@
                         "slotId": "portrait"
                       },
                       "position": {
-                        "offset": 2,
+                        "start": 2,
                         "order": 0
                       }
                     },
@@ -424,7 +424,7 @@
                       "pan": 0,
                       "pausePolicy": "gameplay",
                       "position": {
-                        "offset": 3,
+                        "start": 3,
                         "order": 0
                       },
                       "skipBehavior": "stop",
@@ -435,7 +435,7 @@
                       "id": "gesture",
                       "kind": "gesture",
                       "position": {
-                        "offset": 3,
+                        "start": 3,
                         "order": 1
                       },
                       "skippable": true,
@@ -454,7 +454,7 @@
                       "pan": 0.25,
                       "pausePolicy": "owner",
                       "position": {
-                        "offset": 4,
+                        "start": 4,
                         "order": 0
                       },
                       "skipBehavior": "suppress",
@@ -476,7 +476,7 @@
                       "id": "camera-shake",
                       "kind": "camera",
                       "position": {
-                        "offset": 5,
+                        "start": 5,
                         "order": 0
                       }
                     },
@@ -496,7 +496,7 @@
                       "id": "camera-punch",
                       "kind": "camera",
                       "position": {
-                        "offset": 5,
+                        "start": 5,
                         "order": 1
                       }
                     },
@@ -512,7 +512,7 @@
                       "id": "camera-flash",
                       "kind": "camera",
                       "position": {
-                        "offset": 5,
+                        "start": 5,
                         "order": 2
                       }
                     }
@@ -5323,63 +5323,63 @@
               {
                 "id": "expression",
                 "position": {
-                  "offset": 0,
+                  "start": 0,
                   "order": 0
                 }
               },
               {
                 "id": "stage",
                 "position": {
-                  "offset": 1,
+                  "start": 1,
                   "order": 0
                 }
               },
               {
                 "id": "media",
                 "position": {
-                  "offset": 2,
+                  "start": 2,
                   "order": 0
                 }
               },
               {
                 "id": "voice",
                 "position": {
-                  "offset": 3,
+                  "start": 3,
                   "order": 0
                 }
               },
               {
                 "id": "gesture",
                 "position": {
-                  "offset": 3,
+                  "start": 3,
                   "order": 1
                 }
               },
               {
                 "id": "sound",
                 "position": {
-                  "offset": 4,
+                  "start": 4,
                   "order": 0
                 }
               },
               {
                 "id": "camera-shake",
                 "position": {
-                  "offset": 5,
+                  "start": 5,
                   "order": 0
                 }
               },
               {
                 "id": "camera-punch",
                 "position": {
-                  "offset": 5,
+                  "start": 5,
                   "order": 1
                 }
               },
               {
                 "id": "camera-flash",
                 "position": {
-                  "offset": 5,
+                  "start": 5,
                   "order": 2
                 }
               }

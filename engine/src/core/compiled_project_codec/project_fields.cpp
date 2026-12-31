@@ -244,21 +244,12 @@ decode_localized_dialogue_cue_placement(Decoder& decoder, const jsoncons::json& 
     auto cue_id = cue_id_value
                       ? decoder.id<DialogueCueId>(*cue_id_value, pointer_child(pointer, "id"))
                       : std::nullopt;
-    if (!position_value ||
-        !decoder.object(*position_value, pointer_child(pointer, "position"), {"offset", "order"}))
-        return std::nullopt;
-    const auto position_pointer = pointer_child(pointer, "position");
-    const auto* offset_value = decoder.member(*position_value, "offset", position_pointer);
-    const auto* order_value = decoder.member(*position_value, "order", position_pointer);
-    auto offset = offset_value ? decoder.unsigned_integer<std::uint64_t>(
-                                     *offset_value, pointer_child(position_pointer, "offset"))
-                               : std::nullopt;
-    auto order = order_value ? decoder.unsigned_integer<std::uint64_t>(
-                                   *order_value, pointer_child(position_pointer, "order"))
-                             : std::nullopt;
-    return cue_id && offset && order
-               ? std::optional{LocalizedDialogueCuePlacement{*cue_id, *offset, *order}}
-               : std::nullopt;
+    auto position = position_value
+                        ? decode_dialogue_cue_position(decoder, *position_value,
+                                                       pointer_child(pointer, "position"))
+                        : std::nullopt;
+    return cue_id && position ? std::optional{LocalizedDialogueCuePlacement{*cue_id, *position}}
+                              : std::nullopt;
 }
 
 } // namespace

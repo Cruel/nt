@@ -155,7 +155,7 @@ std::string strip_angle_tags(std::string_view source)
 
 std::string linguistic(std::string_view source)
 {
-    // Mirror the editor's cue projection: escaped brackets are literal, and only
+    // Mirror the editor's ActiveText projection: escaped brackets are literal, and only
     // explicit object spans contribute object identities in encounter order.
     std::vector<std::string> objects;
     std::string plain;
@@ -174,7 +174,7 @@ std::string linguistic(std::string_view source)
         }
         const auto close = source.find(']', index + 1);
         if (close == std::string::npos)
-            break; // Same invalid-markup projection as parseDialogueCueMarkup.
+            break; // The editor projection also stops at an unclosed tag.
         const auto token = source.substr(index + 1, close - index - 1);
         if (token.starts_with("obj=")) {
             const auto id = trimmed_text(token.substr(4));
@@ -731,14 +731,12 @@ project_localization_view(const Json& request, const Json& project,
             parent->at("cues").is_array()) {
             std::vector<Json> cues;
             for (const auto& cue : parent->at("cues").array_range())
-                if (cue.is_object() &&
-                    json_access::value_or(cue, "kind", std::string{}) != "active-text" &&
-                    json_access::value_or(cue, "kind", std::string{}) != "invalid-markup")
+                if (cue.is_object())
                     cues.push_back(cue);
             std::sort(cues.begin(), cues.end(), [](const Json& left, const Json& right) {
                 const auto key = [](const Json& cue) {
                     const auto& position = cue.at("position");
-                    return std::make_tuple(json_access::value_or(position, "offset", 0),
+                    return std::make_tuple(json_access::value_or(position, "start", 0),
                                            json_access::value_or(position, "order", 0),
                                            json_access::value_or(cue, "id", std::string{}));
                 };
@@ -760,23 +758,24 @@ project_localization_view(const Json& request, const Json& project,
         std::string cue_presentation;
         if (parent && parent->is_object() && parent->contains("cues") &&
             parent->at("cues").is_array()) {
-            std::vector<std::tuple<int, int, std::string>> sorted;
+            std::vector<std::tuple<int, int, std::string, std::string>> sorted;
             for (const auto& cue : parent->at("cues").array_range()) {
-                if (!cue.is_object() ||
-                    json_access::value_or(cue, "kind", std::string{}) == "active-text" ||
-                    json_access::value_or(cue, "kind", std::string{}) == "invalid-markup")
+                if (!cue.is_object())
                     continue;
                 const auto& position = cue.at("position");
-                sorted.emplace_back(json_access::value_or(position, "offset", 0),
+                sorted.emplace_back(json_access::value_or(position, "start", 0),
                                     json_access::value_or(position, "order", 0),
-                                    cue.at("id").as<std::string>());
+                                    cue.at("id").as<std::string>(),
+                                    position.contains("end")
+                                        ? "-" + std::to_string(position.at("end").as<int>())
+                                        : std::string{});
             }
             std::sort(sorted.begin(), sorted.end());
-            for (const auto& [offset, order, cue_id] : sorted) {
+            for (const auto& [start, order, cue_id, end] : sorted) {
                 if (!cue_presentation.empty())
                     cue_presentation += '|';
                 cue_presentation +=
-                    cue_id + ":" + std::to_string(offset) + ":" + std::to_string(order);
+                    cue_id + ":" + std::to_string(start) + end + ":" + std::to_string(order);
             }
         }
         (*projected_presentations)[identity] =

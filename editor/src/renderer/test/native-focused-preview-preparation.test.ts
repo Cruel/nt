@@ -23,6 +23,7 @@ import { spawnSync } from 'node:child_process';
 import {
   PSEUDO_PREVIEW_LOCALE,
   pseudoLocalizeText,
+  pseudoLocalizedBoundaries,
   pseudoLocalizeRmlMessages,
 } from '../../shared/pseudo-localization';
 import type { AuthoringProject } from '../../shared/project-schema/authoring-project';
@@ -491,13 +492,14 @@ const addon = process.env.NOVELTEA_AUTHORING_NODE_ADDON;
 const cli = process.env.NOVELTEA_CLI;
 const preparationWitness = process.env.NOVELTEA_FOCUSED_PREPARATION_CERTIFY;
 describe.skipIf(!preparationWitness)('native pseudo-localization differential witness', () => {
-  it('preserves markup, named message keys and Unicode code-point cue boundaries', () => {
+  it('preserves markup, named message keys and displayed cue boundaries', () => {
     const texts = [
       '',
       'ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz',
-      'Hello {name}! <em>traveler</em> &amp; [shake]Hi[/shake] [[nt-cue:id]]',
+      'Hello {name}! <em>traveler</em> &amp; [shake]Hi[/shake] [[literal:id]]',
       'Ångström 日本語 🌸 Open {door-id} &x; &#123; &#xFACE; {{literal}}',
       '< 2 [123] [tag=color] [tag with args] {bad name} [a\nword]',
+      '[b]A\u0301e[/b] [icon=coin] {{x}} {name} 👨‍👩‍👧',
       '[\u3000shake\u00a0] <\u2000em> {x_y} &#XAB;',
     ];
     const namedSources = { greeting: 'Welcome, {name}!' };
@@ -516,7 +518,11 @@ describe.skipIf(!preparationWitness)('native pseudo-localization differential wi
     });
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({
-      texts: texts.map(pseudoLocalizeText),
+      texts: texts.map((text) => ({
+        text: pseudoLocalizeText(text).text,
+        plain: pseudoLocalizedBoundaries(text, 'plain'),
+        activeText: pseudoLocalizedBoundaries(text, 'active-text'),
+      })),
       rml: pseudoLocalizeRmlMessages(project, rml),
     });
   });

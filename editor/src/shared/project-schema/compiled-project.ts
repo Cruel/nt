@@ -2633,7 +2633,8 @@ const sceneDefinitionSchema = strict({
 });
 
 const dialogueCuePositionSchema = strict({
-  offset: z.number().int().nonnegative(),
+  start: z.number().int().nonnegative(),
+  end: z.number().int().positive().optional(),
   order: z.number().int().nonnegative(),
 });
 const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
@@ -3359,7 +3360,8 @@ const localizationCatalogSchema = strict({
           strict({
             id: z.string().min(1),
             position: strict({
-              offset: z.number().int().nonnegative(),
+              start: z.number().int().nonnegative(),
+              end: z.number().int().positive().optional(),
               order: z.number().int().nonnegative(),
             }),
           }),

@@ -47,32 +47,48 @@ optional typed Condition, an ordered shared Gameplay Command effect program, sho
 logging policy, an
 autosave-safe-point flag, `blockRollback`, and seen-text tracking (`seenTracking`, `seenKey`; see
 [Player profiles](../runtime/PLAYER_PROFILES.md)). Speaker resolution is line override, then Sequence-block default, then
-Dialogue default. Cue IDs and semantic ordering are stable within the Dialogue. The source Line stores
-Unicode code-point positions plus explicit same-position order. Localized Message realizations may
-replace those positions per locale while preserving the exact required Cue IDs and semantic order;
-translations with missing, duplicate, reordered, or out-of-range placements remain editable but
-cannot be Reviewed.
+Dialogue default. Cue IDs and semantic ordering are stable within the Dialogue.
+
+Every cue has a `position: { start, end?, order }`. `start` and the exclusive `end` are zero-based
+displayed-grapheme boundaries of the Line:
+
+- ActiveText tags count nothing. `[say]` counts the contents it displays.
+- Combining sequences and emoji count one each, in logical order for bidirectional text. An icon
+  counts one.
+- A Message argument counts one, so a position can sit before or after its value but never inside.
+  Runtime expands that unit to the realized value's length. A selected plural or select pattern is
+  as long as its shortest variant.
+- Lua text has no length before it runs, so it accepts only `start: 0` without `end`.
+
+Only `speaker-expression` and `voice` cues accept `end`, which makes the Expression temporary or
+gives the recording a span. `end` must be greater than `start`. Validation rejects two cues with the
+same `start` and `order`, positions past the end of the Line, overlapping Voice spans, and overlapping
+Expression spans in one Line. Positions are shared by formatting, bidirectional layout and page
+breaks: a multi-page Line keeps one continuous count.
+
+An Expression with `end` is prepared and validated, but runtime does not display it yet. It never
+changes the durable Expression. An Expression without `end` is the durable baseline change.
+
+Localized Message realizations give every source Cue ID exactly one position of their own in the
+translated text. A cue keeps its form: a span stays a span and a point stays a point. Point cues and
+Voice spans keep source order; Expression spans can move freely, because languages order phrases
+differently. Translations that break these rules stay editable but cannot be Reviewed.
 
 Physical Dialogue YAML stores a structured `cues:` sequence. A cue position defaults to
-`{ offset: 0, order: 0 }`; default members can be omitted independently. Block, Stage Slot and
+`{ start: 0, order: 0 }`; default members can be omitted independently. Block, Stage Slot and
 Media Slot labels default to their stable IDs. The Dialogue-level presentation defaults are
 `adv` and `replace`; omitted Block and Line presentation overrides continue to inherit.
 
-The cue stream has distinct typed classes for ActiveText presentation tokens and semantic Dialogue
-cues. Semantic cues cover speaker Expression changes, Stage mutations, Media mutations, Character
-Gestures, Voice, Sound Effects, Audio Filters, Model playback (`model-playback`), and modest Camera emphasis (`shake`, `punch`, and `flash`). Voice and
-Sound Effect cues carry semantic audio policy rather than mixer-channel state; Gesture and Camera
-cues carry explicit wait/skippable policy. Structured editor controls and markup source are two views
-over this same cue array; neither owns a parallel presentation blob.
+The cue array holds only semantic Dialogue cues: speaker Expression changes, Stage mutations, Media
+mutations, Character Gestures, Voice, Sound Effects, Audio Filters, Model playback (`model-playback`),
+and modest Camera emphasis (`shake`, `punch`, and `flash`). Voice and Sound Effect cues carry semantic
+audio policy rather than mixer-channel state; Gesture and Camera cues carry explicit wait/skippable
+policy.
 
-The editor's inline source markup view uses ordinary ActiveText tags for text presentation plus `[nt-cue ...]`
-authoring tags for semantic cues. Source parsing strips both classes from the stored plain text and
-places them at shared cue positions. Compilation reconstructs only ActiveText presentation tags into
-the runtime text source and emits semantic cues separately as typed compiled records. Consequently,
-semantic authoring tags never reach the runtime rich-text parser and cannot become a gameplay-command
-language. The editor-only cue tokens are not serialized into Dialogue YAML or localized Messages.
-Malformed semantic markup is retained as an explicit invalid authoring cue so source edits
-round-trip losslessly and validation can report the exact problem.
+Text presentation is ordinary ActiveText markup inside the Line text. Cues never appear in the prose:
+there is no cue tag in ActiveText, Dialogue YAML or localized Messages. Validation rejects malformed ActiveText
+in an inline Line, which includes unknown tags. The editor keeps placements in
+structured Start, End and Order fields, and moves them with the text they mark when the prose changes.
 
 An `audio-filter` semantic cue has the same action, target, filter kind, parameters and fade
 as the [Scene Audio Filter Event](SCENE.md#audio-filter), but no declaring-owner selector.
@@ -233,9 +249,8 @@ The Dialogue editor supports:
 - typed text-source, Character, Condition, shared Gameplay Command, show-once, logging, autosave, and completion fields;
 - Stage Slot and Media Slot creation/removal/configuration, initial retained state, speaker sync, and
   line-level sparse semantic cues;
-- a cue timeline for stable cue IDs, text offsets, deterministic same-position order, Gesture
-  targeting/wait/skip policy, Voice/SFX Asset and audio policy, and Camera emphasis parameters, plus
-  inline markup-source round-tripping over the same cue model;
+- a cue timeline for stable cue IDs, displayed-grapheme positions and spans, deterministic same-position order, Gesture
+  targeting/wait/skip policy, Voice/SFX Asset and audio policy, and Camera emphasis parameters;
 - derived preview and diagnostics;
 - atomic creation paths that never publish an invalid intermediate Choice block.
 
@@ -262,7 +277,7 @@ sequence and crossed in that deterministic cross-type order as ActiveText reveal
 locale-resolved Cue position. RuntimeUI reports a normalized overall reveal fraction through one typed
 runtime input carrying the exact Dialogue frame, segment, and whether the advance is a skip. Runtime
 maps each pending semantic Cue through the active Message realization instead of persisting a
-locale-specific text offset. The runtime cursor advances a Cue before issuing its external
+locale-specific position. The runtime cursor advances a Cue before issuing its external
 one-shot/finite operation, so replayed progress, locale replacement, completion, cancellation, and
 checkpoint reconstruction cannot execute the same Cue twice. If a locale change moves a pending Cue
 behind the preserved normalized reveal fraction, it becomes due immediately and is crossed exactly
@@ -322,7 +337,7 @@ captured message occurrence and arguments and are realized in the active locale 
 Lua again. Other text, including evaluated Lua strings, remains frozen. A preserving child Scene
 can display the retained window but owns its own Continue and ActiveText input.
 
-The mutable cursor retains stable block, segment, edge, effect, next-cue, and revealed-code-point
+The mutable cursor retains stable block, segment, edge, effect, next-cue, and reveal-progress
 positions across input and Lua suspension. Save data stores only this logical cue cursor; audio
 decoder position, Gesture/Camera tween phase, ActiveText renderer progress, and backend handles are
 never serialized. Save validation rejects a cursor that claims to have crossed a cue beyond the
@@ -338,6 +353,7 @@ typed text-log entries have one session-owned source of truth.
 editor/src/shared/project-schema/authoring-flow.ts
 editor/src/shared/project-schema/authoring-dialogues.ts
 editor/src/shared/project-schema/authoring-dialogue-interrupts.ts
+editor/src/shared/project-schema/displayed-text.ts
 editor/src/shared/project-schema/dialogue-project.ts
 editor/src/renderer/project/dialogue-operations.ts
 editor/src/renderer/editors/dialogues/DialogueEditor.tsx
@@ -346,6 +362,8 @@ tools/project_authoring/dialogue_scene_semantics.cpp
 tools/project_authoring/native_authoring_dialogue_interaction.cpp
 engine/src/core/compiled_project_codec/dialogue_decoder.cpp
 engine/include/noveltea/core/compiled_project.hpp
+engine/include/noveltea/core/displayed_text.hpp
+engine/src/core/displayed_text.cpp
 engine/include/noveltea/core/dialogue_interrupts.hpp
 engine/src/core/dialogue_interrupts.cpp
 engine/include/noveltea/core/feature_state.hpp
@@ -368,13 +386,14 @@ editor/src/renderer/test/dialogue-operations.test.ts
 editor/src/renderer/test/dialogue-editor.test.tsx
 tests/script/typed_dialogue_execution_tests.cpp
 tests/script/typed_runtime_session_dialogue_interrupt_tests.cpp
+tests/core/displayed_text_tests.cpp
 tests/core/save_state_tests.cpp
 ```
 
 ## Authoring, compiled, and state disposition
 
-- **Authoring:** collection-specific graph record with strict blocks/segments/edges, Stage/Media Slot declarations, positioned typed Line cues, entry block, settings, and completion target. ActiveText/semantic source markup is a reversible view over the same cue array.
+- **Authoring:** collection-specific graph record with strict blocks/segments/edges, Stage/Media Slot declarations, positioned typed Line cues, entry block, settings, and completion target. ActiveText markup stays in the Line text; cues stay in the structured array.
 - **Compiled:** linked immutable `DialogueDefinition`/`DialogueProgram` with Stage/Media Slot defaults, ordered semantic Line cues including Voice/SFX/Gesture/Camera policy, ActiveText-only runtime text, redirects, ordered choices, and safe points.
-- **Mutable:** Dialogue frame cursor including semantic `nextCue` plus normalized `revealProgress`, retained Stage/Media Slot values, show-once/history/visit state, and waits in `SessionState`; the Dialogue definition itself has no Property/Trait state. Stage/Media Slot state and the locale-neutral cue cursor/progress are serialized with the Dialogue frame and semantically revalidated against immutable Character/Asset/Slot/cue content during save decode/restore. Locale-specific Cue offsets and external cue realization state are never saved.
+- **Mutable:** Dialogue frame cursor including semantic `nextCue` plus normalized `revealProgress`, retained Stage/Media Slot values, show-once/history/visit state, and waits in `SessionState`; the Dialogue definition itself has no Property/Trait state. Stage/Media Slot state and the locale-neutral cue cursor/progress are serialized with the Dialogue frame and semantically revalidated against immutable Character/Asset/Slot/cue content during save decode/restore. Locale-specific Cue positions and external cue realization state are never saved.
 - **Tooling only:** graph coordinates, viewport, selection, collapsed state, preview settings,
   Comment blocks/segments, categories, tags, colors, and sort keys.

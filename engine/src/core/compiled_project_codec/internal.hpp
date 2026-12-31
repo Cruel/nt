@@ -135,6 +135,8 @@ std::optional<GameplayCommand> decode_gameplay_command_impl(Decoder&, const json
 std::optional<FlowTarget> decode_flow_target_impl(Decoder&, const jsoncons::json&,
                                                   std::string_view);
 std::optional<Vector2> decode_vector2(Decoder&, const jsoncons::json&, std::string_view);
+[[nodiscard]] std::optional<DialogueCuePosition>
+decode_dialogue_cue_position(Decoder&, const jsoncons::json&, std::string_view pointer);
 // Reads the optional sparse `weight` beside an Expression selection. False means it was invalid.
 [[nodiscard]] bool decode_expression_weight(Decoder&, const jsoncons::json& owner,
                                             std::string_view pointer,

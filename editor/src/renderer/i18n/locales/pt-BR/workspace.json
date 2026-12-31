@@ -2250,8 +2250,11 @@
       "statusFilter": "Filtro de status",
       "translationStatusFilter": "Filtro de status da tradução",
       "dialogueCuePlacements": "Posições de Cues de Diálogo",
-      "offset": "Deslocamento",
-      "order": "Ordem"
+      "cue": {
+        "start": "Início",
+        "end": "Fim",
+        "order": "Ordem"
+      }
     },
     "overview": {
       "progress": "{{messages}} nomeada(s) · {{targets}} destino(s)",
@@ -2316,9 +2319,21 @@
       "sourceLabel": "origem {{locale}}",
       "targetLabel": "destino {{locale}}",
       "targetAria": "Conteúdo de destino para {{label}}",
-      "cueOffsetAria": "Deslocamento do Cue {{id}}",
-      "cueOrderAria": "Ordem do Cue {{id}}",
-      "cueValidation": "As posições dos Cues devem preservar todos os Cues em ordem semântica e permanecer dentro do texto traduzido.",
+      "cueAria": {
+        "start": "Início do Cue {{id}}",
+        "end": "Fim do Cue {{id}}",
+        "order": "Ordem do Cue {{id}}"
+      },
+      "cueContract": "Posicione cada Cue de origem exatamente uma vez.",
+      "cueForm": "O Cue {{id}} deve manter a forma de ponto ou intervalo da origem.",
+      "cueIssues": {
+        "span-unsupported": "O Cue {{id}} não aceita intervalo.",
+        "span-invalid": "O Cue {{id}} deve terminar depois do início.",
+        "out-of-range": "O Cue {{id}} está além do texto exibido.",
+        "duplicate": "O Cue {{id}} tem o mesmo início e ordem de outro Cue.",
+        "overlap": "O Cue {{id}} sobrepõe outro intervalo do mesmo tipo.",
+        "order": "O Cue {{id}} deve manter a ordem da origem."
+      },
       "overrideInherited": "Sobrescrever destino herdado",
       "useSource": "Usar origem intencionalmente",
       "translateInstead": "Traduzir em vez disso",

@@ -65,7 +65,7 @@ Running out of memory and failed internal assertions are fatal for every library
 | bgfx, bx, bimg | `cmake/NovelTeaBgfxVersion.cmake`. An installed package is used only if fetching is turned off | Built without exceptions and RTTI | NovelTea handles shader, texture and asset failures before they reach bgfx's fatal callbacks |
 | Ozz Animation | 0.17.0, `cmake/NovelTeaOzz.cmake` | Explicit source lists under the runtime policy. The offline builder is host only. On by default with Model support | Prepared Model framing and inner archives are checked before Ozz reads them |
 | Twink | v0.2.2 commit in `CMakeLists.txt` | Built from source. The engine links `twink::evaluation`; the domain links `twink::math` and `twink::evaluation`. Full playback is not linked | Invalid tracks and durations return typed errors. Invalid solver state resets to neutral |
-| fast_float | 8.2.8, `CMakeLists.txt` | Header only | Parsing returns an error code |
+| fast_float | 8.2.8, `cmake/NovelTeaFastFloat.cmake` | Header only | Parsing returns an error code |
 | xxHash | 0.8.4, `cmake/NovelTeaXxhash.cmake` | One C header, inlined. It fingerprints bytes and is not a security check | None: callers pass valid spans |
 | Dear ImGui | 1.92.8, `engine/CMakeLists.txt` on Web and Android | Developer tools only | Not used as a boundary for authored data |
 | HarfBuzz | 14.2.1, `cmake/NovelTeaText.cmake` | Built without exceptions and RTTI | Shaping returns status or an empty result |
@@ -116,7 +116,7 @@ A tool that becomes linked into the runtime loses the exemption at once and need
 | Exempt code | Third-party code | Boundary |
 | --- | --- | --- |
 | Shader compiler in the `noveltea` CLI | bgfx shaderc with glslang and SPIRV-Cross | Built from the pinned bgfx source. vcpkg `bgfx[tools]` stays off, and no separate `shaderc` is shipped |
-| `tools/project_authoring/` | jsoncons with exceptions, libfyaml | The folder refuses to cross-compile. These targets rename the `jsoncons` namespace to `noveltea_authoring_jsoncons`, so that throwing and non-throwing templates cannot be merged by the linker. No private DOM type crosses the string and typed-result API |
+| `tools/project_authoring/` | jsoncons with exceptions, libfyaml; standalone builds also compile libunibreak and fast_float for the shared ActiveText sources | The folder refuses to cross-compile. These targets rename the `jsoncons` namespace to `noveltea_authoring_jsoncons`, so that throwing and non-throwing templates cannot be merged by the linker. No private DOM type crosses the string and typed-result API |
 | `noveltea_model_preparation` | cgltf 1.15 | Host only. Players read the Prepared Model format instead |
 | `noveltea-native-cli` | utf8proc 2.12.0 (`cmake/NovelTeaUtf8proc.cmake`) | Pure C (MIT), host CLI only. Used for Unicode case folding and normalization in review output-folder collision preflight |
 | `noveltea_narrative` (`tools/narrative/`) | libfyaml, the shared non-throwing jsoncons setup | Linked only into the CLI. Expected failures are caught and returned as diagnostics |

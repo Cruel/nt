@@ -417,7 +417,7 @@ TEST_CASE("Dialogue cues resolve their spatial target before they wait", "[spati
     CAPTURE(item.kind, item.causality, item.mounted);
     const bool voice = std::string_view{item.kind} == "voice";
     const bool disposable = std::string_view{item.causality} == "disposable";
-    auto cue = jsoncons::json::parse(R"({"id":"bound","position":{"offset":1,"order":0},
+    auto cue = jsoncons::json::parse(R"({"id":"bound","position":{"start":1,"order":0},
         "asset":{"kind":"asset","id":"audio-voice"},"pausePolicy":"gameplay","gain":1.0,"pan":0.0,
         "skipBehavior":"stop","spatialBinding":{"kind":"character-presentation",
         "actor":{"kind":"dialogue-slot","slotId":"speaker"}}})");
@@ -703,7 +703,7 @@ TEST_CASE("Dialogue Audio Filter cues publish before later audio and roll back a
             {jsoncons::json::object(
                  {{"id", "muffle"},
                   {"kind", "audio-filter"},
-                  {"position", jsoncons::json::object({{"offset", 1}, {"order", 0}})},
+                  {"position", jsoncons::json::object({{"start", 1}, {"order", 0}})},
                   {"action", "upsert"},
                   {"filterKind", "low-pass"},
                   {"target", jsoncons::json::object({{"kind", "bus"}, {"purpose", "voice"}})},
@@ -713,7 +713,7 @@ TEST_CASE("Dialogue Audio Filter cues publish before later audio and roll back a
              jsoncons::json::object(
                  {{"id", "voice"},
                   {"kind", "voice"},
-                  {"position", jsoncons::json::object({{"offset", 2}, {"order", 0}})},
+                  {"position", jsoncons::json::object({{"start", 2}, {"order", 0}})},
                   {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-voice"}})},
                   {"pausePolicy", "gameplay"},
                   {"gain", 1.0},
@@ -723,7 +723,7 @@ TEST_CASE("Dialogue Audio Filter cues publish before later audio and roll back a
              jsoncons::json::object(
                  {{"id", "clear"},
                   {"kind", "audio-filter"},
-                  {"position", jsoncons::json::object({{"offset", 4}, {"order", 0}})},
+                  {"position", jsoncons::json::object({{"start", 4}, {"order", 0}})},
                   {"action", "remove"},
                   {"filterKind", "all"},
                   {"target", jsoncons::json::object({{"kind", "bus"}, {"purpose", "voice"}})},
@@ -814,7 +814,7 @@ TEST_CASE("Dialogue reveal crosses audio cues exactly once and resumes after can
             {jsoncons::json::object(
                  {{"id", "sfx-before"},
                   {"kind", "sound-effect"},
-                  {"position", jsoncons::json::object({{"offset", 1}, {"order", 0}})},
+                  {"position", jsoncons::json::object({{"start", 1}, {"order", 0}})},
                   {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-voice"}})},
                   {"pausePolicy", "gameplay"},
                   {"gain", 1.0},
@@ -826,7 +826,7 @@ TEST_CASE("Dialogue reveal crosses audio cues exactly once and resumes after can
              jsoncons::json::object(
                  {{"id", "voice"},
                   {"kind", "voice"},
-                  {"position", jsoncons::json::object({{"offset", 2}, {"order", 0}})},
+                  {"position", jsoncons::json::object({{"start", 2}, {"order", 0}})},
                   {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-voice"}})},
                   {"pausePolicy", "gameplay"},
                   {"gain", 0.75},
@@ -837,7 +837,7 @@ TEST_CASE("Dialogue reveal crosses audio cues exactly once and resumes after can
              jsoncons::json::object(
                  {{"id", "sfx-after"},
                   {"kind", "sound-effect"},
-                  {"position", jsoncons::json::object({{"offset", 3}, {"order", 0}})},
+                  {"position", jsoncons::json::object({{"start", 3}, {"order", 0}})},
                   {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-voice"}})},
                   {"pausePolicy", "gameplay"},
                   {"gain", 0.5},
@@ -1094,7 +1094,7 @@ TEST_CASE("Synchronized Dialogue Voice cues start at offset 0, auto-cover single
         return jsoncons::json::object(
             {{"id", id},
              {"kind", "voice"},
-             {"position", jsoncons::json::object({{"offset", offset}, {"order", 0}})},
+             {"position", jsoncons::json::object({{"start", offset}, {"order", 0}})},
              {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-voice"}})},
              {"pausePolicy", "gameplay"},
              {"gain", 1.0},
@@ -1107,7 +1107,7 @@ TEST_CASE("Synchronized Dialogue Voice cues start at offset 0, auto-cover single
         return jsoncons::json::object(
             {{"id", id},
              {"kind", "sound-effect"},
-             {"position", jsoncons::json::object({{"offset", offset}, {"order", 0}})},
+             {"position", jsoncons::json::object({{"start", offset}, {"order", 0}})},
              {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-voice"}})},
              {"pausePolicy", "gameplay"},
              {"gain", 0.5},

@@ -2682,25 +2682,25 @@ export function canonicalVocabularyGoldenProject(): AuthoringProject {
           {
             id: 'expression',
             kind: 'speaker-expression',
-            position: { offset: 0, order: 0 },
+            position: { start: 0, order: 0 },
             expressionId: 'neutral',
           },
           {
             id: 'stage',
             kind: 'stage',
-            position: { offset: 1, order: 0 },
+            position: { start: 1, order: 0 },
             mutation: { slotId: 'hero-stage', action: 'hide' },
           },
           {
             id: 'media',
             kind: 'media',
-            position: { offset: 2, order: 0 },
+            position: { start: 2, order: 0 },
             mutation: { slotId: 'portrait', action: 'show' },
           },
           {
             id: 'voice',
             kind: 'voice',
-            position: { offset: 3, order: 0 },
+            position: { start: 3, order: 0 },
             asset: assetReference('audio-voice'),
             pausePolicy: 'gameplay',
             gain: 1,
@@ -2711,7 +2711,7 @@ export function canonicalVocabularyGoldenProject(): AuthoringProject {
           {
             id: 'gesture',
             kind: 'gesture',
-            position: { offset: 3, order: 1 },
+            position: { start: 3, order: 1 },
             slotId: 'hero-stage',
             gestureId: 'nod',
             waitForCompletion: false,
@@ -2720,7 +2720,7 @@ export function canonicalVocabularyGoldenProject(): AuthoringProject {
           {
             id: 'sound',
             kind: 'sound-effect',
-            position: { offset: 4, order: 0 },
+            position: { start: 4, order: 0 },
             asset: assetReference('audio-voice'),
             pausePolicy: 'owner',
             gain: 0.5,
@@ -2733,7 +2733,7 @@ export function canonicalVocabularyGoldenProject(): AuthoringProject {
           {
             id: 'camera-shake',
             kind: 'camera',
-            position: { offset: 5, order: 0 },
+            position: { start: 5, order: 0 },
             emphasis: {
               kind: 'shake',
               amplitude: { x: 2, y: 3 },
@@ -2746,7 +2746,7 @@ export function canonicalVocabularyGoldenProject(): AuthoringProject {
           {
             id: 'camera-punch',
             kind: 'camera',
-            position: { offset: 5, order: 1 },
+            position: { start: 5, order: 1 },
             emphasis: {
               kind: 'punch',
               translation: { x: 4, y: -2 },
@@ -2760,7 +2760,7 @@ export function canonicalVocabularyGoldenProject(): AuthoringProject {
           {
             id: 'camera-flash',
             kind: 'camera',
-            position: { offset: 5, order: 2 },
+            position: { start: 5, order: 2 },
             emphasis: {
               kind: 'flash',
               color: '#ffffff',

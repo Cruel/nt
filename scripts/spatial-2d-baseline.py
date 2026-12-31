@@ -88,7 +88,7 @@ CUE = """          cues:
             - id: shake
               kind: camera
               position:
-                offset: 0
+                start: 0
                 order: 0
               emphasis:
                 kind: shake

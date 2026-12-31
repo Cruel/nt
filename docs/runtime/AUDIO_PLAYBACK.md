@@ -279,8 +279,8 @@ current position in absolute recording milliseconds (including `startMs`).
 Within a Dialogue Line (`RuntimeSession`), speech-synchronized (`speechSync: true`) Voice cues serialize in
 order under the Line's causal lifetime:
 
-- A single eligible speech-synchronized line-start Voice cue (`offset: 0`) covers the Line automatically.
-- Voice cues start when reveal crosses their start boundary (including offset `0`) before any playhead wait.
+- A single eligible speech-synchronized line-start Voice cue (`start: 0`) covers the Line automatically.
+- Voice cues start when reveal crosses their start boundary (including `0`) before any playhead wait.
 - Revealing rapidly across multiple synchronized Voice cues queues subsequent recordings in order so they
   never overlap; each queued Voice starts when the preceding one finishes.
 - On a synchronized Voice cue, `waitForCompletion: true` gates Line completion (`can_continue` / `Continue`)

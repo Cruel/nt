@@ -214,7 +214,7 @@ describe('localization workflow state', () => {
       {
         id: 'camera',
         kind: 'camera',
-        position: { offset: 4, order: 0 },
+        position: { start: 4, order: 0 },
         emphasis: {
           kind: 'flash',
           color: '#ffffff',
@@ -235,20 +235,20 @@ describe('localization workflow state', () => {
     project.localization.translations.fr = {
       [messageId]: {
         ...createLocalizationTranslation(original, 'ABCDEFGHIJ'),
-        dialogueCues: [{ id: 'camera', position: { offset: 2, order: 0 } }],
+        dialogueCues: [{ id: 'camera', position: { start: 2, order: 0 } }],
       },
     };
 
     const changed = structuredClone(project);
     const changedLine = changed.dialogues.intro!.data.blocks[0]!;
     if (changedLine.type !== 'sequence' || changedLine.segments[0]?.type !== 'line') return;
-    changedLine.segments[0].cues[0]!.position.offset = 3;
+    changedLine.segments[0].cues[0]!.position.start = 3;
     const updated = localizationMessageWorkflowView(changed, messageId)!;
     const target = localizationTargetWorkflowView(changed, 'fr', updated);
     expect(target.freshness).toBe('current');
     expect(target.attention).toEqual(['presentation']);
     expect(target.translation?.dialogueCues).toEqual([
-      { id: 'camera', position: { offset: 2, order: 0 } },
+      { id: 'camera', position: { start: 2, order: 0 } },
     ]);
   });
 

@@ -205,15 +205,11 @@ std::optional<std::string> rml_key(std::string_view tag)
 PseudoLocalizedText pseudo_localize_text(std::string_view source)
 {
     const auto points = split_codepoints(source);
-    PseudoLocalizedText result{std::string(bytes(u8"\u27e6")), {1}};
-    result.boundary_offsets.reserve(points.size() + 1);
-    std::size_t length = 1;
+    PseudoLocalizedText result{std::string(bytes(u8"\u27e6"))};
     for (std::size_t i = 0; i < points.size();) {
         if (const auto end = protected_end(points, i)) {
-            for (; i < *end; ++i) {
+            for (; i < *end; ++i)
                 result.text += points[i];
-                result.boundary_offsets.push_back(++length);
-            }
             continue;
         }
         const auto point = points[i++];
@@ -223,16 +219,30 @@ PseudoLocalizedText pseudo_localize_text(std::string_view source)
                 (capital ? upper
                          : lower)[static_cast<std::size_t>(point[0] - (capital ? 'A' : 'a'))];
             result.text += bytes(transformed);
-            length +=
-                1 + (std::string_view("AEIOUYaeiouy").find(point[0]) != std::string_view::npos);
         } else {
             result.text += point;
-            ++length;
         }
-        result.boundary_offsets.push_back(length);
     }
     result.text += bytes(u8"\u27e7");
     return result;
+}
+
+std::vector<std::size_t> pseudo_localized_boundaries(std::string_view source, bool has_arguments,
+                                                     core::TextMarkup markup)
+{
+    const auto before = core::authored_message_units(source, has_arguments, markup);
+    const auto after =
+        core::authored_message_units(pseudo_localize_text(source).text, has_arguments, markup);
+    // Protected text is copied unchanged; otherwise only ASCII vowels become two units.
+    std::vector<std::size_t> boundaries{1};
+    for (const auto& unit : before) {
+        const auto cursor = boundaries.back();
+        const bool copied = cursor < after.size() && after[cursor] == unit;
+        const bool doubled = !copied && std::string_view("AEIOUYaeiouy").find(unit.front()) !=
+                                            std::string_view::npos;
+        boundaries.push_back(cursor + (doubled ? 2 : 1));
+    }
+    return boundaries;
 }
 
 std::string pseudo_localize_rml_messages(std::string_view source,

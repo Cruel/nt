@@ -877,7 +877,7 @@ const modelCommandWires = () => {
                     {
                       ...block.segments![0],
                       cues: [
-                        { id: 'fade', position: { offset: 0, order: 0 }, ...command, ...fields },
+                        { id: 'fade', position: { start: 0, order: 0 }, ...command, ...fields },
                       ],
                     },
                     ...block.segments!.slice(1),

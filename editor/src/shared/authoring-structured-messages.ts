@@ -1,11 +1,28 @@
 import type { AuthoringProject } from './project-schema/authoring-project';
 import type { TextContent } from './project-schema/authoring-flow';
-import { parseDialogueData } from './project-schema/authoring-dialogues';
+import { parseDialogueData, type DialogueLineCue } from './project-schema/authoring-dialogues';
 import type { DialogueCuePlacement } from './project-schema/authoring-localization';
+import { compareCuePositions } from './project-schema/displayed-text';
 import {
   resolveArchetypeConfiguration,
   resolveGameplayInstanceRecord,
 } from './project-schema/authoring-archetypes';
+
+/** A source cue as seen by translators, who may change only its placement. */
+export interface DialogueCueContract extends DialogueCuePlacement {
+  kind: DialogueLineCue['kind'];
+}
+
+function dialogueCueContract(cues: readonly DialogueLineCue[]): readonly DialogueCueContract[] {
+  return Object.freeze(
+    cues
+      .map((cue) => ({ id: cue.id, kind: cue.kind, position: { ...cue.position } }))
+      .sort(
+        (left, right) =>
+          compareCuePositions(left.position, right.position) || left.id.localeCompare(right.id),
+      ),
+  );
+}
 
 export interface StructuredMessageOccurrence {
   id: string;
@@ -14,13 +31,14 @@ export interface StructuredMessageOccurrence {
   sourcePath: string | null;
   usedIn: string;
   text?: TextContent;
-  dialogueCues?: readonly DialogueCuePlacement[];
+  dialogueCues?: readonly DialogueCueContract[];
 }
 
 export interface DialogueMessageCueUsage {
+  markup: TextContent['markup'];
   messageId: string;
   path: string;
-  cues: readonly DialogueCuePlacement[];
+  cues: readonly DialogueCueContract[];
 }
 
 interface StructuredMessageIndex {
@@ -209,16 +227,8 @@ function buildIndex(project: AuthoringProject): StructuredMessageIndex {
             const textPath = `${base}/blocks/@${escapePointer(block.id)}/segments/@${escapePointer(segment.id)}/text`;
             const occurrence = byPath.get(textPath);
             if (!occurrence) continue;
-            const dialogueCues = segment.cues
-              .filter((cue) => cue.kind !== 'active-text' && cue.kind !== 'invalid-markup')
-              .map((cue) => ({ id: cue.id, position: { ...cue.position } }))
-              .sort(
-                (left, right) =>
-                  left.position.offset - right.position.offset ||
-                  left.position.order - right.position.order ||
-                  left.id.localeCompare(right.id),
-              );
-            if (dialogueCues.length > 0) occurrence.dialogueCues = Object.freeze(dialogueCues);
+            const dialogueCues = dialogueCueContract(segment.cues);
+            if (dialogueCues.length > 0) occurrence.dialogueCues = dialogueCues;
           }
         }
       }
@@ -300,18 +310,9 @@ export function dialogueMessageCueUsages(
               ? namedIds.get(segment.text.source.key)
               : undefined;
         if (!messageId) continue;
-        const cues = Object.freeze(
-          segment.cues
-            .filter((cue) => cue.kind !== 'active-text' && cue.kind !== 'invalid-markup')
-            .map((cue) => ({ id: cue.id, position: { ...cue.position } }))
-            .sort(
-              (left, right) =>
-                left.position.offset - right.position.offset ||
-                left.position.order - right.position.order ||
-                left.id.localeCompare(right.id),
-            ),
-        );
-        usages.push({ messageId, path, cues });
+        const cues = dialogueCueContract(segment.cues);
+        const { markup } = segment.text;
+        usages.push({ messageId, path, markup, cues });
       }
     }
   }
@@ -320,11 +321,11 @@ export function dialogueMessageCueUsages(
 
 export function dialogueMessageCueContracts(
   project: AuthoringProject,
-): ReadonlyMap<string, readonly DialogueCuePlacement[]> {
-  const contracts = new Map<string, readonly DialogueCuePlacement[]>();
+): ReadonlyMap<string, DialogueMessageCueUsage> {
+  const contracts = new Map<string, DialogueMessageCueUsage>();
   for (const usage of dialogueMessageCueUsages(project))
     if (usage.cues.length > 0 && !contracts.has(usage.messageId))
-      contracts.set(usage.messageId, usage.cues);
+      contracts.set(usage.messageId, usage);
   return contracts;
 }
 

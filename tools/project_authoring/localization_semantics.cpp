@@ -1,5 +1,6 @@
 #include "localization_semantics.hpp"
 
+#include "dialogue_cue_placement.hpp"
 #include "localization_operations.hpp"
 #include "character_archetype_semantics.hpp"
 #include "room_session.hpp"
@@ -15,6 +16,7 @@
 #include <iomanip>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <regex>
 #include <sstream>
 #include <set>
@@ -1056,16 +1058,24 @@ void add_tracked_messages(Json& model, const std::filesystem::path& root,
     }
 }
 
-std::map<std::string, Json>
-dialogue_cue_contracts(const std::filesystem::path& root, const Json& localization,
-                       const std::map<std::string, std::string>& record_overlays)
+struct DialogueCueUsage {
+    std::string path;
+    std::string dialogue;
+    std::string message_id;
+    std::string markup;
+    Json cues;
+};
+
+std::vector<DialogueCueUsage>
+dialogue_cue_usages(const std::filesystem::path& root, const Json& localization,
+                    const std::map<std::string, std::string>& record_overlays)
 {
     std::map<std::string, std::string> named_ids;
     for (const auto& message : localization.at("messages").object_range())
         if (message.value().at("kind") == "named")
             named_ids.emplace(message.value().at("key").as<std::string>(),
                               std::string(message.key()));
-    std::vector<std::pair<std::string, std::pair<std::string, Json>>> usages;
+    std::vector<DialogueCueUsage> usages;
     const auto directory = root / "records/dialogues";
     if (!std::filesystem::is_directory(directory))
         return {};
@@ -1126,30 +1136,26 @@ dialogue_cue_contracts(const std::filesystem::path& root, const Json& localizati
                     continue;
                 std::vector<Json> placements;
                 for (const auto& cue : segment.at("cues").array_range()) {
-                    if (!cue.is_object() || !cue.contains("kind") ||
-                        cue.at("kind") == "active-text" || cue.at("kind") == "invalid-markup" ||
-                        !cue.contains("id") || !cue.contains("position"))
+                    if (!cue.is_object() || !cue.contains("kind") || !cue.contains("id") ||
+                        !cue.contains("position"))
                         continue;
                     Json placement = Json::object();
                     placement["id"] = cue.at("id");
+                    placement["kind"] = cue.at("kind");
                     placement["position"] = cue.at("position");
                     placements.push_back(std::move(placement));
                 }
                 if (placements.empty())
                     continue;
-                std::sort(placements.begin(), placements.end(), [](const Json& a, const Json& b) {
-                    const auto& x = a.at("position");
-                    const auto& y = b.at("position");
-                    return x.at("offset") != y.at("offset")
-                               ? x.at("offset").as<std::size_t>() < y.at("offset").as<std::size_t>()
-                           : x.at("order") != y.at("order")
-                               ? x.at("order").as<std::size_t>() < y.at("order").as<std::size_t>()
-                               : a.at("id").as<std::string>() < b.at("id").as<std::string>();
-                });
+                std::sort(placements.begin(), placements.end(), dialogue_cue_source_order<Json>);
                 Json ordered = Json::array();
                 for (const auto& placement : placements)
                     ordered.push_back(placement);
-                usages.emplace_back(path, std::make_pair(message_id, std::move(ordered)));
+                usages.push_back({path, id, message_id,
+                                  text.contains("markup") && text.at("markup") == "active-text"
+                                      ? "active-text"
+                                      : "plain",
+                                  std::move(ordered)});
             }
         }
     };
@@ -1163,18 +1169,38 @@ dialogue_cue_contracts(const std::filesystem::path& root, const Json& localizati
             process(entry.path().stem().string());
         }
     std::sort(usages.begin(), usages.end(),
-              [](const auto& a, const auto& b) { return a.first < b.first; });
-    std::map<std::string, Json> contracts;
-    for (auto& [_, entry] : usages)
-        contracts.emplace(std::move(entry.first), std::move(entry.second));
-    return contracts;
+              [](const auto& a, const auto& b) { return a.path < b.path; });
+    return usages;
 }
 
 void validate_dialogue_cue_translations(ValidationResult& result, const std::filesystem::path& root,
                                         const Json& model,
                                         const std::map<std::string, std::string>& record_overlays)
 {
-    const auto contracts = dialogue_cue_contracts(root, model, record_overlays);
+    const auto usages = dialogue_cue_usages(root, model, record_overlays);
+    std::map<std::string, const DialogueCueUsage*> contracts;
+    for (const auto& usage : usages) {
+        contracts.emplace(usage.message_id, &usage);
+        const auto& messages = model.at("messages");
+        // Dialogue validation already measures inline text.
+        if (!messages.contains(usage.message_id) ||
+            messages.at(usage.message_id).at("kind") != "named")
+            continue;
+        std::vector<core::DialogueCuePlacementInput> placements;
+        for (const auto& cue : usage.cues.array_range())
+            placements.push_back(dialogue_cue_placement(cue));
+        const auto length =
+            dialogue_message_length(messages.at(usage.message_id), "source", usage.markup);
+        for (const auto& found : core::validate_dialogue_cue_placements(placements, length, false))
+            if (found.error == core::DialogueCuePlacementError::OutOfRange)
+                add(result,
+                    usage.path.substr(0, usage.path.size() - std::string_view("/text").size()) +
+                        "/cues/@" + escape(usage.cues.at(found.index).at("id").as<std::string>()) +
+                        "/position",
+                    dialogue_cue_placement_code(found.error),
+                    std::string(core::dialogue_cue_placement_message(found.error)),
+                    "records/dialogues/" + usage.dialogue + ".yaml");
+    }
     for (const auto& locale : model.at("translations").object_range())
         for (const auto& entry : locale.value().object_range()) {
             const auto& translation = entry.value();
@@ -1194,41 +1220,46 @@ void validate_dialogue_cue_translations(ValidationResult& result, const std::fil
                          "without semantic Cues.");
                 continue;
             }
-            const auto& required = source->second;
-            const auto& target = translation.contains("dialogueCues")
-                                     ? translation.at("dialogueCues")
-                                     : Json::array();
-            bool same = required.size() == target.size();
-            if (same)
-                for (std::size_t i = 0; i < required.size(); ++i)
-                    if (required.at(i).at("id") != target.at(i).at("id"))
-                        same = false;
-            if (!same)
-                emit("", "localization.translation.dialogue-cue-contract-mismatch",
-                     "Translation must preserve every required Dialogue Cue exactly once and in "
-                     "semantic order.");
-            std::size_t text_length = 0;
-            for (const auto c : translation.at("text").as<std::string>())
-                if ((static_cast<unsigned char>(c) & 0xc0) != 0x80)
-                    ++text_length;
-            std::size_t prior_offset = 0, prior_order = 0;
-            for (std::size_t i = 0; i < target.size(); ++i) {
-                const auto& placement = target.at(i).at("position");
-                const auto offset = placement.at("offset").as<std::size_t>();
-                const auto order = placement.at("order").as<std::size_t>();
-                const auto base = "/" + std::to_string(i) + "/position";
-                if (offset > text_length)
-                    emit(base + "/offset",
-                         "localization.translation.dialogue-cue-offset-out-of-range",
-                         "Dialogue Cue offset exceeds translated text length.");
-                if (i &&
-                    (offset < prior_offset || (offset == prior_offset && order <= prior_order)))
-                    emit(base, "localization.translation.dialogue-cue-placement-order",
-                         "Dialogue Cue placements must remain strictly ordered by offset and "
-                         "order.");
-                prior_offset = offset;
-                prior_order = order;
+            const auto& required = source->second->cues;
+            const auto target = translation.contains("dialogueCues")
+                                    ? translation.at("dialogueCues")
+                                    : Json::array();
+            // Evaluate placements in source order; the translation may list them in any order.
+            std::vector<core::DialogueCuePlacementInput> placements;
+            std::vector<std::size_t> indices;
+            bool complete = required.size() == target.size();
+            for (const auto& cue : required.array_range()) {
+                std::optional<std::size_t> match;
+                for (std::size_t i = 0; i < target.size() && !match; ++i)
+                    if (target.at(i).at("id") == cue.at("id"))
+                        match = i;
+                if (!match) {
+                    complete = false;
+                    continue;
+                }
+                auto localized = cue;
+                localized["position"] = target.at(*match).at("position");
+                if (localized.at("position").contains("end") != cue.at("position").contains("end"))
+                    emit("/" + std::to_string(*match) + "/position",
+                         "localization.translation.dialogue-cue-form-mismatch",
+                         "Localized cue must keep its source point or span form.");
+                placements.push_back(dialogue_cue_placement(localized));
+                indices.push_back(*match);
             }
+            if (!complete)
+                emit("", "localization.translation.dialogue-cue-contract-mismatch",
+                     "Translation must place every source Dialogue Cue exactly once.");
+            const auto length =
+                dialogue_message_length(translation, "text", source->second->markup);
+            for (const auto& found :
+                 core::validate_dialogue_cue_placements(placements, length, true))
+                emit("/" + std::to_string(indices[found.index]) + "/position",
+                     found.error == core::DialogueCuePlacementError::OutOfRange
+                         ? "localization.translation.dialogue-cue-out-of-range"
+                     : found.error == core::DialogueCuePlacementError::OutOfOrder
+                         ? "localization.translation.dialogue-cue-placement-order"
+                         : "localization.translation.dialogue-cue-placement-invalid",
+                     std::string(core::dialogue_cue_placement_message(found.error)));
         }
 }
 

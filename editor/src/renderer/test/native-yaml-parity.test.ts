@@ -96,7 +96,7 @@ data:
     expect(encodeSparseRecordYaml('scenes', before, source)).toBe(source);
   });
 
-  it('projects structured cues using the selected kind and preserves non-default cue offsets', () => {
+  it('projects structured cues using the selected kind and preserves non-default cue positions', () => {
     const source = `id: dialogue
 label: dialogue
 data:
@@ -114,14 +114,14 @@ data:
               kind: voice
               asset: voice
               position:
-                offset: 0
+                start: 0
                 order: 0
               skipBehavior: stop
             - id: sound
               kind: sound-effect
               asset: sound
               position:
-                offset: 2
+                start: 2
                 order: 0
               skipBehavior: stop
   completion:
@@ -132,7 +132,7 @@ data:
     const compact = stripSparseRecordYamlDefaults('dialogues', source);
     expect(compact).not.toContain('label: start');
     expect(compact).not.toContain('order: 0');
-    expect(compact).toContain('offset: 2');
+    expect(compact).toContain('start: 2');
     expect(compact.match(/skipBehavior: stop/g)).toHaveLength(1);
     expect(compact).toContain('cues:');
     expect(schema.parse(decodeSparseRecordYaml('dialogues', compact))).toEqual(before);

@@ -652,13 +652,13 @@ make_localized_lua_dialogue_choice_project(std::optional<bool> retained_window)
     return decode_document(std::move(document), "localized-lua-dialogue-choice.json");
 }
 
-core::CompiledProject make_localized_lua_dialogue_cue_project()
+core::CompiledProject make_repositioned_expression_span_project()
 {
     auto document = load_document("dialogue-program.json");
     const auto cue = jsoncons::json(jsoncons::json::object(
         {{"id", "localized-sfx"},
          {"kind", "sound-effect"},
-         {"position", jsoncons::json::object({{"offset", 8}, {"order", 0}})},
+         {"position", jsoncons::json::object({{"start", 8}, {"order", 0}})},
          {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-voice"}})},
          {"pausePolicy", "gameplay"},
          {"gain", 1.0},
@@ -671,36 +671,45 @@ core::CompiledProject make_localized_lua_dialogue_cue_project()
         if (dialogue["id"] != "intro")
             continue;
         auto& line = dialogue["program"]["blocks"][0]["segments"][0];
-        line["cues"] = jsoncons::json::array({cue});
+        line["cues"] = jsoncons::json::array(
+            {jsoncons::json::parse(R"({"id":"smile","kind":"speaker-expression",
+            "expressionId":"default","position":{"start":0,"end":3,"order":0}})"),
+             cue});
         line["text"] = jsoncons::json::object(
             {{"markup", "active-text"},
-             {"source", jsoncons::json::object({{"kind", "lua-expression"},
-                                                {"source", "return Text.__message(23, {})"}})}});
+             {"source", jsoncons::json::object({{"kind", "message"}, {"id", 23}})}});
     }
     for (auto& catalog : document["localization"]["catalogs"].array_range()) {
         if (catalog["locale"] == "en") {
             for (auto& entry : catalog["entries"].array_range()) {
                 if (entry["messageId"] != 23)
                     continue;
-                entry["value"] = "0123456789";
-                entry["dialogueCues"] = jsoncons::json::array({jsoncons::json::object(
-                    {{"id", "localized-sfx"},
-                     {"position", jsoncons::json::object({{"offset", 8}, {"order", 0}})}})});
+                entry["value"] = "0123[b]e\xcc\x81[/b]56789";
+                entry["dialogueCues"] = jsoncons::json::array(
+                    {jsoncons::json::parse(
+                         R"({"id":"smile","position":{"start":0,"end":3,"order":0}})"),
+                     jsoncons::json::object(
+                         {{"id", "localized-sfx"},
+                          {"position", jsoncons::json::object({{"start", 8}, {"order", 0}})}})});
             }
         } else if (catalog["locale"] == "es") {
             catalog["entries"].push_back(jsoncons::json::object(
                 {{"messageId", 23},
                  {"value", "abcdefghij"},
                  {"dialogueCues",
-                  jsoncons::json::array({jsoncons::json::object(
-                      {{"id", "localized-sfx"},
-                       {"position", jsoncons::json::object({{"offset", 2}, {"order", 0}})}})})}}));
+                  jsoncons::json::array(
+                      {jsoncons::json::parse(
+                           R"({"id":"smile","position":{"start":5,"end":8,"order":0}})"),
+                       jsoncons::json::object(
+                           {{"id", "localized-sfx"},
+                            {"position",
+                             jsoncons::json::object({{"start", 2}, {"order", 0}})}})})}}));
         }
     }
     document["entrypoint"] = jsoncons::json::object(
         {{"kind", "dialogue"},
          {"dialogue", jsoncons::json::object({{"kind", "dialogue"}, {"id", "intro"}})}});
-    return decode_document(std::move(document), "localized-lua-dialogue-cues.json");
+    return decode_document(std::move(document), "repositioned-expression-span.json");
 }
 
 core::CompiledProject make_localized_dialogue_cue_project()
@@ -709,7 +718,7 @@ core::CompiledProject make_localized_dialogue_cue_project()
     const auto cue = jsoncons::json(jsoncons::json::object(
         {{"id", "localized-sfx"},
          {"kind", "sound-effect"},
-         {"position", jsoncons::json::object({{"offset", 8}, {"order", 0}})},
+         {"position", jsoncons::json::object({{"start", 8}, {"order", 0}})},
          {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-voice"}})},
          {"pausePolicy", "gameplay"},
          {"gain", 1.0},
@@ -735,7 +744,7 @@ core::CompiledProject make_localized_dialogue_cue_project()
                 entry["value"] = "0123456789";
                 entry["dialogueCues"] = jsoncons::json::array({jsoncons::json::object(
                     {{"id", "localized-sfx"},
-                     {"position", jsoncons::json::object({{"offset", 8}, {"order", 0}})}})});
+                     {"position", jsoncons::json::object({{"start", 8}, {"order", 0}})}})});
             }
         } else if (catalog["locale"] == "es") {
             catalog["entries"].push_back(jsoncons::json::object(
@@ -744,7 +753,7 @@ core::CompiledProject make_localized_dialogue_cue_project()
                  {"dialogueCues",
                   jsoncons::json::array({jsoncons::json::object(
                       {{"id", "localized-sfx"},
-                       {"position", jsoncons::json::object({{"offset", 2}, {"order", 0}})}})})}}));
+                       {"position", jsoncons::json::object({{"start", 2}, {"order", 0}})}})})}}));
         }
     }
     document["entrypoint"] = jsoncons::json::object(

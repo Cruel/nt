@@ -403,7 +403,8 @@ export const dialogueCuePlacementSchema = z
     id: z.string().min(1),
     position: z
       .object({
-        offset: z.number().int().nonnegative(),
+        start: z.number().int().nonnegative(),
+        end: z.number().int().positive().optional(),
         order: z.number().int().nonnegative(),
       })
       .strict(),

@@ -2250,8 +2250,11 @@
       "statusFilter": "Status filter",
       "translationStatusFilter": "Translation status filter",
       "dialogueCuePlacements": "Dialogue Cue placements",
-      "offset": "Offset",
-      "order": "Order"
+      "cue": {
+        "start": "Start",
+        "end": "End",
+        "order": "Order"
+      }
     },
     "overview": {
       "progress": "{{messages}} named · {{targets}} targets",
@@ -2316,9 +2319,21 @@
       "sourceLabel": "{{locale}} source",
       "targetLabel": "{{locale}} target",
       "targetAria": "Target content for {{label}}",
-      "cueOffsetAria": "Cue {{id}} offset",
-      "cueOrderAria": "Cue {{id}} order",
-      "cueValidation": "Cue placements must preserve every Cue in semantic order and stay within the translated text.",
+      "cueAria": {
+        "start": "Cue {{id}} start",
+        "end": "Cue {{id}} end",
+        "order": "Cue {{id}} order"
+      },
+      "cueContract": "Place every source Cue exactly once.",
+      "cueForm": "Cue {{id}} must keep its source point or span form.",
+      "cueIssues": {
+        "span-unsupported": "Cue {{id}} does not support a span.",
+        "span-invalid": "Cue {{id}} must end after it starts.",
+        "out-of-range": "Cue {{id}} is beyond the displayed text.",
+        "duplicate": "Cue {{id}} shares its start and order with another Cue.",
+        "overlap": "Cue {{id}} overlaps another span of the same kind.",
+        "order": "Cue {{id}} must keep its source order."
+      },
       "overrideInherited": "Override inherited target",
       "useSource": "Use source intentionally",
       "translateInstead": "Translate instead",

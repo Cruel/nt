@@ -5,11 +5,19 @@ import {
   type DialogueCuePlacement,
   type LocalizationTranslation,
 } from './project-schema/authoring-localization';
-import { dialogueMessageCueContracts, structuredMessages } from './authoring-structured-messages';
+import {
+  dialogueMessageCueContracts,
+  structuredMessages,
+  type DialogueCueContract,
+} from './authoring-structured-messages';
 import { collectManagedLuaLocalizationSources } from './managed-lua-localization-sources';
 import type { AuthoringLuaSourceDescriptor } from './authoring-source-contracts';
 import { collectRmlLocalizationSources } from './managed-rml-localization-sources';
-import { parseDialogueCueMarkup } from './project-schema/dialogue-cue-markup';
+import {
+  cuePlacementFingerprint,
+  projectActiveText,
+  type DisplayedTextMarkup,
+} from './project-schema/displayed-text';
 import {
   localizationTrackingFingerprint,
   resolveLocalizationSourceIdentity,
@@ -31,7 +39,8 @@ export interface LocalizationMessageSourceView {
   readonly sourceEditPath: string | null;
   readonly usedIn: string | null;
   readonly usageNote: string | null;
-  readonly dialogueCues?: readonly DialogueCuePlacement[];
+  readonly dialogueCues?: readonly DialogueCueContract[];
+  readonly dialogueMarkup?: DisplayedTextMarkup;
 }
 
 export interface LocalizationMessageWorkflowView extends LocalizationMessageSourceView {
@@ -64,10 +73,9 @@ function activeTextObjectId(token: string): string | null {
 
 function normalizeLinguisticText(value: string): string {
   const objectIds: string[] = [];
-  const parsed = parseDialogueCueMarkup(value);
-  for (const cue of parsed.cues) {
-    if (cue.kind !== 'active-text') continue;
-    const objectId = activeTextObjectId(cue.token);
+  const parsed = projectActiveText(value);
+  for (const token of parsed.tags) {
+    const objectId = activeTextObjectId(token);
     if (objectId) objectIds.push(objectId);
   }
   const text = normalizeWhitespace(parsed.text.replace(/<[^>]*>/gu, ''));
@@ -107,13 +115,25 @@ function guidanceFingerprint(
   return fingerprint('guidance', `${message.context ?? ''}\u0000${message.translatorNote ?? ''}`);
 }
 
+interface DialogueCueView {
+  readonly cues: readonly DialogueCueContract[];
+  readonly markup: DisplayedTextMarkup;
+}
+
+/** Translations own placements only; every other cue field stays with the source. */
+export function dialogueCuePlacements(
+  cues: readonly DialogueCuePlacement[],
+): DialogueCuePlacement[] {
+  return cues.map(({ id, position }) => ({ id, position: { ...position } }));
+}
+
 function simpleView(
   id: string,
   message: AuthoringMessage,
   sourcePath: string | null,
   usedIn: string | null,
   usageNote: string | null,
-  dialogueCues: readonly DialogueCuePlacement[] | undefined,
+  dialogue: DialogueCueView | undefined,
   workflow: boolean,
 ): LocalizationMessageSourceView {
   const sourceView: LocalizationMessageSourceView = {
@@ -129,7 +149,9 @@ function simpleView(
     sourceEditPath: sourcePath,
     usedIn,
     usageNote,
-    ...(dialogueCues === undefined ? {} : { dialogueCues }),
+    ...(dialogue === undefined
+      ? {}
+      : { dialogueCues: dialogue.cues, dialogueMarkup: dialogue.markup }),
   };
   if (!workflow) return sourceView;
   const argumentContract = Object.entries(message.arguments ?? {})
@@ -138,10 +160,9 @@ function simpleView(
     .join('|');
   const semanticPatternContract = patternFingerprintValue(message.pattern, normalizeLinguisticText);
   const presentationPatternContract = patternFingerprintValue(message.pattern);
-  const cueContract = (dialogueCues ?? []).map((cue) => cue.id).join('|');
-  const cuePresentation = (dialogueCues ?? [])
-    .map((cue) => `${cue.id}:${cue.position.offset}:${cue.position.order}`)
-    .join('|');
+  const dialogueCues = dialogue?.cues ?? [];
+  const cueContract = dialogueCues.map((cue) => cue.id).join('|');
+  const cuePresentation = dialogueCues.map(cuePlacementFingerprint).join('|');
   const sourceFingerprint = fingerprint(
     'semantic',
     `${normalizeLinguisticText(message.source)}\u0000${argumentContract}\u0000${semanticPatternContract}\u0000${cueContract}`,
@@ -216,7 +237,9 @@ export function updateLocalizationMessageSourceViews(
         sourcePath,
         null,
         after.localization.usageNotes[id] ?? null,
-        oldView.dialogueCues,
+        oldView.dialogueCues && oldView.dialogueMarkup
+          ? { cues: oldView.dialogueCues, markup: oldView.dialogueMarkup }
+          : undefined,
         false,
       ),
     );
@@ -262,7 +285,9 @@ function localizationMessageViews(
       occurrence.sourcePath,
       occurrence.usedIn,
       project.localization.usageNotes[occurrence.id] ?? null,
-      occurrence.dialogueCues,
+      occurrence.dialogueCues && occurrence.text
+        ? { cues: occurrence.dialogueCues, markup: occurrence.text.markup }
+        : undefined,
       workflow && !occurrence.text,
     );
     const structuredView =
@@ -283,7 +308,7 @@ function localizationMessageViews(
               `${occurrence.text.markup}\u0000${occurrence.source}\u0000${(
                 occurrence.dialogueCues ?? []
               )
-                .map((cue) => `${cue.id}:${cue.position.offset}:${cue.position.order}`)
+                .map(cuePlacementFingerprint)
                 .join('|')}`,
             ),
           }
@@ -462,7 +487,7 @@ export function createLocalizationTranslation(
     acknowledgedGuidanceFingerprint: message.guidanceFingerprint,
     ...(message.dialogueCues === undefined
       ? {}
-      : { dialogueCues: message.dialogueCues.map((cue) => structuredClone(cue)) }),
+      : { dialogueCues: dialogueCuePlacements(message.dialogueCues) }),
     ...(options.provider === undefined ? {} : { provider: options.provider }),
     ...(options.model === undefined ? {} : { model: options.model }),
   };
