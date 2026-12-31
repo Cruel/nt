@@ -251,6 +251,7 @@ set(NOVELTEA_CONTENT_TEST_SOURCES
     core/player_profile_tests.cpp
     core/package_export_storage_tests.cpp
     core/displayed_text_tests.cpp
+    core/prepared_speech_tests.cpp
     core/rich_text_tests.cpp
     core/runtime_user_settings_tests.cpp
     render/material_asset_tests.cpp
@@ -757,6 +758,18 @@ noveltea_apply_policy_warnings(noveltea_runtime_cache_probe_tests)
 catch_discover_tests(noveltea_runtime_cache_probe_tests
     TEST_PREFIX "noveltea_runtime_cache::"
     PROPERTIES LABELS early-windows)
+
+add_executable(noveltea_speech_timing_tests tooling/speech_timing_tests.cpp)
+target_include_directories(noveltea_speech_timing_tests PRIVATE
+    "${CMAKE_SOURCE_DIR}/tools/project_authoring"
+    "${CMAKE_SOURCE_DIR}/engine/include")
+target_link_libraries(noveltea_speech_timing_tests PRIVATE
+    noveltea_project_authoring_session
+    noveltea_jsoncons
+    Catch2::Catch2WithMain
+)
+noveltea_apply_policy_warnings(noveltea_speech_timing_tests)
+catch_discover_tests(noveltea_speech_timing_tests TEST_PREFIX "noveltea_speech_timing::")
 
 if(TARGET noveltea_tooling_native)
     add_test(
@@ -1358,6 +1371,7 @@ foreach(_noveltea_test_target IN ITEMS
         noveltea_fixture_c_scrub_tests
         noveltea_daemon_tests
         noveltea_runtime_cache_probe_tests
+        noveltea_speech_timing_tests
         noveltea_tooling_tests
         noveltea_text_tests
         noveltea_asset_tests

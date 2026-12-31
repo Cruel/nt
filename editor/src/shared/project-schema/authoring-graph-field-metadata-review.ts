@@ -142,6 +142,8 @@ const REVIEWED_FIELD_EFFECT_CODES =
 const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = Object.freeze([
   // Speech synchronization changes executable cue content, including reference edges.
   [/^\/(?:scenes|dialogues)\/\*\/data\/.*\/speechSync$/, OWNER],
+  // Reveal policy decides which timing tracks are required and which are prepared.
+  [/^\/dialogues\/\*\/data\/.*\/revealSync(?:\/|$)/, OWNER],
   // Character Expression intensity beside each expressionId selection.
   [
     /^\/dialogues\/\*\/data\/blocks\/\*\/segments\/\*\/cues\/\*\/mutation\/(?:content\/)?weight$/,
@@ -288,6 +290,7 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   [/^\/bootstrapModule\//, OWNER],
   [/^\/assets\/\*\/data\/imageMetadata\//, OWNER],
   [/^\/assets\/\*\/data\/audioLoop\//, OWNER],
+  [/^\/assets\/\*\/data\/speechSidecar$/, OWNER],
   [/^\/assets\/\*\/data\/videoEncoding(?:\/|$)/, OWNER],
   [/^\/assets\/\*\/data\/videoSubtitles(?:\/|$)/, OWNER],
   [/^\/assets\/\*\/data\/videoMarkers(?:\/|$)/, OWNER],
@@ -1976,11 +1979,11 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
   Object.freeze({
     animations: 'bd5627ba',
     archetypes: '20458452',
-    assets: '7f7bef8e',
+    assets: '91e9461a',
     bootstrapModule: 'd01eb484',
     characters: '2990d131',
     compositions: '10994de0',
-    dialogues: '6503a1fb',
+    dialogues: '5f609b88',
     entrypoint: 'a61673d4',
     export: 'a3c1d6b3',
     inputActions: '3b0ea2c1',

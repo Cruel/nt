@@ -11,6 +11,7 @@ import {
   sourceMessageTrackingEntrySchema,
 } from '../../src/shared/project-schema/authoring-localization';
 import { traitDefinitionSchema } from '../../src/shared/project-schema/authoring-properties';
+import { speechSidecarSchema } from '../../src/shared/project-schema/authoring-speech';
 import { authoringTypographySchema } from '../../src/shared/project-schema/authoring-typography';
 import {
   editorChaptersStateSchema,
@@ -101,4 +102,5 @@ export const projectWorkspaceSourceSchemas = {
   WorkspaceLocalizationOrphans: localizationOrphansFragmentSchema,
   WorkspaceLocalizationLocale: localizationTranslationSchema,
   WorkspaceLocalizationAssets: localizationAssetsLocaleFragmentSchema,
+  WorkspaceSpeechSidecar: speechSidecarSchema,
 } as const;

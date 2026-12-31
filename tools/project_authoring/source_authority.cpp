@@ -770,6 +770,10 @@ SourceAuthority::Capture SourceAuthority::capture(const std::set<std::string>* h
                 (entry.path().extension() == ".yaml" || entry.path().extension() == ".json"))
                 add(relative);
         });
+    scan("speech", [&](const auto& entry, const std::string& relative) {
+        if ((entry.is_regular_file() || entry.is_symlink()) && entry.path().extension() == ".json")
+            add(relative);
+    });
     scan("records", [&](const auto& collection, const std::string& relative) {
         if (!collection.is_directory())
             throw std::runtime_error("Invalid records collection: " + relative);
@@ -1306,7 +1310,8 @@ bool SourceAuthority::fence(bool revoke_on_pending)
             directory_members_.contains(path) || path == "records" ||
             path.starts_with("records/") || path == "scripts" || path.starts_with("scripts/") ||
             path == "shaders" || path.starts_with("shaders/") || path == "workflows" ||
-            path.starts_with("workflows/") || path == "i18n" || path.starts_with("i18n/");
+            path.starts_with("workflows/") || path == "i18n" || path.starts_with("i18n/") ||
+            path == "speech" || path.starts_with("speech/");
         if (tracked) {
             if (revoke_on_pending)
                 coverage_lost();

@@ -11,6 +11,7 @@
 #include "embedded_material_registry.hpp"
 
 #include "source_authority.hpp"
+#include "speech_semantics.hpp"
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/render/shader_compiler.hpp>
 
@@ -402,6 +403,97 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
         return working->pin_source(relative, revisions.at(relative).as<std::string>(), bytes);
     }
     return sha256(bytes);
+}
+
+// Compiles the current tracks of each packaged recording. The authored JSON never enters a package.
+void prepare_runtime_speech(Json& artifact, const Json& project, const Json& revisions,
+                            const fs::path& root, const std::function<bool()>& cancelled,
+                            const fs::path& output_root,
+                            const WorkingRuntimePhysicalInputs* working)
+{
+    std::vector<std::string> recordings;
+    for (const auto& entry : artifact.at("fileEntries").array_range())
+        if ((entry.at("kind") == "audio" || entry.at("kind") == "prepared-audio") &&
+            project.at("assets")
+                .at(entry.at("assetId").as<std::string>())
+                .at("data")
+                .contains("speechSidecar"))
+            recordings.push_back(entry.at("assetId").as<std::string>());
+    if (recordings.empty())
+        return;
+    authoring::SpeechProject speech_project(
+        json_access::dump(project.at("localization")),
+        [&](std::string_view family, std::string_view id) -> std::optional<std::string> {
+            const auto* records = json_access::member(project, family);
+            const auto* record = records ? json_access::member(*records, id) : nullptr;
+            return record ? std::optional(json_access::dump(*record)) : std::nullopt;
+        });
+    // Adding a member can move the others, so do it before taking references.
+    if (!artifact.contains("diagnostics"))
+        artifact["diagnostics"] = Json::array();
+    auto& compiled = artifact.at("compiledProject");
+    std::vector<std::string> locales;
+    for (const auto& locale : compiled.at("localization").at("locales").array_range())
+        locales.push_back(locale.at("locale").as<std::string>());
+    for (const auto& id : recordings) {
+        if (cancelled && cancelled())
+            return;
+        const auto path = authoring::speech_sidecar_path(id);
+        const auto owner = "/speech/" + id;
+        const auto overlay = working ? working->overlays.find(path)
+                                     : std::map<std::string, std::string>::const_iterator{};
+        const bool has_overlay = working && overlay != working->overlays.end();
+        if (!revisions.contains(path) || revisions.at(path) == "absent" ||
+            (working && !has_overlay && working->deletions.contains(path)))
+            throw PreparationError("speech.sidecar.missing", owner,
+                                   "The Asset declares a Speech Sidecar, but " + path +
+                                       " does not exist.");
+        const auto bytes = has_overlay
+                               ? overlay->second
+                               : read_bytes(checked_source(root, path), 256ull * 1024 * 1024);
+        if (!authoring::source_revision_matches(bytes, revisions.at(path).as<std::string>()))
+            throw PreparationError("runtime-artifact.physical-source.stale", owner,
+                                   "The Speech Sidecar changed after admission.");
+        const auto parsed = authoring::parse_speech_sidecar(bytes);
+        if (!parsed.sidecar)
+            throw PreparationError("speech.sidecar.invalid", owner,
+                                   parsed.diagnostics.front().message);
+        const auto source =
+            project.at("assets").at(id).at("data").at("source").at("path").as<std::string>();
+        const auto prepared = authoring::prepare_speech(
+            speech_project, id, *parsed.sidecar, revisions.at(source).as<std::string>(), locales);
+        for (const auto& issue : prepared.diagnostics) {
+            if (issue.severity == "error")
+                throw PreparationError(issue.code, issue.path, issue.message);
+            artifact["diagnostics"].push_back(diagnostic(issue.code, issue.severity, issue.path,
+                                                         issue.message + " The track is omitted.",
+                                                         "Assets"));
+        }
+        if (!prepared.speech)
+            continue;
+        const auto encoded = core::encode_prepared_speech(*prepared.speech);
+        if (!encoded)
+            throw PreparationError("speech.prepared_invalid", owner,
+                                   "The timing of this recording is too large to package.");
+        const std::string_view payload(reinterpret_cast<const char*>(encoded.value().data()),
+                                       encoded.value().size());
+        const auto hash = sha256(payload);
+        Json file = Json::object({{"source", runtime_path_to_utf8(stage_content_file(
+                                                 output_root, "speech", payload, hash))},
+                                  {"packagePath", core::prepared_speech_path(id)},
+                                  {"storage", "compressed"},
+                                  {"expectedSha256", hash}});
+        artifact["packageOptions"]["fileEntries"].push_back(file);
+        file["kind"] = "prepared-speech";
+        file["assetId"] = id;
+        artifact["fileEntries"].push_back(std::move(file));
+        for (auto& asset : compiled.at("resources").at("assets").array_range())
+            if (asset.at("id") == id)
+                asset["speechTiming"] = true;
+        auto& count = artifact["manifestPreview"]["entryCount"];
+        count = count.as<std::size_t>() + 1;
+    }
+    artifact["gameplayJson"] = json_access::dump(compiled);
 }
 
 // The compiler records missing higher-priority Project include candidates
@@ -1133,6 +1225,10 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
                                      &media_leases, effective_working_height, media_options);
         if (stopped())
             return cancelled_result();
+        prepare_runtime_speech(artifact, admitted.at("project"), revisions, root, cancelled,
+                               output_root, working);
+        if (stopped())
+            return cancelled_result();
         timer.next(RuntimePreparationMetric::runtimePhysicalNoticesMicros);
         prepare_notices(artifact, admitted.at("project"), revisions, root);
         if (stopped())
@@ -1168,7 +1264,7 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
         };
         std::set<std::string> prepared_audio;
         for (auto& entry : artifact.at("fileEntries").array_range()) {
-            if (entry.at("kind") == "prepared-audio") {
+            if (entry.at("kind") == "prepared-audio" || entry.at("kind") == "prepared-speech") {
                 prepared_audio.insert(entry.at("packagePath").as<std::string>());
                 continue;
             }

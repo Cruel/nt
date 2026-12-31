@@ -19,6 +19,7 @@ Only the current format is read. Old JSON owners, a single-file Project and othe
 | `records/<collection>/<id>.yaml` | One record. The file name must match its `id` |
 | `records/layouts/<id>/layout.yaml` | A Layout, with `layout.rml`, `layout.rcss` and `layout.lua` beside it |
 | `scripts/`, `shaders/` | Lua and Shader source, identified by path. Files need no record |
+| `speech/<audio-asset-id>.json` | [Speech timing](../../engine/ASSET.md#speech-timing) of an Audio Asset that sets `speechSidecar`. Strict JSON, without a version of its own |
 | `assets/` | Asset bytes. The Asset record gives the exact path |
 | `workflows/` | ComfyUI workflows, owned by that service. Not Project content |
 | `.noveltea/`, `dist/` | Local state and output; ignored by Git |

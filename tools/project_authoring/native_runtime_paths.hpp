@@ -20,6 +20,20 @@ inline constexpr std::string_view prepared_audio_package_prefix = "assets/.prepa
     return extension == ".ogg" || extension == ".m4a";
 }
 
+// Where a package holds an Audio Asset. A recording with a Speech Sidecar always gets a path made
+// from its ID, because that path also locates its timing.
+[[nodiscard]] inline std::string
+packaged_audio_path(std::string_view asset_id, std::string_view source_path, bool speech_sidecar)
+{
+    if (requires_prepared_audio(source_path))
+        return std::string(prepared_audio_package_prefix) + std::string(asset_id) + ".flac";
+    const auto dot = source_path.rfind('.');
+    if (!speech_sidecar || dot == std::string_view::npos)
+        return std::string(source_path);
+    return std::string(prepared_audio_package_prefix) + std::string(asset_id) +
+           std::string(source_path.substr(dot));
+}
+
 // The runtime preparation wire and package paths are UTF-8, independently of
 // the host's native filesystem character encoding.
 inline std::filesystem::path runtime_path_from_utf8(std::string_view text)

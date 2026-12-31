@@ -53,6 +53,8 @@ file(GLOB_RECURSE NOVELTEA_FORMAT_SOURCES
     "${SOURCE_ROOT}/tools/editor_tool/native_cli_platform.hpp"
     "${SOURCE_ROOT}/tools/editor_tool/native_cli_platform_stage.cpp"
     "${SOURCE_ROOT}/tools/editor_tool/native_cli_platform_stage.hpp"
+    "${SOURCE_ROOT}/tools/editor_tool/native_cli_speech.cpp"
+    "${SOURCE_ROOT}/tools/editor_tool/native_cli_speech.hpp"
     "${SOURCE_ROOT}/tools/editor_tool/native_cli_web_shell.hpp"
     "${SOURCE_ROOT}/tools/editor_tool/native_cli_windows_pe.cpp"
     "${SOURCE_ROOT}/tools/editor_tool/native_cli_windows_pe.hpp"

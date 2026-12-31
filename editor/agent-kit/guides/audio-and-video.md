@@ -180,6 +180,16 @@ visual:
   on Skip, zeroed on Load/Rollback). Exposed via Scene `audio-filter`, Dialogue `audio-filter` cues,
   and `noveltea.audio.set_filter` / `clear_filter` / `filter_state` (not Stage Controllers).
 
+## Voice-timed text
+
+- An Audio Asset with `speechSidecar: true` owns `speech/<asset-id>.json`: strict JSON with the recording's
+  fingerprint and, per Dialogue Line, Voice Cue and text locale, markers that pair a recording time with a
+  displayed position. Do not write fingerprints by hand.
+- Run `noveltea speech generate <asset-id>` for a draft, `speech export` / `speech import` to use an outside
+  aligner, and `speech validate` to check. Mark corrected markers `locked: true`; later drafts keep them.
+- Editing the words, a `[say]` or the recording makes a track stale: a warning, and the track is left out. Set
+  `revealSync: {policy: required}` on the Voice Cue to make that an error, or `off` to ignore timing.
+
 ## Unified Speech Signal (`auto | voice | text`)
 
 - Two disposable per-frame signals tagged by speaker `CharacterId` and global `any`:

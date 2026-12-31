@@ -10,6 +10,7 @@
 #include <noveltea/core/json_access.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/core/typed_save_slot_store.hpp>
+#include <noveltea/core/prepared_speech.hpp>
 #include <noveltea/jobs/inline_job_executor.hpp>
 #include <noveltea/presentation/runtime_presentation_model.hpp>
 #include <noveltea/presentation/runtime_system_layouts.hpp>
@@ -346,6 +347,11 @@ make_running_game_input(Json gameplay, std::optional<Json> shader_materials,
         const auto package_path = runtime_package_entry_path(asset.path);
         entries.push_back(Json::object({{"path", package_path}, {"size", 0}}));
         files.push_back({package_path, 0, std::nullopt});
+        if (asset.speech_timing) {
+            const auto speech_path = prepared_speech_path(asset.id.text());
+            entries.push_back(Json::object({{"path", speech_path}, {"size", 0}}));
+            files.push_back({speech_path, 0, std::nullopt});
+        }
     }
 
     for (const auto& locale : decoded_project.value_if()->localization().locales) {

@@ -26,6 +26,9 @@ namespace noveltea::core {
 // Braces are Message syntax only when the Message declares arguments, as in realization.
 [[nodiscard]] bool message_has_arguments(std::string_view source);
 
+// An authored Message with each `{argument}` replaced by one placeholder character.
+[[nodiscard]] RichTextDocument authored_message_document(std::string_view source,
+                                                         bool has_arguments, TextMarkup markup);
 // The displayed units of an authored Message, where each `{argument}` is one unit.
 [[nodiscard]] std::vector<std::string>
 authored_message_units(std::string_view source, bool has_arguments, TextMarkup markup);

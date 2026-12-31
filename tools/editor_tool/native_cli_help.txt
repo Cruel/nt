@@ -59,6 +59,11 @@ Commands:
   localization view <locale> [--status <missing|current|outdated|needs-review|reviewed|human|ai|imported|unknown|attention>]
   localization accept <locale> <message-id>... [--dry-run]
   localization review <locale> <message-id>... [--dry-run]
+  speech export <audio-asset-id>
+  speech import <audio-asset-id> <file|-> [--replace] [--dry-run]
+  speech generate <audio-asset-id> [--dialogue <id>] [--line <id>] [--cue <id>] [--locale <text-locale>]...
+      [--replace] [--dry-run]
+  speech validate [<audio-asset-id>]
   asset audit
   asset inspect <id> [--provenance]  (Models: scenes, skins, morphs, clips, bindings)
   stage import-gltf <asset-id> <stage-id> [--mode top-level|whole-scene|selected]

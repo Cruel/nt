@@ -667,6 +667,10 @@ private:
     void reindex_asset_consumers(std::string_view asset_id);
     ValidationResult validate_working_localization() const;
     void append_text_source_diagnostics(RoomSessionSnapshot& state) const;
+    void append_speech_diagnostics(
+        RoomSessionSnapshot& state,
+        const std::function<std::optional<std::string>(std::string_view, std::string_view)>&
+            resolve) const;
     RoomSessionSnapshot snapshot_with_dirty_count(std::size_t* dirty_count) const;
     std::unique_ptr<RoomSession> source_;
     std::unique_ptr<SourceAuthority> source_authority_;
@@ -689,6 +693,8 @@ private:
     // while a healthy watcher (including inode watches for hard links) fences
     // the source; never admit this map from a persisted cache.
     std::map<std::string, std::pair<std::string, std::string>> exact_asset_proofs_;
+    // Content fingerprints of recordings with timing, keyed by path and physical revision.
+    mutable std::map<std::string, std::pair<std::string, std::string>> speech_recordings_;
     std::string cache_stage_json_;
     // The elected writer invokes this only at actual publication/shutdown,
     // after the same physical generation proof as the semantic snapshot.

@@ -72,12 +72,18 @@ bool message_has_arguments(std::string_view source)
     return found;
 }
 
+RichTextDocument authored_message_document(std::string_view source, bool has_arguments,
+                                           TextMarkup markup)
+{
+    bool found = false;
+    return displayed_document(
+        has_arguments ? atomize_arguments(source, found) : std::string(source), markup);
+}
+
 std::vector<std::string> authored_message_units(std::string_view source, bool has_arguments,
                                                 TextMarkup markup)
 {
-    bool found = false;
-    const auto document = displayed_document(
-        has_arguments ? atomize_arguments(source, found) : std::string(source), markup);
+    const auto document = authored_message_document(source, has_arguments, markup);
     std::vector<std::string> units;
     for (const auto& run : document.runs) {
         const auto starts = rich_text_grapheme_starts(run.text);

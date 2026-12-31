@@ -10,6 +10,7 @@ import {
   validateDialogueInterrupts,
 } from './authoring-dialogue-interrupts';
 import { entityIdSchema, expressionWeightSchema, layoutContractIdSchema } from './authoring-common';
+import { localeIdSchema } from './authoring-localization';
 import { narrativeRefsField } from './authoring-narrative-references';
 import {
   assetRefSchema,
@@ -200,6 +201,13 @@ const dialogueGestureCueSchema = strict({
   waitForCompletion: z.boolean(),
   skippable: z.boolean(),
 });
+export const revealSyncPolicyValues = ['auto', 'off', 'required'] as const;
+const dialogueRevealSyncSchema = strict({
+  policy: z.enum(revealSyncPolicyValues),
+  languagePairs: z
+    .array(strict({ voiceLocale: localeIdSchema, textLocale: localeIdSchema }))
+    .optional(),
+});
 const dialogueVoiceCueSchema = nativeOperation(
   'audio.dialogue-binding',
   strict({
@@ -215,6 +223,7 @@ const dialogueVoiceCueSchema = nativeOperation(
     skipBehavior: z.enum(audioSkipBehaviorValues),
     startMs: audioStartMsSchema.optional(),
     speechSync: z.boolean().optional(),
+    revealSync: dialogueRevealSyncSchema.optional(),
     duck: z.boolean().optional(),
   }).superRefine((value, context) =>
     validateAudioCueBinding({ ...value, purpose: value.kind }, context),
@@ -618,6 +627,7 @@ export const dialogueDataSchema = withSchemaDocumentation(
       'Dialogue cue position.start, position.end and position.order default to 0, absent and 0. start and end count displayed graphemes from zero: ActiveText tags count nothing, an icon counts one, and a Message argument counts one. end is exclusive and greater than start.',
       'Only speaker-expression and voice cues may set position.end. Cues at one start need distinct order values, Voice spans in one Line cannot overlap, and Expression spans in one Line cannot overlap.',
       'A speaker-expression cue with position.end is temporary and may set fadeInMs, fadeOutMs and easing, which default to 0, 0 and linear. Without position.end it changes the durable Expression and cannot fade.',
+      'Voice revealSync.policy controls text reveal from prepared timing tracks: auto (default) uses a matching track when one exists, off never does, and required makes a missing or stale track an error. required covers each language that has its own Voice recording, plus any languagePairs.',
       'Positions cannot exceed the displayed length of the Line. Lua text accepts only start 0 without an end.',
       'Sequence blocks admit at most one outgoing next edge and no choice edges; Choice blocks require at least one outgoing choice edge and admit no next edges; Redirect and Comment blocks cannot own outgoing edges.',
       'Interrupt route IDs are unique across the Dialogue. The first matching route wins, searching Line, Sequence, then Dialogue scope; a disabled scope hides its own and broader routes.',

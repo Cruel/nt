@@ -261,6 +261,9 @@ struct AssetResource {
     std::vector<VideoMarkerLocaleOverride> marker_overrides = {};
     // A direct Stage placement opts into this video's soundtrack.
     bool stage_video_audio = false;
+    // The package holds prepared speech timing for this recording. Its loss is then an error,
+    // while a recording without timing is ordinary.
+    bool speech_timing = false;
 };
 [[nodiscard]] inline std::optional<AudioLoopRange>
 resolve_audio_loop_range(const AssetResource& physical_asset,

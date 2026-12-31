@@ -132,4 +132,9 @@ void prepare_native_runtime_media(
     std::vector<PreparedMediaLease>* out_leases = nullptr, unsigned working_height = 0,
     const MediaPreparationOptions& options = {});
 
+// Decodes the first audio stream of one file to mono samples with the pinned FFmpeg.
+[[nodiscard]] std::vector<float> decode_mono_audio(const std::filesystem::path& source,
+                                                   std::uint32_t sample_rate,
+                                                   const MediaPreparationOptions& options = {});
+
 } // namespace noveltea::cli

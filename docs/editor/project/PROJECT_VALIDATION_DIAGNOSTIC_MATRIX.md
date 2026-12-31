@@ -80,6 +80,7 @@ In `tools/project_authoring/`:
 | `authoring.trait.*`, `authoring.variable.*`, `authoring.feature.*` | `property_semantics.cpp` |
 | `authoring.condition.*` | The file that checks the record holding the Condition |
 | `authoring.test.*` | `test_semantics.cpp` |
+| `speech.*` | `speech_semantics.cpp` |
 | `localization.*` | `localization_semantics.cpp` |
 | `authoring.lua.*`, `authoring.localization.*` | `source_analysis.cpp`; `authoring.rml.*` is in `room_session.cpp` |
 | `model.*` | `model_preparation.cpp`, `native_authoring_shared.cpp`, `native_runtime_physical.cpp` |
