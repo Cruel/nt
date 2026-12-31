@@ -77,7 +77,8 @@ Each node channel is computed in this order:
 3. Authored and desired overrides
 4. Motion Tracks, replace then additive
 5. IK, then gaze, then VRM constraints
-6. Disposable layer: Controller changes, pointer gaze, smoothing, blinking, speech, then springs
+6. Disposable layer: Controller changes, pointer gaze, smoothing, speech, blinking, Controller morph
+   weights, then springs
 
 Steps 1 to 5 are the **authoritative pose**. Step 6 is only drawn. If step 6 moves a constraint
 source, the affected constraints are recomputed for drawing only.
@@ -161,7 +162,9 @@ scaled at each vertex by `1 - mouth_override * mouth_mask / 255`. `morph_weights
 such as speech and blinks, and are never scaled. `RenderHost` caches a deformed buffer by both sets and the
 override, so a change to any of them rebuilds it. World bounds ignore the override and stay conservative.
 
-Nothing sends masked weights yet: every composed weight is still in `morph_weights`. `#1072` adds the split.
+`evaluate_sampled_model_morphs` makes the split while a Character speaks. Otherwise every weight stays in
+`morph_weights`. Weights that VRM expressions, speech or blinks add to are clamped to `[0, 1]`; only raw
+morph weights keep the `[-4, 4]` range.
 
 ## Tests
 

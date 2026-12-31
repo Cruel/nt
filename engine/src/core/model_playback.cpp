@@ -1481,6 +1481,27 @@ ModelPlayback::compose_morph_overrides(const ModelPlaybackCatalog& catalog,
     return pose;
 }
 
+namespace {
+bool apply_morph_overrides(const ModelPlaybackSampleSource& source,
+                           const ModelPoseOverrideStep& overrides, ModelMorphPose& morphs)
+{
+    for (const auto& [channel, weight] : overrides.morphs) {
+        const auto rest = source.morph_defaults.find(channel);
+        if (rest == source.morph_defaults.end() || !std::isfinite(weight))
+            return false;
+        auto value = weight;
+        if (const auto blend = overrides.morph_blends.find(channel);
+            blend != overrides.morph_blends.end()) {
+            const auto beneath = morphs.find(channel);
+            value = std::lerp(beneath == morphs.end() ? rest->second : beneath->second, weight,
+                              blend->second);
+        }
+        morphs.insert_or_assign(channel, std::clamp(value, -4.0f, 4.0f));
+    }
+    return true;
+}
+} // namespace
+
 std::optional<ModelComposedChannels>
 ModelPlayback::compose_steps(const ModelPlaybackSampleSource& source,
                              std::span<const ModelPoseCompositionStep> steps, bool visual) const
@@ -1528,18 +1549,28 @@ ModelPlayback::compose_steps(const ModelPlaybackSampleSource& source,
             if (entry.transform.scale || entry.additive_delta.scale)
                 channels.scale = next->local.scale;
         }
-        for (const auto& [channel, weight] : overrides.morphs) {
-            const auto rest = source.morph_defaults.find(channel);
-            if (rest == source.morph_defaults.end() || !std::isfinite(weight))
+        if (!apply_morph_overrides(source, overrides, result.morphs))
+            return std::nullopt;
+    }
+    return result;
+}
+
+std::optional<ModelMorphPose>
+ModelPlayback::compose_morph_steps(const ModelPlaybackSampleSource& source,
+                                   std::span<const ModelPoseCompositionStep> steps,
+                                   bool visual) const
+{
+    ModelMorphPose result;
+    for (const auto& step : steps) {
+        if (const auto* layer = std::get_if<ModelPoseLayerStep>(&step)) {
+            auto morphs =
+                compose_morph_layer(source.model, source.morph_tracks, source.morph_defaults,
+                                    layer->layer, std::move(result), visual);
+            if (!morphs)
                 return std::nullopt;
-            auto value = weight;
-            if (const auto blend = overrides.morph_blends.find(channel);
-                blend != overrides.morph_blends.end()) {
-                const auto beneath = result.morphs.find(channel);
-                value = std::lerp(beneath == result.morphs.end() ? rest->second : beneath->second,
-                                  weight, blend->second);
-            }
-            result.morphs.insert_or_assign(channel, std::clamp(value, -4.0f, 4.0f));
+            result = std::move(*morphs);
+        } else if (!apply_morph_overrides(source, std::get<ModelPoseOverrideStep>(step), result)) {
+            return std::nullopt;
         }
     }
     return result;

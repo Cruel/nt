@@ -7119,7 +7119,7 @@ Result<WorldStageOutputFrame, Diagnostics> evaluate_world_output(
                 std::map<std::uint32_t, ModelMaterialExpressionSample> visual_materials;
                 std::map<std::uint32_t, std::shared_ptr<const std::vector<Mat4>>> skin_palettes;
                 std::set<std::uint32_t> hidden_model_nodes;
-                ModelMorphPose visual_morphs;
+                ModelMorphPose visual_morphs, masked_morphs;
                 if (const auto input = samples.model_pose_inputs.find(node.occurrence);
                     input != samples.model_pose_inputs.end()) {
                     if (!input->second || !input->second->model || !input->second->mesh_bounds)
@@ -7245,7 +7245,9 @@ Result<WorldStageOutputFrame, Diagnostics> evaluate_world_output(
                         source.character_expression_fade || disposable_morphs || model->gaze ||
                         source.gaze || !model->ik.empty() || !source.ik.empty() ||
                         !source.automatic_nodes.empty() || !source.blink_morphs.empty() ||
-                        !source.automatic_morphs.empty() || !source.automatic_expressions.empty()) {
+                        !source.automatic_morphs.empty() || !source.speech_morphs.empty() ||
+                        !source.speech_fallback_morphs.empty() ||
+                        !source.automatic_expressions.empty() || source.mouth.amount > 0) {
                         auto evaluated = evaluate_sampled_model_pose(
                             *model, node.occurrence, samples, identity_matrix, disposable, true,
                             &targets, &gaze_channels);
@@ -7253,8 +7255,9 @@ Result<WorldStageOutputFrame, Diagnostics> evaluate_world_output(
                             return Result::failure({evaluated.error()});
                         visual_pose = std::move(evaluated).value();
                     }
-                    auto morphs = evaluate_sampled_model_morphs(
-                        *model, node.occurrence, samples, true, &gaze_channels, &visual_materials);
+                    auto morphs = evaluate_sampled_model_morphs(*model, node.occurrence, samples,
+                                                                true, &gaze_channels,
+                                                                &visual_materials, &masked_morphs);
                     if (!morphs)
                         return Result::failure({morphs.error()});
                     visual_morphs = std::move(morphs).value();
@@ -7355,29 +7358,48 @@ Result<WorldStageOutputFrame, Diagnostics> evaluate_world_output(
                                 part.bounds = bounds->second;
                         }
                     }
-                    for (const auto& [channel, weight] : visual_morphs)
-                        if (channel.node == part.node)
-                            part.morph_weights.insert_or_assign(channel.target, weight);
+                    part.masked_morph_weights.clear();
+                    part.mouth_override = 0;
+                    for (const auto& [channel, weight] : visual_morphs) {
+                        if (channel.node != part.node)
+                            continue;
+                        const auto yielding = masked_morphs.find(channel);
+                        const bool splits = yielding != masked_morphs.end();
+                        part.morph_weights.insert_or_assign(
+                            channel.target, splits ? weight - yielding->second : weight);
+                        if (splits)
+                            part.masked_morph_weights.emplace(channel.target, yielding->second);
+                    }
+                    if (const auto input = samples.model_pose_inputs.find(node.occurrence);
+                        !part.masked_morph_weights.empty() &&
+                        input != samples.model_pose_inputs.end())
+                        part.mouth_override = std::min(input->second->mouth.amount, 1.f);
                     if (prepared_model && !part.skin_matrices) {
                         // Primitive bounds remain mesh-local until draw.world is applied.
                         // Use the immutable per-primitive envelope, not a shared mesh center.
-                        for (const auto& [target, weight] : part.morph_weights) {
+                        const auto widen = [&](std::uint32_t target, float weight) {
                             const auto& targets = prepared_model->meshes[part.mesh].morph_targets;
                             if (target >= targets.size())
-                                return fail<WorldStageOutputFrame>("model.pose_invalid",
-                                                                   "Invalid Model morph target.");
+                                return false;
                             const auto& delta = part.primitive_bounds
                                                     ? part.primitive_bounds->morph_deltas[target]
                                                     : targets[target].position_deltas;
                             if (!delta || weight == 0)
-                                continue;
+                                return true;
                             for (std::size_t axis = 0; axis < 3; ++axis) {
                                 const auto a = delta->min[axis] * weight;
                                 const auto b = delta->max[axis] * weight;
                                 part.bounds.min[axis] += std::min(a, b);
                                 part.bounds.max[axis] += std::max(a, b);
                             }
-                        }
+                            return true;
+                        };
+                        for (const auto* weights :
+                             {&part.morph_weights, &part.masked_morph_weights})
+                            for (const auto& [target, weight] : *weights)
+                                if (!widen(target, weight))
+                                    return fail<WorldStageOutputFrame>(
+                                        "model.pose_invalid", "Invalid Model morph target.");
                     }
                     const auto& a = part.bounds.min;
                     const auto& b = part.bounds.max;
@@ -8316,7 +8338,8 @@ DiagnosticResult<ModelMorphPose>
 evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
                               const StageEvaluationSamples& samples, bool visual,
                               const ModelHumanoidChannels* humanoid,
-                              std::map<std::uint32_t, ModelMaterialExpressionSample>* materials)
+                              std::map<std::uint32_t, ModelMaterialExpressionSample>* materials,
+                              ModelMorphPose* masked_output)
 {
     using R = DiagnosticResult<ModelMorphPose>;
     const auto found = samples.model_pose_inputs.find(occurrence);
@@ -8332,11 +8355,17 @@ evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
             return R::failure({"model.pose_invalid", "Nonfinite Model morph default."});
         weight = std::clamp(weight, -4.0f, 4.0f);
     }
+    // The Expression's share of `pose`. A later absolute write takes the channel over.
+    const bool yields = visual && input.mouth.amount > 0;
+    auto masked = yields ? input.mouth.expression_morphs : ModelMorphPose{};
+    bool above_expression = false;
     const auto apply_channels = [&](const ModelMorphPose& channels) {
         for (const auto& [channel, weight] : channels) {
             if (!pose.contains(channel) || !std::isfinite(weight))
                 return false;
             pose.insert_or_assign(channel, std::clamp(weight, -4.0f, 4.0f));
+            if (above_expression)
+                masked.erase(channel);
         }
         return true;
     };
@@ -8358,8 +8387,10 @@ evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
                     return false;
                 if (additive)
                     deltas[channel] += weight;
-                else
+                else {
                     current->second = static_cast<float>(std::clamp(weight, -4.0, 4.0));
+                    masked.erase(channel);
+                }
             }
         }
         for (const auto& [channel, delta] : deltas) {
@@ -8379,9 +8410,10 @@ evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
         return values == motion.end() || apply_keys(values->second, additive);
     };
     const auto inputs = samples.inputs.find(occurrence);
-    if (!apply_channels(visual && input.visual_clip_morphs ? *input.visual_clip_morphs
-                                                           : input.clip_morphs) ||
-        !apply_keys(model.morph_weights) ||
+    const bool clips_applied = apply_channels(
+        visual && input.visual_clip_morphs ? *input.visual_clip_morphs : input.clip_morphs);
+    above_expression = true;
+    if (!clips_applied || !apply_keys(model.morph_weights) ||
         (inputs != samples.inputs.end() && !apply_keys(inputs->second.morph_weights)) ||
         !apply_keys(input.morph_weights) || !apply_motion(samples.model_morph_motion_replace) ||
         !apply_motion(samples.model_morph_motion_finite) ||
@@ -8390,16 +8422,19 @@ evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
     if (visual)
         if (const auto controller = samples.controllers.find(occurrence);
             controller != samples.controllers.end())
-            if (!apply_channels(controller->second.model_clip_morphs) ||
-                !apply_keys(controller->second.model_morph_weights))
+            if (!apply_channels(controller->second.model_clip_morphs))
                 return R::failure({"model.pose_invalid", "Invalid disposable Model morph pose."});
     if (visual) {
-        for (const auto& [channel, weight] : input.blink_morphs) {
+        // Everything an Expression, a viseme or a blink accumulates on ends inside [0, 1].
+        std::set<ModelMorphChannel> accumulated;
+        const auto accumulate = [&](ModelMorphChannel channel, float delta) {
             const auto current = pose.find(channel);
-            if (current == pose.end() || !std::isfinite(weight))
-                return R::failure({"model.pose_invalid", "Invalid automatic blink morph."});
-            current->second = std::clamp(std::max(current->second, weight), 0.f, 1.f);
-        }
+            if (current == pose.end())
+                return false;
+            current->second += delta;
+            accumulated.insert(channel);
+            return true;
+        };
         if (!apply_channels(input.automatic_morphs))
             return R::failure({"model.pose_invalid", "Invalid automatic Model morph pose."});
         if (input.model && input.model->vrm) {
@@ -8429,10 +8464,11 @@ evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
                     desired.insert_or_assign(name, weight);
             for (const auto& [name, weight] : input.automatic_expressions)
                 desired[name] = std::max(desired[name], weight);
-            const auto expressions = vrm::evaluate_expressions(
-                *input.model->vrm, desired,
-                model.character ? model.character->blink_policy
-                                : CharacterExpressionBlinkPolicy::Inherit);
+            const auto expressions =
+                vrm::evaluate_expressions(*input.model->vrm, desired,
+                                          model.character ? model.character->blink_policy
+                                                          : CharacterExpressionBlinkPolicy::Inherit,
+                                          model.character.has_value(), input.automatic_expressions);
             if (materials) {
                 auto sampled = vrm::sample_expression_materials(*input.model, expressions);
                 if (!sampled)
@@ -8472,12 +8508,68 @@ evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
                 };
                 return contains(model.morph_weights) || contains(input.morph_weights);
             };
-            for (const auto& [channel, delta] : expressions.morphs)
-                if (const auto current = pose.find(channel);
-                    current != pose.end() && !explicit_morph(channel))
-                    current->second = std::clamp(current->second + delta, -4.f, 4.f);
+            for (const auto& [channel, delta] : expressions.morphs) {
+                const auto found = expressions.automatic_morphs.find(channel);
+                const auto automatic =
+                    found == expressions.automatic_morphs.end() ? 0.f : found->second;
+                if (automatic != 0)
+                    (void)accumulate(channel, automatic);
+                if (!explicit_morph(channel) && accumulate(channel, delta - automatic) && yields)
+                    masked[channel] += delta - automatic;
+            }
         }
+        for (const auto& [channel, weight] : input.speech_morphs)
+            if (!std::isfinite(weight) || !accumulate(channel, weight))
+                return R::failure({"model.pose_invalid", "Invalid automatic speech morph."});
+        const auto raise = [&](const ModelMorphPose& channels) {
+            for (const auto& [channel, weight] : channels) {
+                const auto current = pose.find(channel);
+                if (current == pose.end() || !std::isfinite(weight))
+                    return false;
+                // An automatic clip owns the channels it writes.
+                if (input.automatic_morphs.contains(channel))
+                    continue;
+                current->second = std::max(current->second, weight);
+                accumulated.insert(channel);
+            }
+            return true;
+        };
+        if (!raise(input.speech_fallback_morphs))
+            return R::failure({"model.pose_invalid", "Invalid automatic speech morph."});
+        if (!raise(input.blink_morphs))
+            return R::failure({"model.pose_invalid", "Invalid automatic blink morph."});
+        const auto whole = [&](ModelMorphChannel channel) {
+            return input.mouth.channels && input.mouth.channels->contains(channel);
+        };
+        for (auto entry = masked.begin(); entry != masked.end();) {
+            if (whole(entry->first)) {
+                pose[entry->first] -= entry->second * std::min(input.mouth.amount, 1.f);
+                entry = masked.erase(entry);
+            } else if (!input.mouth.auto_mask || entry->second == 0) {
+                entry = masked.erase(entry);
+            } else {
+                ++entry;
+            }
+        }
+        for (const auto channel : accumulated) {
+            auto& total = pose[channel];
+            const auto part = masked.find(channel);
+            if (part == masked.end()) {
+                total = std::clamp(total, 0.f, 1.f);
+                continue;
+            }
+            // Speech and blink keep their weight; the Expression gives way at the limit.
+            const auto rest = std::clamp(total - part->second, 0.f, 1.f);
+            part->second = std::clamp(part->second, -rest, 1 - rest);
+            total = rest + part->second;
+        }
+        if (const auto controller = samples.controllers.find(occurrence);
+            controller != samples.controllers.end() &&
+            !apply_keys(controller->second.model_morph_weights))
+            return R::failure({"model.pose_invalid", "Invalid disposable Model morph pose."});
     }
+    if (masked_output)
+        *masked_output = std::move(masked);
     return R::success(std::move(pose));
 }
 

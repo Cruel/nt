@@ -5,6 +5,7 @@
 #include "noveltea/core/reactive_driver.hpp"
 #include "noveltea/core/spatial_math.hpp"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 
@@ -88,6 +89,35 @@ struct CharacterSpeechMorphState {
 void apply_character_speech_morphs(std::map<std::string, double>& weights,
                                    const std::map<std::string, double>& amplitudes,
                                    double envelope);
+
+struct CharacterMouthSettings {
+    // Absent selects the asymmetric default; 0 follows the track exactly.
+    std::optional<std::uint32_t> smooth_ms = std::nullopt;
+    double loudness_emphasis = 0.35;
+};
+struct CharacterMouthInput {
+    VisemeWeights visemes = {};
+    bool speaking = false;
+    std::optional<double> rms = std::nullopt; // loudness of the Voice that owns `visemes`
+};
+struct CharacterMouthSample {
+    // Ready to project. `PP` is the forced closure, already applied to every other viseme.
+    VisemeWeights visemes = {};
+    float speaking_presence = 0;
+    float closure = 0;
+    bool operator==(const CharacterMouthSample&) const = default;
+};
+struct CharacterMouthState {
+    std::array<ReactiveScalarChannel, viseme_count> visemes = {};
+    ReactiveScalarChannel presence = {};
+    CharacterMouthSample sample = {};
+};
+// Open visemes share a budget of 1. Closure comes after smoothing and loudness, so a full `PP`
+// leaves no opening whatever came before it.
+[[nodiscard]] CharacterMouthSample
+step_character_mouth(CharacterMouthState& state, const CharacterMouthSettings& settings,
+                     const CharacterMouthInput& input, double dt_seconds,
+                     bool gameplay_paused = false, bool reset = false);
 
 struct CharacterSpeechClipState {
     SpeechSpeakingState gate;

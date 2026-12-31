@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <set>
 #include <optional>
 #include <span>
 #include <string>
@@ -229,9 +230,10 @@ public:
         return m_session_generation;
     }
     [[nodiscard]] VnPlaybackFrame vn_playback_frame() const;
-    [[nodiscard]] core::SpeechSignalFrame take_speech_frame(bool gameplay_paused)
+    [[nodiscard]] core::SpeechSignalFrame
+    take_speech_frame(bool gameplay_paused, const std::set<core::CharacterId>& talking_models = {})
     {
-        auto frame = m_runtime_audio_adapter.take_speech_frame();
+        auto frame = m_runtime_audio_adapter.take_speech_frame(talking_models);
         m_dependencies.runtime_ui.append_speech_signal(frame, gameplay_paused);
         return frame;
     }

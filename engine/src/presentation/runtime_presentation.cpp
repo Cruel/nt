@@ -380,6 +380,7 @@ struct ActorSource {
     std::optional<PresentationOwner> desired_owner;
     double expression_weight = 1.0;
     std::optional<ExpressionChannel> expression_channel = std::nullopt;
+    bool speaker_sync = true;
 };
 
 template<class SemanticEntry>
@@ -659,6 +660,8 @@ std::optional<PresentationActorModel> resolve_actor_model(
                                    .expression_smoothing = header.expression_smoothing,
                                    .blink = header.blink,
                                    .speaking = header.speaking,
+                                   .mouth_morphs = header.mouth_morphs,
+                                   .auto_mouth_mask = header.auto_mouth_mask,
                                    .actor_speaking = speaking,
                                    .pose_id = pose_id,
                                    .expression_id = expression_id,
@@ -726,6 +729,7 @@ std::optional<PresentationActorModel> resolve_actor_model(
         const auto& patch = *expr->model;
         semantic.expression_fade_ms = patch.fade_ms;
         semantic.blink_policy = patch.blink_policy;
+        semantic.mouth_policy = patch.mouth_policy;
         for (const auto& channel :
              blend_expression_channels(underlying ? &underlying->expression_weights : nullptr,
                                        patch.expression_weights, expression_weight)) {
@@ -872,7 +876,8 @@ void append_actor(const CompiledProject& project, const runtime::RuntimeWorld& w
                                               actor.speaking,
                                               std::move(model),
                                               actor.expression_weight,
-                                              actor.expression_channel});
+                                              actor.expression_channel,
+                                              actor.speaker_sync});
 }
 
 Result<PresentationEnvironmentInstanceId, Diagnostics>
@@ -1957,17 +1962,27 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
             append_actor(
                 project, world,
                 ActorSource{
-                    ScopedActorKey{std::move(*instance.value_if())}, slot_state.value->character,
-                    slot_state.value->profile_id, slot_state.value->pose_id,
+                    ScopedActorKey{std::move(*instance.value_if())},
+                    slot_state.value->character,
+                    slot_state.value->profile_id,
+                    slot_state.value->pose_id,
                     temporary ? temporary->expression_id : slot_state.value->expression_id,
-                    slot_state.value->appearance_id, character->defaults.idle_id,
+                    slot_state.value->appearance_id,
+                    character->defaults.idle_id,
                     ActorLogicalPlacement{slot_state.value->position, slot_state.value->offset,
                                           slot_state.value->scale},
-                    std::nullopt, std::nullopt, order, true, slot_state.value->visible, true,
-                    speaking, true,
+                    std::nullopt,
+                    std::nullopt,
+                    order,
+                    true,
+                    slot_state.value->visible,
+                    true,
+                    speaking,
+                    true,
                     DialoguePresentationOwner{dialogue_frame->frame_id, dialogue_frame->dialogue},
                     temporary ? temporary->expression_weight : slot_state.value->expression_weight,
-                    std::move(channel)},
+                    std::move(channel),
+                    slot_definition->speaker_sync},
                 result, diagnostics);
         }
     }

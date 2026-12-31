@@ -226,6 +226,70 @@ void apply_character_speech_morphs(std::map<std::string, double>& weights,
         weights[key] = std::clamp(amplitude * envelope, 0.0, 1.0);
 }
 
+namespace {
+void share_open_visemes(VisemeWeights& weights)
+{
+    float total = 0;
+    for (std::size_t i = 0; i < viseme_count; ++i)
+        if (i != static_cast<std::size_t>(Viseme::sil) && i != static_cast<std::size_t>(Viseme::PP))
+            total += weights[i];
+    if (total <= 1)
+        return;
+    for (std::size_t i = 0; i < viseme_count; ++i)
+        if (i != static_cast<std::size_t>(Viseme::sil) && i != static_cast<std::size_t>(Viseme::PP))
+            weights[i] /= total;
+}
+} // namespace
+
+CharacterMouthSample step_character_mouth(CharacterMouthState& state,
+                                          const CharacterMouthSettings& settings,
+                                          const CharacterMouthInput& input, double dt,
+                                          bool gameplay_paused, bool reset)
+{
+    constexpr double open_ms = 15, release_ms = 30, presence_onset_ms = 35,
+                     presence_release_ms = 150;
+    // RMS that leaves a shape unchanged; ordinary speech sits on both sides of it.
+    constexpr double neutral_rms = 0.125;
+    constexpr auto sil = static_cast<std::size_t>(Viseme::sil);
+    constexpr auto pp = static_cast<std::size_t>(Viseme::PP);
+    if (reset) {
+        state = {};
+        return state.sample;
+    }
+    if (gameplay_paused)
+        return state.sample;
+    auto target = input.visemes;
+    for (auto& weight : target)
+        weight = std::isfinite(weight) ? std::clamp(weight, 0.f, 1.f) : 0.f;
+    share_open_visemes(target);
+    const float closure = target[pp];
+    float loudness = 1;
+    if (input.rms && std::isfinite(*input.rms))
+        loudness = static_cast<float>(1 + std::clamp(settings.loudness_emphasis, 0.0, 1.0) *
+                                              (std::clamp(*input.rms / neutral_rms, 0.0, 2.0) - 1));
+    auto& visemes = state.sample.visemes;
+    for (std::size_t i = 0; i < viseme_count; ++i) {
+        if (i == pp)
+            continue;
+        auto& channel = state.visemes[i];
+        const double smooth_ms = settings.smooth_ms                         ? *settings.smooth_ms
+                                 : target[i] > channel.value || closure > 0 ? open_ms
+                                                                            : release_ms;
+        (void)step_smooth_damp_scalar(channel, target[i], smooth_ms, nonnegative_delta(dt));
+        visemes[i] = std::clamp(channel.value * (i == sil ? 1.f : loudness), 0.f, 1.f);
+    }
+    share_open_visemes(visemes);
+    for (auto& weight : visemes)
+        weight *= 1 - closure;
+    visemes[pp] = closure;
+    state.sample.closure = closure;
+    (void)step_smooth_damp_scalar(state.presence, input.speaking ? 1.f : 0.f,
+                                  input.speaking ? presence_onset_ms : presence_release_ms,
+                                  nonnegative_delta(dt));
+    state.sample.speaking_presence = std::clamp(state.presence.value, 0.f, 1.f);
+    return state.sample;
+}
+
 bool step_character_speech_clip(CharacterSpeechClipState& state, SpeechSyncMode mode,
                                 double voice_threshold, SpeechSignalSample signal,
                                 bool actor_speaking, double dt, bool gameplay_paused, bool reset)

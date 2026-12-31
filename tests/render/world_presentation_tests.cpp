@@ -1646,7 +1646,8 @@ TEST_CASE("Character VRMA and automatic VRM expressions arbitrate once after pic
     CHECK(visual.value().at({0, 0}) == Catch::Approx(.4));
     CHECK(visual.value().at({0, 1}) == Catch::Approx(.25));
     CHECK(visual.value().at({0, 2}) == 0);
-    CHECK(visual.value().at({0, 3}) == (expected * .75f >= .5f ? 1 : 0));
+    // `happy` asks to blend the mouth out, but a Character always speaks.
+    CHECK(visual.value().at({0, 3}) == (expected >= .5f ? 1 : 0));
     CHECK(visual.value().at({0, 4}) == Catch::Approx(.5));
     REQUIRE(materials.size() == 1);
     REQUIRE(materials.at(0).colors[0]);
@@ -1661,6 +1662,185 @@ TEST_CASE("Character VRMA and automatic VRM expressions arbitrate once after pic
     REQUIRE(stage_detail::sample_character_model_automatic(state, model, key, inputs, clock, speech,
                                                            true));
     CHECK(inputs.automatic_expressions.empty());
+}
+
+TEST_CASE("Character speech shapes the mouth above every Expression",
+          "[character][viseme][stage-backend]")
+{
+    using namespace std::chrono_literals;
+    const bool vrm = GENERATE(true, false);
+    const auto policy =
+        GENERATE(CharacterExpressionMouthPolicy::Override, CharacterExpressionMouthPolicy::Blend);
+    const bool overrides = policy == CharacterExpressionMouthPolicy::Override;
+    CAPTURE(vrm, overrides);
+    const auto hero = id<CharacterId>("hero");
+    const auto other = id<CharacterId>("other");
+    // 0: mouth opening, 1: whole-face shock, 2: shock's own mouth shape.
+    constexpr ModelMorphChannel aa{0, 0}, face{0, 1}, jaw{0, 2};
+    Model model{id<AssetId>("avatar"), {0, std::nullopt, false, {}}, {}, {}};
+    auto& catalog = model.playback_catalog.emplace(ModelPlaybackCatalog{{}, {}, {true}});
+    catalog.morph_channels = {aa, face, jaw};
+    catalog.morph_keys = {{"vrc.v_aa", {aa}}, {"shock", {face}}, {"mouth_shock", {jaw}}};
+    auto& semantic = model.character.emplace(
+        CharacterModelPresentation{hero, id<CharacterPresentationProfileId>("world")});
+    semantic.mouth_policy = policy;
+    semantic.speaking = compiled::CharacterModelSpeaking{};
+    auto prepared = std::make_shared<PreparedModel>();
+    prepared->nodes.resize(1);
+    prepared->nodes[0].rest_trs = Transform{};
+    if (vrm) {
+        catalog.morph_keys.erase("vrc.v_aa");
+        catalog.vrm_expression_keys = std::set<std::string>{"aa", "shock"};
+        auto& expressions = prepared->vrm.emplace().expressions;
+        expressions["aa"].morph_binds.push_back({0, 0, 1});
+        expressions["shock"].override_mouth = ModelExpressionOverride::Block;
+        expressions["shock"].morph_binds = {{0, 1, 1}, {0, 2, 1}};
+        model.expression_weights["shock"] = 1;
+    } else {
+        semantic.expression.morphs = {{face, 1}, {jaw, 1}};
+    }
+    ModelPoseInputs inputs{
+        prepared, std::make_shared<std::vector<std::optional<PreparedModelBounds>>>(), {}, {}, {}};
+    inputs.morph_defaults = {{aa, 0}, {face, 0}, {jaw, 0}};
+    auto initial = initial_character_model_playback(model);
+    REQUIRE(initial);
+    REQUIRE(sample_character_model_playback_inputs(inputs, semantic, initial.value()));
+    RealizedStageFrame::CharacterModelPlayback state{semantic, initial.value(), initial.value()};
+    const StageNodeKey key{{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                            id<StageMountSlotId>("main")},
+                           {{}, {id<StageNodeId>("hero")}}};
+    const auto occurrence = StageOccurrenceId::from_number(1);
+    RuntimeClockUpdate clock;
+    const auto voice = [&](std::initializer_list<std::pair<Viseme, float>> shape,
+                           std::optional<double> rms = .125) {
+        SpeechSignalFrame speech;
+        auto& sample = speech.voices[hero];
+        sample.rms = rms;
+        sample.visemes.emplace();
+        for (const auto& [viseme, weight] : shape)
+            (*sample.visemes)[static_cast<std::size_t>(viseme)] = weight;
+        return speech;
+    };
+    const auto step = [&](const SpeechSignalFrame& speech, std::chrono::milliseconds dt) {
+        clock.gameplay_time += dt;
+        REQUIRE(stage_detail::sample_character_model_automatic(state, model, key, inputs, clock,
+                                                               speech, false));
+    };
+    StageEvaluationSamples samples;
+    // What a fully masked mouth vertex and an unmasked eye vertex receive.
+    struct Pose {
+        ModelMorphPose mouth, eyes;
+    };
+    const auto pose = [&] {
+        samples.model_pose_inputs.insert_or_assign(occurrence,
+                                                   std::make_shared<const ModelPoseInputs>(inputs));
+        ModelMorphPose masked;
+        const auto total = evaluate_sampled_model_morphs(model, occurrence, samples, true, nullptr,
+                                                         nullptr, &masked);
+        REQUIRE(total);
+        Pose result{total.value(), total.value()};
+        for (const auto& [channel, weight] : masked)
+            result.mouth[channel] =
+                total.value().at(channel) - weight + weight * (1 - inputs.mouth.amount);
+        for (const auto& [_, weight] : total.value())
+            CHECK((weight >= 0 && weight <= 1));
+        return result;
+    };
+    const auto check_closed = [&] {
+        const auto closed = pose();
+        CHECK(closed.mouth.at(aa) == 0);
+        CHECK(closed.mouth.at(face) == 0);
+        CHECK(closed.mouth.at(jaw) == 0);
+        CHECK(closed.eyes.at(face) == 1);
+    };
+    step(voice({{Viseme::sil, 1}}), 0ms);
+    CHECK(pose().mouth.at(face) == 1);
+
+    SECTION("sil to PP to aa closes during the onset")
+    {
+        step(voice({{Viseme::PP, 1}}), 1ms);
+        CHECK(state.mouth.sample.speaking_presence < .1f);
+        check_closed();
+        for (int i = 0; i < 40; ++i)
+            step(voice({{Viseme::aa, 1}}), 16ms);
+        CHECK(pose().mouth.at(aa) == Catch::Approx(1));
+        CHECK(pose().mouth.at(face) == Catch::Approx(overrides ? 0 : 1).margin(.01));
+        CHECK(pose().mouth.at(jaw) == Catch::Approx(overrides ? 0 : 1).margin(.01));
+        CHECK(pose().eyes.at(face) == 1);
+    }
+    SECTION("aa to PP to aa closes over open filters")
+    {
+        for (int i = 0; i < 20; ++i)
+            step(voice({{Viseme::aa, 1}}, .25), 16ms);
+        CHECK(pose().mouth.at(aa) == Catch::Approx(1));
+        step(voice({{Viseme::PP, 1}}, .25), 1ms);
+        check_closed();
+        step(voice({{Viseme::PP, .5f}}), 1ms);
+        CHECK(pose().mouth.at(aa) > 0);
+        step(voice({{Viseme::aa, 1}}), 16ms);
+        CHECK(pose().mouth.at(aa) > .5f);
+
+        // A pause holds the mouth, even under an unscaled Voice.
+        const auto held = pose();
+        clock.gameplay_paused = true;
+        step(voice({{Viseme::PP, 1}}), 0ms);
+        CHECK(pose().mouth == held.mouth);
+        clock.gameplay_paused = false;
+
+        // A stopped Voice lets the mouth go smoothly; a session reset clears it.
+        SpeechSignalFrame stopped;
+        stopped.reset_speaker(hero);
+        step(stopped, 16ms);
+        CHECK(pose().mouth.at(aa) > 0);
+        CHECK(state.mouth.sample.speaking_presence > .5f);
+        step(SpeechSignalFrame{.reset_all = true}, 16ms);
+        CHECK(pose().mouth.at(aa) == 0);
+        CHECK(pose().mouth.at(face) == 1);
+        CHECK(inputs.mouth.amount == 0);
+    }
+    SECTION("sync modes and an unknown position choose the source")
+    {
+        auto speech = voice({{Viseme::aa, 1}});
+        speech.include_voice(other, 1);
+        speech.include_text(hero, .8);
+        state.semantic.speaking->viseme_smooth_ms = 0;
+        const auto opened = [&](SpeechSyncMode mode, const SpeechSignalFrame& frame) {
+            state.semantic.speaking->sync_mode = mode;
+            step(frame, 16ms);
+            return pose().mouth.at(aa);
+        };
+        CHECK(opened(SpeechSyncMode::Auto, speech) == Catch::Approx(1));
+        CHECK(opened(SpeechSyncMode::Voice, speech) == Catch::Approx(1));
+        CHECK(opened(SpeechSyncMode::Text, speech) == Catch::Approx(.8));
+        state.semantic.actor_speaking = true;
+        CHECK(opened(SpeechSyncMode::Always, {}) == Catch::Approx(1));
+        // The louder overlapping signal of the same speaker must not leak in.
+        speech.voices.at(hero) = {.3, std::nullopt};
+        speech.include_voice(hero, .9);
+        CHECK(opened(SpeechSyncMode::Auto, speech) == Catch::Approx(.3));
+        speech.voices.clear();
+        speech.speakers.clear();
+        speech.include_text(hero, .8);
+        CHECK(opened(SpeechSyncMode::Voice, speech) == 0);
+        CHECK(opened(SpeechSyncMode::Auto, speech) == Catch::Approx(.8));
+        state.semantic.speaker_sync = false;
+        CHECK(opened(SpeechSyncMode::Auto, voice({{Viseme::aa, 1}})) == 0);
+    }
+    SECTION("Controller weights stay on top and unclamped")
+    {
+        catalog.morph_keys.emplace("opening", std::set{aa});
+        samples.controllers[occurrence].model_morph_weights = {{"opening", 2}, {"shock", .25}};
+        step(voice({{Viseme::PP, 1}}), 16ms);
+        samples.model_pose_inputs.insert_or_assign(occurrence,
+                                                   std::make_shared<const ModelPoseInputs>(inputs));
+        ModelMorphPose masked;
+        const auto total = evaluate_sampled_model_morphs(model, occurrence, samples, true, nullptr,
+                                                         nullptr, &masked);
+        REQUIRE(total);
+        CHECK(total.value().at(aa) == 2);
+        CHECK(total.value().at(face) == .25f);
+        CHECK_FALSE(masked.contains(face));
+    }
 }
 
 TEST_CASE("Character blinkPolicy and layered sprite blink trigger respect policy and sync layers",

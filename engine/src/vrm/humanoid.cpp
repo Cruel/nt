@@ -151,7 +151,9 @@ bool blink_blocked(const PreparedVrm& vrm, const ExpressionWeights& desired,
 }
 
 ExpressionResult evaluate_expressions(const PreparedVrm& vrm, const ExpressionWeights& desired,
-                                      CharacterExpressionBlinkPolicy blink_policy)
+                                      CharacterExpressionBlinkPolicy blink_policy,
+                                      bool ignore_override_mouth,
+                                      const ExpressionWeights& automatic)
 {
     struct Attenuation {
         float blend = 0;
@@ -178,19 +180,25 @@ ExpressionResult evaluate_expressions(const PreparedVrm& vrm, const ExpressionWe
             attenuation[1].add(expression.override_blink, w);
         if (group != Group::LookAt)
             attenuation[2].add(expression.override_look_at, w);
-        if (group != Group::Mouth)
+        if (group != Group::Mouth && !ignore_override_mouth)
             attenuation[3].add(expression.override_mouth, w);
     }
     for (const auto& [name, expression] : vrm.expressions) {
         auto found = result.weights.find(name);
         float& w = found->second;
-        w *= attenuation[static_cast<std::size_t>(expression_group(name))].multiplier();
-        if (expression.is_binary)
-            w = w >= 0.5f ? 1.f : 0.f;
+        const auto arbitrate = [&](float value) {
+            value *= attenuation[static_cast<std::size_t>(expression_group(name))].multiplier();
+            return !expression.is_binary ? value : value >= 0.5f ? 1.f : 0.f;
+        };
+        w = arbitrate(w);
         if (w == 0)
             continue;
         for (const auto& bind : expression.morph_binds)
             result.morphs[{bind.node, bind.target}] += w * bind.weight;
+        if (const auto source = automatic.find(name); source != automatic.end())
+            if (const auto part = std::min(w, arbitrate(weight(source->second))); part > 0)
+                for (const auto& bind : expression.morph_binds)
+                    result.automatic_morphs[{bind.node, bind.target}] += part * bind.weight;
         for (const auto& bind : expression.color_binds)
             result.colors.push_back({&bind, w});
         for (const auto& bind : expression.texture_binds)

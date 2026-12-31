@@ -8,6 +8,7 @@
 #include "noveltea/core/speech_sync_mode.hpp"
 #include "noveltea/core/stage_node_key.hpp"
 #include "noveltea/core/transition_easing.hpp"
+#include "noveltea/core/viseme_track.hpp"
 
 #include <array>
 #include <cstddef>
@@ -37,11 +38,20 @@ struct SpeechSignalSample {
     bool hard_reset = false;
 };
 
+// The latest started eligible Voice of one speaker. Without `visemes` its recording has no Viseme
+// Track or its position is unknown for now.
+struct SpeechVoiceSample {
+    std::optional<double> rms = std::nullopt;
+    std::optional<VisemeWeights> visemes = std::nullopt;
+};
+
 // One disposable host-frame snapshot. The null speaker selects the global
 // maximum; a named speaker never inherits unattributed or other-speaker data.
 struct SpeechSignalFrame {
     SpeechSignalSample any = {};
     std::map<CharacterId, SpeechSignalSample> speakers = {};
+    // Only for speakers that a Stage shows as a talking Model.
+    std::map<CharacterId, SpeechVoiceSample> voices = {};
     bool reset_all = false;
 
     void include_voice(const std::optional<CharacterId>& speaker, double rms);

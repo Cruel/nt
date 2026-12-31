@@ -505,6 +505,7 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
             character.blink = {};
             character.speech_morph = {};
             character.speech_clip = {};
+            character.mouth = {};
             character.automatic_sampled_at.reset();
             character.settle_expression();
             character.reset = false;
@@ -561,6 +562,9 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
         sampled->automatic_nodes.clear();
         sampled->blink_morphs.clear();
         sampled->automatic_morphs.clear();
+        sampled->speech_morphs.clear();
+        sampled->speech_fallback_morphs.clear();
+        sampled->mouth = {};
         sampled->automatic_expressions.clear();
         if (!sample_realized_character_model_pose(*sampled, character, character.playback,
                                                   !focused))
@@ -1358,6 +1362,10 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                     character.blink = old->second.blink;
                                     character.speech_morph = old->second.speech_morph;
                                     character.speech_clip = old->second.speech_clip;
+                                    character.mouth = old->second.mouth;
+                                    if (old->second.semantic.mouth_morphs ==
+                                        character.semantic.mouth_morphs)
+                                        character.viseme_rig = old->second.viseme_rig;
                                     character.automatic_sampled_at =
                                         old->second.automatic_sampled_at;
                                 }
@@ -1451,6 +1459,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                             character.playback.snap_crossfades();
                             character.playback.snap_humanoid_disposable();
                             character.settle_expression();
+                            character.mouth = {};
                         }
                         // A newly selected semantic clip need not reference the
                         // outgoing VRMA. Its disposable fade still samples that
@@ -3282,6 +3291,7 @@ bool StagePresentationBackend::set_focused_preview_sample_time(
         playback.blink = {};
         playback.speech_morph = {};
         playback.speech_clip = {};
+        playback.mouth = {};
         playback.automatic_sampled_at.reset();
         playback.settle_expression();
     }
@@ -4411,8 +4421,19 @@ void StagePresentationBackend::reset_model_springs() noexcept
             character.playback.snap_crossfades();
             character.playback.snap_humanoid_disposable();
             character.settle_expression();
+            character.mouth = {};
         }
     }
+}
+
+std::set<core::CharacterId> StagePresentationBackend::talking_model_characters() const
+{
+    std::set<core::CharacterId> result;
+    for (const auto& [_, frame] : m_frames)
+        for (const auto& [__, playback] : frame->character_model_playbacks)
+            if (playback.semantic.speaking && playback.semantic.speaker_sync)
+                result.insert(playback.semantic.character);
+    return result;
 }
 
 void StagePresentationBackend::trigger_particle_burst(core::StageOccurrenceId occurrence,

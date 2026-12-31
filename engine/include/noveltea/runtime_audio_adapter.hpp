@@ -125,7 +125,9 @@ public:
     [[nodiscard]] bool cinematic_music_ambience_ducked() const noexcept;
     [[nodiscard]] float cinematic_duck_gain(core::compiled::AudioPurpose purpose) const noexcept;
     // Owner-thread aggregation once per presentation frame.
-    [[nodiscard]] core::SpeechSignalFrame take_speech_frame();
+    // `talking_models` names the speakers whose selected Voice is also reported on its own.
+    [[nodiscard]] core::SpeechSignalFrame
+    take_speech_frame(const std::set<core::CharacterId>& talking_models = {});
     // Occurrence-scoped Voice Playhead sample for one live Voice operation, guarded against
     // candidate replacement, locale switches, pending seeks, ended voices and stale generations.
     [[nodiscard]] core::VoicePlayheadSample

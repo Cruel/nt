@@ -3,6 +3,7 @@
 #define NOVELTEA_CORE_SPATIAL_STAGE_HPP
 
 #include "noveltea/core/character_blink_policy.hpp"
+#include "noveltea/core/character_mouth_policy.hpp"
 #include "noveltea/core/composition_contract.hpp"
 #include "noveltea/core/feature_state.hpp"
 #include "noveltea/core/input_region_mask.hpp"
@@ -220,6 +221,11 @@ struct CharacterModelPresentation {
     std::optional<compiled::CharacterModelBlink> blink = std::nullopt;
     std::optional<compiled::CharacterModelSpeaking> speaking = std::nullopt;
     CharacterExpressionBlinkPolicy blink_policy = CharacterExpressionBlinkPolicy::Inherit;
+    CharacterExpressionMouthPolicy mouth_policy = CharacterExpressionMouthPolicy::Override;
+    std::optional<std::vector<std::string>> mouth_morphs = std::nullopt;
+    bool auto_mouth_mask = true;
+    // False on a Dialogue Stage Slot that does not follow the speaker.
+    bool speaker_sync = true;
     bool actor_speaking = false;
     std::optional<CharacterPoseId> pose_id = std::nullopt;
     std::optional<CharacterExpressionId> expression_id = std::nullopt;
@@ -1741,10 +1747,22 @@ struct WorldModelPrimitive {
     // Visual-only, per mesh target. The deformation renderer consumes these
     // independently of the rigid transform and authoritative picking bounds.
     std::map<std::uint32_t, float> morph_weights = {};
+    // Expression weights that yield to speech by mouth_override * mouth_mask at each vertex.
+    std::map<std::uint32_t, float> masked_morph_weights = {};
+    float mouth_override = 0;
     std::optional<std::uint32_t> skin = std::nullopt;
     std::shared_ptr<const std::vector<Mat4>> skin_matrices = {};
     std::shared_ptr<const PreparedModelPrimitiveBounds> primitive_bounds = {};
     std::optional<ModelMaterialExpressionSample> material_expression = std::nullopt;
+
+    // Weights away from the mouth, where nothing yields.
+    [[nodiscard]] std::map<std::uint32_t, float> total_morph_weights() const
+    {
+        auto total = morph_weights;
+        for (const auto& [target, weight] : masked_morph_weights)
+            total[target] += weight;
+        return total;
+    }
 };
 
 struct WorldShadowParticipation {
@@ -1780,6 +1798,17 @@ character_expression_weights(const std::map<std::string, float, std::less<>>& be
                              const Model& model,
                              const std::optional<CharacterExpressionFade>& fade);
 
+// How far speech takes the mouth from the Character Expression in this frame.
+struct CharacterMouthOverride {
+    float amount = 0;
+    bool auto_mask = true;
+    // The Expression's own offset per channel, already contained in the clip morphs.
+    ModelMorphPose expression_morphs = {};
+    // Channels that yield as a whole instead of per vertex.
+    std::shared_ptr<const std::set<ModelMorphChannel>> channels = {};
+    bool operator==(const CharacterMouthOverride&) const = default;
+};
+
 // Immutable candidate-owned pose inputs. Geometry is borrowed from the same
 // retained prepared Model lease that owns the draw buffers.
 struct ModelPoseInputs {
@@ -1799,7 +1828,10 @@ struct ModelPoseInputs {
     // Stage 5: sparse, visual-only channels evaluated after Motion Tracks.
     std::map<std::uint32_t, TransformOverride> automatic_nodes = {};
     ModelMorphPose blink_morphs = {};
-    ModelMorphPose automatic_morphs = {};
+    ModelMorphPose automatic_morphs = {};       // absolute weights of an automatic clip
+    ModelMorphPose speech_morphs = {};          // viseme weights added to the pose
+    ModelMorphPose speech_fallback_morphs = {}; // least opening without a Viseme Track
+    CharacterMouthOverride mouth = {};
     std::map<std::string, float, std::less<>> automatic_expressions = {};
     ModelAnimationLibraries animation_libraries = {};
     ModelHumanoidChannels humanoid = {};
@@ -1975,10 +2007,13 @@ evaluate_sampled_model_pose(const Model& model, StageOccurrenceId occurrence,
                             bool visual = false, const ModelPoseTargetContext* targets = nullptr,
                             ModelHumanoidChannels* humanoid = nullptr,
                             std::optional<Vec3>* authoritative_gaze_dir = nullptr);
+// Total weights. `masked` receives the part of them that the renderer attenuates by the mouth
+// override; pass it only when drawing.
 [[nodiscard]] DiagnosticResult<ModelMorphPose> evaluate_sampled_model_morphs(
     const Model& model, StageOccurrenceId occurrence, const StageEvaluationSamples& samples,
     bool visual = false, const ModelHumanoidChannels* humanoid = nullptr,
-    std::map<std::uint32_t, ModelMaterialExpressionSample>* materials = nullptr);
+    std::map<std::uint32_t, ModelMaterialExpressionSample>* materials = nullptr,
+    ModelMorphPose* masked = nullptr);
 
 [[nodiscard]] Result<std::vector<EvaluatedStageNode>, Diagnostics>
 evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,

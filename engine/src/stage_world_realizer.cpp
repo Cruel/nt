@@ -425,6 +425,50 @@ bool sample_realized_character_model_pose(core::ModelPoseInputs& inputs,
     return true;
 }
 
+namespace {
+// What the Expression and its facial clips add to the displayed clip morphs.
+std::optional<core::ModelMorphPose>
+character_expression_morph_offsets(const RealizedStageFrame::CharacterModelPlayback& state,
+                                   const core::ModelPoseInputs& inputs)
+{
+    core::ModelMorphPose offsets;
+    const bool facial_clip =
+        std::ranges::any_of(state.playback.entries(),
+                            [](const auto& item) { return item.second.request.layer == 3; }) ||
+        !state.playback.crossfades().empty();
+    if (state.semantic.expression.morphs.empty() && !state.expression_from &&
+        state.expression_morph_filters.empty() && !facial_clip)
+        return offsets;
+    const auto tracks =
+        inputs.morph_tracks
+            ? std::span<const std::vector<core::ModelMorphTrack>>(*inputs.morph_tracks)
+            : std::span<const std::vector<core::ModelMorphTrack>>{};
+    const core::ModelPlaybackSampleSource source{*inputs.model,
+                                                 inputs.evaluator,
+                                                 tracks,
+                                                 inputs.morph_defaults,
+                                                 {},
+                                                 inputs.animation_libraries};
+    const std::array<core::ModelPoseCompositionStep, 5> steps{
+        core::ModelPoseLayerStep{1}, state.semantic.pose, core::ModelPoseLayerStep{2},
+        state.semantic.appearance, core::ModelPoseLayerStep{4}};
+    const auto beneath = state.playback.compose_morph_steps(source, steps, true);
+    if (!beneath)
+        return std::nullopt;
+    for (const auto& [channel, weight] :
+         inputs.visual_clip_morphs ? *inputs.visual_clip_morphs : inputs.clip_morphs) {
+        const auto found = beneath->find(channel);
+        const auto rest = inputs.morph_defaults.find(channel);
+        const auto base = found != beneath->end()               ? found->second
+                          : rest != inputs.morph_defaults.end() ? rest->second
+                                                                : 0.f;
+        if (weight != base)
+            offsets.emplace(channel, weight - base);
+    }
+    return offsets;
+}
+} // namespace
+
 core::DiagnosticResult<bool> sample_character_model_automatic(
     RealizedStageFrame::CharacterModelPlayback& state, const core::Model& model,
     const core::StageNodeKey& key, core::ModelPoseInputs& inputs,
@@ -450,7 +494,8 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
             ? std::span<const std::vector<core::ModelMorphTrack>>(*inputs.morph_tracks)
             : std::span<const std::vector<core::ModelMorphTrack>>{};
     std::map<std::uint32_t, core::TransformOverride> nodes;
-    core::ModelMorphPose blink_morphs, morphs;
+    core::ModelMorphPose blink_morphs, morphs, speech_morphs, fallback_morphs;
+    core::CharacterMouthOverride mouth_override;
     std::map<std::string, float, std::less<>> expressions;
     const auto clip = [&](const std::string& name, const std::optional<std::string>& mask,
                           double time, core::MotionTrackLoop loop) {
@@ -551,40 +596,119 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
         }
     }
     if (const auto& speaking = state.semantic.speaking) {
-        const auto signal = speech.sample(state.semantic.character);
-        if (const auto* weights =
-                std::get_if<core::compiled::CharacterModelSpeechMorphs>(&speaking->target)) {
-            const double envelope = core::step_character_speech_morph(
-                state.speech_morph,
-                {speaking->sync_mode, weights->attack_ms, weights->release_ms, weights->gain},
-                signal, state.semantic.actor_speaking, dt, clock.gameplay_paused, reset);
-            if (!reset && !write_weights(weights->weights, envelope, morphs))
+        using namespace core::compiled;
+        const auto mode = speaking->sync_mode;
+        core::SpeechSignalSample signal;
+        const core::SpeechVoiceSample* voice = nullptr;
+        if (state.semantic.speaker_sync) {
+            signal = speech.sample(state.semantic.character);
+            if (mode == core::SpeechSyncMode::Auto || mode == core::SpeechSyncMode::Voice)
+                if (const auto found = speech.voices.find(state.semantic.character);
+                    found != speech.voices.end()) {
+                    voice = &found->second;
+                    // The selected Voice speaks alone, even while its position is unknown.
+                    signal.voice_active = true;
+                    signal.voice_rms = std::clamp(voice->rms.value_or(0), 0.0, 1.0);
+                }
+        }
+        signal.hard_reset |= speech.reset_all;
+        const auto rig = [&]() -> const core::CharacterVisemeRig& {
+            if (!state.viseme_rig)
+                state.viseme_rig = std::make_shared<const core::CharacterVisemeRig>(
+                    core::resolve_character_viseme_rig(
+                        *speaking, state.semantic.mouth_morphs, catalog,
+                        inputs.model->vrm ? &*inputs.model->vrm : nullptr));
+            return *state.viseme_rig;
+        };
+        const bool actor_speaking = state.semantic.actor_speaking;
+        core::CharacterMouthInput mouth_input;
+        const bool plays_track = voice && voice->visemes && rig().plays_visemes;
+        if (plays_track) {
+            mouth_input.visemes = *voice->visemes;
+            mouth_input.rms = voice->rms;
+            for (std::size_t i = 0; i < core::viseme_count; ++i)
+                mouth_input.speaking |= static_cast<core::Viseme>(i) != core::Viseme::sil &&
+                                        (*voice->visemes)[i] >= 1.f / 255;
+            // The fallback target winds down while the track plays.
+            signal = {.hard_reset = signal.hard_reset};
+        } else {
+            const double activity = mode == core::SpeechSyncMode::Always
+                                        ? (actor_speaking ? 1.0 : 0.0)
+                                        : core::resolve_speech_activity(mode, signal);
+            mouth_input.speaking = activity > speaking->voice_threshold;
+            if (std::holds_alternative<std::monostate>(speaking->target))
+                mouth_input.visemes[static_cast<std::size_t>(core::Viseme::aa)] =
+                    static_cast<float>(activity);
+        }
+        // A stopped Voice or a new Line releases the mouth. Only a session reset or a Semantic
+        // Skip clears it at once.
+        const auto mouth = core::step_character_mouth(
+            state.mouth, {speaking->viseme_smooth_ms, speaking->loudness_emphasis}, mouth_input, dt,
+            clock.gameplay_paused, reset || speech.reset_all);
+
+        if (const auto* weights = std::get_if<CharacterModelSpeechMorphs>(&speaking->target)) {
+            // A releasing fallback must not hold a closed mouth open.
+            const double envelope =
+                (1 - mouth.closure) *
+                core::step_character_speech_morph(
+                    state.speech_morph,
+                    {mode, weights->attack_ms, weights->release_ms, weights->gain}, signal,
+                    actor_speaking, dt, clock.gameplay_paused, reset);
+            if (envelope > 0 && !write_weights(weights->weights, envelope, fallback_morphs))
                 return fail();
-        } else if (const auto* mouth =
-                       std::get_if<core::compiled::CharacterModelClip>(&speaking->target)) {
-            if (core::step_character_speech_clip(
-                    state.speech_clip, speaking->sync_mode, speaking->voice_threshold, signal,
-                    state.semantic.actor_speaking, dt, clock.gameplay_paused, reset) &&
-                !clip(mouth->clip, mouth->layer_mask, state.speech_clip.elapsed_seconds,
+        } else if (const auto* loop = std::get_if<CharacterModelClip>(&speaking->target)) {
+            if (core::step_character_speech_clip(state.speech_clip, mode, speaking->voice_threshold,
+                                                 signal, actor_speaking, dt, clock.gameplay_paused,
+                                                 reset) &&
+                !clip(loop->clip, loop->layer_mask, state.speech_clip.elapsed_seconds,
                       core::MotionTrackLoop::Loop))
                 return fail();
-        } else if (std::holds_alternative<core::compiled::CharacterModelSpeaking::VrmDefault>(
-                       speaking->target)) {
+        } else if (std::holds_alternative<CharacterModelSpeaking::VrmDefault>(speaking->target)) {
             if (!catalog.vrm_expression_keys || !catalog.vrm_expression_keys->contains("aa"))
                 return fail();
             const auto weight = core::sample_character_vrm_speech(
-                state.speech_morph, speaking->sync_mode, signal, state.semantic.actor_speaking,
-                clock.gameplay_paused, reset);
+                state.speech_morph, mode, signal, actor_speaking, clock.gameplay_paused, reset);
             if (weight > 0)
                 expressions.emplace("aa", static_cast<float>(weight));
         }
+
+        for (std::size_t i = 0; i < core::viseme_count; ++i) {
+            const auto weight = mouth.visemes[i];
+            if (weight <= 0)
+                continue;
+            const auto& target = rig().targets[i];
+            for (const auto& [channel, amplitude] : target.morphs)
+                speech_morphs[channel] += amplitude * weight;
+            for (const auto& [name, amplitude] : target.expressions) {
+                auto& value = expressions[name];
+                value = std::min(value + amplitude * weight, 1.f);
+            }
+        }
+        mouth_override.amount =
+            state.semantic.mouth_policy == core::CharacterExpressionMouthPolicy::Override
+                ? std::max(mouth.speaking_presence, mouth.closure)
+                : mouth.closure;
+        if (mouth_override.amount > 0) {
+            mouth_override.auto_mask = state.semantic.auto_mouth_mask;
+            const auto* channels = &rig().mouth_channels;
+            mouth_override.channels = {state.viseme_rig, channels};
+            auto offsets = character_expression_morph_offsets(state, inputs);
+            if (!offsets)
+                return fail();
+            mouth_override.expression_morphs = std::move(*offsets);
+        }
     }
-    const bool changed = inputs.automatic_nodes != nodes || inputs.blink_morphs != blink_morphs ||
-                         inputs.automatic_morphs != morphs ||
+    const bool changed = inputs.speech_morphs != speech_morphs ||
+                         inputs.speech_fallback_morphs != fallback_morphs ||
+                         inputs.mouth != mouth_override || inputs.automatic_nodes != nodes ||
+                         inputs.blink_morphs != blink_morphs || inputs.automatic_morphs != morphs ||
                          inputs.automatic_expressions != expressions;
     inputs.automatic_nodes = std::move(nodes);
     inputs.blink_morphs = std::move(blink_morphs);
     inputs.automatic_morphs = std::move(morphs);
+    inputs.speech_morphs = std::move(speech_morphs);
+    inputs.speech_fallback_morphs = std::move(fallback_morphs);
+    inputs.mouth = std::move(mouth_override);
     inputs.automatic_expressions = std::move(expressions);
     return R::success(changed);
 }
@@ -729,6 +853,8 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
             command.model->revision = batch.shadow_revision ? batch.shadow_revision->number() : 0;
             command.model->occurrence = draw.node.number();
             command.model->node = part->node;
+            command.model->masked_morph_weights = part->masked_morph_weights;
+            command.model->mouth_override = part->mouth_override;
             command.model->skin = part->skin;
             command.model->skin_matrices = part->skin_matrices;
             command.model->material_expression = part->material_expression;

@@ -5,6 +5,7 @@
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/stage_acoustics.hpp"
 #include "noveltea/core/character_automatic_motion.hpp"
+#include "noveltea/core/character_viseme_rig.hpp"
 #include "noveltea/core/focused_model_preview.hpp"
 #include "noveltea/core/particle_spawner.hpp"
 #include "noveltea/core/stage_motion.hpp"
@@ -322,6 +323,9 @@ struct RealizedStageFrame {
         core::CharacterBlinkSchedule blink = {};
         core::CharacterSpeechMorphState speech_morph = {};
         core::CharacterSpeechClipState speech_clip = {};
+        core::CharacterMouthState mouth = {};
+        // Resolved when the Character first speaks.
+        std::shared_ptr<const core::CharacterVisemeRig> viseme_rig = {};
         std::optional<std::chrono::microseconds> automatic_sampled_at = std::nullopt;
         struct MaterialSmoothingChannel {
             core::MaterialId material;
@@ -622,6 +626,8 @@ public:
     [[nodiscard]] bool trigger_character_blink(core::StageOccurrenceId occurrence);
     void reset_reactive() noexcept { m_reactive.clear(); }
     void reset_speech() noexcept;
+    // The Characters whose Voices `sample_character_speech` needs.
+    [[nodiscard]] std::set<core::CharacterId> talking_model_characters() const;
     void reset_model_springs() noexcept;
     // The next live sample starts output pass time from zero.
     void reset_output_clocks() noexcept;

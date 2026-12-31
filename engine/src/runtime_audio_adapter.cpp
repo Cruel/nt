@@ -1,5 +1,7 @@
 #include "noveltea/runtime_audio_adapter.hpp"
 
+#include "noveltea/core/prepared_speech.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -230,7 +232,8 @@ void RuntimeAudioAdapter::set_mix_settings(core::compiled::AudioMixSettings sett
     refresh_mix_and_pause();
 }
 
-core::SpeechSignalFrame RuntimeAudioAdapter::take_speech_frame()
+core::SpeechSignalFrame
+RuntimeAudioAdapter::take_speech_frame(const std::set<core::CharacterId>& talking_models)
 {
     auto result = std::exchange(m_speech_resets, {});
     for (const auto& active : m_active) {
@@ -240,6 +243,17 @@ core::SpeechSignalFrame RuntimeAudioAdapter::take_speech_frame()
             continue;
         if (const auto sample = m_audio.track_voice_rms(active.track))
             result.include_voice(active.speaker, sample->rms);
+    }
+    for (const auto& speaker : talking_models) {
+        const auto playhead = select_voice_playhead(speaker);
+        if (!playhead)
+            continue;
+        auto& voice = result.voices[speaker];
+        voice.rms = playhead->rms;
+        const auto speech = prepared_speech(playhead->operation);
+        if (speech && speech->viseme_track() && playhead->available())
+            voice.visemes =
+                core::sample_viseme_track(*speech->viseme_track(), *playhead->position_ms);
     }
     return result;
 }

@@ -5397,7 +5397,8 @@ void Engine::Impl::render()
     const float gameplay_time_seconds = std::chrono::duration<float>(clocks.gameplay_time).count();
     const bool live_stage = using_live_stage();
     // Consume resets once every frame, even if no Stage is currently visible.
-    auto speech_frame = m_game_host.take_speech_frame(clocks.gameplay_paused);
+    auto speech_frame = m_game_host.take_speech_frame(
+        clocks.gameplay_paused, m_stage_presentation.talking_model_characters());
     m_stage_presentation.sample_character_speech(clocks, speech_frame);
     if (!live_stage || m_static_focused_preview)
         speech_frame = core::SpeechSignalFrame{.reset_all = true};
@@ -6611,7 +6612,7 @@ bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tic
                     return false;
                 const auto& buffers = asset.buffers[part->mesh][part->primitive];
                 Json morphs = Json::object();
-                for (const auto& [target, weight] : part->morph_weights)
+                for (const auto& [target, weight] : part->total_morph_weights())
                     morphs[std::to_string(target)] = weight;
                 model["draws"].push_back(Json::object(
                     {{"node", asset.model.nodes[part->node].name},
@@ -6669,7 +6670,7 @@ bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tic
                         Json item = Json::object({{"node", asset.model.nodes[part->node].name},
                                                   {"world", arr(draw.world)},
                                                   {"morphs", Json::object()}});
-                        for (const auto& [target, weight] : part->morph_weights)
+                        for (const auto& [target, weight] : part->total_morph_weights())
                             item["morphs"][std::to_string(target)] = weight;
                         if (part->material_expression) {
                             const auto& expression = *part->material_expression;

@@ -1,5 +1,8 @@
 #include "noveltea/core/reactive_driver.hpp"
 #include "noveltea/core/character_automatic_motion.hpp"
+#include "noveltea/core/character_viseme_rig.hpp"
+#include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/model_playback.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -294,6 +297,139 @@ TEST_CASE("Character speech morphs respect source, pause and disposable resets",
     apply_character_speech_morphs(weights, {{"mouth", .5}}, .8);
     CHECK(weights.at("eyes") == .8);
     CHECK(weights.at("mouth") == Approx(.4));
+}
+
+TEST_CASE("Viseme rigs fall back per viseme from bindings to detected shapes to VRM vowels",
+          "[character][viseme]")
+{
+    const auto target = [](const CharacterVisemeRig& rig, Viseme viseme) {
+        return rig.targets[static_cast<std::size_t>(viseme)];
+    };
+    PreparedVrm vrm;
+    ModelPlaybackCatalog catalog;
+    catalog.vrm_expression_keys = std::set<std::string>{};
+    std::uint32_t next = 0;
+    for (const auto* vowel : {"aa", "ih", "ou", "ee", "oh"}) {
+        catalog.vrm_expression_keys->insert(vowel);
+        vrm.expressions[vowel].morph_binds.push_back({0, next++, 1});
+    }
+    compiled::CharacterModelSpeaking speaking;
+    const auto stock = resolve_character_viseme_rig(speaking, {}, catalog, &vrm);
+    CHECK(stock.plays_visemes);
+    const std::pair<Viseme, std::map<std::string, float>> table[]{
+        {Viseme::sil, {}},
+        {Viseme::PP, {}},
+        {Viseme::FF, {{"ih", .25f}, {"ou", .15f}}},
+        {Viseme::TH, {{"ih", .30f}, {"aa", .15f}}},
+        {Viseme::DD, {{"ih", .30f}, {"aa", .20f}}},
+        {Viseme::kk, {{"aa", .25f}, {"ih", .20f}}},
+        {Viseme::CH, {{"ou", .35f}, {"ih", .25f}}},
+        {Viseme::SS, {{"ih", .40f}, {"ee", .20f}}},
+        {Viseme::nn, {{"ih", .25f}, {"aa", .15f}}},
+        {Viseme::RR, {{"ou", .35f}, {"ih", .15f}}},
+        {Viseme::aa, {{"aa", 1.f}}},
+        {Viseme::E, {{"ee", 1.f}}},
+        {Viseme::ih, {{"ih", 1.f}}},
+        {Viseme::oh, {{"oh", 1.f}}},
+        {Viseme::ou, {{"ou", 1.f}}}};
+    for (const auto& [viseme, expressions] : table)
+        CHECK(target(stock, viseme) == CharacterVisemeTarget{{}, expressions});
+    CHECK(stock.mouth_channels.size() == 5);
+
+    catalog.morph_keys = {{"Face.vrc.v_aa", {{0, 10}}},  {"viseme_I", {{0, 11}}},
+                          {"custom", {{0, 12}, {1, 0}}}, {"Fcl_MTH_Up", {{0, 13}}},
+                          {"mouthBlink", {{0, 14}}},     {"Fcl_ALL_Joy", {{0, 15}}}};
+    speaking.visemes[Viseme::ou].morph_weights["custom"] = .5;
+    speaking.visemes[Viseme::ou].expression_weights["oh"] = .25;
+    const auto partial = resolve_character_viseme_rig(speaking, {}, catalog, &vrm);
+    CHECK(target(partial, Viseme::ou) ==
+          CharacterVisemeTarget{{{{0, 12}, .5f}, {{1, 0}, .5f}}, {{"oh", .25f}}});
+    CHECK(target(partial, Viseme::aa) == CharacterVisemeTarget{{{{0, 10}, 1.f}}, {}});
+    CHECK(target(partial, Viseme::ih) == CharacterVisemeTarget{{{{0, 11}, 1.f}}, {}});
+    CHECK(target(partial, Viseme::E) == target(stock, Viseme::E));
+    CHECK(partial.mouth_channels.contains({0, 13}));
+    CHECK_FALSE(partial.mouth_channels.contains({0, 14}));
+    CHECK_FALSE(partial.mouth_channels.contains({0, 15}));
+    CHECK(resolve_character_viseme_rig(speaking, std::vector<std::string>{"Fcl_ALL_Joy"}, catalog,
+                                       &vrm)
+              .mouth_channels == std::set<ModelMorphChannel>{{0, 15}});
+
+    // A raw ARKit face without VRM.
+    catalog.vrm_expression_keys.reset();
+    catalog.morph_keys = {
+        {"jawOpen", {{0, 0}}}, {"mouthClose", {{0, 1}}}, {"mouthFunnel", {{0, 2}}}};
+    speaking.visemes.clear();
+    const auto arkit = resolve_character_viseme_rig(speaking, {}, catalog, nullptr);
+    CHECK(target(arkit, Viseme::PP).morphs == ModelMorphPose{{{0, 1}, .75f}});
+    CHECK(target(arkit, Viseme::oh).morphs == ModelMorphPose{{{0, 0}, .55f}, {{0, 2}, .65f}});
+    catalog.morph_keys.erase("jawOpen");
+    CHECK_FALSE(resolve_character_viseme_rig(speaking, {}, catalog, nullptr).plays_visemes);
+}
+
+TEST_CASE("Mouth steps share open visemes and close exactly on PP", "[character][viseme]")
+{
+    const auto weights = [](std::initializer_list<std::pair<Viseme, float>> values) {
+        VisemeWeights result{};
+        for (const auto& [viseme, weight] : values)
+            result[static_cast<std::size_t>(viseme)] = weight;
+        return result;
+    };
+    const auto at = [](const CharacterMouthSample& sample, Viseme viseme) {
+        return sample.visemes[static_cast<std::size_t>(viseme)];
+    };
+    const auto open = [](const CharacterMouthSample& sample) {
+        float total = 0;
+        for (std::size_t i = 2; i < viseme_count; ++i)
+            total += sample.visemes[i];
+        return total;
+    };
+    CharacterMouthState state;
+    CharacterMouthInput input{weights({{Viseme::aa, 1}, {Viseme::oh, 1}}), true, {}};
+    auto raw = step_character_mouth(state, {.smooth_ms = 0}, input, .016);
+    CHECK(at(raw, Viseme::aa) == Approx(.5));
+    CHECK(open(raw) == Approx(1));
+
+    // Loudness bends open shapes only, both ways, and never past the shared budget.
+    input.visemes = weights({{Viseme::sil, .5f}, {Viseme::aa, .5f}});
+    for (const auto& [rms, expected] :
+         {std::pair{0.0, .325}, {.125, .5}, {.25, .675}, {5.0, .675}}) {
+        input.rms = rms;
+        raw = step_character_mouth(state, {.smooth_ms = 0}, input, .016);
+        CHECK(at(raw, Viseme::aa) == Approx(expected));
+        CHECK(at(raw, Viseme::sil) == Approx(.5));
+    }
+    raw = step_character_mouth(state, {.smooth_ms = 0, .loudness_emphasis = 0}, input, .016);
+    CHECK(at(raw, Viseme::aa) == Approx(.5));
+
+    // Smoothed: attack beats release, and a full PP closes whatever the filters still hold.
+    state = {};
+    input = {weights({{Viseme::aa, 1}}), true, .25};
+    const auto attack = at(step_character_mouth(state, {}, input, .015), Viseme::aa);
+    for (int i = 0; i < 20; ++i)
+        (void)step_character_mouth(state, {}, input, .016);
+    auto releasing = state;
+    const auto release =
+        1 - at(step_character_mouth(releasing, {}, {{}, false, {}}, .015), Viseme::aa);
+    CHECK(attack > release);
+    input.visemes = weights({{Viseme::PP, 1}});
+    const auto closed = step_character_mouth(state, {}, input, .001);
+    CHECK(state.visemes[static_cast<std::size_t>(Viseme::aa)].value > .5f);
+    CHECK(open(closed) == 0);
+    CHECK(closed.closure == 1);
+    CHECK(at(closed, Viseme::PP) == 1);
+    CHECK(step_character_mouth(state, {}, {}, .016, true) == closed);
+    CHECK(step_character_mouth(state, {}, input, .016, false, true) == CharacterMouthSample{});
+
+    // Presence rises faster than it falls, and closure does not wait for it.
+    state = {};
+    const auto onset = step_character_mouth(state, {}, input, .001);
+    CHECK(onset.speaking_presence < .1f);
+    CHECK(onset.closure == 1);
+    const auto rise = step_character_mouth(state, {}, input, .035).speaking_presence;
+    for (int i = 0; i < 40; ++i)
+        (void)step_character_mouth(state, {}, input, .016);
+    const auto fall = 1 - step_character_mouth(state, {}, {}, .035).speaking_presence;
+    CHECK(rise > 2 * fall);
 }
 
 TEST_CASE("Character speech clips freeze gameplay phase and stop at text pauses or resets",

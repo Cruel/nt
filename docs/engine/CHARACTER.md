@@ -98,7 +98,7 @@ visibility. Gestures select Model clips with optional masks and fade durations. 
 definitions retain their Stage-node motion and may additionally map to Model clips per Profile.
 Model automatic blink and speaking each select morph weights, a Model clip, or the opt-in
 VRM preset (`vrm: true`). VRM blink uses `blink` or both `blinkLeft` and `blinkRight`;
-speaking drives `aa` directly from Speech Signal intensity. Model `speaking` also accepts
+speaking drives `aa` directly from Speech Signal intensity whenever no Viseme Track plays. Model `speaking` also accepts
 optional explicit 15-viseme rig bindings (`visemes`, keyed by the canonical 15 visemes with
 `morphWeights` and/or `expressionWeights` recipes—usable alongside another target or standalone
 for non-VRM `.glb` rigs without requiring `model-3d-vrm`), optional `loudnessEmphasis` (finite
@@ -109,7 +109,9 @@ and is preserved in sparse YAML and `sc2:`). `model-3d` Profiles also accept edi
 `autoMouthMask` (default `true`, opt-out for bespoke rigs). Model inspection and the Character
 Editor auto-detect standard VRChat (`vrc.v_*`), Oculus (`viseme_*`), and ARKit mouth blendshape
 recipes, and auto-seed `mouthMorphs` from bound visemes, VRM five-vowel expression binds, and
-VRoid/ARKit mouth naming hints (`Fcl_MTH_*`, `mouth*`, `jaw*`, excluding blink hints).
+VRoid/ARKit mouth naming hints (`Fcl_MTH_*`, `mouth*`, `jaw*`, excluding blink hints). The runtime
+detects the same names, so these fields only need values where detection is wrong.
+[Speech on Model Characters](#speech-on-model-characters) describes playback.
 Model `blink` also accepts opt-in
 `blinkOnGazeShift` (default `false`), `gazeShiftThresholdDeg` (default `20`), and
 `gazeShiftCooldownMs` (default `400`), comparing head-rest-space angular delta against the last
@@ -180,7 +182,33 @@ underlying Pose/Idle channels (untouched on passive Save; settled with zero resi
 Load, Rollback, Semantic Skip, and static scrub); procedural World idle motion uses local space.
 Model blink and speech use the shared occurrence-local
 evaluators after picking; their sparse TRS and morph writes are visual-only, after Motion Tracks,
-with speech taking precedence over blink.
+in the order Expression, speech, blink, except that a speaking clip keeps the channels it writes. Morphs that any of them adds to end inside `[0, 1]`. An
+explicit `set_morph_weight` from a Stage Controller replaces the result.
+
+### Speech on Model Characters
+
+`step_character_mouth` in `character_automatic_motion.hpp` owns the mouth of one occurrence, and
+`character_viseme_rig.hpp` decides which morphs or VRM expressions show each viseme.
+[ADR 0029](../adr/0029-stylized-viseme-lip-sync-mouth-arbitration-and-expressive-avatar-control.md)
+has the reasons.
+
+- **Voice:** the latest started eligible Voice of the speaker. Its Viseme Track is sampled at the
+  recording position whatever the text locale is. While that position is unknown, or without a track,
+  the RMS of that same Voice drives the fallback. A Dialogue Stage Slot without `speakerSync` stays
+  silent.
+- **Sync modes:** `auto` and `voice` can play a track. `text` and `always` never do.
+- **Rig:** each viseme uses the first of the Profile's `visemes`, a detected VRChat, Oculus or ARKit
+  shape, and a fixed mix of the five VRM vowels. The first two also work without VRM. A Profile with
+  only `visemes` plays `aa` as its fallback.
+- **Open shapes:** all visemes except `sil` and `PP` share a total of `1`. They are smoothed, then
+  scaled by loudness around a neutral RMS of `0.125`.
+- **`PP`:** closes the mouth after smoothing and loudness, so a full `PP` leaves no opening.
+- **Expressions:** under `mouthPolicy: override` the Expression's mouth yields to the larger of
+  `speakingPresence` (35 ms rise, 150 ms fall) and `PP`. Under `blend` it yields to `PP` only. Channels
+  in `mouthMorphs` yield as a whole; every other channel yields through the Model's `mouth_mask`, which
+  keeps the eyes. A Character ignores VRM `overrideMouth`; a plain `Model` follows it.
+- **Lifecycle:** gameplay pause holds the mouth, even under an `unscaled` Voice. A stopped or finished
+  Voice releases it smoothly. Load, Rollback, Semantic Skip and unmount return it to neutral at once.
 
 For isolated static rendering, `noveltea render character <id> --output character.png`
 accepts `--profile`, `--pose`, `--expression`, `--appearance`, and `--time-ms`.
@@ -301,5 +329,4 @@ the declaration's condition and visibility and the Character's enabled/visible s
 
 ## Non-goals
 
-Live2D is not supported. Runtime 15-viseme playback and mouth-channel arbitration are tracked on
-ADR 0029.
+Live2D is not supported.

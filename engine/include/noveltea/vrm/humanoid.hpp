@@ -31,6 +31,8 @@ template<typename Bind> struct WeightedBind {
 struct ExpressionResult {
     ExpressionWeights weights;
     core::ModelMorphPose morphs;
+    // The part of `morphs` that comes from the `automatic` weights.
+    core::ModelMorphPose automatic_morphs;
     // Each contribution interpolates from the material's immutable base value.
     // The owning PreparedVrm must outlive the result.
     std::vector<WeightedBind<core::PreparedExpressionColorBind>> colors;
@@ -39,10 +41,13 @@ struct ExpressionResult {
 [[nodiscard]] bool blink_blocked(const core::PreparedVrm& vrm, const ExpressionWeights& desired,
                                  core::CharacterExpressionBlinkPolicy blink_policy =
                                      core::CharacterExpressionBlinkPolicy::Inherit);
+// Characters ignore `overrideMouth`, because their mouthPolicy decides instead. `automatic` names
+// the blink and speech weights already merged into `desired`.
 [[nodiscard]] ExpressionResult
 evaluate_expressions(const core::PreparedVrm& vrm, const ExpressionWeights& desired,
                      core::CharacterExpressionBlinkPolicy blink_policy =
-                         core::CharacterExpressionBlinkPolicy::Inherit);
+                         core::CharacterExpressionBlinkPolicy::Inherit,
+                     bool ignore_override_mouth = false, const ExpressionWeights& automatic = {});
 
 // Sum each active bind's delta from the immutable prepared material value.
 [[nodiscard]] std::optional<std::map<std::uint32_t, core::ModelMaterialExpressionSample>>

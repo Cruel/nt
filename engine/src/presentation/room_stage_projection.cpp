@@ -255,8 +255,10 @@ StageNode lower_actor(const RoomStageCatalog& catalog, const PresentationLowerin
         node.transform.scale.y *= scale;
         node.transform.scale.z *= scale;
         auto model = actor.model->attachment;
-        if (model.character)
+        if (model.character) {
             model.character->actor_speaking = actor.speaking;
+            model.character->speaker_sync = actor.speaker_sync;
+        }
         node.attachments.emplace_back(std::move(model));
         if (actor.idle && actor.idle->period_ms > 0) {
             const auto period = static_cast<std::int64_t>(std::clamp<std::uint64_t>(

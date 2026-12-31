@@ -270,6 +270,10 @@ public:
     [[nodiscard]] std::optional<ModelComposedChannels>
     compose_steps(const ModelPlaybackSampleSource& source,
                   std::span<const ModelPoseCompositionStep> steps, bool visual = false) const;
+    // The same result as `compose_steps(...)->morphs` without evaluating any skeleton clip.
+    [[nodiscard]] std::optional<ModelMorphPose>
+    compose_morph_steps(const ModelPlaybackSampleSource& source,
+                        std::span<const ModelPoseCompositionStep> steps, bool visual = false) const;
     [[nodiscard]] std::optional<double> time(ModelEntryId id) const;
     [[nodiscard]] std::optional<ModelEntryId>
     find_clip(std::uint32_t clip, std::uint8_t layer = 0,

@@ -207,6 +207,18 @@ TEST_CASE("VRM expression overrides combine before binary conversion", "[vrm-cor
     CHECK(evaluate_expressions(vrm, {{"calm", 1}, {"blink", 1}},
                                CharacterExpressionBlinkPolicy::Block)
               .weights.at("blink") == 0);
+
+    // Raw Models follow overrideMouth. Characters decide by mouthPolicy instead.
+    PreparedVrm mouth;
+    mouth.expressions["shock"].override_mouth = ModelExpressionOverride::Block;
+    mouth.expressions["shock"].morph_binds.push_back({0, 0, 1});
+    mouth.expressions["aa"].morph_binds = {{0, 0, .5f}, {0, 1, 1}};
+    const vrm::ExpressionWeights desired{{"shock", 1}, {"aa", 1}};
+    CHECK(evaluate_expressions(mouth, desired).morphs == ModelMorphPose{{{0, 0}, 1.f}});
+    const auto character = evaluate_expressions(
+        mouth, desired, CharacterExpressionBlinkPolicy::Inherit, true, {{"aa", .5f}});
+    CHECK(character.morphs == ModelMorphPose{{{0, 0}, 1.5f}, {{0, 1}, 1.f}});
+    CHECK(character.automatic_morphs == ModelMorphPose{{{0, 0}, .25f}, {{0, 1}, .5f}});
 }
 
 TEST_CASE("VRM lookAt uses normalized head axes and asymmetric ranges", "[vrm-core]")

@@ -8,6 +8,7 @@
 #include <noveltea/core/prepared_model_paths.hpp>
 #include <noveltea/core/model_playback_catalog.hpp>
 #include <noveltea/core/model_ozz_evaluator.hpp>
+#include <noveltea/core/spatial_stage.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
@@ -748,6 +749,40 @@ TEST_CASE("Corpus VRM avatars receive blink-safe mouth masks", "[.external-model
     CHECK(eyelid_masked == 0);
     CHECK(mouth > 20);
     CHECK(mouth_uncovered == 0);
+
+    // The whole-face shape under speech: eyelids keep all of it, the closed mouth none.
+    const ModelMorphChannel face{
+        bind.node, static_cast<std::uint32_t>(whole_face - mesh.morph_targets.begin())};
+    Model attachment{AssetId::create("avatar").value(), {0, std::nullopt, false, {}}, {}, {}};
+    attachment.playback_catalog.emplace();
+    attachment.character.emplace(
+        CharacterModelPresentation{CharacterId::create("hero").value(),
+                                   CharacterPresentationProfileId::create("world").value()});
+    ModelPoseInputs inputs{std::make_shared<const PreparedModel>(model), {}, {}, {}, {}};
+    for (std::uint32_t target = 0; target < mesh.morph_targets.size(); ++target)
+        inputs.morph_defaults[{bind.node, target}] = 0;
+    inputs.clip_morphs[face] = 1;
+    inputs.mouth = {.amount = 1, .expression_morphs = {{face, 1}}};
+    StageEvaluationSamples samples;
+    const auto occurrence = StageOccurrenceId::from_number(1);
+    samples.model_pose_inputs.emplace(occurrence, std::make_shared<const ModelPoseInputs>(inputs));
+    ModelMorphPose masked;
+    const auto total = evaluate_sampled_model_morphs(attachment, occurrence, samples, true, nullptr,
+                                                     nullptr, &masked);
+    REQUIRE(total);
+    REQUIRE(masked.contains(face));
+    for (std::size_t p = 0; p < mesh.primitives.size(); ++p) {
+        const auto& primitive = mesh.primitives[p];
+        for (const auto& delta : primitive.morph_deltas[face.target]) {
+            const auto coverage =
+                primitive.mouth_mask.empty() ? 0.f : primitive.mouth_mask[delta.vertex] / 255.f;
+            const auto weight = total.value().at(face) - masked.at(face) * coverage;
+            if (blink[p][delta.vertex] > 0.1f * blink_max)
+                CHECK(weight == 1);
+            else if (coverage == 1)
+                CHECK(weight == 0);
+        }
+    }
     const auto encoded = encode_prepared_model(model);
     REQUIRE(encoded);
     const auto decoded = decode_prepared_model(encoded.value());

@@ -73,6 +73,8 @@ struct PresentationActor {
     double expression_weight = 1.0;
     // Present on occurrences that a speaker Expression span can cover.
     std::optional<ExpressionChannel> expression_channel = std::nullopt;
+    // False on a Dialogue Stage Slot that does not follow the speaker.
+    bool speaker_sync = true;
     bool operator==(const PresentationActor&) const = default;
 };
 

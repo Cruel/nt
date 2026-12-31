@@ -5743,9 +5743,12 @@ TEST_CASE("Voice Playhead samples track exact occurrences across simultaneous vo
 {
     assets::AssetManager assets;
     auto files = std::make_shared<assets::MemoryAssetSource>();
+    core::VisemeTrack visemes;
+    visemes.append(0, std::array{core::VisemeWeight{core::Viseme::aa, 51}});
+    visemes.append(1000, std::array{core::VisemeWeight{core::Viseme::aa, 255}});
     const auto timing =
         core::PreparedSpeech::create(
-            {}, 1000, {{{"talk", "line", "voice", "en"}, {}, {}, 1, {{0, 0}, {9, 1}}}})
+            {}, 1000, {{{"talk", "line", "voice", "en"}, {}, {}, 1, {{0, 0}, {9, 1}}}}, visemes)
             .value();
     const auto encoded = core::encode_prepared_speech(timing).value();
     const auto bytes = std::as_bytes(std::span(encoded));
@@ -5977,6 +5980,9 @@ TEST_CASE("Voice Playhead samples track exact occurrences across simultaneous vo
     CHECK_FALSE(selected_seeking->available());
     REQUIRE(selected_seeking->rms.has_value());
     CHECK(*selected_seeking->rms == Catch::Approx(0.7F));
+    const auto seeking_voice = adapter.take_speech_frame({alice}).voices.at(alice);
+    CHECK(seeking_voice.rms == selected_seeking->rms);
+    CHECK_FALSE(seeking_voice.visemes);
     REQUIRE(fake->seek_requests.size() == 2);
     fake->positions_ms[v1] = 400.0;
     fake->positions_ms[v2] = 400.0;
@@ -6013,6 +6019,18 @@ TEST_CASE("Voice Playhead samples track exact occurrences across simultaneous vo
     CHECK(post_locale.playback_generation != pre_locale_gen);
     CHECK(post_locale.start_sequence == seq1);
     CHECK_FALSE(adapter.voice_playhead(op1, pre_locale_gen).available());
+    // The later Voice still speaks for the Model, and its recording has no Viseme Track.
+    CHECK(adapter.take_speech_frame().voices.empty());
+    CHECK_FALSE(adapter.take_speech_frame({alice}).voices.at(alice).visemes);
+    REQUIRE(adapter.apply(core::AudioOperation{.id = core::AudioOperationId::from_number(20),
+                                               .action = core::compiled::AudioAction::Stop,
+                                               .purpose = core::compiled::AudioPurpose::Voice,
+                                               .audio_owner = session_audio_owner(),
+                                               .target = core::AudioPlaybackOperationTarget{op2}}));
+    const auto voiced = adapter.take_speech_frame({alice}).voices.at(alice);
+    REQUIRE(voiced.visemes);
+    CHECK((*voiced.visemes)[static_cast<std::size_t>(core::Viseme::aa)] ==
+          Catch::Approx(.2 + .8 * *adapter.voice_playhead(op1).position_ms / 1000));
 
     // Candidate replacement guards predecessor/candidate samples across reject and admit.
     const auto pre_replace_gen = post_locale.playback_generation;
