@@ -384,3 +384,118 @@ TEST_CASE("ActiveTextPlayback fast snaps only its preceding page prefix")
     state = update_active_text_playback(state, input);
     CHECK(state.reveal_progress == 0.0f);
 }
+
+TEST_CASE("ActiveText speech blip scheduler enforces cadence, filtering, jitter, clamping, and "
+          "suppression",
+          "[speech-blip]")
+{
+    const auto blip_asset = core::AssetId::create("blip-sfx").value();
+    const core::compiled::SpeechBlipConfig config{.asset = blip_asset,
+                                                  .gain = 0.8,
+                                                  .cadence_graphemes = 2,
+                                                  .min_interval_ms = 50,
+                                                  .pitch_jitter = 0.1,
+                                                  .skip_whitespace = true,
+                                                  .skip_punctuation = true};
+    const auto doc = core::parse_rich_text("a !b c,d。e");
+    REQUIRE(doc.diagnostics.empty());
+
+    ActiveTextBlipState blip_state;
+    ActiveTextPlaybackState playback;
+    playback.instance_id = 1;
+    playback.phase = ActiveTextPlaybackPhase::Revealing;
+
+    // Zero-overhead fast path: nullptr config emits nothing.
+    CHECK_FALSE(
+        step_active_text_speech_blip(blip_state, playback, {.config = nullptr, .page = &doc})
+            .has_value());
+
+    const auto step = [&](float progress, float dt_sec, bool paused = false, bool skip = false,
+                          bool instant = false, bool click = false, bool voice = false,
+                          double blip_vol = 1.0, double sfx_vol = 1.0) {
+        playback.reveal_progress = progress;
+        return step_active_text_speech_blip(blip_state, playback,
+                                            {.config = &config,
+                                             .page = &doc,
+                                             .delta_seconds = dt_sec,
+                                             .player_blip_volume = blip_vol,
+                                             .sfx_volume = sfx_vol,
+                                             .gameplay_paused = paused,
+                                             .semantic_skip = skip,
+                                             .instant_reveal = instant,
+                                             .click_reveal = click,
+                                             .line_voice_active = voice});
+    };
+
+    // Total graphemes: "a !b c,d。e" -> 10 graphemes.
+    // 'a' (eligible 1/2) -> no blip.
+    CHECK_FALSE(step(1.0f / 10.0f, 0.06f).has_value());
+    // ' ' and '!' (filtered) -> still 1/2.
+    CHECK_FALSE(step(3.0f / 10.0f, 0.06f).has_value());
+    // 'b' (eligible 2/2) -> fires! Pitch within [0.9, 1.1].
+    const auto first = step(4.0f / 10.0f, 0.06f);
+    REQUIRE(first.has_value());
+    CHECK(first->asset == blip_asset);
+    CHECK(first->gain == Catch::Approx(0.8f));
+    CHECK(first->pitch >= 0.9f);
+    CHECK(first->pitch <= 1.1f);
+
+    // Cooldown: ' ' + 'c' + ',' + 'd' (eligible 2/2) within 10ms -> discarded, not queued.
+    CHECK_FALSE(step(8.0f / 10.0f, 0.01f).has_value());
+    // Advancing time without new graphemes must NOT replay the discarded blip.
+    CHECK_FALSE(step(8.0f / 10.0f, 0.2f).has_value());
+
+    // Appearing phase (fade-in) also emits when eligible graphemes reveal.
+    playback.instance_id = 2;
+    playback.phase = ActiveTextPlaybackPhase::Appearing;
+    const auto large_delta = step(1.0f, 0.5f);
+    REQUIRE(large_delta.has_value());
+    // Large frame delta emits at most 1 blip and discards remaining graphemes permanently.
+    CHECK_FALSE(step(1.0f, 0.5f).has_value());
+
+    // Suppressed states discard missed blips; post-bark resumption works without replay.
+    const auto plain = core::parse_rich_text("abcdefgh");
+    auto single = config;
+    single.cadence_graphemes = 1;
+    single.min_interval_ms = 0;
+    playback.instance_id = 3;
+    playback.phase = ActiveTextPlaybackPhase::Revealing;
+    const auto step_suppressed = [&](float progress, bool voice, bool paused = false,
+                                     bool skip = false, bool instant = false, bool click = false,
+                                     double blip_vol = 1.0, double sfx_vol = 1.0,
+                                     float pause_rem = 0.0f, bool wait = false) {
+        playback.reveal_progress = progress;
+        playback.pause_remaining = pause_rem;
+        playback.inline_wait = wait;
+        return step_active_text_speech_blip(blip_state, playback,
+                                            {.config = &single,
+                                             .page = &plain,
+                                             .delta_seconds = 0.05f,
+                                             .player_blip_volume = blip_vol,
+                                             .sfx_volume = sfx_vol,
+                                             .gameplay_paused = paused,
+                                             .semantic_skip = skip,
+                                             .instant_reveal = instant,
+                                             .click_reveal = click,
+                                             .line_voice_active = voice});
+    };
+    CHECK_FALSE(step_suppressed(1.0f / 8.0f, true).has_value());               // active bark/voice
+    CHECK_FALSE(step_suppressed(2.0f / 8.0f, false, true).has_value());        // gameplay paused
+    CHECK_FALSE(step_suppressed(3.0f / 8.0f, false, false, true).has_value()); // semantic skip
+    CHECK_FALSE(step_suppressed(4.0f / 8.0f, false, false, false, true).has_value()); // instant
+    CHECK_FALSE(
+        step_suppressed(5.0f / 8.0f, false, false, false, false, true).has_value()); // click
+    CHECK_FALSE(step_suppressed(6.0f / 8.0f, false, false, false, false, false, 0.0)
+                    .has_value()); // muted blip
+    CHECK_FALSE(step_suppressed(7.0f / 8.0f, false, false, false, false, false, 1.0, 0.0)
+                    .has_value()); // muted sfx
+    // Bark ends -> next newly revealed grapheme resumes cleanly.
+    CHECK(step_suppressed(8.0f / 8.0f, false).has_value());
+    // Soft/locked pause and inline wait suppress even if progress moved.
+    playback.instance_id = 4;
+    CHECK_FALSE(step_suppressed(1.0f / 8.0f, false, false, false, false, false, 1.0, 1.0, 0.2f)
+                    .has_value());
+    CHECK_FALSE(
+        step_suppressed(2.0f / 8.0f, false, false, false, false, false, 1.0, 1.0, 0.0f, true)
+            .has_value());
+}

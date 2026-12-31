@@ -145,6 +145,8 @@ void RuntimeAudioAdapter::swap_session_state(RuntimeAudioAdapter& other) noexcep
 {
     using std::swap;
     swap(m_controller_voices, other.m_controller_voices);
+    swap(m_blip_voices, other.m_blip_voices);
+    swap(m_blip_assets, other.m_blip_assets);
     swap(m_active, other.m_active);
     swap(m_desired, other.m_desired);
     swap(m_dormant, other.m_dormant);
@@ -295,6 +297,85 @@ std::vector<core::VoicePlayheadSample> RuntimeAudioAdapter::voice_playheads() co
             samples.push_back(std::move(sample));
     }
     return samples;
+}
+
+bool RuntimeAudioAdapter::has_active_line_voice(
+    const std::optional<core::CharacterId>& speaker,
+    const std::optional<core::PresentationOwner>& owner) const noexcept
+{
+    if (m_retained_predecessor)
+        return false;
+    for (const auto& active : m_active) {
+        if (active.purpose != core::compiled::AudioPurpose::Voice || active.stopping ||
+            active.locale_suspended || !m_audio.track_active(active.track))
+            continue;
+        if (owner && active.owner == *owner && (!active.speaker || active.speaker == speaker))
+            return true;
+        if (speaker && active.speaker == speaker)
+            return true;
+        if (!speaker && !active.speaker && owner && active.owner == *owner)
+            return true;
+    }
+    return false;
+}
+
+bool RuntimeAudioAdapter::play_speech_blip(const core::AssetId& asset, float gain, float pitch)
+{
+    if (m_retained_predecessor || m_gameplay_paused || !std::isfinite(gain) || gain <= 0.0f)
+        return false;
+    const auto clamped_pitch = bounded_audio_pitch(pitch);
+    if (!clamped_pitch)
+        return false;
+    const float effective =
+        effective_gain(core::compiled::AudioPurpose::SoundEffect, std::clamp(gain, 0.0f, 1.0f));
+    if (effective <= 0.0f)
+        return false;
+    std::erase_if(m_blip_voices,
+                  [this](const AudioTrackId& track) { return !m_audio.track_active(track); });
+    if (m_blip_voices.size() >= max_blip_voices)
+        return false;
+    const auto path = m_assets.resolve(asset, core::compiled::AudioPurpose::SoundEffect);
+    if (!path)
+        return false;
+    const assets::AudioAssetRequest request{
+        .path = *path, .mode = AudioLoadMode::Auto, .kind = AudioClipKind::Sfx};
+    const assets::AssetLease<assets::AudioAsset>* lease =
+        m_local_leases ? m_local_leases(request) : m_typed_assets.leased_audio_on_owner(request);
+    if (!lease) {
+        auto& entry = m_blip_assets[*path];
+        if (entry.request) {
+            if (entry.request->state() == assets::AssetRequestState::Ready) {
+                entry.lease = std::move(*entry.request).take_ready();
+                entry.request.reset();
+            } else if (entry.request->state() != assets::AssetRequestState::Pending) {
+                entry.request.reset();
+            }
+        }
+        if (!entry.lease && !entry.request) {
+            auto submitted =
+                m_typed_assets.request_audio(request, assets::AssetRequestReason::Demand,
+                                             assets::AssetRequestUrgency::Background);
+            if (submitted)
+                entry.request = std::move(*submitted.value_if());
+        }
+        if (entry.lease)
+            lease = &*entry.lease;
+    }
+    if (!lease)
+        return false;
+    const AudioTrackId track = m_track_prefix + "blip." + std::to_string(m_next_blip_voice++);
+    const AudioTrackDesc desc{.track_id = track,
+                              .bus = AudioBus::Sfx,
+                              .volume = effective,
+                              .pitch = *clamped_pitch,
+                              .pan = 0.0f,
+                              .loop = false,
+                              .start_normalized_position = std::nullopt,
+                              .start_paused = false};
+    if (!m_audio.play_track(track, *lease, desc))
+        return false;
+    m_blip_voices.push_back(track);
+    return true;
 }
 
 void RuntimeAudioAdapter::set_gameplay_paused(bool paused) noexcept
@@ -3146,6 +3227,14 @@ void RuntimeAudioAdapter::reset(
     for (const auto& voice : m_controller_voices)
         m_audio.stop_track(voice.track);
     m_controller_voices.clear();
+    for (const auto& track : m_blip_voices)
+        m_audio.stop_track(track);
+    m_blip_voices.clear();
+    for (auto& [_, entry] : m_blip_assets) {
+        if (entry.request)
+            entry.request->cancel();
+    }
+    m_blip_assets.clear();
     for (auto& preparation : m_preparations) {
         if (preparation.handle)
             preparation.handle.cancel();

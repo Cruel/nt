@@ -14,6 +14,7 @@ import type { AuthoringProject, AuthoringRecordBase } from './authoring-project'
 import { withSchemaDocumentation } from './schema-documentation';
 import { nativeOperation } from './native-schema-operations';
 import { modelAuthoritativeGazeSchema, modelIkIntentSchema } from './authoring-spatial';
+import { speechBlipOverrideSchema } from './authoring-typography';
 
 export const characterPreviewBackgroundValues = [
   'transparent',
@@ -441,6 +442,7 @@ export const characterDialogueStyleSchema = z
     nameColor: z.string().nullable().default(null),
     textColor: z.string().nullable().default(null),
     styleClass: z.string().default(''),
+    speechBlip: speechBlipOverrideSchema.optional(),
   })
   .strict();
 

@@ -1217,6 +1217,16 @@
           "type": "bool",
           "description": "Whether Auto-Advance waits for active voice playback."
         },
+        "sync_text_to_voice": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether ActiveText reveal synchronizes to prepared Voice timing when available."
+        },
+        "speech_blip_volume": {
+          "kind": "scalar",
+          "type": "number",
+          "description": "Relative volume multiplier for speech blips in [0, 1], multiplied with Sound Effect volume."
+        },
         "skip_unseen": {
           "kind": "scalar",
           "type": "bool",
@@ -2322,6 +2332,7 @@
           "type": "string",
           "enum": [
             "auto_wait_for_voice",
+            "sync_text_to_voice",
             "skip_unseen",
             "skip_after_choices",
             "touch_gestures_enabled"
@@ -2337,6 +2348,21 @@
       "description": "Set a boolean playback preference flag.",
       "prerequisites": "Exactly 2 arguments with a valid flag token and boolean.",
       "disallowedContexts": "Unknown flag, wrong arity/type, or static Layout initialization."
+    },
+    {
+      "name": "shell_set_speech_blip_volume",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [
+        {
+          "name": "volume",
+          "type": "number",
+          "description": "Finite speech blip volume multiplier in [0, 1]."
+        }
+      ],
+      "description": "Set speech blip volume multiplier preference.",
+      "prerequisites": "Exactly 1 finite numeric argument in [0, 1].",
+      "disallowedContexts": "Out-of-range/non-finite value, wrong arity, or static Layout initialization."
     },
     {
       "name": "shell_set_subtitle_enabled",

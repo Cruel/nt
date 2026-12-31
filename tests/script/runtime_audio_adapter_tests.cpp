@@ -5967,4 +5967,41 @@ TEST_CASE("Voice Playhead samples track exact occurrences across simultaneous vo
                                                .audio_owner = session_audio_owner(),
                                                .target = core::AudioPlaybackOperationTarget{op1}}));
     CHECK_FALSE(adapter.voice_playhead(op1).available());
+
+    // has_active_line_voice suppresses blips for speechSync: false barks and silent gaps
+    // while ignoring unrelated speakers and SFX.
+    const auto bob = core::CharacterId::create("bob").value();
+    const auto other_owner = core::PresentationOwner{
+        core::DialoguePresentationOwner{std::bit_cast<core::FlowFrameId>(std::uint64_t{99}),
+                                        core::DialogueId::create("other").value()}};
+    CHECK_FALSE(adapter.has_active_line_voice(alice, session_audio_owner()));
+    CHECK_FALSE(adapter.has_active_line_voice(std::nullopt, session_audio_owner()));
+    const auto bark_op = core::AudioOperationId::from_number(14);
+    REQUIRE(adapter.apply(core::AudioOperation{.id = bark_op,
+                                               .action = core::compiled::AudioAction::Play,
+                                               .purpose = core::compiled::AudioPurpose::Voice,
+                                               .audio_owner = session_audio_owner(),
+                                               .asset = logical_a,
+                                               .speaker = alice,
+                                               .speech_sync = false}));
+    fake->speech_levels[fake->next_voice - 1] = 0.0F; // Silent gap inside active bark.
+    CHECK(adapter.has_active_line_voice(alice, session_audio_owner()));
+    CHECK_FALSE(adapter.has_active_line_voice(bob, session_audio_owner()));
+    CHECK_FALSE(adapter.has_active_line_voice(std::nullopt, session_audio_owner()));
+    const auto narr_op = core::AudioOperationId::from_number(15);
+    REQUIRE(adapter.apply(core::AudioOperation{.id = narr_op,
+                                               .action = core::compiled::AudioAction::Play,
+                                               .purpose = core::compiled::AudioPurpose::Voice,
+                                               .audio_owner = other_owner,
+                                               .asset = logical_a,
+                                               .speech_sync = false}));
+    CHECK(adapter.has_active_line_voice(std::nullopt, other_owner));
+    CHECK_FALSE(adapter.has_active_line_voice(std::nullopt, session_audio_owner()));
+    REQUIRE(
+        adapter.apply(core::AudioOperation{.id = core::AudioOperationId::from_number(16),
+                                           .action = core::compiled::AudioAction::Stop,
+                                           .purpose = core::compiled::AudioPurpose::Voice,
+                                           .audio_owner = session_audio_owner(),
+                                           .target = core::AudioPlaybackOperationTarget{bark_op}}));
+    CHECK_FALSE(adapter.has_active_line_voice(alice, session_audio_owner()));
 }

@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace noveltea::core::compiled {
@@ -38,6 +39,20 @@ struct TextGlow {
     double radius = 0;
     double intensity = 1;
 };
+struct SpeechBlipConfig {
+    AssetId asset;
+    double gain = 1.0;
+    std::uint32_t cadence_graphemes = 1;
+    std::uint32_t min_interval_ms = 45;
+    double pitch_jitter = 0.05;
+    bool skip_whitespace = true;
+    bool skip_punctuation = true;
+    bool operator==(const SpeechBlipConfig&) const = default;
+};
+struct SpeechBlipDisabled {
+    bool operator==(const SpeechBlipDisabled&) const = default;
+};
+using SpeechBlipOverride = std::variant<SpeechBlipDisabled, SpeechBlipConfig>;
 
 struct TextStyleFields {
     std::optional<FontFamilyId> font_family;
@@ -50,6 +65,7 @@ struct TextStyleFields {
     std::optional<TextShadow> shadow;
     std::optional<TextGlow> glow;
     std::optional<MaterialApplication> material;
+    std::optional<SpeechBlipConfig> speech_blip;
 };
 
 struct TextLocaleOverride {
@@ -89,6 +105,7 @@ struct ResolvedTypography {
     std::optional<TextShadow> shadow{};
     std::optional<TextGlow> glow{};
     std::optional<MaterialApplication> material{};
+    std::optional<SpeechBlipConfig> speech_blip{};
     bool synthetic_styles = true;
 };
 
@@ -107,6 +124,10 @@ resolve_typography(const Typography& typography, const Localization& localizatio
 
 [[nodiscard]] TypographyFaceSelection select_typography_face(const FontFamilyDefinition& family,
                                                              bool bold, bool italic);
+
+[[nodiscard]] std::optional<SpeechBlipConfig>
+resolve_speech_blip(const std::optional<SpeechBlipConfig>& style_blip,
+                    const std::optional<SpeechBlipOverride>& character_override) noexcept;
 
 } // namespace noveltea::core::compiled
 

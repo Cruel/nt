@@ -6,6 +6,7 @@
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/feature_view.hpp"
 #include "noveltea/presentation/presentation_coordinator.hpp"
+#include "noveltea/core/presentation_keys.hpp"
 #include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/core/reactive_driver.hpp"
 #include "noveltea/core/runtime_user_settings.hpp"
@@ -34,6 +35,13 @@ struct ActiveTextPresenterActivation {
     std::optional<core::RuntimeInputMessage> input;
 };
 
+struct ActiveTextSpeechBlipHost {
+    std::function<bool(const std::optional<core::CharacterId>& speaker,
+                       const std::optional<core::PresentationOwner>& owner)>
+        line_voice_active;
+    std::function<bool(const core::AssetId& asset, float gain, float pitch)> play_blip;
+};
+
 class ActiveTextPresenter {
 public:
     explicit ActiveTextPresenter(core::Diagnostics& diagnostics);
@@ -44,9 +52,19 @@ public:
 
     void initialize(assets::AssetManager& assets, ActiveTextPresenterShaper shape_text,
                     const ShaderMaterialProject* shader_materials = nullptr);
+    void set_speech_blip_host(ActiveTextSpeechBlipHost host) noexcept
+    {
+        m_speech_blip_host = std::move(host);
+    }
+    void set_speech_blip_preferences(double blip_volume, double sfx_volume) noexcept
+    {
+        m_speech_blip_volume = blip_volume;
+        m_sfx_volume = sfx_volume;
+    }
     [[nodiscard]] std::optional<core::RuntimeInputMessage>
     advance(const core::TypedRuntimeUIViewState* view, float delta_seconds,
-            bool semantic_skip = false, bool line_seen = false);
+            bool semantic_skip = false, bool line_seen = false,
+            const core::CompiledProject* project = nullptr);
     void refresh_layout(const core::TypedRuntimeUIViewState* view,
                         const std::optional<ActiveTextPresenterSurface>& surface,
                         const core::CompiledProject* project = nullptr,
@@ -109,6 +127,10 @@ private:
     std::optional<core::CharacterId> m_speech_speaker;
     bool m_speech_has_line = false;
     core::SpeechSignalFrame m_speech_resets;
+    ActiveTextSpeechBlipHost m_speech_blip_host;
+    ActiveTextBlipState m_blip_state;
+    double m_speech_blip_volume = 1.0;
+    double m_sfx_volume = 1.0;
 };
 
 } // namespace noveltea::ui::rmlui

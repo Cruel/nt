@@ -132,6 +132,16 @@ public:
     voice_playhead(core::AudioOperationId operation,
                    std::optional<std::uint64_t> expected_generation = std::nullopt) const noexcept;
     [[nodiscard]] std::vector<core::VoicePlayheadSample> voice_playheads() const;
+    // True when any non-stopping, non-suspended Voice track associated with the given speaker
+    // (or matching owner when speaker is unset) is actively playing—including silent gaps and
+    // speechSync: false barks. Ignores unrelated speakers' Voice tracks.
+    [[nodiscard]] bool has_active_line_voice(
+        const std::optional<core::CharacterId>& speaker,
+        const std::optional<core::PresentationOwner>& owner = std::nullopt) const noexcept;
+    // Disposable speech blip one-shot on the SFX bus with explicit pitch. Never creates runtime
+    // operations or requests assets unless a Project actually configures blips.
+    static constexpr std::size_t max_blip_voices = 4;
+    [[nodiscard]] bool play_speech_blip(const core::AssetId& asset, float gain, float pitch);
     // A detached preview pause freezes even unscaled Controller voices.
     void set_controller_paused(bool paused) noexcept;
     // Presentation-only playback: never requests assets or creates runtime operations.
@@ -252,6 +262,13 @@ private:
     void prune_controller_voices();
     std::vector<ControllerVoice> m_controller_voices;
     std::uint64_t m_next_controller_voice = 1;
+    struct BlipAssetEntry {
+        std::optional<assets::AssetRequestHandle<assets::AudioAsset>> request;
+        std::optional<assets::AssetLease<assets::AudioAsset>> lease;
+    };
+    std::vector<AudioTrackId> m_blip_voices;
+    std::map<std::string, BlipAssetEntry> m_blip_assets;
+    std::uint64_t m_next_blip_voice = 1;
     struct ActiveTrack {
         core::AudioOperationId operation;
         core::compiled::AudioPurpose purpose;

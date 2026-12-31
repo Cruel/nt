@@ -101,7 +101,7 @@ TextStyleDefinition style(Decoder& decoder, const Json& value, const std::string
     TextStyleDefinition result;
     if (!decoder.object(value, path,
                         {"extends", "fontFamily", "size", "color", "lineHeight", "letterSpacing",
-                         "openTypeFeatures", "outline", "shadow", "glow", "material",
+                         "openTypeFeatures", "outline", "shadow", "glow", "material", "speechBlip",
                          "localeOverrides"}))
         return result;
     auto& fields = result.fields;
@@ -160,6 +160,9 @@ TextStyleDefinition style(Decoder& decoder, const Json& value, const std::string
     optional_field(value, "material", path, [&](const auto& item, const auto& pointer) {
         fields.material = decode_material_application(decoder, item, pointer);
     });
+    optional_field(value, "speechBlip", path, [&](const auto& item, const auto& pointer) {
+        fields.speech_blip = decode_speech_blip_config(decoder, item, pointer);
+    });
     optional_field(value, "localeOverrides", path, [&](const auto& item, const auto& pointer) {
         record(decoder, item, pointer, [&](const auto& key, const auto& override, const auto& p) {
             if (!decoder.object(override, p,
@@ -177,6 +180,95 @@ TextStyleDefinition style(Decoder& decoder, const Json& value, const std::string
 }
 
 } // namespace
+
+std::optional<SpeechBlipConfig> decode_speech_blip_config(Decoder& decoder, const Json& value,
+                                                          const std::string& path)
+{
+    if (!decoder.object(value, path,
+                        {"asset", "gain", "cadenceGraphemes", "minIntervalMs", "pitchJitter",
+                         "skipWhitespace", "skipPunctuation"}))
+        return std::nullopt;
+    const auto* asset_value = decoder.member(value, "asset", path);
+    const auto asset = asset_value
+                           ? decode_reference<AssetId>(decoder, *asset_value,
+                                                       pointer_child(path, "asset"), "asset")
+                           : std::nullopt;
+    if (!asset)
+        return std::nullopt;
+    SpeechBlipConfig result{.asset = *asset};
+    bool ok = true;
+    optional_field(value, "gain", path, [&](const auto& item, const auto& pointer) {
+        const auto parsed = decoder.finite_number(item, pointer);
+        if (parsed)
+            result.gain = *parsed;
+        else
+            ok = false;
+    });
+    optional_field(value, "cadenceGraphemes", path, [&](const auto& item, const auto& pointer) {
+        const auto parsed = decoder.unsigned_integer<std::uint32_t>(item, pointer);
+        if (parsed)
+            result.cadence_graphemes = *parsed;
+        else
+            ok = false;
+    });
+    optional_field(value, "minIntervalMs", path, [&](const auto& item, const auto& pointer) {
+        const auto parsed = decoder.unsigned_integer<std::uint32_t>(item, pointer);
+        if (parsed)
+            result.min_interval_ms = *parsed;
+        else
+            ok = false;
+    });
+    optional_field(value, "pitchJitter", path, [&](const auto& item, const auto& pointer) {
+        const auto parsed = decoder.finite_number(item, pointer);
+        if (parsed)
+            result.pitch_jitter = *parsed;
+        else
+            ok = false;
+    });
+    optional_field(value, "skipWhitespace", path, [&](const auto& item, const auto& pointer) {
+        const auto parsed = decoder.boolean(item, pointer);
+        if (parsed)
+            result.skip_whitespace = *parsed;
+        else
+            ok = false;
+    });
+    optional_field(value, "skipPunctuation", path, [&](const auto& item, const auto& pointer) {
+        const auto parsed = decoder.boolean(item, pointer);
+        if (parsed)
+            result.skip_punctuation = *parsed;
+        else
+            ok = false;
+    });
+    if (!ok)
+        return std::nullopt;
+    return result;
+}
+
+std::optional<SpeechBlipOverride> decode_speech_blip_override(Decoder& decoder, const Json& value,
+                                                              const std::string& path)
+{
+    if (!value.is_object()) {
+        decoder.error(k_code_type, "Expected an object.", path);
+        return std::nullopt;
+    }
+    if (const auto* enabled = json_access::member(value, "enabled")) {
+        if (!decoder.object(value, path, {"enabled"}))
+            return std::nullopt;
+        const auto parsed = decoder.boolean(*enabled, pointer_child(path, "enabled"));
+        if (!parsed)
+            return std::nullopt;
+        if (*parsed) {
+            decoder.error(k_code_type, "Speech blip disable override requires 'enabled': false.",
+                          pointer_child(path, "enabled"));
+            return std::nullopt;
+        }
+        return SpeechBlipOverride{SpeechBlipDisabled{}};
+    }
+    auto config = decode_speech_blip_config(decoder, value, path);
+    if (!config)
+        return std::nullopt;
+    return SpeechBlipOverride{std::move(*config)};
+}
 
 Typography decode_typography(Decoder& decoder, const Json& document)
 {

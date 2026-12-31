@@ -50,6 +50,46 @@ const core::PresentedTextState* speech_line(const core::TypedRuntimeUIViewState*
     return view->dialogue && view->dialogue->line ? &*view->dialogue->line : nullptr;
 }
 
+std::optional<core::PresentationOwner> speech_owner(const core::TypedRuntimeUIViewState* view)
+{
+    if (!view || view->scene || !view->dialogue || !view->dialogue->line)
+        return std::nullopt;
+    return core::DialoguePresentationOwner{view->dialogue->frame, view->dialogue->dialogue};
+}
+
+std::optional<core::compiled::SpeechBlipConfig>
+resolve_line_speech_blip(const core::TypedRuntimeUIViewState* view,
+                         const assets::AssetManager* assets, const core::CompiledProject* project)
+{
+    const auto* line = speech_line(view);
+    if (!line)
+        return std::nullopt;
+    std::optional<core::compiled::SpeechBlipOverride> character_override;
+    if (line->speaker && project) {
+        if (const auto* character = project->find_character(*line->speaker))
+            character_override = character->dialogue.speech_blip;
+    }
+    std::optional<core::compiled::SpeechBlipConfig> style_blip;
+    if (assets) {
+        const auto& config = assets->font_config();
+        if (const auto found = config.locale_styles.find(config.active_locale);
+            found != config.locale_styles.end())
+            style_blip = found->second.speech_blip;
+    }
+    return core::compiled::resolve_speech_blip(style_blip, character_override);
+}
+
+std::size_t page_grapheme_count(const core::RichTextDocument& page)
+{
+    std::size_t count = 0;
+    for (const auto& run : page.runs) {
+        if (run.beat != core::RichTextBeat::None)
+            continue;
+        count += text::split_utf8_graphemes(run.text).size();
+    }
+    return count;
+}
+
 ActiveTextPlaybackInput playback_input(const core::TypedRuntimeUIViewState& state,
                                        std::size_t page_index, float delta_seconds,
                                        const ShaderMaterialProject* shader_materials,
@@ -211,6 +251,7 @@ void ActiveTextPresenter::reset_playback() noexcept
     m_speech_has_line = false;
     m_speech_speaker.reset();
     m_playback = {};
+    m_blip_state.reset(0, 0, 0);
     m_page_index = 0;
     m_page_count = 1;
     m_layout = {};
@@ -316,7 +357,8 @@ bool ActiveTextPresenter::poll_font_requests()
 
 std::optional<core::RuntimeInputMessage>
 ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float delta_seconds,
-                             bool semantic_skip, bool line_seen)
+                             bool semantic_skip, bool line_seen,
+                             const core::CompiledProject* project)
 {
     const std::string content_key = view ? active_text_content_key(*view) : std::string{};
     const auto document =
@@ -398,12 +440,49 @@ ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float de
         m_playback = update_active_text_playback(
             {}, playback_input(*view, m_page_index, 0.0f, m_shader_materials, m_playback_config),
             m_playback_config);
+        m_blip_state.reset(0, 0, 0);
         m_time_seconds = 0.0;
         m_timed_page_expired_this_tick = true;
     } else if (m_playback.instance_id != previous_instance) {
         m_time_seconds = 0.0;
     } else if (input.delta_seconds > 0.0f) {
         m_time_seconds += static_cast<double>(input.delta_seconds);
+    }
+    if (view) {
+        if (const auto blip_config = resolve_line_speech_blip(view, m_assets, project)) {
+            const auto page = active_text_document_page(document, m_page_index);
+            if (m_playback.instance_id != previous_instance ||
+                m_playback.instance_id != m_blip_state.instance_id) {
+                const auto total = page_grapheme_count(page);
+                const auto restored = static_cast<std::size_t>(std::clamp(
+                    std::round(static_cast<double>(initial_progress) * static_cast<double>(total)),
+                    0.0, static_cast<double>(total)));
+                m_blip_state.reset(m_playback.instance_id, restored, blip_config->min_interval_ms);
+            }
+            const bool gameplay_paused = view->effective_gameplay_pause.paused;
+            const auto* line = speech_line(view);
+            const bool voice_active = m_speech_blip_host.line_voice_active &&
+                                      m_speech_blip_host.line_voice_active(
+                                          line ? line->speaker : std::nullopt, speech_owner(view));
+            const ActiveTextBlipInput blip_input{
+                .config = &*blip_config,
+                .page = &page,
+                .delta_seconds = input.delta_seconds,
+                .player_blip_volume = m_speech_blip_volume,
+                .sfx_volume = m_sfx_volume,
+                .gameplay_paused = gameplay_paused,
+                .semantic_skip = semantic_skip,
+                .instant_reveal = m_playback_config.instant_reveal,
+                .click_reveal = false,
+                .line_voice_active = voice_active,
+            };
+            if (const auto request =
+                    step_active_text_speech_blip(m_blip_state, m_playback, blip_input)) {
+                if (m_speech_blip_host.play_blip)
+                    (void)m_speech_blip_host.play_blip(request->asset, request->gain,
+                                                       request->pitch);
+            }
+        }
     }
     if (view)
         m_overall_reveal_progress =
@@ -630,6 +709,16 @@ ActiveTextPresenter::activate_continue(const core::TypedRuntimeUIViewState* view
             playback_input(*view, m_page_index, 0.0f, m_shader_materials, m_playback_config);
         input.click = true;
         m_playback = update_active_text_playback(m_playback, input, m_playback_config);
+        // Permanently discard blips skipped by click-to-reveal-rest.
+        if (m_blip_state.instance_id == m_playback.instance_id) {
+            const auto page = active_text_document_page(document, m_page_index);
+            const auto total = page_grapheme_count(page);
+            float scaled = m_playback.reveal_progress * static_cast<float>(total);
+            if (std::abs(scaled - std::round(scaled)) < 1e-5f)
+                scaled = std::round(scaled);
+            m_blip_state.last_grapheme_count =
+                std::min<std::size_t>(static_cast<std::size_t>(std::max(scaled, 0.0f)), total);
+        }
         if (view)
             m_overall_reveal_progress =
                 active_text_overall_progress(active_text_document(*view, m_shader_materials),
@@ -648,6 +737,7 @@ ActiveTextPresenter::activate_continue(const core::TypedRuntimeUIViewState* view
             }
             ++m_page_index;
             m_playback = {};
+            m_blip_state.reset(0, 0, 0);
             m_playback.reveal_progress = 0.0f;
             if (view)
                 m_overall_reveal_progress = active_text_overall_progress(

@@ -874,6 +874,7 @@ struct RuntimeUI::State {
     std::unique_ptr<ui::rmlui::RuntimeUiActionGateway> action_gateway;
     std::unique_ptr<ui::rmlui::RuntimeUiDataModel> data_model;
     std::unique_ptr<ui::rmlui::ActiveTextPresenter> active_text_presenter;
+    host::ActiveTextSpeechBlipHost speech_blip_host;
     std::unique_ptr<ui::rmlui::RuntimeUiPlaybackDriver> playback_driver;
     ui::rmlui::RuntimeUiTemplateResolver* template_resolver = nullptr;
     ui::rmlui::RuntimeUiComponentRegistry* component_registry = nullptr;
@@ -1898,6 +1899,8 @@ bool RuntimeUI::initialize(assets::AssetManager* assets, SDL_Window* window,
             std::make_unique<ui::rmlui::ActiveTextPresenter>(m_state->typed_diagnostics);
         m_state->active_text_presenter->initialize(*assets, std::move(active_text_shaper),
                                                    shader_materials);
+        m_state->active_text_presenter->set_speech_blip_host(
+            {m_state->speech_blip_host.line_voice_active, m_state->speech_blip_host.play_blip});
     }
     m_state->template_resolver = new ui::rmlui::RuntimeUiTemplateResolver(*assets);
 
@@ -3165,10 +3168,12 @@ void RuntimeUI::begin_frame(const core::RuntimeClockUpdate& clocks, bool refresh
             if (frame.line)
                 m_state->presented_vn_line = frame.line;
             m_state->active_text_presenter->set_reveal_speed(preferences.text_reveal_speed);
+            m_state->active_text_presenter->set_speech_blip_preferences(
+                preferences.speech_blip_volume, preferences.volumes.sfx);
             const auto* view = m_state->action_gateway ? m_state->action_gateway->view() : nullptr;
             auto reveal_input = m_state->active_text_presenter->advance(
                 view, frame.paused ? 0.f : delta_time, !frame.paused && controller.skip_active(),
-                frame.seen);
+                frame.seen, m_state->text_project);
             // A retained line can still be visible while mandatory asset
             // admission closes runtime input. Do not advance or acknowledge
             // its reveal cursor until gameplay admission resumes.
@@ -4141,6 +4146,17 @@ void RuntimeUI::append_speech_signal(core::SpeechSignalFrame& frame, bool gamepl
     const auto* view = m_state->action_gateway ? m_state->action_gateway->view() : nullptr;
     m_state->active_text_presenter->append_speech_signal(
         frame, view, gameplay_paused || m_state->gameplay_ui_hidden);
+}
+
+void RuntimeUI::bind_speech_blip_host(host::ActiveTextSpeechBlipHost blip_host)
+{
+    if (!m_state)
+        return;
+    m_state->speech_blip_host = std::move(blip_host);
+    if (m_state->active_text_presenter) {
+        m_state->active_text_presenter->set_speech_blip_host(
+            {m_state->speech_blip_host.line_voice_active, m_state->speech_blip_host.play_blip});
+    }
 }
 
 void RuntimeUI::bind_message_localization(const core::compiled::Localization& localization,

@@ -132,6 +132,8 @@ encode_runtime_user_settings(const RuntimeUserSettings& settings)
         {"textRevealSpeed", speed ? Json(*speed) : Json("instant")},
         {"autoAdvanceDelayMs", preferences.auto_advance_delay_ms},
         {"autoWaitForVoice", preferences.auto_wait_for_voice},
+        {"syncTextToVoice", preferences.sync_text_to_voice},
+        {"speechBlipVolume", preferences.speech_blip_volume},
         {"skipUnseen", preferences.skip_unseen},
         {"skipAfterChoices", preferences.skip_after_choices},
         {"touchGesturesEnabled", preferences.touch_gestures_enabled},
@@ -157,7 +159,7 @@ decode_runtime_user_settings(const jsoncons::json& document,
         return Result<RuntimeUserSettings, Diagnostics>::failure(std::move(diagnostics));
     }
 
-    constexpr std::array<std::string_view, 15> fields = {"schema",
+    constexpr std::array<std::string_view, 17> fields = {"schema",
                                                          "schemaVersion",
                                                          "uiScale",
                                                          "textScale",
@@ -165,6 +167,8 @@ decode_runtime_user_settings(const jsoncons::json& document,
                                                          "textRevealSpeed",
                                                          "autoAdvanceDelayMs",
                                                          "autoWaitForVoice",
+                                                         "syncTextToVoice",
+                                                         "speechBlipVolume",
                                                          "skipUnseen",
                                                          "skipAfterChoices",
                                                          "touchGesturesEnabled",
@@ -315,6 +319,7 @@ decode_runtime_user_settings(const jsoncons::json& document,
     preferences.auto_advance_delay_ms = *delay;
     for (const auto& [name, target] :
          std::array{std::pair{"autoWaitForVoice", &preferences.auto_wait_for_voice},
+                    std::pair{"syncTextToVoice", &preferences.sync_text_to_voice},
                     std::pair{"skipUnseen", &preferences.skip_unseen},
                     std::pair{"skipAfterChoices", &preferences.skip_after_choices},
                     std::pair{"touchGesturesEnabled", &preferences.touch_gestures_enabled}}) {
@@ -323,6 +328,11 @@ decode_runtime_user_settings(const jsoncons::json& document,
             return invalid(name);
         *target = *value;
     }
+    const auto speech_blip_volume =
+        json_access::get<double>(*json_access::member(document, "speechBlipVolume"));
+    if (!speech_blip_volume)
+        return invalid("speechBlipVolume");
+    preferences.speech_blip_volume = *speech_blip_volume;
     const auto text_locale =
         json_access::get<std::string_view>(*json_access::member(document, "textLocale"));
     if (!text_locale)

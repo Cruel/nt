@@ -590,6 +590,16 @@ GameHost::GameHost(Dependencies dependencies) noexcept
 {
     m_runtime_presentation.bind_world_transition_backend(dependencies.world_transitions);
     m_runtime_presentation.bind_cinematic_video_host(&m_cinematic_host);
+    m_dependencies.runtime_ui.bind_speech_blip_host(ActiveTextSpeechBlipHost{
+        .line_voice_active =
+            [this](const std::optional<core::CharacterId>& speaker,
+                   const std::optional<core::PresentationOwner>& owner) {
+                return m_runtime_audio_adapter.has_active_line_voice(speaker, owner);
+            },
+        .play_blip =
+            [this](const core::AssetId& asset, float gain, float pitch) {
+                return m_runtime_audio_adapter.play_speech_blip(asset, gain, pitch);
+            }});
 }
 
 GameHost::~GameHost() { shutdown(); }

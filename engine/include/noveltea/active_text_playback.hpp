@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 #include <noveltea/core/rich_text.hpp>
+#include <noveltea/core/typography.hpp>
+#include <optional>
 
 namespace noveltea {
 
@@ -92,6 +94,52 @@ update_active_text_playback(const ActiveTextPlaybackState& previous,
 // silent even when the semantic line remains the active text.
 [[nodiscard]] double active_text_speech_activity(const ActiveTextPlaybackState& state,
                                                  bool gameplay_paused) noexcept;
+
+struct ActiveTextBlipRequest {
+    core::AssetId asset;
+    float gain = 1.0f;
+    float pitch = 1.0f;
+    bool operator==(const ActiveTextBlipRequest&) const = default;
+};
+
+struct ActiveTextBlipInput {
+    const core::compiled::SpeechBlipConfig* config = nullptr;
+    const core::RichTextDocument* page = nullptr;
+    float delta_seconds = 0.0f;
+    double player_blip_volume = 1.0;
+    double sfx_volume = 1.0;
+    bool gameplay_paused = false;
+    bool semantic_skip = false;
+    bool instant_reveal = false;
+    bool click_reveal = false;
+    bool line_voice_active = false;
+};
+
+struct ActiveTextBlipState {
+    std::uint64_t instance_id = 0;
+    std::size_t last_grapheme_count = 0;
+    std::uint32_t eligible_graphemes_since_blip = 0;
+    double elapsed_since_last_blip_ms = 0.0;
+    // Isolated disposable RNG state — never touches gameplay RNG.
+    std::uint64_t rng_state = 0x9E3779B97F4A7C15ULL;
+
+    void reset(std::uint64_t next_instance_id = 0, std::size_t initial_graphemes = 0,
+               std::uint32_t initial_interval_ms = 0) noexcept
+    {
+        instance_id = next_instance_id;
+        last_grapheme_count = initial_graphemes;
+        eligible_graphemes_since_blip = 0;
+        elapsed_since_last_blip_ms = static_cast<double>(initial_interval_ms);
+    }
+};
+
+// Disposable ActiveText speech blip scheduler. Bounded to at most one blip per
+// update call; missed blips during suppression, cooldown or large frame deltas
+// are permanently discarded.
+[[nodiscard]] std::optional<ActiveTextBlipRequest>
+step_active_text_speech_blip(ActiveTextBlipState& blip_state,
+                             const ActiveTextPlaybackState& playback,
+                             const ActiveTextBlipInput& input) noexcept;
 
 // Disposable focused-preview page sequencing. The existing playback evaluator
 // owns all reveal, wait, lock, punctuation and timed-page semantics.

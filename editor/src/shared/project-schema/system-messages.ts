@@ -98,6 +98,8 @@ const definitions = [
   [96, 'noveltea.vn.seen'],
   [97, 'noveltea.vn.next'],
   [98, 'noveltea.settings.milliseconds'],
+  [104, 'noveltea.settings.sync_text_to_voice'],
+  [105, 'noveltea.settings.speech_blip_volume'],
 ] as const;
 
 export const systemMessageDefinitions: readonly SystemMessageDefinition[] = Object.freeze(

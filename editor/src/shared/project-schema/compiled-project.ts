@@ -30,6 +30,7 @@ import { dropSelectionSchema } from './authoring-flow';
 import {
   authoringTypographySchema,
   fontFamilySchema,
+  speechBlipConfigSchema,
   textStyleSchema,
 } from './authoring-typography';
 import {
@@ -1494,6 +1495,12 @@ export const characterDefinitionSchema = strict({
     nameColor: z.string().nullable(),
     styleClass: z.string(),
     textColor: z.string().nullable(),
+    speechBlip: z
+      .union([
+        strict({ enabled: z.literal(false) }),
+        speechBlipConfigSchema.extend({ asset: assetReferenceSchema }),
+      ])
+      .optional(),
   }),
   displayName: compiledTextSchema,
   expressions: z.array(characterExpressionSchema),
@@ -3555,7 +3562,10 @@ const compiledTypographySchema = authoringTypographySchema.extend({
   ),
   styles: z.record(
     id,
-    textStyleSchema.extend({ material: spatialMaterialApplicationSchema.optional() }),
+    textStyleSchema.extend({
+      material: spatialMaterialApplicationSchema.optional(),
+      speechBlip: speechBlipConfigSchema.extend({ asset: assetReferenceSchema }).optional(),
+    }),
   ),
   fallbackFontStack: z.array(id),
 });

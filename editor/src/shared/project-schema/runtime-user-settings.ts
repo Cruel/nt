@@ -66,6 +66,8 @@ const properties = {
   },
   autoAdvanceDelayMs: { type: 'integer', minimum: 0, maximum: 10000 },
   autoWaitForVoice: { type: 'boolean' },
+  syncTextToVoice: { type: 'boolean' },
+  speechBlipVolume: volume,
   skipUnseen: { type: 'boolean' },
   skipAfterChoices: { type: 'boolean' },
   touchGesturesEnabled: { type: 'boolean' },

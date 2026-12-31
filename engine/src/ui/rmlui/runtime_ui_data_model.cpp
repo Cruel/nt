@@ -946,6 +946,8 @@ struct SettingsProjection {
     bool text_reveal_instant = false;
     std::uint32_t auto_advance_delay_ms = 1500;
     bool auto_wait_for_voice = true;
+    bool sync_text_to_voice = true;
+    double speech_blip_volume = 1.0;
     bool skip_unseen = false;
     bool skip_after_choices = false;
     bool touch_gestures_enabled = true;
@@ -965,6 +967,8 @@ struct SettingsProjection {
     bool get_text_reveal_instant() { return text_reveal_instant; }
     std::uint32_t get_auto_advance_delay_ms() { return auto_advance_delay_ms; }
     bool get_auto_wait_for_voice() { return auto_wait_for_voice; }
+    bool get_sync_text_to_voice() { return sync_text_to_voice; }
+    double get_speech_blip_volume() { return speech_blip_volume; }
     bool get_skip_unseen() { return skip_unseen; }
     bool get_skip_after_choices() { return skip_after_choices; }
     bool get_touch_gestures_enabled() { return touch_gestures_enabled; }
@@ -1594,6 +1598,8 @@ struct RuntimeUiDataModel::Impl {
             NT_MEMBER(SettingsProjection, text_reveal_instant),
             NT_MEMBER(SettingsProjection, auto_advance_delay_ms),
             NT_MEMBER(SettingsProjection, auto_wait_for_voice),
+            NT_MEMBER(SettingsProjection, sync_text_to_voice),
+            NT_MEMBER(SettingsProjection, speech_blip_volume),
             NT_MEMBER(SettingsProjection, skip_unseen),
             NT_MEMBER(SettingsProjection, skip_after_choices),
             NT_MEMBER(SettingsProjection, touch_gestures_enabled),
@@ -1956,6 +1962,7 @@ struct RuntimeUiDataModel::Impl {
                 const auto name = event_arg<std::string>(args, 0);
                 const std::array flags{
                     std::pair{"auto_wait_for_voice", Flag::AutoWaitForVoice},
+                    std::pair{"sync_text_to_voice", Flag::SyncTextToVoice},
                     std::pair{"skip_unseen", Flag::SkipUnseen},
                     std::pair{"skip_after_choices", Flag::SkipAfterChoices},
                     std::pair{"touch_gestures_enabled", Flag::TouchGesturesEnabled}};
@@ -1966,6 +1973,14 @@ struct RuntimeUiDataModel::Impl {
                     return false;
                 return preference(core::RuntimePlaybackFlagChange{flag->second, enabled});
             }));
+        ok &= bind_callback(c, recorder, "shell_set_speech_blip_volume",
+                            callback([preference](const auto& args) {
+                                double volume = 1.0;
+                                if (args.size() != 1 || !args[0].GetInto(volume) ||
+                                    !std::isfinite(volume) || volume < 0.0 || volume > 1.0)
+                                    return false;
+                                return preference(core::RuntimeSpeechBlipVolumeChange{volume});
+                            }));
         ok &= bind_callback(c, recorder, "shell_set_subtitle_enabled",
                             callback([preference](const auto& args) {
                                 bool enabled = true;
@@ -2661,6 +2676,8 @@ void RuntimeUiDataModel::set_shell(const core::RuntimeShellViewState& view,
         out.settings.text_reveal_instant = true;
     out.settings.auto_advance_delay_ms = preferences.auto_advance_delay_ms;
     out.settings.auto_wait_for_voice = preferences.auto_wait_for_voice;
+    out.settings.sync_text_to_voice = preferences.sync_text_to_voice;
+    out.settings.speech_blip_volume = preferences.speech_blip_volume;
     out.settings.skip_unseen = preferences.skip_unseen;
     out.settings.skip_after_choices = preferences.skip_after_choices;
     out.settings.touch_gestures_enabled = preferences.touch_gestures_enabled;

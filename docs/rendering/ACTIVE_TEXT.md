@@ -41,6 +41,23 @@ focused typography preview uses the same function, so preview and game agree. De
 - New text fades in, and old text fades out before the box is empty. The continue marker appears only
   when a click would do something.
 
+### Speech blips
+
+Text Styles (`typography.yaml`) may configure an optional `speechBlip` default (audio Asset, gain,
+grapheme cadence, minimum playback interval, pitch jitter, and whitespace/punctuation filtering).
+Characters may override `dialogue.speechBlip` or disable inherited blips with `{ enabled: false }`.
+Both Dialogue speakers and Scene narration resolve blips through `resolve_speech_blip()`.
+
+- `step_active_text_speech_blip()` in `engine/src/active_text_playback.cpp` is pure and disposable.
+  It uses an isolated RNG state (never touching gameplay RNG) and emits at most one blip per update
+  even on large frame deltas; missed blips are discarded permanently.
+- Blips suppress during soft/locked pauses, `[wait]`, Semantic Skip, instant reveal, click-to-reveal-rest,
+  gameplay pause, muted player `speechBlipVolume` or SFX volume, and any active Line-associated Voice
+  (including silent gaps inside a recording and `speechSync: false` barks, resuming cleanly once a
+  bark ends while ignoring unrelated speakers).
+- Blip gain multiplies `config.gain * speechBlipVolume` on `AudioBus::Sfx`. Projects without
+  configured blips incur zero blip asset requests, leases, or per-frame audio overhead.
+
 The headless `FastForward` runtime input moves the story. It does not control this playback.
 
 ## Clicks

@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { MaterialApplicationEditor } from '@/components/materials/MaterialApplicationEditor';
+import { SpeechBlipEditor } from '@/components/speech-blip/SpeechBlipEditor';
 import { defaultProjectFieldCommand, projectEdits } from '@/commands/project-editing';
 import { useCommandStore } from '@/commands/command-store';
 import { useProjectStore } from '@/project/project-store';
@@ -21,9 +22,11 @@ import type { PreviewHostLease } from '@/preview/preview-host-pool';
 import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
 import type { AppliedPreviewDocumentResult } from '../../../shared/focused-preview-contracts';
 import { entityIdSchema } from '../../../shared/project-schema/authoring-common';
+import { parseAssetData } from '../../../shared/project-schema/authoring-assets';
 import {
   authoringTypographySchema,
   type AuthoringTypography,
+  type SpeechBlipConfig,
   type TextStyle,
 } from '../../../shared/project-schema/authoring-typography';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
@@ -166,6 +169,9 @@ function StyleFields({
 }) {
   const { t } = useTranslation('workspace');
   const families = ['sys', ...Object.keys(typography.fontFamilies)];
+  const audioAssetIds = Object.entries(project.assets)
+    .filter(([, asset]) => parseAssetData(asset.data)?.kind === 'audio')
+    .map(([assetId]) => assetId);
   const [feature, setFeature] = useState('');
   const [locale, setLocale] = useState('');
   const numeric = (field: 'size' | 'lineHeight' | 'letterSpacing', value: string) =>
@@ -343,6 +349,17 @@ function StyleFields({
         value={style.material ?? null}
         expectedRole="active-text"
         onChange={(value) => onChange({ material: value ?? undefined })}
+      />
+      <h3 className="font-medium">{t('typographyEditor.speechBlip')}</h3>
+      <SpeechBlipEditor
+        value={style.speechBlip}
+        audioAssetIds={audioAssetIds}
+        onChange={(next) =>
+          onChange({
+            speechBlip:
+              next && !('enabled' in next) ? (next as SpeechBlipConfig) : undefined,
+          })
+        }
       />
       <h3 className="font-medium">{t('typographyEditor.localeOverrides')}</h3>
       {Object.entries(style.localeOverrides ?? {}).map(([key, override]) => {

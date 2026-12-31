@@ -130,6 +130,26 @@ private:
         }
     }
 
+    void validate_speech_blip(const SpeechBlipConfig& blip, const std::string& path,
+                              const std::string& code)
+    {
+        require(m_assets, blip.asset, "asset", path + "/asset");
+        const auto* resource = asset(blip.asset);
+        if (resource && resource->kind != AssetKind::Audio)
+            error(code, "Speech blip requires an audio Asset.", path + "/asset");
+        if (!std::isfinite(blip.gain) || blip.gain < 0.0 || blip.gain > 1.0)
+            error(code, "Speech blip gain must be a finite number in [0, 1].", path + "/gain");
+        if (blip.cadence_graphemes < 1 || blip.cadence_graphemes > 64)
+            error(code, "Speech blip cadence must be an integer in [1, 64].",
+                  path + "/cadenceGraphemes");
+        if (blip.min_interval_ms > 5000)
+            error(code, "Speech blip minimum interval must be in [0, 5000] ms.",
+                  path + "/minIntervalMs");
+        if (!std::isfinite(blip.pitch_jitter) || blip.pitch_jitter < 0.0 || blip.pitch_jitter > 0.5)
+            error(code, "Speech blip pitch jitter must be a finite number in [0, 0.5].",
+                  path + "/pitchJitter");
+    }
+
     void validate_typography()
     {
         const auto& typography = m_input.typography;
@@ -239,6 +259,9 @@ private:
                               texture_path);
                 }
             }
+            if (style.fields.speech_blip)
+                validate_speech_blip(*style.fields.speech_blip, path + "/speechBlip",
+                                     "typography.invalid_speech_blip");
             // Resolve every style even when no current Message selects it.
             const auto report = [&](const Result<ResolvedTypography, Diagnostics>& result) {
                 if (!result)
@@ -4297,6 +4320,12 @@ private:
             if (character.defaults.idle_id && !idles.contains(*character.defaults.idle_id))
                 error("compiled_project.unresolved_nested_reference", "Default idle is missing.",
                       path + "/defaults/idleId");
+            if (character.dialogue.speech_blip) {
+                if (const auto* config =
+                        std::get_if<SpeechBlipConfig>(&*character.dialogue.speech_blip))
+                    validate_speech_blip(*config, path + "/dialogue/speechBlip",
+                                         "character.invalid_speech_blip");
+            }
             if (!archetype)
                 validate_character_location(character.initial_world_state.location,
                                             path + "/initialWorldState/location");

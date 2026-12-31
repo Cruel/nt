@@ -415,6 +415,8 @@ RuntimeUserSettings::with_preferences(RuntimePlayerPreferences preferences) cons
         !valid_volume(volumes.ambience) || !valid_volume(volumes.voice) ||
         !valid_volume(volumes.sfx))
         return fail("volumes", "Audio bus volumes must be finite numbers in [0, 1].");
+    if (!valid_volume(preferences.speech_blip_volume))
+        return fail("speechBlipVolume", "Speech blip volume must be a finite number in [0, 1].");
     if (const auto* speed = std::get_if<double>(&preferences.text_reveal_speed);
         speed && (!std::isfinite(*speed) || *speed < 0.25 || *speed > 4.0))
         return fail("textRevealSpeed", "Text reveal speed must be in [0.25, 4] or instant.");
@@ -495,6 +497,8 @@ RuntimeUserSettings::with_preference(const RuntimePlayerPreferenceChange& change
                 default:
                     return false;
                 }
+            } else if constexpr (std::is_same_v<T, RuntimeSpeechBlipVolumeChange>) {
+                preferences.speech_blip_volume = value.volume;
             } else if constexpr (std::is_same_v<T, RuntimeTextRevealSpeedChange>) {
                 preferences.text_reveal_speed = value.speed;
             } else if constexpr (std::is_same_v<T, RuntimeAutoAdvanceDelayChange>) {
@@ -503,6 +507,9 @@ RuntimeUserSettings::with_preference(const RuntimePlayerPreferenceChange& change
                 switch (value.flag) {
                 case RuntimePlaybackFlag::AutoWaitForVoice:
                     preferences.auto_wait_for_voice = value.enabled;
+                    break;
+                case RuntimePlaybackFlag::SyncTextToVoice:
+                    preferences.sync_text_to_voice = value.enabled;
                     break;
                 case RuntimePlaybackFlag::SkipUnseen:
                     preferences.skip_unseen = value.enabled;

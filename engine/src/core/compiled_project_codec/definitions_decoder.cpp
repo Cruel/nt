@@ -1005,8 +1005,9 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const json
                                                    pointer_child(pointer, "properties"))
                           : std::nullopt;
     std::optional<CharacterDialoguePresentation> dialogue;
-    if (dialogue_value && decoder.object(*dialogue_value, pointer_child(pointer, "dialogue"),
-                                         {"name", "nameColor", "styleClass", "textColor"})) {
+    if (dialogue_value &&
+        decoder.object(*dialogue_value, pointer_child(pointer, "dialogue"),
+                       {"name", "nameColor", "styleClass", "textColor", "speechBlip"})) {
         const auto dialogue_pointer = pointer_child(pointer, "dialogue");
         const auto* name_value = decoder.member(*dialogue_value, "name", dialogue_pointer);
         const auto* name_color_value =
@@ -1014,6 +1015,7 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const json
         const auto* style_value = decoder.member(*dialogue_value, "styleClass", dialogue_pointer);
         const auto* text_color_value =
             decoder.member(*dialogue_value, "textColor", dialogue_pointer);
+        const auto* speech_blip_value = json_access::member(*dialogue_value, "speechBlip");
         auto name = name_value
                         ? decoder.string(*name_value, pointer_child(dialogue_pointer, "name"))
                         : std::nullopt;
@@ -1034,9 +1036,17 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const json
                 decoder.string(*text_color_value, pointer_child(dialogue_pointer, "textColor"));
             text_color_ok = text_color.has_value();
         }
-        if (name && style && name_color_ok && text_color_ok)
+        std::optional<SpeechBlipOverride> speech_blip;
+        bool speech_blip_ok = true;
+        if (speech_blip_value) {
+            speech_blip = decode_speech_blip_override(
+                decoder, *speech_blip_value, pointer_child(dialogue_pointer, "speechBlip"));
+            speech_blip_ok = speech_blip.has_value();
+        }
+        if (name && style && name_color_ok && text_color_ok && speech_blip_ok)
             dialogue = CharacterDialoguePresentation{std::move(*name), std::move(name_color),
-                                                     std::move(*style), std::move(text_color)};
+                                                     std::move(*style), std::move(text_color),
+                                                     std::move(speech_blip)};
     }
     std::optional<CharacterDefaults> defaults;
     if (defaults_value && decoder.object(*defaults_value, pointer_child(pointer, "defaults"),
