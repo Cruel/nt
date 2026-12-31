@@ -890,6 +890,37 @@ void certify(const std::filesystem::path& source)
         }
         require(!place(R"([{"id":"first","position":{"offset":0,"order":0}}])").accepted,
                 "Retired cue offsets are rejected");
+
+        // Stage cues are points: a translation moves them but keeps their order.
+        dialogue["data"]["blocks"][0]["segments"][0]["cues"] = Json::parse(R"([
+            {"id":"cut","kind":"set-stage-camera","owner":"invocation","target":{"slotId":"world"},
+             "selectionOwner":"invocation","camera":{"compositionInstances":[],"terminal":["camera"]}},
+            {"id":"move","kind":"set-stage-transform","position":{"start":1},"owner":"invocation",
+             "target":{"slotId":"world","address":{"compositionInstances":[],"terminal":["camera"]}},"set":{"position":[1,0,0]}},
+            {"id":"lens","kind":"set-camera-lens","position":{"start":2},"owner":"invocation",
+             "target":{"slotId":"world","address":{"compositionInstances":[],"terminal":["camera"]}},"set":{"fovDeg":35}}])");
+        std::ofstream(dialogue_file, std::ios::trunc) << dialogue.to_string();
+        const auto has_code = [](const auto& result, std::string_view code) {
+            return std::ranges::any_of(result.diagnostics,
+                                       [&](const auto& issue) { return issue.code == code; });
+        };
+        const auto moved = place(R"([{"id":"cut","position":{"start":1,"order":0}},
+                                     {"id":"move","position":{"start":3,"order":0}},
+                                     {"id":"lens","position":{"start":3,"order":1}}])");
+        for (const auto& issue : moved.diagnostics)
+            std::cerr << "Moved Stage cue diagnostic: " << issue.path << " [" << issue.code << "] "
+                      << issue.message << "\n";
+        require(moved.accepted, "Repositioned Stage cues are a valid translation");
+        const auto reordered = place(R"([{"id":"cut","position":{"start":3,"order":0}},
+                                         {"id":"move","position":{"start":1,"order":0}},
+                                         {"id":"lens","position":{"start":2,"order":0}}])");
+        require(has_code(reordered, "localization.translation.dialogue-cue-placement-order"),
+                "Stage cues keep their source order");
+        const auto spanned = place(R"([{"id":"cut","position":{"start":0,"order":0}},
+                                       {"id":"move","position":{"start":1,"end":2,"order":0}},
+                                       {"id":"lens","position":{"start":2,"order":0}}])");
+        require(has_code(spanned, "localization.translation.dialogue-cue-form-mismatch"),
+                "Stage cues stay points in a translation");
     }
 
     const auto changed_policy = validate_project_localization(

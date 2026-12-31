@@ -259,6 +259,7 @@
     "unavailable": "⟦{{name}} (unavailable)⟧",
     "owners": {
       "invocation": "⟦This Scene⟧",
+      "dialogue": "⟦This Dialogue⟧",
       "active-room": "⟦The Room visit⟧",
       "continuous": "⟦The continuous Stage⟧",
       "runtime-session": "⟦The Session⟧"
@@ -270,6 +271,19 @@
       "selectionOwner": "⟦This owner cannot select a Camera on this mount.⟧",
       "projection": "⟦These Cameras have different projections, so the output cuts.⟧",
       "clip": "⟦This blend turns a child clip away from the axes. Flatten the Node that owns the clip and give it bounds.⟧"
+    }
+  },
+  "dialogueStageCues": {
+    "owner": "⟦Stage mount belongs to⟧",
+    "owners": {
+      "invocation": "⟦This Dialogue or its caller⟧",
+      "active-room": "⟦The active Room⟧",
+      "runtime-session": "⟦The Session⟧"
+    },
+    "add": {
+      "set-stage-camera": "⟦Add Stage Camera⟧",
+      "set-stage-transform": "⟦Add Stage transform⟧",
+      "set-camera-lens": "⟦Add Camera lens⟧"
     }
   },
   "stageImpulse": {
@@ -4345,7 +4359,10 @@
       "gesture": "⟦Gesture⟧",
       "camera": "⟦Camera⟧",
       "audio-filter": "⟦Audio Filter⟧",
-      "model-playback": "⟦Model playback⟧"
+      "model-playback": "⟦Model playback⟧",
+      "set-stage-camera": "⟦Stage Camera⟧",
+      "set-stage-transform": "⟦Stage transform⟧",
+      "set-camera-lens": "⟦Camera lens⟧"
     },
     "issues": {
       "span-unsupported": "⟦Cue {{id}} does not support a span.⟧",

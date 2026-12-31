@@ -887,6 +887,43 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
         composition_scene.write_text(camera_scene.replace(old, new))
         assert envelope('--project', str(spatial), 'validate', code=4)['diagnostics'], new
     composition_scene.unlink()
+    # A Dialogue cue holds the same change at one point of its Line.
+    stage_talk = scenes_dir.parent / 'dialogues' / 'stage-talk.yaml'
+    stage_talk.parent.mkdir(parents=True, exist_ok=True)
+    talk = (
+        'id: stage-talk\nlabel: Stage Talk\ndata:\n  entryBlockId: start\n  blocks:\n'
+        '    - id: start\n      type: sequence\n      segments:\n'
+        '        - id: line\n          type: line\n          text: Look here\n          cues:\n'
+        '            - id: cut\n              kind: set-stage-camera\n              owner: active-room\n'
+        '              position: {start: 1}\n              target: {slotId: world}\n'
+        '              camera: {compositionInstances: [], terminal: [camera]}\n'
+        '            - id: dolly\n              kind: set-stage-transform\n              owner: active-room\n'
+        '              position: {start: 2}\n'
+        '              target: {slotId: world, address: {compositionInstances: [], terminal: [camera]}}\n'
+        '              set: {lookAt: {worldPoint: [1, 2, 3]}, lens: {fovDeg: 35}}\n'
+        '            - id: zoom\n              kind: set-camera-lens\n              owner: active-room\n'
+        '              position: {start: 3}\n'
+        '              target: {slotId: world, address: {compositionInstances: [], terminal: [camera]}}\n'
+        '              clear: true\n'
+        '  completion:\n    kind: end\n')
+    stage_talk.write_text(talk)
+    envelope('--project', str(spatial), 'validate')
+    envelope('--project', str(spatial), 'fmt')
+    for name in ('selectionOwner', 'resetAll', 'up:', 'durationMs', 'easing', 'await', 'order'):
+        assert name not in stage_talk.read_text(), stage_talk.read_text()
+    for old, new in [
+        ('position: {start: 1}', 'position: {start: 1, end: 2}'),
+        ('terminal: [camera]}\n            - id: dolly', 'terminal: [prop]}\n            - id: dolly'),
+        ('fovDeg: 35', 'zoom: 2'),
+        ('worldPoint: [1, 2, 3]', 'worldPoint: [1, 2, 3], up: [0, 0, 0]'),
+        ('clear: true', 'clear: true\n              set: {fovDeg: 35}'),
+    ]:
+        assert old in talk
+        stage_talk.write_text(talk.replace(old, new))
+        errors = [d for d in envelope('--project', str(spatial), 'validate', code=4)['diagnostics']
+                  if d['severity'] == 'error']
+        assert errors and all('/dialogues/' in d['path'] for d in errors), (new, errors)
+    stage_talk.unlink()
     scene_asset_record.unlink()
     (spatial / scene_asset).unlink()
     outer_path.write_text(original_outer)

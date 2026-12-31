@@ -20,6 +20,7 @@ import { createAuthoringProject } from '../../shared/project-schema/authoring-pr
 import { defaultCharacterData } from '../../shared/project-schema/authoring-characters';
 import { defaultLayoutData } from '../../shared/project-schema/authoring-layouts';
 import { defaultDialogueData } from '../../shared/project-schema/authoring-dialogues';
+import { defaultStageData } from '../../shared/project-schema/authoring-spatial';
 import { holdFirstNativeProjectPatch } from '../test-support/native-acknowledged-command-fixture';
 
 vi.mock('@xyflow/react', () => ({
@@ -114,6 +115,61 @@ function loadDialogue() {
 }
 
 describe('DialogueEditor', () => {
+  it('authors a Stage Camera cue with the shared Scene controls and Undo', async () => {
+    const project = createAuthoringProject();
+    const lens = { projection: 'canvas-2d' } as never;
+    const view = { compositionInstances: [], terminal: ['wide'] };
+    const wall = defaultStageData();
+    wall.space = 'canvas-2d';
+    wall.nodes = [{ id: 'wide', camera: lens }, { id: 'close', camera: lens }, { id: 'prop' }];
+    wall.outputs = [
+      { id: 'main-view', camera: view, target: { kind: 'viewport' } },
+    ] as unknown as typeof wall.outputs;
+    project.stages.wall = { id: 'wall', label: 'Wall', data: wall };
+    project.sessionStages = [
+      { slotId: 'main', stage: { $ref: { collection: 'stages', id: 'wall' } } },
+    ];
+    project.dialogues.intro = { id: 'intro', label: 'Intro', data: defaultDialogueData('Intro') };
+    admitNativeRendererCommandFixture(project);
+    render(<DialogueEditor tab={tab} />);
+    const read = () => {
+      const block = useProjectStore.getState().admittedProject!.dialogues.intro!.data.blocks[0]!;
+      if (block.type !== 'sequence' || block.segments[0]?.type !== 'line')
+        throw new Error('Expected default Dialogue line.');
+      return block.segments[0].cues.find((cue) => cue.kind === 'set-stage-camera');
+    };
+    fireEvent.click(screen.getByRole('button', { name: 'Add Stage Camera' }));
+    await waitFor(() =>
+      expect(read()).toMatchObject({
+        owner: 'runtime-session',
+        target: { slotId: 'main' },
+        selectionOwner: 'invocation',
+        camera: view,
+      }),
+    );
+    const added = structuredClone(read()!);
+    expect(added.position).not.toHaveProperty('end');
+
+    (await screen.findByRole('combobox', { name: 'Camera' })).focus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(screen.queryByRole('option', { name: 'prop' })).toBeNull();
+    await userEvent.click(await screen.findByRole('option', { name: 'close' }));
+    await waitFor(() =>
+      expect(read()).toEqual({
+        ...added,
+        camera: { compositionInstances: [], terminal: ['close'] },
+      }),
+    );
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(read()).toEqual(added);
+    await act(async () => {
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    });
+    expect(read()).toMatchObject({ camera: { terminal: ['close'] } });
+  });
+
   it('adds and edits a Model Clip cue without losing the cue identity or scheduling', async () => {
     const project = createAuthoringProject();
     project.dialogues.intro = { id: 'intro', label: 'Intro', data: defaultDialogueData('Intro') };

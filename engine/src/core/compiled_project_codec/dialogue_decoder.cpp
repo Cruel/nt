@@ -743,6 +743,18 @@ std::optional<DialogueSemanticCue> decode_dialogue_semantic_cue(Decoder& decoder
             return DialogueModelPlaybackCue{std::move(*id), *position, std::move(*cmd)};
         return std::nullopt;
     }
+    if (*kind == "set-stage-transform" || *kind == "set-camera-lens") {
+        auto command = decode_stage_transform_command(decoder, value, pointer, *kind, "position");
+        if (command)
+            return DialogueStageTransformCue{std::move(*id), *position, std::move(*command)};
+        return std::nullopt;
+    }
+    if (*kind == "set-stage-camera") {
+        auto command = decode_stage_camera_command(decoder, value, pointer, "position");
+        if (command)
+            return DialogueStageCameraCue{std::move(*id), *position, std::move(*command)};
+        return std::nullopt;
+    }
     if (*kind == "voice" || *kind == "sound-effect") {
         if (*kind == "voice")
             decoder.object(value, pointer,

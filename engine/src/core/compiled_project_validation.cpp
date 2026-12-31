@@ -5713,8 +5713,9 @@ private:
     }
 
     // Every Stage that the slot could hold when the cue runs. An inherited Scene can run in any
-    // Room, and a mount Event of any Scene can fill the slot.
-    [[nodiscard]] std::set<StageId> stages_for_cue(const SceneDefinition& scene,
+    // Room, and a mount Event of any Scene can fill the slot. A Dialogue cue has no `scene`,
+    // because any caller can start the Dialogue.
+    [[nodiscard]] std::set<StageId> stages_for_cue(const SceneDefinition* scene,
                                                    ScenePresentationOwner owner,
                                                    const StageMountSlotId& slot) const
     {
@@ -5727,8 +5728,8 @@ private:
                 if (mount.slot == slot)
                     stages.insert(mount.stage);
         };
-        const auto* staged = owner == ScenePresentationOwner::Invocation
-                                 ? std::get_if<StagedRoomSceneStage>(&scene.stage)
+        const auto* staged = scene && owner == ScenePresentationOwner::Invocation
+                                 ? std::get_if<StagedRoomSceneStage>(&scene->stage)
                                  : nullptr;
         if (staged)
             collect_room(staged->room);
@@ -5750,9 +5751,8 @@ private:
         return stages;
     }
 
-    void validate_stage_transform_cue(const SceneDefinition& scene,
-                                      const SetStageTransformInstruction& cue,
-                                      const std::string& path)
+    void validate_stage_transform_cue(const SceneDefinition* scene,
+                                      const StageTransformCommand& cue, const std::string& path)
     {
         const auto report = [&](const Diagnostics& problems) {
             for (const auto& problem : problems)
@@ -5796,10 +5796,10 @@ private:
         report(*rejected);
     }
 
-    void validate_stage_camera_cue(const SceneDefinition& scene,
-                                   const SetStageCameraInstruction& cue, const std::string& path)
+    void validate_stage_camera_cue(const SceneDefinition* scene, const StageCameraCommand& cue,
+                                   const std::string& path)
     {
-        const bool isolated = !std::holds_alternative<InheritedSceneStage>(scene.stage);
+        const bool isolated = scene && !std::holds_alternative<InheritedSceneStage>(scene->stage);
         const bool owned_by_scene = isolated && cue.owner == ScenePresentationOwner::Invocation;
         const bool session_mount = cue.owner == ScenePresentationOwner::RuntimeSession;
         const auto invalid_owner = [&](const char* message) {
@@ -5956,10 +5956,11 @@ private:
                                                std::is_same_v<T, SetLayoutInstruction> ||
                                                std::is_same_v<T, MaterialParameterInstruction> ||
                                                std::is_same_v<T, StageMotionInstruction> ||
-                                               std::is_same_v<T, SetStageTransformInstruction> ||
-                                               std::is_same_v<T, SetStageCameraInstruction> ||
                                                std::is_same_v<T, TransitionGroupInstruction>)
                                 return std::holds_alternative<ImmediateWait>(value.wait);
+                            else if constexpr (std::is_same_v<T, SetStageTransformInstruction> ||
+                                               std::is_same_v<T, SetStageCameraInstruction>)
+                                return std::holds_alternative<ImmediateWait>(value.command.wait);
                             else if constexpr (std::is_same_v<T, AudioCueInstruction>)
                                 return std::holds_alternative<ImmediateWait>(value.wait);
                             else
@@ -6829,9 +6830,11 @@ private:
                                       "bounds.",
                                       instruction_path + "/targetRect");
                         } else if constexpr (std::is_same_v<T, SetStageTransformInstruction>) {
-                            validate_stage_transform_cue(scene, instruction, instruction_path);
+                            validate_stage_transform_cue(&scene, instruction.command,
+                                                         instruction_path);
                         } else if constexpr (std::is_same_v<T, SetStageCameraInstruction>) {
-                            validate_stage_camera_cue(scene, instruction, instruction_path);
+                            validate_stage_camera_cue(&scene, instruction.command,
+                                                      instruction_path);
                         } else if constexpr (std::is_same_v<T, SetStageLightInstruction>) {
                             if (!m_input.spatial ||
                                 !valid_stage_node_address(instruction.target.address) ||
@@ -7673,6 +7676,16 @@ private:
                                                                 C, DialogueAudioFilterCue>) {
                                                             validate_audio_filter(cue.filter,
                                                                                   cue_path);
+                                                        } else if constexpr (
+                                                            std::is_same_v<
+                                                                C, DialogueStageTransformCue>) {
+                                                            validate_stage_transform_cue(
+                                                                nullptr, cue.command, cue_path);
+                                                        } else if constexpr (
+                                                            std::is_same_v<
+                                                                C, DialogueStageCameraCue>) {
+                                                            validate_stage_camera_cue(
+                                                                nullptr, cue.command, cue_path);
                                                         } else if constexpr (
                                                             std::is_same_v<C, DialogueCameraCue>) {
                                                             std::visit(

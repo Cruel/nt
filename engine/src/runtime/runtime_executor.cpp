@@ -152,13 +152,13 @@ find_choice_option(const core::compiled::ChoiceSceneInstruction& choice,
 }
 
 core::Result<core::PresentationOwner, core::Diagnostics>
-resolve_scene_presentation_owner(const core::SessionState& state, const core::SceneFrame& frame,
-                                 core::compiled::ScenePresentationOwner requested)
+resolve_invocation_presentation_owner(const core::SessionState& state,
+                                      const core::PresentationOwner& invocation,
+                                      core::compiled::ScenePresentationOwner requested)
 {
     switch (requested) {
     case core::compiled::ScenePresentationOwner::Invocation:
-        return core::Result<core::PresentationOwner, core::Diagnostics>::success(
-            core::ScenePresentationOwner{frame.frame_id, frame.scene});
+        return core::Result<core::PresentationOwner, core::Diagnostics>::success(invocation);
     case core::compiled::ScenePresentationOwner::ActiveRoom: {
         const auto owner = state.current_room_presentation_owner();
         if (!owner)
@@ -175,6 +175,14 @@ resolve_scene_presentation_owner(const core::SessionState& state, const core::Sc
     return core::Result<core::PresentationOwner, core::Diagnostics>::failure(
         execution_error("execution.invalid_scene_presentation_owner",
                         "Scene operation has an invalid presentation owner"));
+}
+
+core::Result<core::PresentationOwner, core::Diagnostics>
+resolve_scene_presentation_owner(const core::SessionState& state, const core::SceneFrame& frame,
+                                 core::compiled::ScenePresentationOwner requested)
+{
+    return resolve_invocation_presentation_owner(
+        state, core::ScenePresentationOwner{frame.frame_id, frame.scene}, requested);
 }
 
 core::Result<core::ActorPresentationKey, core::Diagnostics>
@@ -1046,14 +1054,13 @@ resolved_node_position(const std::optional<core::RoomPresentationResolution>& ro
 }
 
 // Empty when no such owner exists for the mount. SessionState checks the rest.
-std::optional<core::PresentationOwner>
-resolve_camera_selection_owner(const core::SessionState& state, const core::SceneFrame& frame,
-                               core::compiled::CameraSelectionOwner owner,
-                               const core::StageMountKey& mount)
+std::optional<core::PresentationOwner> resolve_camera_selection_owner(
+    const core::SessionState& state, const core::PresentationOwner& invocation,
+    core::compiled::CameraSelectionOwner owner, const core::StageMountKey& mount)
 {
     switch (owner) {
     case core::compiled::CameraSelectionOwner::Invocation:
-        return core::ScenePresentationOwner{frame.frame_id, frame.scene};
+        return invocation;
     case core::compiled::CameraSelectionOwner::ActiveRoom:
         if (const auto current = state.current_room_presentation_owner())
             return *current;
@@ -1066,6 +1073,12 @@ resolve_camera_selection_owner(const core::SessionState& state, const core::Scen
         return core::SessionPresentationOwner{state.presentation_session_id()};
     }
     return std::nullopt;
+}
+
+core::Diagnostics continuous_stage_isolated_error()
+{
+    return execution_error("execution.scene_continuous_stage_isolated",
+                           "An isolated Scene cannot mutate the Current Room's continuous Stage");
 }
 
 // An inherited Scene's committed track covers the mount with its own layer. A later direct write of
@@ -1263,6 +1276,98 @@ RuntimeExecutor::fail_pending_presentation(std::string code, std::string message
 {
     commit_pending_presentation();
     return m_flow.fault(execution_error(std::move(code), std::move(message)));
+}
+
+core::Result<AppliedStageCommand, core::Diagnostics>
+RuntimeExecutor::apply_stage_command(const core::PresentationOwner& invocation,
+                                     const core::compiled::StageTransformCommand& command,
+                                     bool fast_forward)
+{
+    using Result = core::Result<AppliedStageCommand, core::Diagnostics>;
+    auto owner = resolve_invocation_presentation_owner(m_state, invocation, command.owner);
+    if (!owner)
+        return Result::failure(owner.error());
+    const auto mount =
+        resolve_model_playback_mount(m_project, m_state, *owner.value_if(), command.target.slot);
+    if (!mount)
+        return Result::failure(execution_error("spatial.invalid_transform_target",
+                                               "Target Stage mount is unavailable."));
+    if (enclosing_isolated_scene(m_project, m_state) &&
+        std::holds_alternative<core::ContinuousStagePresentationOwner>(mount->key.owner))
+        return Result::failure(continuous_stage_isolated_error());
+    const core::StageNodeKey key{mount->key, command.target.address};
+    const auto change = m_gateway.solve_stage_look_at(key, command.change);
+    if (!change)
+        return Result::failure(change.error());
+    const bool eases = command.duration_ms != 0 && !(fast_forward && command.skippable) &&
+                       m_gateway.stage_transform_change_visible(key, *change.value_if());
+    const core::SessionState source_state = m_state;
+    auto written = m_state.change_stage_node_transform(m_project, key, *change.value_if());
+    if (!written)
+        return Result::failure(written.error());
+    if (auto uncovered =
+            uncover_scene_transform_layers(m_project, m_state, key, *written.value_if());
+        !uncovered) {
+        m_state = source_state;
+        return Result::failure(uncovered.error());
+    }
+    AppliedStageCommand result;
+    if (eases)
+        result.easing =
+            PendingDirectTransformOperation{core::StageNodeOperationTarget{key.address, key.mount},
+                                            std::move(written).value(),
+                                            std::chrono::milliseconds{command.duration_ms},
+                                            command.skippable,
+                                            command.clock,
+                                            command.easing,
+                                            std::nullopt};
+    return Result::success(std::move(result));
+}
+
+core::Result<AppliedStageCommand, core::Diagnostics>
+RuntimeExecutor::apply_stage_command(const core::PresentationOwner& invocation,
+                                     const core::compiled::StageCameraCommand& command,
+                                     bool fast_forward)
+{
+    using Result = core::Result<AppliedStageCommand, core::Diagnostics>;
+    auto owner = resolve_invocation_presentation_owner(m_state, invocation, command.owner);
+    if (!owner)
+        return Result::failure(owner.error());
+    const auto mount =
+        resolve_model_playback_mount(m_project, m_state, *owner.value_if(), command.slot);
+    if (!mount)
+        return Result::failure(execution_error("spatial.invalid_camera_selection_target",
+                                               "Target Stage mount is unavailable."));
+    if (enclosing_isolated_scene(m_project, m_state) &&
+        std::holds_alternative<core::ContinuousStagePresentationOwner>(mount->key.owner))
+        return Result::failure(continuous_stage_isolated_error());
+    auto selection_owner =
+        resolve_camera_selection_owner(m_state, invocation, command.selection_owner, mount->key);
+    if (!selection_owner)
+        return Result::failure(
+            execution_error("spatial.invalid_camera_selection_owner",
+                            "This owner cannot select a Camera on the target Stage mount"));
+    const auto& outputs = m_project.spatial()->stages.find(mount->stage)->second.outputs;
+    const auto output = core::resolve_stage_output(outputs, command.output);
+    const core::StageOutputOperationTarget target{
+        mount->key, output ? static_cast<std::uint32_t>(output->index) : 0};
+    const bool blends = command.duration_ms != 0 && !(fast_forward && command.skippable) &&
+                        output && m_gateway.stage_output_displayed(target.mount, target.output);
+    const auto changed = m_state.set_stage_camera(m_project, *selection_owner, mount->key,
+                                                  command.output, command.camera);
+    if (!changed)
+        return Result::failure(changed.error());
+    // A hidden or repeated selection leaves the picture alone.
+    AppliedStageCommand result{.publishes = *changed.value_if()};
+    if (blends && result.publishes)
+        result.easing =
+            PendingCameraSelectionOperation{target,
+                                            std::chrono::milliseconds{command.duration_ms},
+                                            command.skippable,
+                                            command.clock,
+                                            command.easing,
+                                            std::nullopt};
+    return Result::success(std::move(result));
 }
 
 core::Result<std::optional<core::PresentationFlowCompletion>, core::Diagnostics>
@@ -3258,128 +3363,37 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                                source_room);
                     return core::FlowPresentationBoundaryOutcome{};
                 } else if constexpr (std::is_same_v<T,
-                                                    core::compiled::SetStageTransformInstruction>) {
-                    auto owner = resolve_scene_presentation_owner(m_state, *frame, value.owner);
-                    if (!owner)
-                        return fault(owner.error());
-                    const auto mount = resolve_model_playback_mount(
-                        m_project, m_state, *owner.value_if(), value.target.slot);
-                    if (!mount)
-                        return fault(execution_error("spatial.invalid_transform_target",
-                                                     "Target Stage mount is unavailable."));
-                    if (enclosing_isolated_scene(m_project, m_state) &&
-                        std::holds_alternative<core::ContinuousStagePresentationOwner>(
-                            mount->key.owner))
-                        return fault(execution_error(
-                            "execution.scene_continuous_stage_isolated",
-                            "An isolated Scene cannot mutate the Current Room's continuous Stage"));
-                    const core::StageNodeKey key{mount->key, value.target.address};
-                    const auto change = m_gateway.solve_stage_look_at(key, value.change);
-                    if (!change)
-                        return fault(change.error());
-                    const bool eases =
-                        value.duration_ms != 0 && !(fast_forward && value.skippable) &&
-                        m_gateway.stage_transform_change_visible(key, *change.value_if());
+                                                    core::compiled::SetStageTransformInstruction> ||
+                                     std::is_same_v<T, core::compiled::SetStageCameraInstruction>) {
                     const core::SessionState source_state = m_state;
                     const auto source_room = m_room_presentation;
-                    auto written =
-                        m_state.change_stage_node_transform(m_project, key, *change.value_if());
-                    if (!written)
-                        return fault(written.error());
-                    if (auto uncovered = uncover_scene_transform_layers(m_project, m_state, key,
-                                                                        *written.value_if());
-                        !uncovered) {
-                        m_state = source_state;
-                        return fault(uncovered.error());
-                    }
-                    if (!eases) {
-                        if (auto advanced =
-                                commit(frame->scene, step, {sequential, core::SceneStepReady{}})) {
-                            m_state = source_state;
-                            return advanced;
-                        }
-                        stage_pending_presentation(PendingSpatialCutOperation{}, source_state,
-                                                   source_room);
-                        return core::FlowPresentationBoundaryOutcome{};
-                    }
-                    auto completion =
-                        advance_scene_for_presentation(frame->scene, step, sequential, value.wait);
-                    if (!completion) {
-                        m_state = source_state;
-                        return fault(completion.error());
-                    }
-                    stage_pending_presentation(
-                        PendingDirectTransformOperation{
-                            core::StageNodeOperationTarget{key.address, key.mount},
-                            std::move(written).value(),
-                            std::chrono::milliseconds{value.duration_ms}, value.skippable,
-                            value.clock, value.easing, *completion.value_if()},
-                        source_state, source_room);
-                    return completion.value_if()->has_value()
-                               ? std::optional<core::FlowRunOutcome>{core::FlowBlockedOutcome{
-                                     *m_state.blocker()}}
-                               : std::optional<core::FlowRunOutcome>{
-                                     core::FlowPresentationBoundaryOutcome{}};
-                } else if constexpr (std::is_same_v<T, core::compiled::SetStageCameraInstruction>) {
-                    auto owner = resolve_scene_presentation_owner(m_state, *frame, value.owner);
-                    if (!owner)
-                        return fault(owner.error());
-                    const auto mount = resolve_model_playback_mount(m_project, m_state,
-                                                                    *owner.value_if(), value.slot);
-                    if (!mount)
-                        return fault(execution_error("spatial.invalid_camera_selection_target",
-                                                     "Target Stage mount is unavailable."));
-                    if (enclosing_isolated_scene(m_project, m_state) &&
-                        std::holds_alternative<core::ContinuousStagePresentationOwner>(
-                            mount->key.owner))
-                        return fault(execution_error(
-                            "execution.scene_continuous_stage_isolated",
-                            "An isolated Scene cannot mutate the Current Room's continuous Stage"));
-                    auto selection_owner = resolve_camera_selection_owner(
-                        m_state, *frame, value.selection_owner, mount->key);
-                    if (!selection_owner)
-                        return fault(execution_error(
-                            "spatial.invalid_camera_selection_owner",
-                            "This owner cannot select a Camera on the target Stage mount"));
-                    const auto& outputs =
-                        m_project.spatial()->stages.find(mount->stage)->second.outputs;
-                    const auto output = core::resolve_stage_output(outputs, value.output);
-                    const core::StageOutputOperationTarget target{
-                        mount->key, output ? static_cast<std::uint32_t>(output->index) : 0};
-                    const bool blends =
-                        value.duration_ms != 0 && !(fast_forward && value.skippable) && output &&
-                        m_gateway.stage_output_displayed(target.mount, target.output);
-                    const core::SessionState source_state = m_state;
-                    const auto source_room = m_room_presentation;
-                    const auto changed = m_state.set_stage_camera(
-                        m_project, *selection_owner, mount->key, value.output, value.camera);
-                    if (!changed)
-                        return fault(changed.error());
-                    if (blends && *changed.value_if()) {
-                        auto completion = advance_scene_for_presentation(frame->scene, step,
-                                                                         sequential, value.wait);
+                    auto applied = apply_stage_command(
+                        core::ScenePresentationOwner{frame->frame_id, frame->scene}, value.command,
+                        fast_forward);
+                    if (!applied)
+                        return fault(applied.error());
+                    if (applied.value_if()->easing) {
+                        auto completion = advance_scene_for_presentation(
+                            frame->scene, step, sequential, value.command.wait);
                         if (!completion) {
                             m_state = source_state;
                             return fault(completion.error());
                         }
+                        const bool waits = completion.value_if()->has_value();
                         stage_pending_presentation(
-                            PendingCameraSelectionOperation{
-                                target, std::chrono::milliseconds{value.duration_ms},
-                                value.skippable, value.clock, value.easing, *completion.value_if()},
+                            std::move(*applied.value_if()).operation(*completion.value_if()),
                             source_state, source_room);
-                        return completion.value_if()->has_value()
-                                   ? std::optional<core::FlowRunOutcome>{core::FlowBlockedOutcome{
-                                         *m_state.blocker()}}
-                                   : std::optional<core::FlowRunOutcome>{
-                                         core::FlowPresentationBoundaryOutcome{}};
+                        return waits ? std::optional<core::FlowRunOutcome>{core::FlowBlockedOutcome{
+                                           *m_state.blocker()}}
+                                     : std::optional<core::FlowRunOutcome>{
+                                           core::FlowPresentationBoundaryOutcome{}};
                     }
                     if (auto advanced =
                             commit(frame->scene, step, {sequential, core::SceneStepReady{}})) {
                         m_state = source_state;
                         return advanced;
                     }
-                    // A hidden or repeated selection leaves the picture alone.
-                    if (!*changed.value_if())
+                    if (!applied.value_if()->publishes)
                         return std::nullopt;
                     stage_pending_presentation(PendingSpatialCutOperation{}, source_state,
                                                source_room);

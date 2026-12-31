@@ -2138,10 +2138,8 @@ struct SetCompositionInputsInstruction {
     bool skippable = true;
     PresentationInstructionWait wait = ImmediateWait{};
 };
-// Also `set-camera-lens`, which changes only the lens channel.
-struct SetStageTransformInstruction {
-    SceneStepId id;
-    std::optional<Condition> condition;
+// Shared by Scene Events and Dialogue cues. `set-camera-lens` changes only the lens channel.
+struct StageTransformCommand {
     ScenePresentationOwner owner = ScenePresentationOwner::Invocation;
     StageMotionInstructionTarget target;
     StageTransformChange change;
@@ -2157,9 +2155,7 @@ enum class CameraSelectionOwner : std::uint8_t {
     Continuous,
     RuntimeSession,
 };
-struct SetStageCameraInstruction {
-    SceneStepId id;
-    std::optional<Condition> condition;
+struct StageCameraCommand {
     ScenePresentationOwner owner = ScenePresentationOwner::Invocation;
     StageMountSlotId slot;
     std::optional<StageOutputId> output;
@@ -2171,6 +2167,16 @@ struct SetStageCameraInstruction {
     LayoutClockDomain clock = LayoutClockDomain::Gameplay;
     bool skippable = true;
     PresentationInstructionWait wait = ImmediateWait{};
+};
+struct SetStageTransformInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    StageTransformCommand command;
+};
+struct SetStageCameraInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    StageCameraCommand command;
 };
 struct SetStageLightInstruction {
     SceneStepId id;
@@ -2648,10 +2654,21 @@ struct DialogueModelPlaybackCue {
     DialogueCuePosition position;
     ModelPlaybackCommand command;
 };
+struct DialogueStageTransformCue {
+    DialogueCueId id;
+    DialogueCuePosition position;
+    StageTransformCommand command;
+};
+struct DialogueStageCameraCue {
+    DialogueCueId id;
+    DialogueCuePosition position;
+    StageCameraCommand command;
+};
 using DialogueSemanticCue =
     std::variant<DialogueSpeakerExpressionCue, DialogueStageCue, DialogueMediaCue,
                  DialogueGestureCue, DialogueVoiceCue, DialogueSoundEffectCue, DialogueCameraCue,
-                 DialogueAudioFilterCue, DialogueModelPlaybackCue>;
+                 DialogueAudioFilterCue, DialogueModelPlaybackCue, DialogueStageTransformCue,
+                 DialogueStageCameraCue>;
 enum class DialogueWindowPolicy : std::uint8_t {
     Replace,
     Append,

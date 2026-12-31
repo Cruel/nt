@@ -3,10 +3,8 @@ import { SemanticNumberInput } from '../scene-dialogue-fields';
 import { Label } from '@/components/ui/label';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import {
-  sceneMaterialEasingValues,
-  type SceneStepData,
-} from '../../../shared/project-schema/authoring-scenes';
+import type { SceneStepData } from '../../../shared/project-schema/authoring-scenes';
+import { sceneMaterialEasingValues } from '../../../shared/project-schema/authoring-stage-changes';
 
 type Step = Extract<
   SceneStepData,
@@ -15,12 +13,19 @@ type Step = Extract<
   }
 >;
 
+/** Where a step or Dialogue cue is stored, for its numeric drafts. */
+export interface StageStepField {
+  collection: 'scenes' | 'dialogues';
+  recordId: string;
+  path: readonly string[];
+}
+
 export function SceneInputEasingFields<T extends Step>({
-  sceneId,
+  field,
   step,
   replace,
 }: {
-  sceneId: string;
+  field: StageStepField;
   step: T;
   replace: (step: T) => void;
 }) {
@@ -31,9 +36,9 @@ export function SceneInputEasingFields<T extends Step>({
       <Label>
         {t('inputEasing.duration')}
         <SemanticNumberInput
-          collection="scenes"
-          recordId={sceneId}
-          pathParts={['events', '@' + step.id, 'durationMs']}
+          collection={field.collection}
+          recordId={field.recordId}
+          pathParts={[...field.path, 'durationMs']}
           mode="integer"
           min="0"
           value={step.durationMs}

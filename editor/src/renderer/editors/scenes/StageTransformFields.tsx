@@ -6,7 +6,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { SemanticNumberInput } from '../scene-dialogue-fields';
-import { SceneInputEasingFields } from './SceneInputEasingFields';
+import { SceneInputEasingFields, type StageStepField } from './SceneInputEasingFields';
 import { StageLensControls } from './StageLensFields';
 import { StageAimFields } from './StageAimFields';
 import { StageTargetSelect } from './StagePlaybackFields';
@@ -33,13 +33,13 @@ const readout = (values: readonly number[]) =>
 export function StageTransformFields({
   project,
   scene,
-  sceneId,
+  field,
   step,
   replace,
 }: {
   project: AuthoringProject;
   scene: SceneData;
-  sceneId: string;
+  field: StageStepField;
   step: StageTransformStep;
   replace: (step: StageTransformStep) => void;
 }) {
@@ -118,7 +118,7 @@ export function StageTransformFields({
             {channel === 'rotationDeg' && action === 'set' && (
               <StageAimFields
                 context={context}
-                sceneId={sceneId}
+                field={field}
                 step={step}
                 // Solved degrees keep the picture when the author leaves the aim.
                 angles={endpoints?.to.rotationDeg ?? identity.rotationDeg}
@@ -131,9 +131,9 @@ export function StageTransformFields({
                   <SemanticNumberInput
                     key={axis}
                     aria-label={t('stageTransform.axis', { channel: name, axis })}
-                    collection="scenes"
-                    recordId={sceneId}
-                    pathParts={['events', '@' + step.id, 'set', channel, String(index)]}
+                    collection={field.collection}
+                    recordId={field.recordId}
+                    pathParts={[...field.path, 'set', channel, String(index)]}
                     // A Canvas Node has one turn. A stray X or Y stays editable so it can be fixed.
                     disabled={
                       channel === 'rotationDeg' &&
@@ -169,7 +169,7 @@ export function StageTransformFields({
       <StageLensControls
         project={project}
         scene={scene}
-        sceneId={sceneId}
+        field={field}
         step={step}
         canKeep={!only}
         change={(action, next) => {
@@ -182,7 +182,7 @@ export function StageTransformFields({
           });
         }}
       />
-      <SceneInputEasingFields sceneId={sceneId} step={step} replace={replace} />
+      <SceneInputEasingFields field={field} step={step} replace={replace} />
       {sample ? (
         <div className="space-y-1 text-xs text-muted-foreground">
           {step.durationMs > 0 && (

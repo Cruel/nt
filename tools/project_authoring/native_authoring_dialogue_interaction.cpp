@@ -205,6 +205,9 @@ Json semantic_cue(const Json& cue)
             result["clipAsset"] = reference(cue.at("clipAsset"), "asset");
         if (json_access::value_or(result, "fadeMs", 0u) == 0)
             result.erase("fadeMs");
+    } else if (kind == "set-stage-transform" || kind == "set-camera-lens" ||
+               kind == "set-stage-camera") {
+        result.merge_or_update(static_cast<const Json&>(lower_stage_change_fields(cue, kind)));
     } else if (kind == "camera") {
         result["emphasis"] = cue.at("emphasis");
     } else {

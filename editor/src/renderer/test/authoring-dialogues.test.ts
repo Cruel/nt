@@ -21,7 +21,10 @@ import {
   decodeSparseRecordYaml,
   encodeSparseRecordYaml,
 } from '../../shared/project-workspace/sparse-record-yaml-source';
-import { projectActiveText } from '../../shared/project-schema/displayed-text';
+import {
+  projectActiveText,
+  validateCuePlacements,
+} from '../../shared/project-schema/displayed-text';
 import {
   buildDialoguePreviewDocumentData,
   dialoguePreviewRevision,
@@ -341,6 +344,54 @@ describe('authoring dialogues schema', () => {
         [],
       ),
     ).toEqual([expect.stringContaining('Malformed ActiveText')]);
+  });
+
+  it('keeps Stage cues as sparse point cues', () => {
+    const slot = { slotId: 'world' };
+    const camera = { compositionInstances: [], terminal: ['rig', 'camera'] };
+    const point = (start: number, order: number) => ({ position: { start, order } });
+    const change = { owner: 'invocation', target: { slotId: 'world', address: camera } };
+    const cues = [
+      {
+        id: 'cut',
+        kind: 'set-stage-camera',
+        ...point(1, 0),
+        owner: 'invocation',
+        target: slot,
+        selectionOwner: 'invocation',
+        camera,
+      },
+      {
+        id: 'move',
+        kind: 'set-stage-transform',
+        ...point(1, 1),
+        ...change,
+        set: { lookAt: { worldPoint: [0, 1, 0] }, lens: { fovDeg: 35 } },
+        durationMs: 400,
+        await: true,
+        skippable: true,
+      },
+      { id: 'lens', kind: 'set-camera-lens', ...point(3, 0), ...change, set: { fovDeg: 50 } },
+    ].map((cue) => dialogueLineCueSchema.parse(cue));
+    const data = defaultDialogueData('Intro');
+    const block = data.blocks[0]!;
+    if (block.type !== 'sequence' || block.segments[0]?.type !== 'line')
+      throw new Error('Expected default line.');
+    block.segments[0].text = inlineTextContent('Hello');
+    block.segments[0].cues = cues;
+    const yaml = encodeSparseRecordYaml('dialogues', {
+      id: 'intro',
+      label: 'Intro',
+      data,
+    } as never);
+    expect(yaml).toMatch(/position:\s+start: 1\s+order: 1/);
+    expect(yaml).not.toContain('order: 0');
+    expect(decodeSparseRecordYaml('dialogues', yaml)).toMatchObject({ data });
+    expect(validateCuePlacements(cues, 5, true)).toEqual([]);
+    for (const cue of cues)
+      expect(
+        validateCuePlacements([{ ...cue, position: { ...cue.position, end: 4 } }], 5, true),
+      ).toMatchObject([{ code: 'span-unsupported' }]);
   });
 
   it('keeps cue placements sparse in YAML', () => {

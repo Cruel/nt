@@ -2412,10 +2412,11 @@ validate_stage_node(const StageNode& node, std::optional<StageSpace> space = std
 validate_stage_ambient_motion(const SpatialDefinitions& definitions, const Stage& stage);
 // Warnings for bindings that an enabled ambient replace track always hides.
 [[nodiscard]] Diagnostics hidden_binding_diagnostics(const SpatialDefinitions& definitions);
-// Warns about Scene easings of an input that an ambient replace track covers.
+// Warns about Scene and Dialogue easings that an ambient replace track covers.
 [[nodiscard]] Diagnostics
 eased_change_diagnostics(const SpatialDefinitions& definitions,
-                         std::span<const compiled::SceneDefinition> scenes);
+                         std::span<const compiled::SceneDefinition> scenes,
+                         std::span<const compiled::DialogueDefinition> dialogues = {});
 [[nodiscard]] Result<void, Diagnostics>
 validate_stage_definition(const SpatialDefinitions& definitions, const Stage& stage);
 [[nodiscard]] Result<void, Diagnostics> validate_composition_definition(

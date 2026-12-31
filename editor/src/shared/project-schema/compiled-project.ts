@@ -1852,6 +1852,74 @@ const compiledCameraLensSchema = strict({
   fovDeg: z.number().positive().lt(180).optional(),
   verticalSize: z.number().finite().positive().optional(),
 });
+// Shared by the Scene instruction and the Dialogue cue.
+const compiledStageTransformChangeShape = {
+  owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+  target: strict({
+    slotId: id,
+    address: strict({
+      compositionInstances: z.array(z.array(id).min(1)).max(0),
+      terminal: z.array(id).min(1).max(128),
+    }),
+  }),
+  set: strict({
+    position: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
+    rotationDeg: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
+    lookAt: strict({
+      worldPoint: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
+      node: strict({
+        compositionInstances: z.array(z.array(id).min(1)).max(0),
+        terminal: z.array(id).min(1).max(128),
+      }).optional(),
+      offset: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
+      up: z.tuple([finiteNumber, finiteNumber, finiteNumber]),
+    }).optional(),
+    scale: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
+    lens: compiledCameraLensSchema.optional(),
+  }),
+  clear: z.array(z.enum(['position', 'rotation', 'scale', 'lens'])),
+  resetAll: z.boolean(),
+  durationMs: z.number().int().nonnegative(),
+  easing: z.enum(['linear', 'ease-in', 'ease-out', 'ease-in-out']),
+  clock: z.enum(['gameplay', 'unscaled']),
+  skippable: z.boolean(),
+  await: z.boolean(),
+};
+// Shared by the Scene instruction and the Dialogue cue.
+const compiledCameraLensChangeShape = {
+  owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+  target: strict({
+    slotId: id,
+    address: strict({
+      compositionInstances: z.array(z.array(id).min(1)).max(0),
+      terminal: z.array(id).min(1).max(128),
+    }),
+  }),
+  // Empty with `clear`.
+  set: compiledCameraLensSchema,
+  clear: z.boolean(),
+  durationMs: z.number().int().nonnegative(),
+  easing: z.enum(['linear', 'ease-in', 'ease-out', 'ease-in-out']),
+  clock: z.enum(['gameplay', 'unscaled']),
+  skippable: z.boolean(),
+  await: z.boolean(),
+};
+// Shared by the Scene instruction and the Dialogue cue.
+const compiledStageCameraSelectionShape = {
+  owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+  target: strict({ slotId: id, output: id.optional() }),
+  selectionOwner: z.enum(['invocation', 'active-room', 'continuous', 'runtime-session']),
+  camera: strict({
+    compositionInstances: z.array(z.array(id).min(1)).max(0),
+    terminal: z.array(id).min(1).max(128),
+  }).optional(),
+  clear: z.literal(true).optional(),
+  durationMs: z.number().int().nonnegative(),
+  easing: z.enum(['linear', 'ease-in', 'ease-out', 'ease-in-out']),
+  clock: z.enum(['gameplay', 'unscaled']),
+  skippable: z.boolean(),
+  await: z.boolean(),
+};
 const sceneInstructionCommon = { condition: compiledConditionSchema.optional(), id };
 const compiledSceneInputBindingSchema = strict({ inputId: id, value: runtimeValueSchema });
 const compiledMaterialOccurrenceTargetSchema = z.discriminatedUnion('kind', [
@@ -2478,73 +2546,17 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
   strict({
     ...sceneInstructionCommon,
     kind: z.literal('set-stage-transform'),
-    owner: z.enum(['invocation', 'active-room', 'runtime-session']),
-    target: strict({
-      slotId: id,
-      address: strict({
-        compositionInstances: z.array(z.array(id).min(1)).max(0),
-        terminal: z.array(id).min(1).max(128),
-      }),
-    }),
-    set: strict({
-      position: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
-      rotationDeg: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
-      lookAt: strict({
-        worldPoint: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
-        node: strict({
-          compositionInstances: z.array(z.array(id).min(1)).max(0),
-          terminal: z.array(id).min(1).max(128),
-        }).optional(),
-        offset: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
-        up: z.tuple([finiteNumber, finiteNumber, finiteNumber]),
-      }).optional(),
-      scale: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
-      lens: compiledCameraLensSchema.optional(),
-    }),
-    clear: z.array(z.enum(['position', 'rotation', 'scale', 'lens'])),
-    resetAll: z.boolean(),
-    durationMs: z.number().int().nonnegative(),
-    easing: z.enum(['linear', 'ease-in', 'ease-out', 'ease-in-out']),
-    clock: z.enum(['gameplay', 'unscaled']),
-    skippable: z.boolean(),
-    await: z.boolean(),
+    ...compiledStageTransformChangeShape,
   }),
   strict({
     ...sceneInstructionCommon,
     kind: z.literal('set-camera-lens'),
-    owner: z.enum(['invocation', 'active-room', 'runtime-session']),
-    target: strict({
-      slotId: id,
-      address: strict({
-        compositionInstances: z.array(z.array(id).min(1)).max(0),
-        terminal: z.array(id).min(1).max(128),
-      }),
-    }),
-    // Empty with `clear`.
-    set: compiledCameraLensSchema,
-    clear: z.boolean(),
-    durationMs: z.number().int().nonnegative(),
-    easing: z.enum(['linear', 'ease-in', 'ease-out', 'ease-in-out']),
-    clock: z.enum(['gameplay', 'unscaled']),
-    skippable: z.boolean(),
-    await: z.boolean(),
+    ...compiledCameraLensChangeShape,
   }),
   strict({
     ...sceneInstructionCommon,
     kind: z.literal('set-stage-camera'),
-    owner: z.enum(['invocation', 'active-room', 'runtime-session']),
-    target: strict({ slotId: id, output: id.optional() }),
-    selectionOwner: z.enum(['invocation', 'active-room', 'continuous', 'runtime-session']),
-    camera: strict({
-      compositionInstances: z.array(z.array(id).min(1)).max(0),
-      terminal: z.array(id).min(1).max(128),
-    }).optional(),
-    clear: z.literal(true).optional(),
-    durationMs: z.number().int().nonnegative(),
-    easing: z.enum(['linear', 'ease-in', 'ease-out', 'ease-in-out']),
-    clock: z.enum(['gameplay', 'unscaled']),
-    skippable: z.boolean(),
-    await: z.boolean(),
+    ...compiledStageCameraSelectionShape,
   }),
   z.discriminatedUnion('mode', [
     strict({
@@ -2836,6 +2848,24 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
     compiledAudioFilterTargetSchema,
     true,
   ),
+  strict({
+    id,
+    kind: z.literal('set-stage-transform'),
+    position: dialogueCuePositionSchema,
+    ...compiledStageTransformChangeShape,
+  }),
+  strict({
+    id,
+    kind: z.literal('set-camera-lens'),
+    position: dialogueCuePositionSchema,
+    ...compiledCameraLensChangeShape,
+  }),
+  strict({
+    id,
+    kind: z.literal('set-stage-camera'),
+    position: dialogueCuePositionSchema,
+    ...compiledStageCameraSelectionShape,
+  }),
   strict({
     id,
     kind: z.literal('model-playback'),

@@ -302,9 +302,9 @@
       "onClick": 9
     },
     "dialogues/DialogueEditor.tsx": {
-      "onChange": 69,
+      "onChange": 70,
       "onCheckedChange": 25,
-      "onClick": 32,
+      "onClick": 33,
       "onCommit": 7,
       "onCommitTrack": 1,
       "onConnectBlocks": 1,
@@ -326,6 +326,9 @@
       "onNodeClick": 1,
       "onNodeDragStop": 1,
       "onViewportChange": 1
+    },
+    "dialogues/DialogueStageCueFields.tsx": {
+      "onValueChange": 1
     },
     "dialogues/DialogueWindowFields.tsx": {
       "onBlur": 1,

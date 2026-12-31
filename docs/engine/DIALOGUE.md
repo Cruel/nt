@@ -97,6 +97,7 @@ Media Slot labels default to their stable IDs. The Dialogue-level presentation d
 
 The cue array holds only semantic Dialogue cues: speaker Expression changes, Stage mutations, Media
 mutations, Character Gestures, Voice, Sound Effects, Audio Filters, Model playback (`model-playback`),
+[Stage direction](#stage-direction-cues) (`set-stage-camera`, `set-stage-transform`, `set-camera-lens`),
 and modest Camera emphasis (`shake`, `punch`, and `flash`). Voice and Sound Effect cues carry semantic
 audio policy rather than mixer-channel state; Gesture and Camera cues carry explicit wait/skippable
 policy.
@@ -146,8 +147,45 @@ Sound Effect cues choose causal or disposable
 one-shot behavior explicitly; awaited, synchronized, and play-on-skip Sound Effects must be causal.
 Both use the shared Audio Purpose/Pause Policy/gain/pan/skip contracts. Their semantic Owner is the
 exact Dialogue Flow invocation, so transient playback cannot outlive the conversation that emitted
-it. Camera cues intentionally expose only short shake/punch/flash emphasis; multi-stage camera
-choreography remains Scene work.
+it. `camera` cues expose only short shake/punch/flash emphasis. Camera changes that last use the
+Stage direction cues below.
+
+### Stage direction cues
+
+`set-stage-camera`, `set-stage-transform` and `set-camera-lens` act on a mounted Stage at a point in the
+text. The `stage` cue is a different thing: it changes the Characters in the Dialogue's own Stage Slots.
+
+```yaml
+cues:
+  - id: closer
+    kind: set-stage-camera
+    position: { start: 12 }
+    owner: invocation
+    target: { slotId: world }
+    selectionOwner: invocation
+    camera: { compositionInstances: [], terminal: [rig, close] }
+    durationMs: 600
+```
+
+Fields, targets, timing, takeover and saving are those of the Scene steps:
+[moving a Node](SCENE.md#moving-a-stage-node), [setting a lens](SCENE.md#setting-a-camera-lens) and
+[selecting a Camera](SCENE.md#selecting-a-camera). The differences are:
+
+- **Position:** `position` takes `start` and `order` only. An `end` is refused, because the change stays after
+  the text has passed.
+- **Mount owner:** `invocation` finds the mount of the nearest calling Scene, then of the Room, since a
+  Dialogue mounts no Stage itself.
+- **Selection owner:** with `selectionOwner: invocation`, the Camera choice belongs to this Dialogue. It ends
+  with the Dialogue. Transforms and lenses belong to the mount and stay.
+- **Awaiting:** `await: true` holds the later cues of the Line, not the Line's own input. Without it the text
+  goes on while the change runs.
+- **Leaving the Line** by Line Interrupt or Statement Navigation settles a skippable awaited change at its
+  end value. A required one refuses the input until it finishes. Cues not reached yet do not run, and a
+  change that nothing awaits runs on.
+- **Skipping** crosses the remaining cues in order. Skippable changes apply at once; a required awaited one
+  still holds the skip.
+- **Handoff:** a suspended Dialogue's Camera choices are suspended with it, return when it resumes and are
+  dropped if it is discarded.
 
 Text source is Inline, Localized key, or Lua string; markup is Plain or ActiveText. A Lua string is a synchronous Lua chunk that must return a string, so it may use locals and control flow before its final `return`.
 Show-once state is keyed by Dialogue ID plus Segment ID.
@@ -301,7 +339,8 @@ The Dialogue editor supports:
   move is one Undo step. Editing the text moves positions with their words; a cue whose words are gone gets a
   diagnostic with a repair action;
 - an Inspector per cue with numeric positions, same-position order, Expression fades, Gesture
-  targeting/wait/skip policy, Voice/SFX Asset and audio policy, and Camera emphasis parameters;
+  targeting/wait/skip policy, Voice/SFX Asset and audio policy, and Camera emphasis parameters. Stage
+  direction cues use the Scene Editor's controls, with the mounts of every Scene to choose from;
 - Dialogue-level `manualAdvance` and `interrupts` declarations (labels, icons, hidden-from-built-in,
   typed payloads, sources, and ordered routes), Sequence/Line route overrides and disablement,
   Statement Navigation with wrapping, `return-from-interrupt` segments, and `interruptContinuations`
@@ -340,7 +379,8 @@ once under the new realization.
 
 Stage/Media mutations and speaker Expression changes commit through `FlowExecutor`. Gesture cues use
 the semantic Character Gesture presentation operation from [Character](CHARACTER.md); Voice/SFX use typed Audio
-operations; Camera cues use the finite camera operation vocabulary. Awaited cue work uses a distinct
+operations; Camera cues use the finite camera operation vocabulary; Stage direction cues run the same
+command path as the Scene steps. Awaited cue work uses a distinct
 completion handle while the line's Input blocker remains authoritative. Completion resumes crossing
 toward the stored reveal target. Cancellation leaves the already-crossed cue consumed and later
 reveal progress continues after it rather than replaying it.

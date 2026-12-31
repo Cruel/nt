@@ -35,6 +35,14 @@ import { parseCharacterData } from './authoring-characters';
 import { audioSpatialTargetIssues } from './authoring-rooms';
 import { parseSceneData } from './authoring-scenes';
 import {
+  cameraLensChangeShape,
+  refineCameraLensChange,
+  refineStageCameraSelection,
+  refineStageTransformChange,
+  stageCameraSelectionShape,
+  stageTransformChangeShape,
+} from './authoring-stage-changes';
+import {
   audioCausalityValues,
   audioFilterMutationSchemaFor,
   audioFilterTargetSchema,
@@ -355,6 +363,34 @@ const dialogueModelPlaybackCueSchema = nativeOperation(
   }).superRefine(validateModelPlaybackCommand),
 );
 
+const dialogueStageTransformCueSchema = nativeOperation(
+  'scene.stage-transform-change',
+  strict({
+    id: entityIdSchema,
+    kind: z.literal('set-stage-transform'),
+    position: dialogueCuePositionSchema,
+    ...stageTransformChangeShape,
+  }).superRefine(refineStageTransformChange),
+);
+const dialogueCameraLensCueSchema = nativeOperation(
+  'scene.camera-lens-change',
+  strict({
+    id: entityIdSchema,
+    kind: z.literal('set-camera-lens'),
+    position: dialogueCuePositionSchema,
+    ...cameraLensChangeShape,
+  }).superRefine(refineCameraLensChange),
+);
+const dialogueStageCameraCueSchema = nativeOperation(
+  'scene.stage-camera-selection',
+  strict({
+    id: entityIdSchema,
+    kind: z.literal('set-stage-camera'),
+    position: dialogueCuePositionSchema,
+    ...stageCameraSelectionShape,
+  }).superRefine(refineStageCameraSelection),
+);
+
 export const dialogueLineCueSchema = z.discriminatedUnion('kind', [
   dialogueSpeakerExpressionCueSchema,
   dialogueStageCueSchema,
@@ -364,6 +400,9 @@ export const dialogueLineCueSchema = z.discriminatedUnion('kind', [
   dialogueSoundEffectCueSchema,
   dialogueAudioFilterCueSchema,
   dialogueModelPlaybackCueSchema,
+  dialogueStageTransformCueSchema,
+  dialogueCameraLensCueSchema,
+  dialogueStageCameraCueSchema,
   dialogueCameraCueSchema,
 ]);
 

@@ -213,6 +213,29 @@ using PendingPresentationOperation =
                  PendingCompositionInputOperation, PendingPlayVideoOperation,
                  PendingCameraSelectionOperation, PendingSpatialCutOperation>;
 
+// A Stage command that a Scene Event or Dialogue cue wrote to the Session, before its flow cursor
+// moved. The host then advances its cursor and publishes the change.
+struct AppliedStageCommand {
+    // Absent when the change is instant. The host adds the completion that it awaits.
+    std::optional<std::variant<PendingDirectTransformOperation, PendingCameraSelectionOperation>>
+        easing = std::nullopt;
+    // False when the picture stays as it is.
+    bool publishes = true;
+
+    [[nodiscard]] PendingPresentationOperation
+    operation(std::optional<core::PresentationFlowCompletion> completion) &&
+    {
+        if (!easing)
+            return PendingSpatialCutOperation{};
+        return std::visit(
+            [&](auto& value) -> PendingPresentationOperation {
+                value.completion = std::move(completion);
+                return std::move(value);
+            },
+            *easing);
+    }
+};
+
 struct DialogueInterruptAdmission {
     core::ActiveDialogueInterrupt interrupt;
     bool dismiss_source = false;
@@ -535,6 +558,13 @@ private:
     advance_scene_for_presentation(const core::SceneId& scene, const core::SceneStepId& step,
                                    std::optional<core::SceneStepId> next,
                                    const core::PresentationInstructionWait& wait);
+    // `invocation` owns the running Scene or Dialogue. A failure leaves the Session unchanged.
+    [[nodiscard]] core::Result<AppliedStageCommand, core::Diagnostics>
+    apply_stage_command(const core::PresentationOwner& invocation,
+                        const core::compiled::StageTransformCommand& command, bool fast_forward);
+    [[nodiscard]] core::Result<AppliedStageCommand, core::Diagnostics>
+    apply_stage_command(const core::PresentationOwner& invocation,
+                        const core::compiled::StageCameraCommand& command, bool fast_forward);
     [[nodiscard]] bool has_current_room_context() const noexcept;
     void stage_pending_presentation(PendingPresentationOperation operation,
                                     core::SessionState source_state,

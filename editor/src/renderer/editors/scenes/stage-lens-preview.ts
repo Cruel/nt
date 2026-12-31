@@ -1,10 +1,9 @@
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
+import type { SceneData, SceneStepData } from '../../../shared/project-schema/authoring-scenes';
 import {
   cameraLensFields,
   type CameraLensField,
-  type SceneData,
-  type SceneStepData,
-} from '../../../shared/project-schema/authoring-scenes';
+} from '../../../shared/project-schema/authoring-stage-changes';
 import type { StageNodeData } from '../../../shared/project-schema/authoring-spatial';
 import { addressLabel } from '../stages/StageNodeSelector';
 import { stageNodeTargets } from './StagePlaybackFields';

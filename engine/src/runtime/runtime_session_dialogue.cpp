@@ -224,6 +224,64 @@ RuntimeSession::Impl::advance_dialogue_reveal(const core::AdvanceDialogueRevealI
             return {};
         }
 
+        const auto cross_stage_cue = [&](const auto& command) -> core::Diagnostics {
+            auto source = m_kernel->state();
+            std::optional<core::RoomPresentationResolution> source_room;
+            if (m_kernel->room_presentation())
+                source_room = *m_kernel->room_presentation();
+            const core::DialoguePresentationOwner invocation{frame->frame_id, frame->dialogue};
+            auto applied = m_kernel->apply_stage_command(invocation, command, input.skipping);
+            if (!applied)
+                return std::move(applied).error();
+            const auto fail = [&](core::Diagnostics diagnostics) {
+                m_kernel->state() = std::move(source);
+                return diagnostics;
+            };
+            std::optional<core::PresentationFlowCompletion> completion;
+            if (applied.value_if()->easing &&
+                std::holds_alternative<core::PresentationCompletionWait>(command.wait)) {
+                auto allocated = m_kernel->flow().allocate_presentation_completion_handle();
+                if (!allocated)
+                    return fail(std::move(allocated).error());
+                completion =
+                    core::PresentationFlowCompletion{invocation.invocation, *allocated.value_if()};
+            }
+            auto advanced = m_kernel->flow().advance_dialogue_reveal(
+                invocation.dialogue, frame->position, cue_index + 1,
+                std::max(frame->position.reveal_progress, cue_progress));
+            if (!advanced)
+                return fail(std::move(advanced).error());
+            record_structural_mutation();
+            if (!applied.value_if()->publishes)
+                return {};
+            if (completion)
+                m_dialogue_presentation_wait = DialoguePresentationWait{
+                    {input.frame, input.dialogue, input.segment, input.progress, input.skipping,
+                     input.page, input.keeps_voice},
+                    completion->blocker,
+                    std::nullopt,
+                    command.skippable};
+            else
+                m_dialogue_filter_resume = core::RuntimeInputMessage{input};
+            m_kernel->stage_pending_presentation(
+                std::move(*applied.value_if()).operation(completion), std::move(source),
+                std::move(source_room));
+            return {};
+        };
+        const auto* transform_cue = std::get_if<core::compiled::DialogueStageTransformCue>(&cue);
+        const auto* camera_cue = std::get_if<core::compiled::DialogueStageCameraCue>(&cue);
+        if (transform_cue || camera_cue) {
+            auto diagnostics = transform_cue ? cross_stage_cue(transform_cue->command)
+                                             : cross_stage_cue(camera_cue->command);
+            if (!diagnostics.empty() || m_kernel->pending_presentation_operation())
+                return diagnostics;
+            frame = std::get_if<core::DialogueFrame>(&m_kernel->state().flow_stack().back());
+            if (!frame)
+                return {diagnostic("runtime.dialogue_reveal_unavailable",
+                                   "Dialogue frame ended while crossing a Stage cue")};
+            continue;
+        }
+
         const bool suppress = std::visit(
             [&](const auto& value) {
                 using C = std::decay_t<decltype(value)>;
@@ -691,7 +749,8 @@ void RuntimeSession::Impl::leave_dialogue_line(const Input& input, WorkResult& r
         *dismiss_source = accepted_dismiss_source;
     if (m_dialogue_presentation_wait) {
         const auto operation = m_dialogue_presentation_wait->operation;
-        m_presentation.skip_presentation_operation(operation);
+        if (operation)
+            m_presentation.skip_presentation_operation(*operation);
         if (m_pending_presentation && m_pending_presentation->operation == operation)
             m_pending_presentation.reset();
         m_dialogue_presentation_wait.reset();

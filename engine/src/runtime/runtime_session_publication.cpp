@@ -542,7 +542,15 @@ void RuntimeSession::Impl::project_publication(WorkResult& work,
         source_snapshot && !pending_is_room_navigation(*pending) &&
         same_snapshot_value(presentation_value, *source_snapshot)) {
         const auto completion = pending_completion(*pending);
-        if (completion) {
+        if (completion && m_dialogue_presentation_wait &&
+            m_dialogue_presentation_wait->frame == completion->owner &&
+            m_dialogue_presentation_wait->completion == completion->blocker) {
+            // A Dialogue cue waits under the Line's input blocker, so the reveal resumes instead.
+            const auto wait = *std::exchange(m_dialogue_presentation_wait, std::nullopt);
+            m_dialogue_filter_resume = core::RuntimeInputMessage{core::AdvanceDialogueRevealInput{
+                wait.frame, wait.dialogue, wait.segment, wait.target_progress, wait.skipping,
+                wait.page, wait.keeps_voice}};
+        } else if (completion) {
             auto completed = m_kernel->complete(completion->owner,
                                                 core::AnyFlowBlockerHandle{completion->blocker});
             if (!completed) {
@@ -722,6 +730,10 @@ void RuntimeSession::Impl::project_publication(WorkResult& work,
                     ? std::optional<core::AssetId>{std::get<PendingPlayVideoOperation>(*pending)
                                                        .video}
                     : std::nullopt};
+            if (m_dialogue_presentation_wait &&
+                m_dialogue_presentation_wait->frame == completion->owner &&
+                m_dialogue_presentation_wait->completion == completion->blocker)
+                m_dialogue_presentation_wait->operation = operation_id;
             if (const auto* motion = std::get_if<PendingMotionOperation>(&*pending))
                 m_pending_presentation->script = motion->script;
             else if (const auto* video = std::get_if<PendingPlayVideoOperation>(&*pending))

@@ -4182,80 +4182,103 @@ ambient_replace_writers(const SpatialDefinitions& definitions, const std::vector
 } // namespace
 
 Diagnostics eased_change_diagnostics(const SpatialDefinitions& definitions,
-                                     std::span<const compiled::SceneDefinition> scenes)
+                                     std::span<const compiled::SceneDefinition> scenes,
+                                     std::span<const compiled::DialogueDefinition> dialogues)
 {
     Diagnostics warnings;
+    const auto check = [&](const std::string& pointer, const compiled::SceneDefinition* scene,
+                           compiled::ScenePresentationOwner owner,
+                           const compiled::StageMotionInstructionTarget& target,
+                           const std::vector<std::pair<MotionChannel, std::string>>& channels) {
+        std::set<StageId> stages;
+        const auto collect = [&](const RoomId& room) {
+            const auto mounts = definitions.room_mounts.find(room);
+            if (mounts == definitions.room_mounts.end())
+                return;
+            for (const auto& mount : mounts->second)
+                if (mount.slot == target.slot)
+                    stages.insert(mount.stage);
+        };
+        if (owner == compiled::ScenePresentationOwner::Invocation) {
+            const auto* staged =
+                scene ? std::get_if<compiled::StagedRoomSceneStage>(&scene->stage) : nullptr;
+            if (staged)
+                collect(staged->room);
+        } else if (owner == compiled::ScenePresentationOwner::RuntimeSession) {
+            for (const auto& mount : definitions.session_stages)
+                if (mount.slot == target.slot)
+                    stages.insert(mount.stage);
+        } else
+            for (const auto& [room, _] : definitions.room_mounts)
+                collect(room);
+        std::map<std::string, std::string> covered;
+        for (const auto& stage_id : stages) {
+            const auto stage = definitions.stages.find(stage_id);
+            if (stage == definitions.stages.end())
+                continue;
+            const auto writers = ambient_replace_writers(definitions, stage->second.nodes,
+                                                         stage->second.motion_tracks);
+            for (const auto& [channel, name] : channels)
+                if (const auto writer = writers.find(channel); writer != writers.end())
+                    covered.try_emplace(name, writer->second);
+        }
+        std::string node;
+        for (const auto& part : target.address.terminal)
+            node += (node.empty() ? "" : "/") + part.text();
+        for (const auto& [name, entry] : covered)
+            warnings.push_back(
+                {.code = "motion.ease_returns_to_ambient",
+                 .message = "Ambient Motion Entry '" + entry + "' replaces " + name + " of Node '" +
+                            node + "', so the picture returns to its track when the easing ends.",
+                 .severity = ErrorSeverity::Warning,
+                 .json_pointer = pointer});
+    };
+    const auto check_transform = [&](const std::string& pointer,
+                                     const compiled::SceneDefinition* scene,
+                                     const compiled::StageTransformCommand& command) {
+        if (command.duration_ms == 0)
+            return;
+        std::vector<std::pair<MotionChannel, std::string>> channels;
+        for (const auto& [channel, property, name] :
+             {std::tuple{StageNodeChannel::Position, MotionProperty::Position, "position"},
+              std::tuple{StageNodeChannel::Rotation, MotionProperty::Rotation, "rotation"},
+              std::tuple{StageNodeChannel::Scale, MotionProperty::Scale, "scale"}})
+            if (command.change.sets(channel))
+                channels.push_back({{command.target.address.terminal, property, {}},
+                                    "channel '" + std::string(name) + "'"});
+        check(pointer, scene, command.owner, command.target, channels);
+    };
     for (const auto& scene : scenes) {
-        const auto check = [&](const SceneStepId& id, compiled::ScenePresentationOwner owner,
-                               const compiled::StageMotionInstructionTarget& target,
-                               const std::vector<std::pair<MotionChannel, std::string>>& channels) {
-            std::set<StageId> stages;
-            const auto collect = [&](const RoomId& room) {
-                const auto mounts = definitions.room_mounts.find(room);
-                if (mounts == definitions.room_mounts.end())
-                    return;
-                for (const auto& mount : mounts->second)
-                    if (mount.slot == target.slot)
-                        stages.insert(mount.stage);
-            };
-            if (owner == compiled::ScenePresentationOwner::Invocation) {
-                if (const auto* staged = std::get_if<compiled::StagedRoomSceneStage>(&scene.stage))
-                    collect(staged->room);
-            } else if (owner == compiled::ScenePresentationOwner::RuntimeSession) {
-                for (const auto& mount : definitions.session_stages)
-                    if (mount.slot == target.slot)
-                        stages.insert(mount.stage);
-            } else
-                for (const auto& [room, _] : definitions.room_mounts)
-                    collect(room);
-            std::map<std::string, std::string> covered;
-            for (const auto& stage_id : stages) {
-                const auto stage = definitions.stages.find(stage_id);
-                if (stage == definitions.stages.end())
-                    continue;
-                const auto writers = ambient_replace_writers(definitions, stage->second.nodes,
-                                                             stage->second.motion_tracks);
-                for (const auto& [channel, name] : channels)
-                    if (const auto writer = writers.find(channel); writer != writers.end())
-                        covered.try_emplace(name, writer->second);
-            }
-            std::string node;
-            for (const auto& part : target.address.terminal)
-                node += (node.empty() ? "" : "/") + part.text();
-            for (const auto& [name, entry] : covered)
-                warnings.push_back(
-                    {.code = "motion.ease_returns_to_ambient",
-                     .message = "Ambient Motion Entry '" + entry + "' replaces " + name +
-                                " of Node '" + node +
-                                "', so the picture returns to its track when the easing ends.",
-                     .severity = ErrorSeverity::Warning,
-                     .json_pointer =
-                         "/scenes/" + scene.identity.id.text() + "/program/" + id.text()});
+        const auto pointer = [&](const SceneStepId& id) {
+            return "/scenes/" + scene.identity.id.text() + "/program/" + id.text();
         };
         for (const auto& instruction : scene.program.instructions) {
-            std::vector<std::pair<MotionChannel, std::string>> channels;
             if (const auto* cue =
                     std::get_if<compiled::SetCompositionInputsInstruction>(&instruction);
                 cue && cue->duration_ms != 0) {
+                std::vector<std::pair<MotionChannel, std::string>> channels;
                 for (const auto& [name, _] : cue->set)
                     channels.push_back(
                         {{cue->target.address.terminal, MotionProperty::CompositionInput, name},
                          "input '" + name + "'"});
-                check(cue->id, cue->owner, cue->target, channels);
+                check(pointer(cue->id), &scene, cue->owner, cue->target, channels);
             } else if (const auto* change =
-                           std::get_if<compiled::SetStageTransformInstruction>(&instruction);
-                       change && change->duration_ms != 0) {
-                for (const auto& [channel, property, name] :
-                     {std::tuple{StageNodeChannel::Position, MotionProperty::Position, "position"},
-                      std::tuple{StageNodeChannel::Rotation, MotionProperty::Rotation, "rotation"},
-                      std::tuple{StageNodeChannel::Scale, MotionProperty::Scale, "scale"}})
-                    if (change->change.sets(channel))
-                        channels.push_back({{change->target.address.terminal, property, {}},
-                                            "channel '" + std::string(name) + "'"});
-                check(change->id, change->owner, change->target, channels);
+                           std::get_if<compiled::SetStageTransformInstruction>(&instruction)) {
+                check_transform(pointer(change->id), &scene, change->command);
             }
         }
     }
+    for (const auto& dialogue : dialogues)
+        for (const auto& block : dialogue.program.blocks)
+            if (const auto* sequence = std::get_if<compiled::DialogueSequenceBlock>(&block))
+                for (const auto& segment : sequence->segments)
+                    if (const auto* line = std::get_if<compiled::DialogueLineSegment>(&segment))
+                        for (const auto& cue : line->cues)
+                            if (const auto* change =
+                                    std::get_if<compiled::DialogueStageTransformCue>(&cue))
+                                check_transform("/dialogues/" + dialogue.identity.id.text() +
+                                                    "/cues/" + change->id.text(),
+                                                nullptr, change->command);
     return warnings;
 }
 

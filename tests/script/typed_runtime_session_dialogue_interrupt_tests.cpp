@@ -3,6 +3,8 @@
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "runtime_test_services.hpp"
 
+#include <catch2/generators/catch_generators.hpp>
+
 #include <algorithm>
 #include <string>
 #include <string_view>
@@ -677,6 +679,275 @@ TEST_CASE("Dialogue interrupts settle skippable presentation waits and reject no
             CHECK(active_segment(fixture) == "first");
         }
     }
+}
+
+namespace {
+
+// The first Line cuts at 1, dollies at 2, turns and waits at 3, and cuts back at 4. The Session
+// Stage outlives the Dialogue.
+Json stage_cues(bool skippable)
+{
+    auto cues = parse(R"json([
+      {"id":"cut","kind":"set-stage-camera","position":{"start":1,"order":0},
+       "owner":"runtime-session","target":{"slotId":"set"},"selectionOwner":"invocation",
+       "camera":{"compositionInstances":[],"terminal":["close"]},"durationMs":0,
+       "easing":"linear","clock":"gameplay","skippable":true,"await":false},
+      {"id":"dolly","kind":"set-stage-transform","position":{"start":2,"order":0},
+       "owner":"runtime-session",
+       "target":{"slotId":"set","address":{"compositionInstances":[],"terminal":["close"]}},
+       "set":{"position":[0,0,4],"lens":{"fovDeg":20}},"clear":[],"resetAll":false,
+       "durationMs":500,"easing":"ease-out","clock":"gameplay","skippable":true,"await":false},
+      {"id":"aim","kind":"set-stage-transform","position":{"start":3,"order":0},
+       "owner":"runtime-session",
+       "target":{"slotId":"set","address":{"compositionInstances":[],"terminal":["wide"]}},
+       "set":{"lookAt":{"worldPoint":[10,0,0],"up":[0,1,0]}},"clear":[],"resetAll":false,
+       "durationMs":700,"easing":"linear","clock":"gameplay","await":true},
+      {"id":"back","kind":"set-stage-camera","position":{"start":4,"order":0},
+       "owner":"runtime-session","target":{"slotId":"set"},"selectionOwner":"invocation",
+       "camera":{"compositionInstances":[],"terminal":["wide"]},"durationMs":300,
+       "easing":"linear","clock":"unscaled","skippable":true,"await":false}])json");
+    cues[2]["skippable"] = skippable;
+    return cues;
+}
+
+void session_stage(Json& document)
+{
+    document["stages"].push_back(parse(R"json({"id":"set","space":"world-3d","nodes":[
+        {"id":"wide","camera":{"projection":"perspective-3d","fovDeg":60,"near":1,"far":20}},
+        {"id":"close","camera":{"projection":"perspective-3d","fovDeg":30,"near":1,"far":20}}],
+      "outputs":[{"id":"view","camera":{"compositionInstances":[],"terminal":["wide"]},
+        "target":{"kind":"viewport"}}]})json"));
+    document["sessionStages"] =
+        parse(R"json([{"slotId":"set","stage":{"kind":"stage","id":"set"}}])json");
+}
+
+Fixture stage_session(bool skippable, const std::function<void(Json&, Json&)>& amend = {})
+{
+    return make_session([&](Json& document, Json& dialogue) {
+        session_stage(document);
+        dialogue["program"]["blocks"][0]["segments"][0]["cues"] = stage_cues(skippable);
+        if (amend)
+            amend(document, dialogue);
+    });
+}
+
+runtime::RuntimeDispatchResult reveal(Fixture& fixture, double progress)
+{
+    const auto& frame = *dialogue_frame(fixture);
+    return dispatch(fixture,
+                    core::AdvanceDialogueRevealInput{frame.frame_id, frame.dialogue,
+                                                     *frame.position.segment, progress, false});
+}
+
+std::string shown_camera(const core::SessionState& state)
+{
+    const core::StageMountKey mount{state.session_presentation_owner(),
+                                    make_id<core::StageMountSlotIdTag>("set")};
+    const auto* camera = state.selected_stage_camera(mount, {});
+    return camera ? camera->terminal.back().text() : "";
+}
+std::string shown_camera(const Fixture& fixture)
+{
+    return shown_camera(fixture.session->presentation_state());
+}
+
+std::size_t changed_nodes(const Fixture& fixture)
+{
+    return fixture.session->presentation_state().stage_desired_state().size();
+}
+
+template<class Operation> std::vector<Operation> operations(const Fixture& fixture)
+{
+    std::vector<Operation> result;
+    for (const auto& operation : fixture.presentation.presentation_operations)
+        if (const auto* value = operation.get_if<Operation>())
+            result.push_back(*value);
+    return result;
+}
+
+} // namespace
+
+TEST_CASE("Stage cues commit at their point and hold later cues only while awaited",
+          "[dialogue-interrupt][spatial][camera]")
+{
+    auto fixture = stage_session(true);
+    start(fixture);
+    REQUIRE(handled(reveal(fixture, 0.3)));
+    CHECK(shown_camera(fixture) == "close");
+    CHECK(changed_nodes(fixture) == 0);
+
+    REQUIRE(handled(reveal(fixture, 1.0)));
+    const auto eases = operations<core::DirectTransformOperation>(fixture);
+    REQUIRE(eases.size() == 2);
+    CHECK(eases[0].write.set ==
+          std::set{core::StageNodeChannel::Position, core::StageNodeChannel::Lens});
+    CHECK_FALSE(eases[0].completion);
+    CHECK(eases[1].write.set == std::set{core::StageNodeChannel::Rotation});
+    REQUIRE(eases[1].completion);
+    CHECK(eases[1].completion->owner == dialogue_frame(fixture)->frame_id);
+    CHECK(changed_nodes(fixture) == 2);
+    // The cursor is past the awaited cue, and the last cut waits behind it.
+    CHECK(dialogue_frame(fixture)->position.next_cue == 3);
+    CHECK(shown_camera(fixture) == "close");
+    CHECK(dispatch(fixture, core::ContinueInput{}).disposition ==
+          runtime::RuntimeInputDisposition::Unhandled);
+
+    REQUIRE(handled(dispatch(
+        fixture, core::CompletePresentationInput{eases[1].common.id, eases[1].completion->owner,
+                                                 eases[1].completion->blocker})));
+    CHECK(shown_camera(fixture) == "wide");
+    const auto blends = operations<core::CameraSelectionOperation>(fixture);
+    REQUIRE(blends.size() == 1);
+    CHECK_FALSE(blends[0].completion);
+    CHECK(blends[0].common.clock == core::LayoutClockDomain::UnscaledPresentation);
+    CHECK(dialogue_frame(fixture)->position.reveal_progress == 1.0);
+
+    REQUIRE(handled(dispatch(fixture, interrupt("press"))));
+    CHECK(shown_camera(fixture) == "wide");
+
+    // Leaving the Dialogue drops its selection and keeps what it did to the mount.
+    auto ended = stage_session(true, [](Json&, Json& dialogue) {
+        auto& program = dialogue["program"];
+        program["entryBlockId"] = "verdict";
+        program["blocks"][3]["segments"][0]["cues"] = stage_cues(true);
+        program["blocks"][0]["segments"][0]["cues"] = Json::array();
+    });
+    REQUIRE(dispatch(ended, core::StartRuntimeInput{}).diagnostics.empty());
+    REQUIRE(active_segment(ended) == "verdict-line");
+    REQUIRE(handled(dispatch(ended, core::FastForwardInput{})));
+    REQUIRE(handled(dispatch(ended, core::AdvanceTimeInput{std::chrono::milliseconds{1}})));
+    CHECK(dialogue_frame(ended) == nullptr);
+    CHECK(ended.session->presentation_state().stage_cameras().empty());
+    CHECK(changed_nodes(ended) == 2);
+}
+
+TEST_CASE("Leaving a Line settles only skippable awaited Stage cues",
+          "[dialogue-interrupt][spatial][camera]")
+{
+    const bool skippable = GENERATE(true, false);
+    const bool navigate = GENERATE(true, false);
+    CAPTURE(skippable, navigate);
+    auto fixture = stage_session(skippable);
+    start(fixture);
+    REQUIRE(handled(reveal(fixture, 1.0)));
+    const auto ease = operations<core::DirectTransformOperation>(fixture).back();
+    REQUIRE(ease.completion);
+    const auto leave = [&] {
+        return navigate
+                   ? dispatch(fixture,
+                              core::StatementNavigationInput{
+                                  core::StatementNavigationDirection::Next, occurrence(fixture)})
+                   : dispatch(fixture, interrupt("press"));
+    };
+    const core::CompletePresentationInput completion{ease.common.id, ease.completion->owner,
+                                                     ease.completion->blocker};
+    const std::string next = navigate ? "second" : "aside-line";
+    const auto left = leave();
+    if (!skippable) {
+        CHECK(left.disposition == runtime::RuntimeInputDisposition::Unhandled);
+        CHECK(active_segment(fixture) == "first");
+        REQUIRE(handled(dispatch(fixture, completion)));
+        REQUIRE(handled(leave()));
+        CHECK(active_segment(fixture) == next);
+        return;
+    }
+    REQUIRE(handled(left));
+    CHECK(active_segment(fixture) == next);
+    // Crossed cues stay, and the last cut never runs.
+    CHECK(shown_camera(fixture) == "close");
+    CHECK(changed_nodes(fixture) == 2);
+    CHECK(operations<core::CameraSelectionOperation>(fixture).empty());
+    const auto stale = dispatch(fixture, completion);
+    REQUIRE(stale.diagnostics.size() == 1);
+    CHECK(stale.diagnostics.front().code == "runtime.stale_presentation_completion");
+    CHECK(active_segment(fixture) == next);
+}
+
+TEST_CASE("Skip commits Stage cues in order and stops at a required one",
+          "[dialogue-interrupt][spatial][camera]")
+{
+    const bool skippable = GENERATE(true, false);
+    CAPTURE(skippable);
+    auto fixture = stage_session(skippable);
+    start(fixture);
+    REQUIRE(handled(dispatch(fixture, core::FastForwardInput{})));
+    CHECK(changed_nodes(fixture) == 2);
+    CHECK(operations<core::DirectTransformOperation>(fixture).size() == (skippable ? 0u : 1u));
+    CHECK(operations<core::CameraSelectionOperation>(fixture).empty());
+    CHECK(shown_camera(fixture) == (skippable ? "wide" : "close"));
+    CHECK((active_segment(fixture) == "first") == !skippable);
+}
+
+TEST_CASE("A Handoff suspends the Camera a Dialogue cue selected",
+          "[dialogue-interrupt][spatial][camera]")
+{
+    auto fixture = stage_session(true, [](Json& document, Json&) {
+        document["entrypoint"] =
+            parse(R"({"kind":"scene","scene":{"kind":"scene","id":"opening"}})");
+        auto& events = document["definitions"]["scenes"][0]["program"]["events"];
+        const auto text = Json(events[0]);
+        const auto event = [&](std::string_view id, std::string_view instruction) {
+            auto result = text;
+            result["id"] = id;
+            result["instruction"] = parse(instruction);
+            return result;
+        };
+        events = Json::array();
+        events.push_back(event("call", R"({"id":"call","kind":"call-dialogue",
+            "autosaveSafePoint":false,"startBlockId":"testimony",
+            "dialogue":{"kind":"dialogue","id":"intro"}})"));
+        events.push_back(text);
+        events.push_back(event(
+            "resume", R"({"id":"resume","kind":"resume-dialogue","autosaveSafePoint":true})"));
+    });
+    start(fixture);
+    REQUIRE(handled(reveal(fixture, 0.5)));
+    REQUIRE(shown_camera(fixture) == "close");
+    REQUIRE(
+        handled(dispatch(fixture, interrupt("adjourn", {payload("item", std::string("key"))}))));
+    CHECK(shown_camera(fixture).empty());
+    CHECK(changed_nodes(fixture) == 1);
+    REQUIRE(handled(dispatch(fixture, core::AdvanceTimeInput{std::chrono::milliseconds{16}})));
+    REQUIRE(handled(dispatch(fixture, core::ContinueInput{})));
+    REQUIRE(handled(dispatch(fixture, core::AdvanceTimeInput{std::chrono::milliseconds{16}})));
+    REQUIRE(active_segment(fixture) == "skip-line");
+    CHECK(shown_camera(fixture) == "close");
+}
+
+TEST_CASE("Compiled Stage cues are points with a target that can exist",
+          "[dialogue-interrupt][spatial][compiled-project]")
+{
+    struct Case {
+        std::size_t cue;
+        const char* field;
+        const char* value;
+        const char* code;
+    };
+    const auto test = GENERATE(
+        Case{0, "position", R"({"start":1,"end":2,"order":0})",
+             "compiled_project.invalid_dialogue_cue_placement"},
+        Case{0, "camera", R"({"compositionInstances":[],"terminal":["gone"]})",
+             "spatial.invalid_camera_selection"},
+        Case{0, "selectionOwner", R"("active-room")", "spatial.invalid_camera_selection_owner"},
+        Case{1, "set", R"({"lens":{"zoom":2}})", "spatial.camera_lens_projection_mismatch"},
+        Case{1, "target",
+             R"({"slotId":"set","address":{"compositionInstances":[],"terminal":["gone"]}})",
+             "spatial.invalid_transform_target"});
+    CAPTURE(test.cue, test.field);
+    auto document = load_document("dialogue-program.json");
+    session_stage(document);
+    for (auto& dialogue : document["definitions"]["dialogues"].array_range()) {
+        if (dialogue["id"] != "intro")
+            continue;
+        dialogue["program"] = interrupt_program();
+        dialogue["interrupts"] = interrupts();
+        auto cues = stage_cues(true);
+        cues[test.cue][test.field] = parse(test.value);
+        dialogue["program"]["blocks"][0]["segments"][0]["cues"] = std::move(cues);
+    }
+    const auto decoded = core::decode_compiled_project(document, "invalid-stage-cues.json");
+    REQUIRE_FALSE(decoded);
+    CHECK(diagnostics_have_code(decoded.error(), test.code));
 }
 
 } // namespace dialogue_interrupt_tests

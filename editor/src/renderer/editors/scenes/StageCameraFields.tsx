@@ -1,15 +1,13 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
-import {
-  cameraSelectionOwnerValues,
-  type SceneData,
-} from '../../../shared/project-schema/authoring-scenes';
+import type { SceneData } from '../../../shared/project-schema/authoring-scenes';
+import { cameraSelectionOwnerValues } from '../../../shared/project-schema/authoring-stage-changes';
 import { Label } from '@/components/ui/label';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { addressLabel } from '../stages/StageNodeSelector';
-import { SceneInputEasingFields } from './SceneInputEasingFields';
+import { SceneInputEasingFields, type StageStepField } from './SceneInputEasingFields';
 import { sampleStageCamera, stageCameraEndpoints } from './stage-camera-preview';
 import {
   stageCameraIssues,
@@ -25,13 +23,13 @@ const primaryViewport = '__primary__';
 export function StageCameraFields({
   project,
   scene,
-  sceneId,
+  field,
   step,
   replace,
 }: {
   project: AuthoringProject;
   scene: SceneData;
-  sceneId: string;
+  field: StageStepField;
   step: StageCameraStep;
   replace: (step: StageCameraStep) => void;
 }) {
@@ -117,7 +115,11 @@ export function StageCameraFields({
         step.selectionOwner,
         cameraSelectionOwnerValues.map((value) => ({
           value,
-          label: t(`stageCamera.owners.${value}`),
+          label: t(
+            value === 'invocation' && field.collection === 'dialogues'
+              ? 'stageCamera.owners.dialogue'
+              : `stageCamera.owners.${value}`,
+          ),
           disabled: !owners.includes(value) && value !== step.selectionOwner,
         })),
         (value) => replace({ ...step, selectionOwner: value as StageCameraStep['selectionOwner'] }),
@@ -140,7 +142,7 @@ export function StageCameraFields({
           const next = cameras.get(path);
           if (next) replace({ ...step, camera: next });
         })}
-      <SceneInputEasingFields sceneId={sceneId} step={step} replace={replace} />
+      <SceneInputEasingFields field={field} step={step} replace={replace} />
       {blendIssue && (
         <p role="alert" className="text-xs text-destructive">
           {t(`stageCamera.issues.${blendIssue}`)}

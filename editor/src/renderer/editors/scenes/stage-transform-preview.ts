@@ -1,10 +1,7 @@
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import type { MotionSegmentData } from '../../../shared/project-schema/authoring-motion-tracks';
-import type {
-  SceneData,
-  SceneStepData,
-  StageLookAt,
-} from '../../../shared/project-schema/authoring-scenes';
+import type { SceneData, SceneStepData } from '../../../shared/project-schema/authoring-scenes';
+import type { StageLookAt } from '../../../shared/project-schema/authoring-stage-changes';
 import type {
   CompositionData,
   StageData,

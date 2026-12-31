@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
-import type { CameraLensField, SceneData } from '../../../shared/project-schema/authoring-scenes';
+import type { SceneData } from '../../../shared/project-schema/authoring-scenes';
+import type { CameraLensField } from '../../../shared/project-schema/authoring-stage-changes';
 import { Label } from '@/components/ui/label';
 import { Select, SelectItem } from '@/components/ui/select';
 import { SemanticNumberInput } from '../scene-dialogue-fields';
-import { SceneInputEasingFields } from './SceneInputEasingFields';
+import { SceneInputEasingFields, type StageStepField } from './SceneInputEasingFields';
 import { StageTargetSelect } from './StagePlaybackFields';
 import {
   clearsLens,
@@ -27,14 +28,14 @@ const fallback = { zoom: 1, fovDeg: 60, verticalSize: 10 } as const;
 export function StageLensControls({
   project,
   scene,
-  sceneId,
+  field,
   step,
   canKeep,
   change,
 }: {
   project: AuthoringProject;
   scene: SceneData;
-  sceneId: string;
+  field: StageStepField;
   step: StageLensStep;
   /** Undefined when the step has no other channel, so it cannot leave the lens out. */
   canKeep?: boolean;
@@ -103,8 +104,8 @@ export function StageLensControls({
       {lens && (
         <SemanticNumberInput
           aria-label={t(`cameraLens.${lens.field}`)}
-          collection="scenes"
-          recordId={sceneId}
+          collection={field.collection}
+          recordId={field.recordId}
           pathParts={[
             'events',
             '@' + step.id,
@@ -132,13 +133,13 @@ export function StageLensControls({
 export function CameraLensFields({
   project,
   scene,
-  sceneId,
+  field,
   step,
   replace,
 }: {
   project: AuthoringProject;
   scene: SceneData;
-  sceneId: string;
+  field: StageStepField;
   step: CameraLensStep;
   replace: (step: CameraLensStep) => void;
 }) {
@@ -163,14 +164,14 @@ export function CameraLensFields({
       <StageLensControls
         project={project}
         scene={scene}
-        sceneId={sceneId}
+        field={field}
         step={step}
         change={(_action, lens) => {
           const { set: _set, clear: _clear, ...rest } = step;
           replace(lens ? { ...rest, set: { [lens.field]: lens.value } } : { ...rest, clear: true });
         }}
       />
-      <SceneInputEasingFields sceneId={sceneId} step={step} replace={replace} />
+      <SceneInputEasingFields field={field} step={step} replace={replace} />
       {sample ? (
         <div className="space-y-1 text-xs text-muted-foreground">
           {step.durationMs > 0 && (

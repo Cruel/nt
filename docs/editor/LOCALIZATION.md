@@ -67,7 +67,8 @@ Its data model is `editor/src/shared/project-schema/authoring-localization.ts`.
 - Falling back to source text at runtime does not make a translation complete.
 - A Dialogue Line's translation carries its own cue positions. They use the same text view as the Dialogue
   Editor (`editor/src/renderer/components/cue-text/`): select a mark, drag its boundary or move it with the
-  arrow keys, or type Start, End and Order. What a cue does stays locked to the source Line. Editing the text
+  arrow keys, or type Start, End and Order. What a cue does stays locked to the source Line: a Stage direction cue keeps its
+  Camera, Node, values and timing, and its place in the source order. Editing the text
   moves positions with the words they mark. Missing, duplicate, out-of-range, reordered or overlapping
   positions are listed per cue with a repair action and block Reviewed until fixed. See
   [Dialogue](../engine/DIALOGUE.md#lines-choices-and-policy) for the rules.

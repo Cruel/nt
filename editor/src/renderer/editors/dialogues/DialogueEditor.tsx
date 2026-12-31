@@ -110,6 +110,12 @@ import {
 import { cn } from '@/lib/utils';
 import { SpeakerExpressionCueFields, withCuePosition } from './DialogueCueFields';
 import { DialogueGraph } from './DialogueGraph';
+import {
+  createDialogueStageCue,
+  DialogueStageCueFields,
+  dialogueStageCueKinds,
+  isDialogueStageCue,
+} from './DialogueStageCueFields';
 
 const DIALOGUE_EDITOR_TAB_STATE_SCHEMA = 'noveltea.editor.tab-state.dialogue';
 
@@ -2384,6 +2390,42 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                         >
                           {t('audioFilters.add')}
                         </Button>
+                        {dialogueStageCueKinds.map((kind) => (
+                          <Button
+                            key={kind}
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              const ids = data.blocks.flatMap((block) =>
+                                block.type === 'sequence'
+                                  ? block.segments.flatMap((segment) =>
+                                      segment.type === 'line'
+                                        ? segment.cues.map((cue) => cue.id)
+                                        : [],
+                                    )
+                                  : [],
+                              );
+                              const id = nextUniqueId(ids, kind.replace('set-', ''));
+                              commitLineCues(
+                                activeBlock,
+                                activeSegment.id,
+                                [
+                                  ...activeSegment.cues,
+                                  createDialogueStageCue(
+                                    project,
+                                    kind,
+                                    id,
+                                    newCuePosition(activeSegment, kind),
+                                  ),
+                                ],
+                                t(`dialogueStageCues.add.${kind}`),
+                              );
+                              setSelectedCueId(id);
+                            }}
+                          >
+                            {t(`dialogueStageCues.add.${kind}`)}
+                          </Button>
+                        ))}
                         <Button
                           size="sm"
                           variant="outline"
@@ -2920,6 +2962,25 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                                 cueIndex,
                                 replaceModelPlayback(cue, fields),
                               )
+                            }
+                          />
+                        )}
+                        {isDialogueStageCue(cue) && (
+                          <DialogueStageCueFields
+                            project={project}
+                            dialogueId={activeDialogueId}
+                            segments={activeBlock.segments}
+                            pathParts={[
+                              'blocks',
+                              '@' + activeBlock.id,
+                              'segments',
+                              '@' + activeSegment.id,
+                              'cues',
+                              '@' + cue.id,
+                            ]}
+                            cue={cue}
+                            onChange={(next) =>
+                              replaceLineCueAt(activeBlock, activeSegment, cueIndex, next)
                             }
                           />
                         )}

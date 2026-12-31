@@ -588,27 +588,9 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
         if (!result.contains("resetAll"))
             result["resetAll"] = false;
         lower_stage_ease_timing(result, step);
-    } else if (type == "set-camera-lens") {
-        result.merge_or_update(static_cast<const Json&>(fields(step, {"owner", "target"})));
-        result["set"] = step.contains("set") ? step.at("set") : Json::object();
-        result["clear"] = step.contains("clear") ? step.at("clear") : Json(false);
-        lower_stage_ease_timing(result, step);
-    } else if (type == "set-stage-transform") {
-        result.merge_or_update(static_cast<const Json&>(fields(step, {"owner", "target"})));
-        result["set"] = step.contains("set") ? step.at("set") : Json::object();
-        if (result["set"].contains("lookAt") && !result["set"]["lookAt"].contains("up"))
-            result["set"]["lookAt"]["up"] = Json(jsoncons::json_array_arg, {0, 1, 0});
-        result["clear"] = step.contains("clear") ? step.at("clear") : Json::array();
-        result["resetAll"] = step.contains("resetAll") ? step.at("resetAll") : Json(false);
-        lower_stage_ease_timing(result, step);
-    } else if (type == "set-stage-camera") {
-        result.merge_or_update(static_cast<const Json&>(fields(step, {"owner", "target"})));
-        result["selectionOwner"] =
-            step.contains("selectionOwner") ? step.at("selectionOwner") : Json("invocation");
-        for (const auto* name : {"camera", "clear"})
-            if (step.contains(name))
-                result[name] = step.at(name);
-        lower_stage_ease_timing(result, step);
+    } else if (type == "set-camera-lens" || type == "set-stage-transform" ||
+               type == "set-stage-camera") {
+        result.merge_or_update(static_cast<const Json&>(lower_stage_change_fields(step, type)));
     } else if (type == "stage-motion") {
         result["owner"] = step.at("owner");
         result["target"] = step.at("target");
@@ -827,6 +809,30 @@ Json lower_gameplay_command(const Json& project, const NativeMessageProjection& 
 }
 
 Json lower_gameplay_condition(const Json& source) { return condition(source); }
+
+Json lower_stage_change_fields(const Json& source, const std::string& kind)
+{
+    Json result = fields(source, {"owner", "target"});
+    if (kind == "set-stage-camera") {
+        result["selectionOwner"] =
+            source.contains("selectionOwner") ? source.at("selectionOwner") : Json("invocation");
+        for (const auto* name : {"camera", "clear"})
+            if (source.contains(name))
+                result[name] = source.at(name);
+    } else {
+        result["set"] = source.contains("set") ? source.at("set") : Json::object();
+        if (kind == "set-camera-lens") {
+            result["clear"] = source.contains("clear") ? source.at("clear") : Json(false);
+        } else {
+            if (result["set"].contains("lookAt") && !result["set"]["lookAt"].contains("up"))
+                result["set"]["lookAt"]["up"] = Json(jsoncons::json_array_arg, {0, 1, 0});
+            result["clear"] = source.contains("clear") ? source.at("clear") : Json::array();
+            result["resetAll"] = source.contains("resetAll") ? source.at("resetAll") : Json(false);
+        }
+    }
+    lower_stage_ease_timing(result, source);
+    return result;
+}
 
 Json lower_audio_filter_fields(const Json& source)
 {

@@ -259,6 +259,7 @@
     "unavailable": "{{name}} (indisponível)",
     "owners": {
       "invocation": "Esta Scene",
+      "dialogue": "Este Dialogue",
       "active-room": "A visita à Room",
       "continuous": "O Stage contínuo",
       "runtime-session": "A Session"
@@ -270,6 +271,19 @@
       "selectionOwner": "Este proprietário não pode selecionar uma Camera nesta montagem.",
       "projection": "Estas Cameras têm projeções diferentes, então a saída faz um corte.",
       "clip": "Esta transição tira um recorte filho do alinhamento com os eixos. Achate o Node que tem o recorte e defina limites para ele."
+    }
+  },
+  "dialogueStageCues": {
+    "owner": "A montagem do Stage pertence a",
+    "owners": {
+      "invocation": "Este Dialogue ou quem o chamou",
+      "active-room": "A Room ativa",
+      "runtime-session": "A Session"
+    },
+    "add": {
+      "set-stage-camera": "Adicionar Camera do Stage",
+      "set-stage-transform": "Adicionar transformação do Stage",
+      "set-camera-lens": "Adicionar lente da Camera"
     }
   },
   "stageImpulse": {
@@ -4392,7 +4406,10 @@
       "gesture": "Gesto",
       "camera": "Câmera",
       "audio-filter": "Filtro de áudio",
-      "model-playback": "Reprodução de modelo"
+      "model-playback": "Reprodução de modelo",
+      "set-stage-camera": "Camera do Stage",
+      "set-stage-transform": "Transformação do Stage",
+      "set-camera-lens": "Lente da Camera"
     },
     "issues": {
       "span-unsupported": "O cue {{id}} não aceita intervalo.",

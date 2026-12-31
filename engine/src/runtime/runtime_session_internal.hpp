@@ -288,7 +288,8 @@ struct RuntimeSession::Impl final : RuntimeCommandGatewayServices {
     };
     struct DialoguePresentationWait : DialogueCueWait {
         core::PresentationFlowBlockerHandle completion;
-        core::PresentationOperationId operation;
+        // Absent until the publication that admits the operation assigns its ID.
+        std::optional<core::PresentationOperationId> operation;
         bool skippable = false;
     };
 

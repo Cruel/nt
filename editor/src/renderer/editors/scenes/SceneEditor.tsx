@@ -3,12 +3,12 @@ import { initialStageImpulse, StageImpulseFields } from './StageImpulseFields';
 import { SceneInputEasingFields } from './SceneInputEasingFields';
 import { StageMotionFields } from './StageMotionFields';
 import { StageCameraFields } from './StageCameraFields';
-import { stageCameraSlots } from './stage-camera-choices';
 import { CameraLensFields } from './StageLensFields';
+import { initialStageChange } from './stage-change-initial';
 import { stageCameraPreview } from './stage-camera-preview';
-import { initialCameraLens, stageLensPreview } from './stage-lens-preview';
+import { stageLensPreview } from './stage-lens-preview';
 import { StageTransformFields } from './StageTransformFields';
-import { stageTransformPreview, stageTransformTargets } from './stage-transform-preview';
+import { stageTransformPreview } from './stage-transform-preview';
 import { particleEmitterTargets, StageParticleFields } from './StageParticleFields';
 import {
   StagePlaybackFields,
@@ -560,24 +560,12 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
       }
       return step;
     }
-    if (step.type === 'set-stage-camera') {
-      for (const owner of ['active-room', 'invocation', 'runtime-session'] as const)
-        for (const [slotId, slot] of stageCameraSlots(project, data, owner)) {
-          const camera = slot.cameras.values().next().value;
-          const output = slot.hasViewport ? undefined : slot.outputs[0];
-          if (camera && (slot.hasViewport || output))
-            return { ...step, owner, target: { slotId, ...(output ? { output } : {}) }, camera };
-        }
-      return step;
-    }
-    if (step.type === 'set-camera-lens') return initialCameraLens(project, data, step);
-    if (step.type === 'set-stage-transform') {
-      for (const owner of ['active-room', 'invocation', 'runtime-session'] as const) {
-        const target = stageTransformTargets(project, data, owner).values().next().value;
-        if (target) return { ...step, owner, target };
-      }
-      return step;
-    }
+    if (
+      step.type === 'set-stage-camera' ||
+      step.type === 'set-camera-lens' ||
+      step.type === 'set-stage-transform'
+    )
+      return initialStageChange(project, data, step);
     if (step.type === 'video-playback') {
       const target = cinematicPlaybackTargets(data).at(-1);
       return target ? { ...step, eventId: target.id } : step;
@@ -809,6 +797,11 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
         )}
       </div>
     );
+  };
+  const selectedField = {
+    collection: 'scenes' as const,
+    recordId: sceneId,
+    path: ['events', '@' + (selected?.id ?? '')],
   };
   const revision = scenePreviewRevision(project, sceneId);
   const previewDocument = {
@@ -1592,14 +1585,14 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
               </Label>
             )}
             {selected.type === 'set-composition-inputs' && (
-              <SceneInputEasingFields sceneId={sceneId} step={selected} replace={replaceStep} />
+              <SceneInputEasingFields field={selectedField} step={selected} replace={replaceStep} />
             )}
             {selected.type === 'set-stage-camera' && (
               <StageCameraFields
                 key={selected.id}
                 project={project}
                 scene={data}
-                sceneId={sceneId}
+                field={selectedField}
                 step={selected}
                 replace={replaceStep}
               />
@@ -1609,7 +1602,7 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                 key={selected.id}
                 project={project}
                 scene={data}
-                sceneId={sceneId}
+                field={selectedField}
                 step={selected}
                 replace={replaceStep}
               />
@@ -1619,7 +1612,7 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                 key={selected.id}
                 project={project}
                 scene={data}
-                sceneId={sceneId}
+                field={selectedField}
                 step={selected}
                 replace={replaceStep}
               />

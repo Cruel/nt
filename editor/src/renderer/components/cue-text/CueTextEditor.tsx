@@ -1,14 +1,17 @@
 import {
+  Aperture,
   AudioLines,
   Camera,
   Clapperboard,
   Drama,
   Hand,
   Image,
-  Mic,
-  Smile,
-  SlidersHorizontal,
   type LucideIcon,
+  Mic,
+  Move3d,
+  SlidersHorizontal,
+  Smile,
+  Video,
 } from 'lucide-react';
 import {
   Fragment,
@@ -46,6 +49,9 @@ const cueStyles: Record<string, { icon: LucideIcon; color: string }> = {
   camera: { icon: Camera, color: '#dc2626' },
   'audio-filter': { icon: SlidersHorizontal, color: '#0d9488' },
   'model-playback': { icon: Clapperboard, color: '#4f46e5' },
+  'set-stage-camera': { icon: Video, color: '#be123c' },
+  'set-stage-transform': { icon: Move3d, color: '#4d7c0f' },
+  'set-camera-lens': { icon: Aperture, color: '#a16207' },
 };
 const fallbackStyle = { icon: Clapperboard, color: '#64748b' };
 

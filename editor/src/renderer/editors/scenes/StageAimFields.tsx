@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { StageLookAt } from '../../../shared/project-schema/authoring-scenes';
+import type { StageLookAt } from '../../../shared/project-schema/authoring-stage-changes';
 import { Label } from '@/components/ui/label';
 import { Select, SelectItem } from '@/components/ui/select';
 import { SemanticNumberInput } from '../scene-dialogue-fields';
+import type { StageStepField } from './SceneInputEasingFields';
 import {
   stageAimTargets,
   type StageTransformContext,
@@ -16,13 +17,13 @@ const axes = ['X', 'Y', 'Z'] as const;
 /** Chooses degrees or a one-time aim for the rotation, and edits the aim. */
 export function StageAimFields({
   context,
-  sceneId,
+  field,
   step,
   angles,
   replace,
 }: {
   context: StageTransformContext | null;
-  sceneId: string;
+  field: StageStepField;
   step: StageTransformStep;
   angles: readonly number[];
   replace: (step: StageTransformStep) => void;
@@ -36,7 +37,7 @@ export function StageAimFields({
     const { rotationDeg: _angles, ...set } = step.set;
     replace({ ...step, set: { ...set, lookAt } });
   };
-  const vector = (field: 'worldPoint' | 'offset' | 'up', name: string, value: Vector) =>
+  const vector = (member: 'worldPoint' | 'offset' | 'up', name: string, value: Vector) =>
     aim && (
       <fieldset className="space-y-1">
         <legend className="text-xs">{name}</legend>
@@ -45,17 +46,17 @@ export function StageAimFields({
             <SemanticNumberInput
               key={axis}
               aria-label={t('stageTransform.axis', { channel: name, axis })}
-              collection="scenes"
-              recordId={sceneId}
-              pathParts={['events', '@' + step.id, 'set', 'lookAt', field, String(index)]}
+              collection={field.collection}
+              recordId={field.recordId}
+              pathParts={[...field.path, 'set', 'lookAt', member, String(index)]}
               value={value[index]!}
               onChange={(event) => {
                 const next: Vector = [...value];
                 next[index] = Number(event.target.value);
-                const refused = field === 'up' && next.every((axis) => axis === 0);
+                const refused = member === 'up' && next.every((axis) => axis === 0);
                 setZeroUp(refused);
                 if (refused) return;
-                setAim({ ...aim, [field]: next });
+                setAim({ ...aim, [member]: next });
               }}
             />
           ))}

@@ -1155,8 +1155,12 @@ RuntimeDispatchResult RuntimeSession::Impl::dispatch(const core::RuntimeInputMes
     }
     if (has_blocking_diagnostic(result.diagnostics)) {
         result.disposition = runtime::RuntimeInputDisposition::Failed;
-        if (!m_pending_operation_publication)
+        if (!m_pending_operation_publication) {
             m_dialogue_filter_resume.reset();
+            // The rolled back cue never became an operation that could end the wait.
+            if (m_dialogue_presentation_wait && !m_dialogue_presentation_wait->operation)
+                m_dialogue_presentation_wait.reset();
+        }
         m_session_replacement_request.reset();
         if (m_transaction_impacts.contains(MutationImpact::StructuralStateChanged) ||
             m_transaction_impacts.contains(MutationImpact::TimeStateChanged) ||

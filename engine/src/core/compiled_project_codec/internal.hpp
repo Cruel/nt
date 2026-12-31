@@ -87,6 +87,13 @@ std::optional<ModelGazeIntent> decode_model_gaze_intent(Decoder&, const jsoncons
                                                         std::string_view);
 std::optional<ModelIkIntent> decode_model_ik_intent(Decoder&, const jsoncons::json&,
                                                     std::string_view);
+std::optional<StageTransformCommand> decode_stage_transform_command(Decoder&, const jsoncons::json&,
+                                                                    std::string_view pointer,
+                                                                    std::string_view kind,
+                                                                    std::string_view context_field);
+std::optional<StageCameraCommand> decode_stage_camera_command(Decoder&, const jsoncons::json&,
+                                                              std::string_view pointer,
+                                                              std::string_view context_field);
 std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder&, const jsoncons::json&,
                                                                   std::string_view);
 

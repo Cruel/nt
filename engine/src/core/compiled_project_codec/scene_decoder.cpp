@@ -884,6 +884,106 @@ decode_playback_wait(Decoder& decoder, const jsoncons::json& value, std::string_
     return std::nullopt;
 }
 
+// `context_field` is the member that only this kind of host carries: a Scene Event's `condition` or
+// a Dialogue cue's `position`.
+std::optional<StageTransformCommand> decode_stage_transform_command(Decoder& decoder,
+                                                                    const jsoncons::json& value,
+                                                                    std::string_view pointer,
+                                                                    std::string_view kind,
+                                                                    std::string_view context_field)
+{
+    const bool lens_only = kind == "set-camera-lens";
+    if (lens_only
+            ? !decoder.object(value, pointer,
+                              {"id", "kind", context_field, "await", "clear", "clock", "durationMs",
+                               "easing", "owner", "set", "skippable", "target"})
+            : !decoder.object(value, pointer,
+                              {"id", "kind", context_field, "await", "clear", "clock", "durationMs",
+                               "easing", "owner", "resetAll", "set", "skippable", "target"}))
+        return std::nullopt;
+    const auto* owner_value = decoder.member(value, "owner", pointer);
+    auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
+                                                               pointer_child(pointer, "owner"))
+                             : std::nullopt;
+    auto target = decode_playback_target(decoder, value, pointer);
+    if (target && !target->address.composition_instances.empty()) {
+        decoder.error("spatial.invalid_transform_target",
+                      "A direct transform requires a public Stage Node.",
+                      pointer_child(pointer, "target"));
+        return std::nullopt;
+    }
+    auto change = lens_only ? decode_stage_lens_change(decoder, value, pointer)
+                            : decode_stage_transform_change(decoder, value, pointer);
+    const auto timing = decode_stage_ease_timing(decoder, value, pointer);
+    if (!owner || !target || !change || !timing)
+        return std::nullopt;
+    return StageTransformCommand{
+        *owner,         std::move(*target), std::move(*change), timing->duration_ms,
+        timing->easing, timing->clock,      timing->skippable,  timing->wait};
+}
+
+std::optional<StageCameraCommand> decode_stage_camera_command(Decoder& decoder,
+                                                              const jsoncons::json& value,
+                                                              std::string_view pointer,
+                                                              std::string_view context_field)
+{
+    if (!decoder.object(value, pointer,
+                        {"id", "kind", context_field, "await", "camera", "clear", "clock",
+                         "durationMs", "easing", "owner", "selectionOwner", "skippable", "target"}))
+        return std::nullopt;
+    const auto* owner_value = decoder.member(value, "owner", pointer);
+    const auto* selection_value = decoder.member(value, "selectionOwner", pointer);
+    const auto* target_value = decoder.member(value, "target", pointer);
+    const auto target_path = pointer_child(pointer, "target");
+    if (!owner_value || !selection_value || !target_value ||
+        !decoder.object(*target_value, target_path, {"slotId", "output"}))
+        return std::nullopt;
+    const auto* slot_value = decoder.member(*target_value, "slotId", target_path);
+    auto owner =
+        decode_scene_presentation_owner(decoder, *owner_value, pointer_child(pointer, "owner"));
+    const auto selection = decoder.enumeration<CameraSelectionOwner>(
+        *selection_value, pointer_child(pointer, "selectionOwner"),
+        {{"invocation", CameraSelectionOwner::Invocation},
+         {"active-room", CameraSelectionOwner::ActiveRoom},
+         {"continuous", CameraSelectionOwner::Continuous},
+         {"runtime-session", CameraSelectionOwner::RuntimeSession}});
+    auto slot =
+        slot_value ? decoder.id<StageMountSlotId>(*slot_value, pointer_child(target_path, "slotId"))
+                   : std::nullopt;
+    const auto timing = decode_stage_ease_timing(decoder, value, pointer);
+    if (!owner || !selection || !slot || !timing)
+        return std::nullopt;
+    std::optional<StageOutputId> output;
+    if (const auto* output_value = json_access::member(*target_value, "output")) {
+        output = decoder.id<StageOutputId>(*output_value, pointer_child(target_path, "output"));
+        if (!output)
+            return std::nullopt;
+    }
+    const auto* camera_value = json_access::member(value, "camera");
+    const auto* clear_value = json_access::member(value, "clear");
+    if ((camera_value != nullptr) == (clear_value != nullptr)) {
+        decoder.error(k_code_variant, "Name a Camera or clear the selection.",
+                      std::string(pointer));
+        return std::nullopt;
+    }
+    std::optional<StageNodeAddress> camera;
+    if (camera_value) {
+        camera =
+            decode_public_node_address(decoder, *camera_value, pointer_child(pointer, "camera"));
+        if (!camera)
+            return std::nullopt;
+    } else if (const auto clear = decoder.boolean(*clear_value, pointer_child(pointer, "clear"));
+               clear != true) {
+        if (clear)
+            decoder.error(k_code_variant, "`clear` must be true.", pointer_child(pointer, "clear"));
+        return std::nullopt;
+    }
+    return StageCameraCommand{*owner,         std::move(*slot),  std::move(output),
+                              *selection,     std::move(camera), timing->duration_ms,
+                              timing->easing, timing->clock,     timing->skippable,
+                              timing->wait};
+}
+
 std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decoder,
                                                                   const jsoncons::json& value,
                                                                   std::string_view pointer)
@@ -3218,89 +3318,18 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                                                                 timing->wait}};
     }
     if (*kind == "set-stage-transform" || *kind == "set-camera-lens") {
-        const bool lens_only = *kind == "set-camera-lens";
-        if (lens_only ? !SCENE_FIELDS("await", "clear", "clock", "durationMs", "easing", "owner",
-                                      "set", "skippable", "target")
-                      : !SCENE_FIELDS("await", "clear", "clock", "durationMs", "easing", "owner",
-                                      "resetAll", "set", "skippable", "target"))
+        auto command = decode_stage_transform_command(decoder, value, pointer, *kind, "condition");
+        if (!command)
             return std::nullopt;
-        const auto* owner_value = decoder.member(value, "owner", pointer);
-        auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
-                                                                   pointer_child(pointer, "owner"))
-                                 : std::nullopt;
-        auto target = decode_playback_target(decoder, value, pointer);
-        if (target && !target->address.composition_instances.empty()) {
-            decoder.error("spatial.invalid_transform_target",
-                          "A direct transform requires a public Stage Node.",
-                          pointer_child(pointer, "target"));
-            return std::nullopt;
-        }
-        auto change = lens_only ? decode_stage_lens_change(decoder, value, pointer)
-                                : decode_stage_transform_change(decoder, value, pointer);
-        const auto timing = decode_stage_ease_timing(decoder, value, pointer);
-        if (!owner || !target || !change || !timing)
-            return std::nullopt;
-        return SceneInstruction{SetStageTransformInstruction{
-            std::move(*id), std::move(condition), *owner, std::move(*target), std::move(*change),
-            timing->duration_ms, timing->easing, timing->clock, timing->skippable, timing->wait}};
+        return SceneInstruction{SetStageTransformInstruction{std::move(*id), std::move(condition),
+                                                             std::move(*command)}};
     }
     if (*kind == "set-stage-camera") {
-        if (!SCENE_FIELDS("await", "camera", "clear", "clock", "durationMs", "easing", "owner",
-                          "selectionOwner", "skippable", "target"))
+        auto command = decode_stage_camera_command(decoder, value, pointer, "condition");
+        if (!command)
             return std::nullopt;
-        const auto* owner_value = decoder.member(value, "owner", pointer);
-        const auto* selection_value = decoder.member(value, "selectionOwner", pointer);
-        const auto* target_value = decoder.member(value, "target", pointer);
-        const auto target_path = pointer_child(pointer, "target");
-        if (!owner_value || !selection_value || !target_value ||
-            !decoder.object(*target_value, target_path, {"slotId", "output"}))
-            return std::nullopt;
-        const auto* slot_value = decoder.member(*target_value, "slotId", target_path);
-        auto owner =
-            decode_scene_presentation_owner(decoder, *owner_value, pointer_child(pointer, "owner"));
-        const auto selection = decoder.enumeration<CameraSelectionOwner>(
-            *selection_value, pointer_child(pointer, "selectionOwner"),
-            {{"invocation", CameraSelectionOwner::Invocation},
-             {"active-room", CameraSelectionOwner::ActiveRoom},
-             {"continuous", CameraSelectionOwner::Continuous},
-             {"runtime-session", CameraSelectionOwner::RuntimeSession}});
-        auto slot = slot_value ? decoder.id<StageMountSlotId>(*slot_value,
-                                                              pointer_child(target_path, "slotId"))
-                               : std::nullopt;
-        const auto timing = decode_stage_ease_timing(decoder, value, pointer);
-        if (!owner || !selection || !slot || !timing)
-            return std::nullopt;
-        std::optional<StageOutputId> output;
-        if (const auto* output_value = json_access::member(*target_value, "output")) {
-            output = decoder.id<StageOutputId>(*output_value, pointer_child(target_path, "output"));
-            if (!output)
-                return std::nullopt;
-        }
-        const auto* camera_value = json_access::member(value, "camera");
-        const auto* clear_value = json_access::member(value, "clear");
-        if ((camera_value != nullptr) == (clear_value != nullptr)) {
-            decoder.error(k_code_variant, "Name a Camera or clear the selection.",
-                          std::string(pointer));
-            return std::nullopt;
-        }
-        std::optional<StageNodeAddress> camera;
-        if (camera_value) {
-            camera = decode_public_node_address(decoder, *camera_value,
-                                                pointer_child(pointer, "camera"));
-            if (!camera)
-                return std::nullopt;
-        } else if (const auto clear =
-                       decoder.boolean(*clear_value, pointer_child(pointer, "clear"));
-                   clear != true) {
-            if (clear)
-                decoder.error(k_code_variant, "`clear` must be true.",
-                              pointer_child(pointer, "clear"));
-            return std::nullopt;
-        }
-        return SceneInstruction{SetStageCameraInstruction{
-            std::move(*id), std::move(condition), *owner, std::move(*slot), std::move(output),
-            *selection, std::move(camera), timing->duration_ms, timing->easing, timing->clock,
-            timing->skippable, timing->wait}};
+        return SceneInstruction{
+            SetStageCameraInstruction{std::move(*id), std::move(condition), std::move(*command)}};
     }
     if (*kind == "stage-motion") {
         const auto* mode_value = decoder.member(value, "mode", pointer);
