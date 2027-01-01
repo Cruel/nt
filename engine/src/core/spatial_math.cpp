@@ -157,6 +157,42 @@ double portable_atan2(double y, double x)
     return y < 0 ? -angle : angle;
 }
 
+struct SineCosine {
+    double sine;
+    double cosine;
+};
+
+// Portable for the same reason as portable_atan2. std::fmod is exact by definition.
+SineCosine portable_half_angle(float degrees)
+{
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+    if (!std::isfinite(degrees))
+        return {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()};
+    const double half = std::fmod(static_cast<double>(degrees), 720.0) / 2;
+    const double quarter = std::floor(half / 90 + 0.5);
+    // At most 45 degrees remain, where 9 series terms reach double precision.
+    const double t = (half - quarter * 90) * (std::numbers::pi / 180);
+    const double square = t * t;
+    double sine = 1, cosine = 1;
+    for (int k = 8; k >= 1; --k) {
+        sine = 1 - square * sine / (2 * k * (2 * k + 1));
+        cosine = 1 - square * cosine / (2 * k * (2 * k - 1));
+    }
+    sine *= t;
+    switch ((static_cast<int>(quarter) % 4 + 4) % 4) {
+    case 1:
+        return {cosine, -sine};
+    case 2:
+        return {-sine, -cosine};
+    case 3:
+        return {-cosine, sine};
+    default:
+        return {sine, cosine};
+    }
+}
+
 } // namespace
 
 Vec3 canonical_euler_yxz_degrees(Quaternion rotation)
@@ -192,10 +228,18 @@ Vec3 canonical_euler_yxz_degrees(Quaternion rotation)
 
 Quaternion euler_yxz_degrees(Vec3 degrees)
 {
-    const float factor = std::numbers::pi_v<float> / 360;
-    const float x = degrees.x * factor, y = degrees.y * factor, z = degrees.z * factor;
-    return product(product({0, std::sin(y), 0, std::cos(y)}, {std::sin(x), 0, 0, std::cos(x)}),
-                   {0, 0, std::sin(z), std::cos(z)});
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+    const auto x = portable_half_angle(degrees.x), y = portable_half_angle(degrees.y),
+               z = portable_half_angle(degrees.z);
+    // Y * X, then * Z.
+    const double yx_x = y.cosine * x.sine, yx_y = y.sine * x.cosine;
+    const double yx_z = -(y.sine * x.sine), yx_w = y.cosine * x.cosine;
+    return {static_cast<float>(yx_x * z.cosine + yx_y * z.sine),
+            static_cast<float>(yx_y * z.cosine - yx_x * z.sine),
+            static_cast<float>(yx_w * z.sine + yx_z * z.cosine),
+            static_cast<float>(yx_w * z.cosine - yx_z * z.sine)};
 }
 
 Quaternion slerp(Quaternion a, Quaternion b, float fraction)

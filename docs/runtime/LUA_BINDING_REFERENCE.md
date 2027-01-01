@@ -147,7 +147,8 @@ local lens = noveltea.stages.get_camera_lens(main, camera) -- {fov_deg = 28}
 - **Paths:** slash-separated public Node IDs. A Node inside a Composition is private.
 - **Angles:** `rotation_deg` has one canonical YXZ form. `x` is from -90 to 90, `y` and `z` are at least
   -180 and less than 180. When `x` is ±90, `z` is 0. It can differ from the authored angles, but not in
-  orientation, and is the same on every platform (`canonical_euler_yxz_degrees`).
+  orientation. Writing angles and reading them back gives the same bits on every platform
+  (`euler_yxz_degrees`, `canonical_euler_yxz_degrees`).
 - **Results:** a new table or string, or `nil` and an error. A lens has only the field that its projection
   uses.
 

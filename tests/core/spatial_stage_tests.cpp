@@ -7502,6 +7502,14 @@ TEST_CASE("Euler angles have one canonical YXZ form", "[spatial][math]")
     CHECK(angles({0, 1, 0, 1e-9f}).y == -180); // Just below 180 before rounding.
     CHECK(canonical_euler_yxz_degrees({0, 0, 0, 0}) == Vec3{});
 
+    // Scripts write angles and read them back, so these bits must match on every target. Close to a
+    // pole one rounding step in the quaternion moves Y and Z by hundredths of a degree.
+    CHECK(angles(euler_yxz_degrees({30, 45, 60})) == Vec3{30, 45, 60});
+    CHECK(angles(euler_yxz_degrees({89.999f, 20, 30})) ==
+          Vec3{0x1.67fefap+6f, 0x1.3f55e6p+4f, 0x1.df55e6p+4f});
+    CHECK(angles(euler_yxz_degrees({-89.999f, 20, 30})) ==
+          Vec3{-0x1.67fefap+6f, 0x1.4019ap+4f, 0x1.dfe66p+4f});
+
     // Exact results. Any target that differs here breaks Replay.
     CHECK(angles({0, 1, 0, 1}) == Vec3{0, 90, 0});
     CHECK(angles({1, 2, 3, 4}) == Vec3{-7.66225576f, 47.7263107f, 70.3461761f});
