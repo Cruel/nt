@@ -8522,22 +8522,26 @@ evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
         for (const auto& [channel, weight] : input.speech_morphs)
             if (!std::isfinite(weight) || !accumulate(channel, weight))
                 return R::failure({"model.pose_invalid", "Invalid automatic speech morph."});
-        const auto raise = [&](const ModelMorphPose& channels) {
+        const auto raise = [&](const ModelMorphPose& channels, bool replaces_clip) {
             for (const auto& [channel, weight] : channels) {
                 const auto current = pose.find(channel);
                 if (current == pose.end() || !std::isfinite(weight))
                     return false;
-                // An automatic clip owns the channels it writes.
-                if (input.automatic_morphs.contains(channel))
+                // An automatic clip owns the channels it writes, except that a blink clip
+                // must not freeze a speaking mouth.
+                if (!input.automatic_morphs.contains(channel))
+                    current->second = std::max(current->second, weight);
+                else if (replaces_clip)
+                    current->second = weight;
+                else
                     continue;
-                current->second = std::max(current->second, weight);
                 accumulated.insert(channel);
             }
             return true;
         };
-        if (!raise(input.speech_fallback_morphs))
+        if (!raise(input.speech_fallback_morphs, true))
             return R::failure({"model.pose_invalid", "Invalid automatic speech morph."});
-        if (!raise(input.blink_morphs))
+        if (!raise(input.blink_morphs, false))
             return R::failure({"model.pose_invalid", "Invalid automatic blink morph."});
         const auto whole = [&](ModelMorphChannel channel) {
             return input.mouth.channels && input.mouth.channels->contains(channel);
