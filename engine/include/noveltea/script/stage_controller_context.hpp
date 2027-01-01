@@ -333,6 +333,8 @@ public:
     // nullopt outside a callback.
     [[nodiscard]] std::optional<core::StageColliderRayResult>
     raycast(const core::ColliderRay& ray, const core::ColliderFilter& filter);
+    [[nodiscard]] std::optional<core::StageColliderOverlapResult>
+    overlap(const core::ColliderVolume& volume, const core::ColliderFilter& filter);
     // What an output of this Controller's mount shows now. No selector means the first authored
     // viewport.
     [[nodiscard]] core::Result<core::StageOutputView, core::StageOutputFailure>
@@ -343,8 +345,16 @@ public:
     [[nodiscard]] std::optional<core::StageSpace> stage_space() const;
     [[nodiscard]] const core::Collider* collider(core::StageOccurrenceId id,
                                                  std::string_view collider_id) const;
+    // `collider` comes from collider(). Both fields of the result are set.
+    [[nodiscard]] core::ColliderOverride collider_state(core::StageOccurrenceId id,
+                                                        const core::Collider& collider) const;
+    void override_collider(core::StageOccurrenceId id, const core::Collider& collider,
+                           const core::ColliderOverride& value);
 
 private:
+    // Null outside a callback.
+    [[nodiscard]] core::StageColliderQuery* collider_query();
+    [[nodiscard]] core::StageColliderQuery::WorldTransform collider_transform() const;
     [[nodiscard]] std::optional<core::EvaluatedTransform>
     logical_transform(const core::MountedStageNode& node, const core::Mat4& parent) const;
     [[nodiscard]] std::optional<core::Mat4> evaluated_parent(const core::MountedStageNode& node);
@@ -412,6 +422,7 @@ private:
     std::vector<core::MountedCompositionSignal> m_preview_signals;
     // Built by the first query of a callback. Points into the snapshot and live transients.
     std::optional<core::StageColliderQuery> m_colliders;
+    bool m_collider_nodes_changed = false; // Until the next query rebuilds from the live Nodes.
     // World matrices read in this callback. Any transform write clears them.
     std::map<core::StageOccurrenceId, std::optional<core::Mat4>> m_worlds;
     // Views read in this callback, by authored output. Transform and lens writes clear them.

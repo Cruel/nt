@@ -68,7 +68,39 @@ end
 - Only `solid` Colliders are hit unless you pass `roles`. Omitting `layers` selects every layer; `0` selects none.
 - `hit.node` is present only for a Node in this controller's own subtree, so check it before use.
 - Use `hit.identity` as a table key. `node:collider_identity(id)` gives the same key before any query.
-- Transforms set earlier in the same callback count. Reactive Driver output does not.
+- Transforms, Collider changes, spawns and destroyed Nodes from earlier in the same callback count. Reactive Driver output does not.
+
+## Overlaps and trigger zones
+
+`ctx:overlap_point(point, options)`, `ctx:overlap_sphere(center, radius, options)` and `ctx:overlap_box(center, size, options)` return an array of Collider hits on the controller's own mounted Stage, nearest first. Nothing found is an empty array; an invalid call returns `nil` and an error. They find `solid` and `trigger` Colliders unless you pass `roles`.
+
+There are no enter or leave callbacks. Compare the identities of two frames:
+
+```lua
+local controller, inside = {}, {}
+
+function controller.on_update(ctx)
+    local now = {}
+    for _, hit in ipairs(ctx:overlap_sphere(ctx:root():world_position(), 0.4, {roles = "trigger"}) or {}) do
+        now[hit.identity] = hit.tag
+        if not inside[hit.identity] and hit.tag == "door" then ctx:emit_signal("near-door") end
+    end
+    inside = now
+end
+
+return controller
+```
+
+- `distance`, `point` and `normal` describe the Collider point closest to the query's center. `distance` is 0 when the center is inside.
+- A `containment` polygon is a filled area for overlaps, but only its boundary for raycasts.
+- `overlap_box` takes the full size and follows the Stage axes. Canvas Stages use circles and rectangles.
+
+## Opening doors and temporary barriers
+
+- `node:set_collider_enabled(id, enabled)` and `node:set_collider_layers(id, mask)` change a Collider in this controller's own subtree. `collider_enabled` and `collider_layers` read it back. Hiding a Node does not disable its Colliders.
+- A layer mask of 0 is an error except in query options. Shape, role and tag cannot change.
+- `ctx:spawn_collider({id = "barrier", shape = "box", size = {x = 2, y = 2, z = 0.2}, position = {x = 0, y = 1, z = 4}})` adds a temporary Collider. Remove it with `node:destroy()`. Spawned Compositions may contain Colliders too.
+- None of this is saved. To keep a door open, commit a Property and set the Collider from it in `on_mount`.
 
 ## Screen projection and reticles
 

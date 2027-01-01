@@ -34,6 +34,7 @@ double cross(Vec2d a, Vec2d b) { return a.x * b.y - a.y * b.x; }
 double dot(Vec2d a, Vec2d b) { return a.x * b.x + a.y * b.y; }
 Vec3d wide(Vec3 v) { return {v.x, v.y, v.z}; }
 Vec2d wide(Vec2 v) { return {v.x, v.y}; }
+Vec2d wide(Vec2d v) { return v; }
 bool finite(Vec3d v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
 bool coordinate(double value)
@@ -258,7 +259,7 @@ enum class Side {
     Inside,
     Boundary
 };
-Side polygon_side(std::span<const Vec2> points, Vec2d p)
+template<class Point> Side polygon_side(std::span<const Point> points, Vec2d p)
 {
     bool inside = false;
     for (std::size_t i = 0, j = points.size() - 1; i < points.size(); j = i++) {
@@ -300,7 +301,7 @@ std::optional<LocalHit> polygon_hit(std::span<const Vec2> points, Vec2d origin, 
         return LocalHit{distance, on_slab ? slab_span.normal : edge_normal(distance)};
     };
     if (direction.x == 0 && direction.y == 0) {
-        if (polygon_side(points, origin) == Side::Outside)
+        if (polygon_side<Vec2>(points, origin) == Side::Outside)
             return std::nullopt;
         return finish(-infinity, infinity, [](double) { return Vec3d{}; });
     }
@@ -367,8 +368,8 @@ std::optional<LocalHit> polygon_hit(std::span<const Vec2> points, Vec2d origin, 
             if (crossings[i + 1] - crossings[i] <= 1e-9 * (1 + std::abs(crossings[i])))
                 continue;
             const double middle = (crossings[i] + crossings[i + 1]) / 2;
-            inside = polygon_side(points, {origin.x + direction.x * middle,
-                                           origin.y + direction.y * middle}) != Side::Outside;
+            inside = polygon_side<Vec2>(points, {origin.x + direction.x * middle,
+                                                 origin.y + direction.y * middle}) != Side::Outside;
         }
         if (inside) {
             if (!start)
@@ -380,6 +381,268 @@ std::optional<LocalHit> polygon_hit(std::span<const Vec2> points, Vec2d origin, 
         }
     }
     return std::nullopt;
+}
+
+// Overlap geometry is measured from the volume's center, in Stage units.
+
+ColliderHit closest_hit(Vec3d center, Vec3d offset, Vec3d normal, double distance)
+{
+    const auto point = center + offset;
+    return {{float(point.x), float(point.y), float(point.z)},
+            {float(normal.x), float(normal.y), float(normal.z)},
+            distance};
+}
+
+// A capsule around the segment a-b. Equal ends make a sphere.
+ColliderHit closest_round(Vec3d center, Vec3d a, Vec3d b, double radius, Vec3d side)
+{
+    const auto axis = b - a;
+    const double squared = dot(axis, axis);
+    const double along = squared > 0 ? std::clamp(-dot(a, axis) / squared, 0.0, 1.0) : 0;
+    const auto nearest = a + axis * along;
+    const double distance = length(nearest);
+    const auto normal = distance > 0 ? nearest * (-1 / distance) : side;
+    if (distance <= radius)
+        return closest_hit(center, {}, normal, 0);
+    return closest_hit(center, nearest + normal * radius, normal, distance - radius);
+}
+
+// Squared distance from the segment a-b to an origin-centered box.
+double segment_box_distance(Vec3d a, Vec3d b, Vec3d half)
+{
+    const std::array from{a.x, a.y, a.z}, step{b.x - a.x, b.y - a.y, b.z - a.z},
+        limit{half.x, half.y, half.z};
+    std::array<double, 8> stops{0, 1};
+    std::size_t count = 2;
+    for (std::size_t i = 0; i < 3; ++i)
+        for (const double face : {-limit[i], limit[i]})
+            if (const double at = (face - from[i]) / step[i]; at > 0 && at < 1)
+                stops[count++] = at;
+    std::sort(stops.begin(), stops.begin() + static_cast<std::ptrdiff_t>(count));
+    const auto squared = [&](double at) {
+        double sum = 0;
+        for (std::size_t i = 0; i < 3; ++i) {
+            const double out = std::max(0.0, std::abs(from[i] + step[i] * at) - limit[i]);
+            sum += out * out;
+        }
+        return sum;
+    };
+    // Between stops the distance is one parabola.
+    double best = squared(0);
+    for (std::size_t stop = 1; stop < count; ++stop) {
+        const double middle = (stops[stop - 1] + stops[stop]) / 2;
+        double slope = 0, curve = 0;
+        for (std::size_t i = 0; i < 3; ++i) {
+            const double at = from[i] + step[i] * middle;
+            if (std::abs(at) <= limit[i])
+                continue;
+            slope += step[i] * ((at > 0 ? limit[i] : -limit[i]) - from[i]);
+            curve += step[i] * step[i];
+        }
+        best = std::min(best, squared(stops[stop]));
+        if (curve > 0)
+            best = std::min(best, squared(std::clamp(slope / curve, stops[stop - 1], stops[stop])));
+    }
+    return best;
+}
+
+// A polygon or disk in the u-v plane, extruded along w. `u`, `v` and `w` are orthonormal.
+struct Extrusion {
+    Vec3d u, v, w;
+    std::array<Vec2d, max_collider_polygon_vertices> storage{};
+    std::size_t count = 0; // Zero for a disk.
+    Vec2d disk{};
+    double radius = 0;
+    double low = -infinity, high = infinity;
+    [[nodiscard]] std::span<const Vec2d> points() const { return {storage.data(), count}; }
+};
+
+Vec2d closest_on_edge(Vec2d a, Vec2d b)
+{
+    const auto edge = b - a;
+    const double along = std::clamp(-dot(a, edge) / dot(edge, edge), 0.0, 1.0);
+    return {a.x + edge.x * along, a.y + edge.y * along};
+}
+
+ColliderHit closest_extrusion(Vec3d center, const Extrusion& shape)
+{
+    Vec2d nearest{}, normal{1, 0};
+    double gap = infinity; // To the outline, from either side.
+    bool inside = false;
+    if (shape.count == 0) {
+        const double reach = std::sqrt(dot(shape.disk, shape.disk));
+        if (reach > 0)
+            normal = {-shape.disk.x / reach, -shape.disk.y / reach};
+        nearest = {shape.disk.x + normal.x * shape.radius, shape.disk.y + normal.y * shape.radius};
+        gap = std::abs(reach - shape.radius);
+        inside = reach <= shape.radius;
+    } else {
+        const auto points = shape.points();
+        double twice = 0;
+        for (std::size_t i = 0; i < points.size(); ++i)
+            twice += cross(points[i] - points[0], points[(i + 1) % points.size()] - points[0]);
+        inside = polygon_side(points, {}) != Side::Outside;
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            const auto a = points[i], b = points[(i + 1) % points.size()];
+            const auto at = closest_on_edge(a, b);
+            const double distance = std::sqrt(dot(at, at));
+            if (!(distance < gap))
+                continue;
+            gap = distance;
+            nearest = at;
+            const auto edge = b - a;
+            const double out = (twice > 0 ? 1 : -1) / std::sqrt(dot(edge, edge));
+            // The direction to the outline is exact at corners but vanishes on the outline.
+            normal = distance > 1e-9 ? Vec2d{at.x / distance, at.y / distance}
+                                     : Vec2d{edge.y * out, -edge.x * out};
+            if (!inside && distance > 1e-9)
+                normal = {-normal.x, -normal.y};
+        }
+    }
+    const double level = std::clamp(0.0, shape.low, shape.high);
+    if (inside && level == 0) {
+        const double down = -shape.low, up = shape.high;
+        auto out = shape.u * normal.x + shape.v * normal.y;
+        if (std::min(down, up) < gap)
+            out = shape.w * (up <= down ? 1.0 : -1.0);
+        return closest_hit(center, {}, out, 0);
+    }
+    if (inside)
+        nearest = {};
+    const auto offset = shape.u * nearest.x + shape.v * nearest.y + shape.w * level;
+    const double distance = length(offset);
+    if (!(distance > 0))
+        return closest_hit(center, {}, shape.u * normal.x + shape.v * normal.y, 0);
+    return closest_hit(center, offset, offset * (-1 / distance), distance);
+}
+
+// The shadow on u-v of the part of the box within the extrusion's span. Exact for any tilt.
+std::size_t box_section(const Extrusion& shape, Vec3d half, std::array<Vec2d, 64>& hull)
+{
+    std::array<Vec3d, 8> corners;
+    for (std::size_t i = 0; i < corners.size(); ++i) {
+        const Vec3d corner{i & 1 ? half.x : -half.x, i & 2 ? half.y : -half.y,
+                           i & 4 ? half.z : -half.z};
+        corners[i] = {dot(corner, shape.u), dot(corner, shape.v), dot(corner, shape.w)};
+    }
+    std::array<Vec2d, 32> points;
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < corners.size(); ++i) {
+        const auto& a = corners[i];
+        if (a.z >= shape.low && a.z <= shape.high)
+            points[count++] = {a.x, a.y};
+        for (const std::size_t bit : {1u, 2u, 4u}) {
+            if (i & bit)
+                continue;
+            const auto& b = corners[i | bit];
+            for (const double level : {shape.low, shape.high})
+                if (std::isfinite(level) && (a.z - level) * (b.z - level) < 0) {
+                    const double at = (level - a.z) / (b.z - a.z);
+                    points[count++] = {a.x + (b.x - a.x) * at, a.y + (b.y - a.y) * at};
+                }
+        }
+    }
+    const auto less = [](Vec2d a, Vec2d b) { return a.x < b.x || (a.x == b.x && a.y < b.y); };
+    const auto begin = points.begin();
+    std::sort(begin, begin + static_cast<std::ptrdiff_t>(count), less);
+    count = static_cast<std::size_t>(
+        std::unique(begin, begin + static_cast<std::ptrdiff_t>(count),
+                    [](Vec2d a, Vec2d b) { return a.x == b.x && a.y == b.y; }) -
+        begin);
+    if (count < 3) {
+        std::copy_n(begin, count, hull.begin());
+        return count;
+    }
+    std::size_t size = 0;
+    const auto add = [&](Vec2d point, std::size_t keep) {
+        while (size >= keep + 2 &&
+               cross(hull[size - 1] - hull[size - 2], point - hull[size - 2]) <= 0)
+            --size;
+        hull[size++] = point;
+    };
+    for (std::size_t i = 0; i < count; ++i)
+        add(points[i], 0);
+    const auto lower = size - 1;
+    for (std::size_t i = count - 1; i-- > 0;)
+        add(points[i], lower);
+    return size - 1; // The last point repeats the first.
+}
+
+bool box_touches(const Extrusion& shape, Vec3d half)
+{
+    std::array<Vec2d, 64> storage;
+    const std::span<const Vec2d> hull{storage.data(), box_section(shape, half, storage)};
+    if (hull.empty())
+        return false;
+    if (shape.count == 0) {
+        if (hull.size() >= 3 && polygon_side(hull, shape.disk) != Side::Outside)
+            return true;
+        for (std::size_t i = 0; i < hull.size(); ++i) {
+            const auto a = hull[i] - shape.disk, b = hull[(i + 1) % hull.size()] - shape.disk;
+            const auto at = hull.size() == 1 ? a : closest_on_edge(a, b);
+            if (dot(at, at) <= shape.radius * shape.radius)
+                return true;
+        }
+        return false;
+    }
+    const auto points = shape.points();
+    for (const auto& point : hull)
+        if (polygon_side(points, point) != Side::Outside)
+            return true;
+    if (hull.size() >= 3)
+        for (const auto& point : points)
+            if (polygon_side(hull, point) != Side::Outside)
+                return true;
+    for (std::size_t i = 0; i < hull.size(); ++i)
+        for (std::size_t j = 0; j < points.size(); ++j)
+            if (segments_touch(hull[i], hull[(i + 1) % hull.size()], points[j],
+                               points[(j + 1) % points.size()]))
+                return true;
+    return false;
+}
+
+Extrusion extrusion(const ColliderShape& shape, ColliderSpace space, const Basis& basis, Vec3d base)
+{
+    const bool canvas = space == ColliderSpace::Canvas;
+    Extrusion result;
+    if (canvas) {
+        result.u = {1, 0, 0};
+        result.v = {0, 1, 0};
+        result.w = {0, 0, 1};
+    } else {
+        result.w = basis.y * (1 / length(basis.y));
+        result.u = basis.x - result.w * dot(basis.x, result.w);
+        result.u = result.u * (1 / length(result.u));
+        result.v = cross(result.w, result.u);
+    }
+    const auto add = [&](double x, double y) {
+        const auto point = base + basis.x * x + (canvas ? basis.y : basis.z) * y;
+        result.storage[result.count++] = {dot(point, result.u), dot(point, result.v)};
+    };
+    const double level = dot(base, result.w), stretch = length(basis.y);
+    const auto span = [&](double low, double high) {
+        result.low = level + low * stretch;
+        result.high = level + high * stretch;
+    };
+    if (shape.kind == ColliderShapeKind::Cylinder) {
+        result.disk = {dot(base, result.u), dot(base, result.v)};
+        result.radius = shape.radius * length(basis.x);
+        span(-shape.height / 2.0, shape.height / 2.0);
+    } else if (shape.kind == ColliderShapeKind::Polygon) {
+        for (const auto& point : shape.points)
+            add(point.x, point.y);
+        if (shape.y_min)
+            span(*shape.y_min, *shape.y_max);
+    } else {
+        const double x = shape.size.x / 2.0, y = (canvas ? shape.size.y : shape.size.z) / 2.0;
+        add(-x, -y);
+        add(x, -y);
+        add(x, y);
+        add(-x, y);
+        if (!canvas)
+            span(-shape.size.y / 2.0, shape.size.y / 2.0);
+    }
+    return result;
 }
 
 } // namespace
@@ -452,8 +715,8 @@ std::optional<std::string> collider_problem(const Collider& collider,
     return std::nullopt;
 }
 
-ColliderRayResult raycast_collider(const Collider& collider, ColliderSpace space, const Mat4& world,
-                                   const ColliderRay& ray)
+ColliderQueryResult raycast_collider(const Collider& collider, ColliderSpace space,
+                                     const Mat4& world, const ColliderRay& ray)
 {
     const auto& shape = collider.shape;
     const auto basis = compatible_basis(shape.kind, space, world);
@@ -525,9 +788,47 @@ ColliderRayResult raycast_collider(const Collider& collider, ColliderSpace space
             normal = normal * -1.0;
     }
     const auto point = start + direction * hit->distance;
-    return ColliderRayHit{{float(point.x), float(point.y), float(point.z)},
-                          {float(normal.x), float(normal.y), float(normal.z)},
-                          hit->distance};
+    return ColliderHit{{float(point.x), float(point.y), float(point.z)},
+                       {float(normal.x), float(normal.y), float(normal.z)},
+                       hit->distance};
+}
+
+ColliderQueryResult overlap_collider(const Collider& collider, ColliderSpace space,
+                                     const Mat4& world, const ColliderVolume& volume)
+{
+    const auto& shape = collider.shape;
+    const auto basis = compatible_basis(shape.kind, space, world);
+    if (!basis)
+        return IncompatibleColliderTransform{};
+    auto center = wide(volume.center);
+    if (space == ColliderSpace::Canvas)
+        center.z = 0;
+    const auto local = wide(shape.center);
+    const auto base =
+        basis->translation + basis->x * local.x + basis->y * local.y + basis->z * local.z - center;
+    const auto half = wide(volume.size) * 0.5;
+    const bool box = half.x > 0;
+    const auto within_reach = [&](const ColliderHit& hit) {
+        return hit.distance <= volume.radius ? ColliderQueryResult{hit} : std::monostate{};
+    };
+    if (shape.kind == ColliderShapeKind::Circle || shape.kind == ColliderShapeKind::Sphere ||
+        shape.kind == ColliderShapeKind::Capsule) {
+        const double radius = shape.radius * length(basis->x);
+        const double reach = shape.kind == ColliderShapeKind::Capsule
+                                 ? std::max(0.0, shape.height / 2.0 - shape.radius)
+                                 : 0;
+        const auto a = base - basis->y * reach, b = base + basis->y * reach;
+        const auto hit = closest_round(center, a, b, radius, basis->x * (1 / length(basis->x)));
+        if (!box)
+            return within_reach(hit);
+        return segment_box_distance(a, b, half) <= radius * radius ? ColliderQueryResult{hit}
+                                                                   : std::monostate{};
+    }
+    const auto extruded = extrusion(shape, space, *basis, base);
+    if (box && !box_touches(extruded, half))
+        return std::monostate{};
+    const auto hit = closest_extrusion(center, extruded);
+    return box ? ColliderQueryResult{hit} : within_reach(hit);
 }
 
 } // namespace noveltea::core

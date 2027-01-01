@@ -396,6 +396,65 @@
           "description": "Returns a `RaycastHit` for the nearest matching Collider on the caller's mounted Stage, or a single `nil` for a miss. `origin` and `direction` are `{x, y, z}` tables in Stage space; `direction` may have any nonzero length. On a Canvas Stage `z` may be omitted and must otherwise be zero. The ray sees earlier Motion, Scene and Controller changes and this callback's own writes, but no Reactive Drivers. Equal distances keep Stage order, then Collider order. Errors: `spatial.invalid_ray`, `spatial.invalid_query_options`, `spatial.invalid_controller_context`, and `spatial.invalid_collider_transform` when a selected Collider's transform cannot preserve its shape."
         },
         {
+          "name": "overlap_point",
+          "params": [
+            {
+              "name": "point",
+              "type": "table"
+            },
+            {
+              "name": "options",
+              "type": "OverlapOptions",
+              "optional": true
+            }
+          ],
+          "returnConvention": "query",
+          "authority": "any",
+          "description": "Returns an array of `OverlapHit` for every matching Collider of the caller's mounted Stage that contains `point`, or an empty array. The order is stable: Stage order, then Collider order. On a Canvas Stage `z` is optional and must be 0. Errors: `spatial.invalid_overlap`, `spatial.invalid_query_options` and `spatial.invalid_collider_transform`."
+        },
+        {
+          "name": "overlap_sphere",
+          "params": [
+            {
+              "name": "center",
+              "type": "table"
+            },
+            {
+              "name": "radius",
+              "type": "number"
+            },
+            {
+              "name": "options",
+              "type": "OverlapOptions",
+              "optional": true
+            }
+          ],
+          "returnConvention": "query",
+          "authority": "any",
+          "description": "Like `overlap_point`, for every matching Collider that touches a sphere, or a circle on a Canvas Stage. Hits nearest to `center` come first. `radius` is in Stage units and positive. Errors: `spatial.invalid_overlap`, `spatial.invalid_query_options` and `spatial.invalid_collider_transform`."
+        },
+        {
+          "name": "overlap_box",
+          "params": [
+            {
+              "name": "center",
+              "type": "table"
+            },
+            {
+              "name": "size",
+              "type": "table"
+            },
+            {
+              "name": "options",
+              "type": "OverlapOptions",
+              "optional": true
+            }
+          ],
+          "returnConvention": "query",
+          "authority": "any",
+          "description": "Like `overlap_sphere`, for a box along the Stage axes with the full, positive `size` `{x, y, z}`. Canvas Stages take `{x, y}`. Errors: `spatial.invalid_overlap`, `spatial.invalid_query_options` and `spatial.invalid_collider_transform`."
+        },
+        {
           "name": "viewport",
           "params": [
             {
@@ -562,6 +621,18 @@
           "returnConvention": "node",
           "authority": "any",
           "description": "Spawns a transient Input Region (`rect` Canvas or `box` World3D)."
+        },
+        {
+          "name": "spawn_collider",
+          "params": [
+            {
+              "name": "options",
+              "type": "ColliderSpawnOptions"
+            }
+          ],
+          "returnConvention": "node",
+          "authority": "any",
+          "description": "Spawns a transient Node with one Collider. It counts against the transient Node budgets, draws nothing and is never saved. Errors include `spatial.invalid_spawn_options`, `spatial.invalid_collider` and `spatial.node_limit`."
         },
         {
           "name": "spawn_composition",
@@ -1202,6 +1273,62 @@
           "description": "Returns the `ColliderIdentity` of one Collider on this Node. It is the same Lua value that queries report, so it works as a table key before the first query. It stays comparable after the Node is gone and never equals a replacement. Errors: `spatial.stale_node` and `spatial.unknown_collider`."
         },
         {
+          "name": "collider_enabled",
+          "params": [
+            {
+              "name": "collider_id",
+              "type": "string"
+            }
+          ],
+          "returnConvention": "query",
+          "authority": "any",
+          "description": "Returns whether queries see one Collider on this Node, including Controller writes. Errors: `spatial.stale_node` and `spatial.unknown_collider`."
+        },
+        {
+          "name": "set_collider_enabled",
+          "params": [
+            {
+              "name": "collider_id",
+              "type": "string"
+            },
+            {
+              "name": "enabled",
+              "type": "boolean"
+            }
+          ],
+          "returnConvention": "mutation",
+          "authority": "any",
+          "description": "Turns one Collider on or off for later queries, including those in this callback. Independent of `visible` and `opacity`, and never saved. Errors: `spatial.stale_node` and `spatial.unknown_collider`, and `spatial.invalid_collider_enabled`."
+        },
+        {
+          "name": "collider_layers",
+          "params": [
+            {
+              "name": "collider_id",
+              "type": "string"
+            }
+          ],
+          "returnConvention": "query",
+          "authority": "any",
+          "description": "Returns the layer mask of one Collider on this Node, including Controller writes. Errors: `spatial.stale_node` and `spatial.unknown_collider`."
+        },
+        {
+          "name": "set_collider_layers",
+          "params": [
+            {
+              "name": "collider_id",
+              "type": "string"
+            },
+            {
+              "name": "layers",
+              "type": "integer"
+            }
+          ],
+          "returnConvention": "mutation",
+          "authority": "any",
+          "description": "Replaces the layer mask of one Collider for later queries, including those in this callback. `layers` runs from 1 to 0xFFFFFFFF; use `set_collider_enabled` to turn a Collider off. Never saved. Errors: `spatial.stale_node` and `spatial.unknown_collider`, and `spatial.invalid_collider_layers`."
+        },
+        {
           "name": "node",
           "params": [
             {
@@ -1688,6 +1815,78 @@
         }
       ]
     },
+    "ColliderSpawnOptions": {
+      "description": "`spawn_collider`. An unknown field, or one that the shape does not use, returns `spatial.invalid_spawn_options`.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Collider ID.",
+          "required": true
+        },
+        {
+          "name": "shape",
+          "type": "string",
+          "description": "Canvas: `rectangle`, `circle`, `capsule` or `polygon`. World: `box`, `sphere`, `capsule`, `cylinder` or `polygon`.",
+          "required": true
+        },
+        {
+          "name": "center",
+          "type": "table",
+          "description": "Shape center in Node space, `{x, y, z}` or `{x, y}` on Canvas."
+        },
+        {
+          "name": "size",
+          "type": "table",
+          "description": "Full size of a `rectangle` `{x, y}` or `box` `{x, y, z}`."
+        },
+        {
+          "name": "radius",
+          "type": "number",
+          "description": "Radius of a `circle`, `sphere`, `capsule` or `cylinder`."
+        },
+        {
+          "name": "height",
+          "type": "number",
+          "description": "Height of a `capsule`, both caps included, or `cylinder` along local Y."
+        },
+        {
+          "name": "points",
+          "type": "table[]",
+          "description": "3 to 128 `polygon` points, `{x, y}` on Canvas and `{x, z}` in World."
+        },
+        {
+          "name": "y_min",
+          "type": "number",
+          "description": "Lower end of a World `polygon`. Set both ends or neither; neither is unbounded."
+        },
+        {
+          "name": "y_max",
+          "type": "number",
+          "description": "Upper end of a World `polygon`."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "`solid` (default), `trigger` or `containment`. Containment needs an upright `polygon`."
+        },
+        {
+          "name": "layers",
+          "type": "integer",
+          "description": "Layer mask from 1 to 0xFFFFFFFF. Defaults to 1."
+        },
+        {
+          "name": "enabled",
+          "type": "boolean",
+          "description": "Defaults to true."
+        },
+        {
+          "name": "tag",
+          "type": "string",
+          "description": "Optional label."
+        }
+      ]
+    },
     "CompositionSpawnOptions": {
       "description": "`spawn_composition`; expanded children resolve with `node:node(\"child/grandchild\")`.",
       "fields": [
@@ -1996,6 +2195,26 @@
         }
       ]
     },
+    "OverlapOptions": {
+      "description": "Overlap query options. An unknown field or wrong type returns `spatial.invalid_query_options`.",
+      "fields": [
+        {
+          "name": "layers",
+          "type": "integer",
+          "description": "Bit mask from 0 to 0xFFFFFFFF. A Collider matches on any shared bit. Omit it to select every layer; 0 selects none."
+        },
+        {
+          "name": "roles",
+          "type": "string|string[]",
+          "description": "`solid`, `trigger` or `containment`, or an array of them. Defaults to `solid` and `trigger`."
+        },
+        {
+          "name": "exclude",
+          "type": "ColliderIdentity|ColliderIdentity[]",
+          "description": "Colliders to ignore."
+        }
+      ]
+    },
     "OutputOptions": {
       "description": "Output query options. An unknown field or wrong type returns `spatial.invalid_output_options`.",
       "fields": [
@@ -2152,7 +2371,7 @@
         {
           "name": "layers",
           "type": "integer",
-          "description": "Layer mask."
+          "description": "Layer mask, including Controller writes."
         },
         {
           "name": "role",
@@ -2173,6 +2392,56 @@
           "name": "distance",
           "type": "number",
           "description": "Distance from `origin` in Stage units."
+        },
+        {
+          "name": "node",
+          "type": "ControllerNode|nil",
+          "description": "The Node, only when it belongs to this Controller's subtree."
+        }
+      ]
+    },
+    "OverlapHit": {
+      "description": "One entry of the array returned by `overlap_point`, `overlap_sphere` and `overlap_box`.",
+      "fields": [
+        {
+          "name": "identity",
+          "type": "ColliderIdentity",
+          "description": "Stable key of the hit Collider."
+        },
+        {
+          "name": "collider_id",
+          "type": "string",
+          "description": "Authored Collider ID."
+        },
+        {
+          "name": "tag",
+          "type": "string|nil",
+          "description": "Authored tag."
+        },
+        {
+          "name": "layers",
+          "type": "integer",
+          "description": "Layer mask, including Controller writes."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "`solid`, `trigger` or `containment`."
+        },
+        {
+          "name": "point",
+          "type": "table",
+          "description": "Point of the Collider closest to the query's center, as `{x, y, z}` in Stage space. It is the center itself when that is inside."
+        },
+        {
+          "name": "normal",
+          "type": "table",
+          "description": "Unit `{x, y, z}` from the Collider toward the query's center. When the center is inside, the outward normal of the nearest surface. Every role is a filled area here, containment included."
+        },
+        {
+          "name": "distance",
+          "type": "number",
+          "description": "Distance from the query's center to `point`; 0 when the center is inside."
         },
         {
           "name": "node",

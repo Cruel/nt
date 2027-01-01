@@ -3190,6 +3190,32 @@ TEST_CASE("Controller Model dependencies remain scoped to their declaring occurr
     CHECK_FALSE(admitted_b.value().readiness.resources.contains(embedded));
 }
 
+TEST_CASE("Spawned World containment Colliders stay upright", "[stage][controller][collider]")
+{
+    const auto source = definitions();
+    const auto mounted = mount(shell(), "main", "canvas");
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mounted}));
+    auto stage = occurrences.snapshot().stages.front();
+    stage.space = StageSpace::World3D;
+    const auto parent = stage.nodes.front().occurrence;
+    auto& tilt = stage.nodes.front().authored_transform.rotation;
+    const auto spawn = [&](ColliderRole role) -> std::string {
+        auto root = node("spawn");
+        root.attachments.emplace_back(
+            Collider{id<ColliderId>("area"),
+                     {.kind = ColliderShapeKind::Polygon, .points = {{0, 0}, {1, 0}, {0, 1}}},
+                     role});
+        const auto result = prepare_stage_transient_subtree(source, stage, parent, root, 4);
+        return result ? "" : result.error().front().code;
+    };
+    tilt = {0, 0.6f, 0, 0.8f};
+    CHECK(spawn(ColliderRole::Containment) == "");
+    tilt = {0.6f, 0, 0, 0.8f};
+    CHECK(spawn(ColliderRole::Containment) == "spatial.tilted_containment");
+    CHECK(spawn(ColliderRole::Solid) == "");
+}
+
 TEST_CASE("Stage Controller transient expansion is bounded and preserves the mounted tree",
           "[stage][controller]")
 {

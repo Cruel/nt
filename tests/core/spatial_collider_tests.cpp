@@ -298,7 +298,7 @@ TEST_CASE("Collider rays hit analytic shapes under composed transforms", "[spati
         const auto result = raycast_collider(item.collider, item.space, item.matrix,
                                              {item.origin, item.direction, unlimited});
         CHECK_FALSE(std::holds_alternative<IncompatibleColliderTransform>(result));
-        const auto* hit = std::get_if<ColliderRayHit>(&result);
+        const auto* hit = std::get_if<ColliderHit>(&result);
         CHECK((hit != nullptr) == item.distance.has_value());
         if (!hit || !item.distance)
             continue;
@@ -473,6 +473,313 @@ TEST_CASE("Collider queries filter before transforms and order ties", "[spatial]
     CHECK(run({.excluded = {key(4, "bad")}}) == "2:a@4");
     CHECK(run({.roles = static_cast<std::uint8_t>(~solid)}) == "2:zone@4");
     offset = 2;
-    query.invalidate_transforms();
+    query.invalidate_transforms(root.occurrence);
     CHECK(run({.layers = 1}) == "2:a@2");
+}
+
+TEST_CASE("Collider overlaps report the closest point of analytic shapes", "[spatial][collider]")
+{
+    struct OverlapCase {
+        std::string name;
+        Collider collider;
+        ColliderSpace space;
+        Mat4 matrix;
+        ColliderVolume volume;
+        std::optional<double> distance; // Absent for a miss.
+        Vec3 point{}, normal{};
+    };
+    using Kind = ColliderShapeKind;
+    const float half = std::sqrt(0.5f);
+    // Turns local Y to world X.
+    const Quaternion tipped{0, 0, -half, half};
+    const Quaternion eighth{0, 0, std::sin(0.3926990817f), std::cos(0.3926990817f)};
+    const auto ball = [](Vec3 center, float radius) { return ColliderVolume{center, radius}; };
+    const auto block = [](Vec3 center, Vec3 size) { return ColliderVolume{center, 0, size}; };
+    const auto trigger = ColliderRole::Trigger;
+    auto room = make(polygon(notch), ColliderRole::Containment);
+    const std::vector<OverlapCase> cases{
+        {"point in box",
+         make(box({2, 4, 2})),
+         world,
+         identity_matrix,
+         {{0.9f, 0, 0}},
+         0,
+         {0.9f, 0, 0},
+         {1, 0, 0}},
+        {"point near the lid",
+         make(box({4, 2, 4})),
+         world,
+         identity_matrix,
+         {{0, 0.9f, 0}},
+         0,
+         {0, 0.9f, 0},
+         {0, 1, 0}},
+        {"point outside box", make(box({2, 2, 2})), world, identity_matrix, {{1.01f, 0, 0}}, {}},
+        {"sphere beside box",
+         make(box({2, 2, 2})),
+         world,
+         placed({.position = {5, 0, 0}}),
+         ball({3, 0, 0}, 1.5f),
+         1,
+         {4, 0, 0},
+         {-1, 0, 0}},
+        {"sphere short of a corner",
+         make(box({2, 2, 2})),
+         world,
+         identity_matrix,
+         ball({2, 2, 2}, 1.7f),
+         {}},
+        {"sphere on mirrored box",
+         make(box({2, 2, 2}), trigger),
+         world,
+         placed({.position = {5, 0, 0}, .scale = {-2, 1, 1}}),
+         ball({2, 0, 0}, 1),
+         1,
+         {3, 0, 0},
+         {-1, 0, 0}},
+        {"point on a sphere's center",
+         make(round(Kind::Sphere, 1)),
+         world,
+         identity_matrix,
+         {{}},
+         0,
+         {},
+         {1, 0, 0}},
+        {"sphere on scaled sphere",
+         make(round(Kind::Sphere, 1)),
+         world,
+         placed({.scale = {2, 2, 2}}),
+         ball({0, 3, 0}, 1),
+         1,
+         {0, 2, 0},
+         {0, 1, 0}},
+        {"box corner misses sphere",
+         make(round(Kind::Sphere, 1)),
+         world,
+         identity_matrix,
+         block({2, 2, 0}, {2.5f, 2.5f, 1}),
+         {}},
+        {"box reaches sphere",
+         make(round(Kind::Sphere, 1)),
+         world,
+         identity_matrix,
+         block({2, 2, 0}, {2.7f, 2.7f, 1}),
+         std::sqrt(8.0) - 1,
+         {half, half, 0},
+         {half, half, 0}},
+        {"tipped capsule",
+         make(round(Kind::Capsule, 1, 6)),
+         world,
+         placed({.rotation = tipped}),
+         ball({2, 2, 0}, 1.1f),
+         1,
+         {2, 1, 0},
+         {0, 1, 0}},
+        {"box over the middle of a tipped capsule",
+         make(round(Kind::Capsule, 1, 20)),
+         world,
+         placed({.rotation = eighth}),
+         block({3, 3, 0}, {6, 6, 1}),
+         std::sqrt(18.0) - 1,
+         {half, half, 0},
+         {half, half, 0}},
+        {"cylinder rim",
+         make(round(Kind::Cylinder, 1, 2)),
+         world,
+         identity_matrix,
+         ball({2, 2, 0}, 1.4f),
+         {}},
+        {"box corner misses cylinder",
+         make(round(Kind::Cylinder, 1, 2)),
+         world,
+         identity_matrix,
+         block({1.75f, 0, 1.75f}, {2, 1, 2}),
+         {}},
+        {"tipped cylinder",
+         make(round(Kind::Cylinder, 1, 6)),
+         world,
+         placed({.rotation = tipped}),
+         block({3.5f, 0, 0}, {1.5f, 1, 1}),
+         0.5,
+         {3, 0, 0},
+         {1, 0, 0}},
+        {"box in a notch",
+         make(polygon(notch)),
+         world,
+         identity_matrix,
+         block({0, 50, 1}, {1.8f, 1, 3.8f}),
+         {}},
+        {"box larger than a notch",
+         make(polygon(notch)),
+         world,
+         identity_matrix,
+         block({0, 50, 1}, {2.2f, 1, 1}),
+         1,
+         {1, 50, 1},
+         {-1, 0, 0}},
+        {"finite prism below a box",
+         make(polygon(square, 0.f, 1.f)),
+         world,
+         identity_matrix,
+         block({0, 3, 0}, {1, 3, 1}),
+         {}},
+        {"finite prism under a point",
+         make(polygon(square, 0.f, 1.f)),
+         world,
+         identity_matrix,
+         ball({0, 3, 0}, 2),
+         2,
+         {0, 1, 0},
+         {0, 1, 0}},
+        // The box spans the slab without having a corner in it.
+        {"thin prism through a box",
+         make(polygon({{-2, -2}, {2, -2}, {2, 2}, {-2, 2}}, -0.1f, 0.1f)),
+         world,
+         placed({.position = {1.5f, 0, 0}, .rotation = eighth}),
+         block({}, {2, 2, 2}),
+         1.5 * half - 0.1,
+         {0.5f * (1.5f - 0.2f * half), -0.5f * (1.5f - 0.2f * half), 0},
+         {}},
+        {"prism inside a box",
+         make(polygon(square)),
+         world,
+         placed({.position = {2, 0, 0}}),
+         block({}, {20, 20, 20}),
+         1,
+         {1, 0, 0},
+         {-1, 0, 0}},
+        {"containment is filled", room, world, identity_matrix, {{-2, 9, 2}}, 0, {-2, 9, 2}, {}},
+        {"containment notch", room, world, identity_matrix, {{0, 9, 2}}, {}},
+        {"Canvas circle ignores depth",
+         make(round(Kind::Circle, 2)),
+         canvas,
+         placed({.position = {5, 0, 40}}),
+         ball({}, 3),
+         3,
+         {3, 0, 0},
+         {-1, 0, 0}},
+        {"Canvas capsule",
+         make(round(Kind::Capsule, 1, 6)),
+         canvas,
+         identity_matrix,
+         block({3, 2, 0}, {4.2f, 1, 0}),
+         2,
+         {1, 2, 0},
+         {1, 0, 0}},
+        {"turned Canvas rectangle",
+         make(rectangle(2, 2)),
+         canvas,
+         placed({.rotation = eighth}),
+         {{1.3f, 0, 0}},
+         0,
+         {1.3f, 0, 0},
+         {}},
+        {"turned Canvas rectangle corner",
+         make(rectangle(2, 2)),
+         canvas,
+         placed({.rotation = eighth}),
+         block({1.3f, 1.3f, 0}, {1, 1, 0}),
+         {}},
+        {"sheared Canvas polygon",
+         make(polygon(square)),
+         canvas,
+         multiply(placed({.scale = {3, 1, 1}}), placed({.rotation = eighth})),
+         {{4, 0, 0}},
+         0,
+         {4, 0, 0},
+         {}},
+        {"Canvas boundary counts",
+         make(polygon(square)),
+         canvas,
+         identity_matrix,
+         {{1, 0, 0}},
+         0,
+         {1, 0, 0},
+         {1, 0, 0}},
+    };
+    for (const auto& item : cases) {
+        INFO(item.name);
+        const auto result = overlap_collider(item.collider, item.space, item.matrix, item.volume);
+        REQUIRE_FALSE(std::holds_alternative<IncompatibleColliderTransform>(result));
+        const auto* hit = std::get_if<ColliderHit>(&result);
+        CHECK((hit != nullptr) == item.distance.has_value());
+        if (!hit || !item.distance)
+            continue;
+        CHECK(hit->distance == Approx(*item.distance).margin(1e-5));
+        CHECK(hit->point.x == Approx(item.point.x).margin(1e-5));
+        CHECK(hit->point.y == Approx(item.point.y).margin(1e-5));
+        CHECK(hit->point.z == Approx(item.point.z).margin(1e-5));
+        const auto& n = hit->normal;
+        CHECK(std::hypot(n.x, n.y, n.z) == Approx(1).margin(1e-5));
+        if (item.normal == Vec3{})
+            continue;
+        CHECK(n.x == Approx(item.normal.x).margin(1e-5));
+        CHECK(n.y == Approx(item.normal.y).margin(1e-5));
+        CHECK(n.z == Approx(item.normal.z).margin(1e-5));
+    }
+}
+
+TEST_CASE("Collider queries follow overrides and keep unaffected matrices", "[spatial][collider]")
+{
+    const auto node = [](std::uint64_t occurrence, std::optional<std::uint64_t> parent, float x,
+                         std::vector<const char*> ids) {
+        const auto stage = StageId::create("stage").value();
+        const auto id = StageNodeId::create("n" + std::to_string(occurrence)).value();
+        MountedStageNode result{.key = {continuous_stage_mount_key(stage), {{}, {id}}},
+                                .authored = {stage, {id}},
+                                .occurrence = StageOccurrenceId::from_number(occurrence),
+                                .parent =
+                                    parent ? std::optional{StageOccurrenceId::from_number(*parent)}
+                                           : std::nullopt,
+                                .authored_transform = {.position = {x, 0, 0}},
+                                .canvas = {},
+                                .attachments = {}};
+        for (const auto* id : ids) {
+            auto collider = make(round(ColliderShapeKind::Sphere, 1));
+            collider.id = ColliderId::create(id).value();
+            result.attachments.emplace_back(std::move(collider));
+        }
+        return result;
+    };
+    const auto rig = node(1, std::nullopt, 0, {"b", "a"});
+    const auto arm = node(2, 1, 0, {"hand"});
+    const auto far = node(3, std::nullopt, 1.5f, {"far"});
+    const auto late = node(4, 1, 0, {"late"});
+    std::vector<const MountedStageNode*> nodes{&far, &rig, &arm};
+    std::vector<std::uint64_t> evaluated;
+    const auto transform = [&](const MountedStageNode& item,
+                               const Mat4& parent) -> std::optional<Mat4> {
+        evaluated.push_back(item.occurrence.number());
+        return multiply(parent, *local_matrix(item.authored_transform));
+    };
+    StageColliderQuery query(world, nodes);
+    const auto found = [&](const ColliderFilter& filter = {}) {
+        evaluated.clear();
+        const auto result = query.overlap({{}, 1}, filter, transform);
+        std::string names;
+        for (const auto& hit : std::get<std::vector<StageColliderHit>>(result))
+            names += hit.collider->id.text() + " ";
+        return names;
+    };
+    using Visits = std::vector<std::uint64_t>;
+    // Nearest first, then Stage and Collider order.
+    CHECK(found() == "b a hand far ");
+    CHECK(evaluated == Visits{3, 1, 2});
+
+    // Filter writes evaluate nothing again.
+    const StageColliderKey b{rig.occurrence, ColliderId::create("b").value()};
+    query.override_collider(b, {.enabled = false});
+    CHECK(found() == "a hand far ");
+    query.override_collider(b, {.enabled = true, .layers = 8});
+    CHECK(found({.layers = 8}) == "b ");
+    CHECK(evaluated.empty());
+
+    query.invalidate_transforms(rig.occurrence);
+    CHECK(found() == "b a hand far ");
+    CHECK(evaluated == Visits{1, 2});
+
+    nodes.push_back(&late);
+    query.rebuild(nodes);
+    CHECK(found() == "b a hand late far ");
+    CHECK(evaluated == Visits{4});
 }

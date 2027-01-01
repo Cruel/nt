@@ -56,6 +56,13 @@ struct Collider {
     bool operator==(const Collider&) const = default;
 };
 
+// Disposable Controller writes. Shape, role and tag stay fixed.
+struct ColliderOverride {
+    std::optional<bool> enabled = std::nullopt;
+    std::optional<std::uint32_t> layers = std::nullopt; // Never zero.
+    bool operator==(const ColliderOverride&) const = default;
+};
+
 inline constexpr std::size_t max_stage_node_colliders = 128;
 inline constexpr std::size_t max_collider_polygon_vertices = 128;
 inline constexpr float max_collider_coordinate = 1048576;
@@ -78,22 +85,37 @@ struct ColliderRay {
     double maximum_distance;
 };
 
-struct ColliderRayHit {
+struct ColliderHit {
     Vec3 point;
-    Vec3 normal; // Unit, in Stage space, against the ray.
+    Vec3 normal; // Unit, in Stage space.
     double distance = 0;
 };
 
 // The evaluated transform cannot preserve the analytic shape.
 struct IncompatibleColliderTransform {};
-using ColliderRayResult =
-    std::variant<std::monostate, ColliderRayHit, IncompatibleColliderTransform>;
+using ColliderQueryResult =
+    std::variant<std::monostate, ColliderHit, IncompatibleColliderTransform>;
 
 // Solids and triggers are filled: a ray that starts inside hits at distance 0 with the reversed
 // ray direction as normal. A containment polygon is its boundary, seen from either side.
-// Canvas rays must lie in XY. The transform is checked before any intersection.
-[[nodiscard]] ColliderRayResult raycast_collider(const Collider& collider, ColliderSpace space,
-                                                 const Mat4& world, const ColliderRay& ray);
+// Canvas rays must lie in XY. The transform is checked before any intersection. The normal faces
+// against the ray.
+[[nodiscard]] ColliderQueryResult raycast_collider(const Collider& collider, ColliderSpace space,
+                                                   const Mat4& world, const ColliderRay& ray);
+
+// A point, a sphere (a circle on Canvas), or a box along the Stage axes.
+struct ColliderVolume {
+    Vec3 center;
+    float radius = 0; // Positive for a sphere.
+    Vec3 size{};      // Positive for a box. Canvas leaves z at 0.
+};
+
+// Touching counts. Every role is filled here, containment included. The hit is the Collider point
+// closest to the volume's center, its distance from that center and the normal from it toward the
+// center. A center inside the Collider is its own closest point, with the normal of the nearest
+// surface.
+[[nodiscard]] ColliderQueryResult overlap_collider(const Collider& collider, ColliderSpace space,
+                                                   const Mat4& world, const ColliderVolume& volume);
 
 } // namespace noveltea::core
 

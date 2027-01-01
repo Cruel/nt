@@ -37,7 +37,8 @@ struct ColliderFilter {
 struct StageColliderHit {
     StageOccurrenceId occurrence;
     const Collider* collider; // Owned by the queried Node.
-    ColliderRayHit geometry;
+    std::uint32_t layers;     // With Controller writes.
+    ColliderHit geometry;
 };
 
 // A selected Collider whose evaluated transform cannot preserve its shape.
@@ -46,8 +47,11 @@ struct InvalidColliderTransform {
 };
 using StageColliderRayResult =
     std::variant<std::monostate, StageColliderHit, InvalidColliderTransform>;
+using StageColliderOverlapResult =
+    std::variant<std::vector<StageColliderHit>, InvalidColliderTransform>;
 
-// Colliders of one physical Stage mount. Nodes come in Stage order and must outlive this object.
+// Colliders of one physical Stage mount. Nodes come in Stage order and must outlive this object or
+// the next rebuild.
 // World matrices are evaluated only for selected Colliders and kept until they are invalidated.
 class StageColliderQuery final {
 public:
@@ -56,22 +60,39 @@ public:
 
     StageColliderQuery(ColliderSpace space, std::span<const MountedStageNode* const> nodes);
 
-    void invalidate_transforms() noexcept;
+    // Takes a changed Node list. Nodes that stay keep their evaluated matrices, and overrides have
+    // to be applied again.
+    void rebuild(std::span<const MountedStageNode* const> nodes);
+    void override_collider(const StageColliderKey& key, const ColliderOverride& value);
+    // Drops the matrices of one Node and everything below it.
+    void invalidate_transforms(StageOccurrenceId occurrence) noexcept;
     // The nearest hit. Equal distances keep Stage order, then Collider order.
     [[nodiscard]] StageColliderRayResult
     raycast(const ColliderRay& ray, const ColliderFilter& filter, const WorldTransform& transform);
+    // Every hit, nearest to the volume's center first. Ties keep Stage order, then Collider order.
+    [[nodiscard]] StageColliderOverlapResult overlap(const ColliderVolume& volume,
+                                                     const ColliderFilter& filter,
+                                                     const WorldTransform& transform);
 
 private:
     struct Entry {
         std::size_t node;
         const Collider* collider;
+        bool enabled;
+        std::uint32_t layers;
     };
     struct Placement {
         const MountedStageNode* node;
+        StageOccurrenceId occurrence;
         std::optional<std::size_t> parent;
         bool evaluated = false;
         std::optional<Mat4> world = std::nullopt;
     };
+    // Calls `test(collider, matrix)` for selected Colliders and `accept` for its hits.
+    template<class Test, class Accept>
+    std::optional<InvalidColliderTransform> visit(const ColliderFilter& filter,
+                                                  const WorldTransform& transform, const Test& test,
+                                                  const Accept& accept);
     const std::optional<Mat4>& world(std::size_t node, const WorldTransform& transform);
 
     ColliderSpace m_space;

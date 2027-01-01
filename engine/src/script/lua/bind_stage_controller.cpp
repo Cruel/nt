@@ -805,17 +805,25 @@ void push_collider_identity(lua_State* state, const core::StageColliderKey& key)
     lua_pop(state, 1);
 }
 
+// The Collider named by argument 2, or null with the error code in `problem`.
+const core::Collider* collider_arg(lua_State* state, const NodeHandle* handle, const char*& problem)
+{
+    problem = "spatial.stale_node";
+    if (!handle || !handle->context->resolve(handle->id))
+        return nullptr;
+    problem = "spatial.unknown_collider";
+    std::size_t size = 0;
+    const auto* text = lua_type(state, 2) == LUA_TSTRING ? lua_tolstring(state, 2, &size) : nullptr;
+    return text ? handle->context->collider(handle->id, std::string_view{text, size}) : nullptr;
+}
+
 int collider_identity(lua_State* state)
 {
     const auto* handle = node_handle(state);
-    if (!handle || !handle->context->resolve(handle->id))
-        return rejected(state, "spatial.stale_node");
-    std::size_t size = 0;
-    const auto* text = lua_type(state, 2) == LUA_TSTRING ? lua_tolstring(state, 2, &size) : nullptr;
-    const auto* collider =
-        text ? handle->context->collider(handle->id, std::string_view{text, size}) : nullptr;
+    const char* problem = nullptr;
+    const auto* collider = collider_arg(state, handle, problem);
     if (!collider)
-        return rejected(state, "spatial.unknown_collider");
+        return rejected(state, problem);
     push_collider_identity(state, {handle->id, collider->id});
     return 1;
 }
@@ -878,8 +886,70 @@ template<class Add> bool one_or_many(lua_State* state, int index, const Add& add
     return visited == count;
 }
 
+std::optional<std::uint32_t> layer_mask(lua_State* state, int index)
+{
+    int integral = 0;
+    const auto layers =
+        lua_type(state, index) == LUA_TNUMBER ? lua_tointegerx(state, index, &integral) : 0;
+    return integral && layers >= 0 && layers <= 0xffffffffLL
+               ? std::optional{static_cast<std::uint32_t>(layers)}
+               : std::nullopt;
+}
+
+int collider_enabled(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    const char* problem = nullptr;
+    const auto* collider = collider_arg(state, handle, problem);
+    if (!collider)
+        return rejected(state, problem);
+    lua_pushboolean(state, *handle->context->collider_state(handle->id, *collider).enabled);
+    return 1;
+}
+
+int set_collider_enabled(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    const char* problem = nullptr;
+    const auto* collider = collider_arg(state, handle, problem);
+    if (!collider)
+        return rejected(state, problem);
+    if (!lua_isboolean(state, 3))
+        return rejected(state, "spatial.invalid_collider_enabled");
+    handle->context->override_collider(handle->id, *collider,
+                                       {.enabled = lua_toboolean(state, 3) != 0});
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+int collider_layers(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    const char* problem = nullptr;
+    const auto* collider = collider_arg(state, handle, problem);
+    if (!collider)
+        return rejected(state, problem);
+    lua_pushinteger(state, *handle->context->collider_state(handle->id, *collider).layers);
+    return 1;
+}
+
+int set_collider_layers(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    const char* problem = nullptr;
+    const auto* collider = collider_arg(state, handle, problem);
+    if (!collider)
+        return rejected(state, problem);
+    const auto layers = layer_mask(state, 3);
+    if (layers.value_or(0) == 0)
+        return rejected(state, "spatial.invalid_collider_layers");
+    handle->context->override_collider(handle->id, *collider, {.layers = layers});
+    lua_pushboolean(state, true);
+    return 1;
+}
+
 bool collider_query_options(lua_State* state, int index, core::ColliderFilter& filter,
-                            double& maximum_distance)
+                            double* maximum_distance)
 {
     if (lua_isnoneornil(state, index))
         return true;
@@ -892,12 +962,9 @@ bool collider_query_options(lua_State* state, int index, core::ColliderFilter& f
         if (lua_type(state, -2) == LUA_TSTRING) {
             const std::string_view key = lua_tostring(state, -2);
             if (key == "layers") {
-                int integral = 0;
-                const auto layers = lua_type(state, value) == LUA_TNUMBER
-                                        ? lua_tointegerx(state, value, &integral)
-                                        : 0;
-                valid = integral && layers >= 0 && layers <= 0xffffffffLL;
-                filter.layers = static_cast<std::uint32_t>(layers);
+                const auto layers = layer_mask(state, value);
+                valid = layers.has_value();
+                filter.layers = layers.value_or(0);
             } else if (key == "roles") {
                 filter.roles = 0;
                 valid = one_or_many(
@@ -906,10 +973,10 @@ bool collider_query_options(lua_State* state, int index, core::ColliderFilter& f
                 valid = one_or_many(state, value, [&](int at) {
                     return add_query_exclusion(state, at, filter.excluded);
                 });
-            } else if (key == "max_distance") {
-                maximum_distance =
+            } else if (key == "max_distance" && maximum_distance) {
+                *maximum_distance =
                     lua_type(state, value) == LUA_TNUMBER ? lua_tonumber(state, value) : -1;
-                valid = std::isfinite(maximum_distance) && maximum_distance >= 0;
+                valid = std::isfinite(*maximum_distance) && *maximum_distance >= 0;
             }
         }
         lua_settop(state, value - 1);
@@ -919,6 +986,34 @@ bool collider_query_options(lua_State* state, int index, core::ColliderFilter& f
         }
     }
     return true;
+}
+
+void push_collider_hit(lua_State* state, const ContextHandle& handle,
+                       const core::StageColliderHit& hit)
+{
+    lua_createtable(state, 0, 9);
+    push_collider_identity(state, {hit.occurrence, hit.collider->id});
+    lua_setfield(state, -2, "identity");
+    lua_pushstring(state, hit.collider->id.text().c_str());
+    lua_setfield(state, -2, "collider_id");
+    if (hit.collider->tag) {
+        lua_pushlstring(state, hit.collider->tag->data(), hit.collider->tag->size());
+        lua_setfield(state, -2, "tag");
+    }
+    lua_pushinteger(state, static_cast<lua_Integer>(hit.layers));
+    lua_setfield(state, -2, "layers");
+    lua_pushstring(state, collider_role_name(hit.collider->role));
+    lua_setfield(state, -2, "role");
+    push_vec(state, hit.geometry.point);
+    lua_setfield(state, -2, "point");
+    push_vec(state, hit.geometry.normal);
+    lua_setfield(state, -2, "normal");
+    lua_pushnumber(state, hit.geometry.distance);
+    lua_setfield(state, -2, "distance");
+    if (const auto* node = handle.context->resolve(hit.occurrence)) {
+        push_node(state, handle, node);
+        lua_setfield(state, -2, "node");
+    }
 }
 
 int raycast(lua_State* state)
@@ -937,7 +1032,7 @@ int raycast(lua_State* state)
             return rejected(state, "spatial.invalid_ray");
         core::ColliderRay ray{*origin, *direction, std::numeric_limits<double>::infinity()};
         core::ColliderFilter filter;
-        if (!collider_query_options(state, 4, filter, ray.maximum_distance))
+        if (!collider_query_options(state, 4, filter, &ray.maximum_distance))
             return rejected(state, "spatial.invalid_query_options");
         result = handle->context->raycast(ray, filter);
     }
@@ -950,28 +1045,57 @@ int raycast(lua_State* state)
         lua_pushnil(state);
         return 1;
     }
-    lua_createtable(state, 0, 9);
-    push_collider_identity(state, {hit->occurrence, hit->collider->id});
-    lua_setfield(state, -2, "identity");
-    lua_pushstring(state, hit->collider->id.text().c_str());
-    lua_setfield(state, -2, "collider_id");
-    if (hit->collider->tag) {
-        lua_pushlstring(state, hit->collider->tag->data(), hit->collider->tag->size());
-        lua_setfield(state, -2, "tag");
+    push_collider_hit(state, *handle, *hit);
+    return 1;
+}
+
+enum class OverlapKind {
+    Point,
+    Sphere,
+    Box
+};
+
+template<OverlapKind Kind> int overlap(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    const auto space = handle ? handle->context->stage_space() : std::nullopt;
+    if (!space)
+        return rejected(state, "spatial.invalid_controller_context");
+    luaL_checkstack(state, 12, nullptr);
+    const bool canvas = *space == core::StageSpace::Canvas2D;
+    const auto center = query_vector(state, 2, canvas);
+    if (!center)
+        return rejected(state, "spatial.invalid_overlap");
+    core::ColliderVolume volume{.center = *center};
+    if constexpr (Kind == OverlapKind::Sphere) {
+        const auto radius = number(state, 3);
+        if (!radius || !(*radius > 0))
+            return rejected(state, "spatial.invalid_overlap");
+        volume.radius = *radius;
+    } else if constexpr (Kind == OverlapKind::Box) {
+        const auto size = query_vector(state, 3, canvas);
+        if (!size || !(size->x > 0) || !(size->y > 0) || (!canvas && !(size->z > 0)))
+            return rejected(state, "spatial.invalid_overlap");
+        volume.size = *size;
     }
-    lua_pushinteger(state, static_cast<lua_Integer>(hit->collider->layers));
-    lua_setfield(state, -2, "layers");
-    lua_pushstring(state, collider_role_name(hit->collider->role));
-    lua_setfield(state, -2, "role");
-    push_vec(state, hit->geometry.point);
-    lua_setfield(state, -2, "point");
-    push_vec(state, hit->geometry.normal);
-    lua_setfield(state, -2, "normal");
-    lua_pushnumber(state, hit->geometry.distance);
-    lua_setfield(state, -2, "distance");
-    if (const auto* node = handle->context->resolve(hit->occurrence)) {
-        push_node(state, *handle, node);
-        lua_setfield(state, -2, "node");
+    std::optional<core::StageColliderOverlapResult> result;
+    {
+        core::ColliderFilter filter;
+        filter.roles = core::collider_role_bit(core::ColliderRole::Solid) |
+                       core::collider_role_bit(core::ColliderRole::Trigger);
+        if (!collider_query_options(state, Kind == OverlapKind::Point ? 3 : 4, filter, nullptr))
+            return rejected(state, "spatial.invalid_query_options");
+        result = handle->context->overlap(volume, filter);
+    }
+    if (!result)
+        return rejected(state, "spatial.invalid_controller_context");
+    if (std::holds_alternative<core::InvalidColliderTransform>(*result))
+        return rejected(state, "spatial.invalid_collider_transform");
+    const auto& hits = std::get<std::vector<core::StageColliderHit>>(*result);
+    lua_createtable(state, static_cast<int>(hits.size()), 0);
+    for (std::size_t i = 0; i < hits.size(); ++i) {
+        push_collider_hit(state, *handle, hits[i]);
+        lua_rawseti(state, -2, static_cast<lua_Integer>(i + 1));
     }
     return 1;
 }
@@ -1775,6 +1899,7 @@ enum class SpawnKind {
     Model,
     Text,
     Region,
+    Collider,
     Composition
 };
 
@@ -2018,6 +2143,105 @@ bool model_spawn_materials(lua_State* state, int index, core::NamedModelMaterial
             return false;
         });
     });
+}
+
+// Reads the `spawn_collider` table at index 2. Unknown fields are errors, so that a misspelled
+// filter cannot leave an unexpected barrier.
+std::optional<core::Collider> spawn_collider_options(lua_State* state, bool canvas)
+{
+    constexpr std::array shapes{
+        std::pair{std::string_view{"rectangle"}, core::ColliderShapeKind::Rectangle},
+        std::pair{std::string_view{"circle"}, core::ColliderShapeKind::Circle},
+        std::pair{std::string_view{"capsule"}, core::ColliderShapeKind::Capsule},
+        std::pair{std::string_view{"polygon"}, core::ColliderShapeKind::Polygon},
+        std::pair{std::string_view{"box"}, core::ColliderShapeKind::Box},
+        std::pair{std::string_view{"sphere"}, core::ColliderShapeKind::Sphere},
+        std::pair{std::string_view{"cylinder"}, core::ColliderShapeKind::Cylinder}};
+    std::optional<core::ColliderId> id;
+    std::string kind;
+    if (!spawn_id(state, "id", id) || !id || !spawn_string(state, "shape", kind))
+        return std::nullopt;
+    const auto named = std::ranges::find(shapes, kind, [](const auto& item) { return item.first; });
+    if (named == shapes.end())
+        return std::nullopt;
+    core::Collider result{std::move(*id), {.kind = named->second}};
+    auto& shape = result.shape;
+    using Kind = core::ColliderShapeKind;
+    const bool sized = shape.kind == Kind::Rectangle || shape.kind == Kind::Box;
+    const bool polygon = shape.kind == Kind::Polygon;
+    const bool tall = shape.kind == Kind::Capsule || shape.kind == Kind::Cylinder;
+    lua_pushnil(state);
+    while (lua_next(state, 2)) {
+        const int value = lua_gettop(state);
+        bool valid = false;
+        if (lua_type(state, -2) == LUA_TSTRING) {
+            const std::string_view key = lua_tostring(state, -2);
+            const auto read = [&](float& target) {
+                const auto parsed = number(state, value);
+                target = parsed.value_or(0);
+                return parsed.has_value();
+            };
+            if (key == "id" || key == "shape" || key == "parent" || key == "position" ||
+                key == "scale" || key == "pivot") {
+                valid = true;
+            } else if (key == "role") {
+                std::uint8_t roles = 0;
+                valid = add_query_role(state, value, roles);
+                for (const auto role :
+                     {core::ColliderRole::Trigger, core::ColliderRole::Containment})
+                    if (roles == core::collider_role_bit(role))
+                        result.role = role;
+            } else if (key == "layers") {
+                result.layers = layer_mask(state, value).value_or(0);
+                valid = result.layers != 0;
+            } else if (key == "enabled") {
+                valid = lua_isboolean(state, value);
+                result.enabled = lua_toboolean(state, value) != 0;
+            } else if (key == "tag") {
+                result.tag = signal_string(state, value);
+                valid = result.tag.has_value();
+            } else if (key == "center" || (key == "size" && sized)) {
+                const auto vector = query_vector(state, value, canvas);
+                valid = vector.has_value();
+                (key == "center" ? shape.center : shape.size) = vector.value_or(Vec3{});
+            } else if (key == "radius" && !sized && !polygon) {
+                valid = read(shape.radius);
+            } else if (key == "height" && tall) {
+                valid = read(shape.height);
+            } else if (key == "y_min" && polygon) {
+                valid = read(shape.y_min.emplace());
+            } else if (key == "y_max" && polygon) {
+                valid = read(shape.y_max.emplace());
+            } else if (key == "points" && polygon && lua_istable(state, value)) {
+                const auto count = lua_rawlen(state, value);
+                valid = count <= core::max_collider_polygon_vertices;
+                for (std::size_t i = 1; valid && i <= count; ++i) {
+                    lua_rawgeti(state, value, static_cast<lua_Integer>(i));
+                    Vec2 point{};
+                    valid = lua_istable(state, -1);
+                    for (const auto& [axis, target] :
+                         {std::pair{"x", &point.x}, std::pair{canvas ? "y" : "z", &point.y}}) {
+                        if (!valid)
+                            break;
+                        lua_pushstring(state, axis);
+                        lua_rawget(state, value + 1);
+                        const auto parsed = number(state, -1);
+                        valid = parsed.has_value();
+                        *target = parsed.value_or(0);
+                        lua_pop(state, 1);
+                    }
+                    lua_settop(state, value);
+                    shape.points.push_back(point);
+                }
+            }
+        }
+        lua_settop(state, value - 1);
+        if (!valid) {
+            lua_pop(state, 1);
+            return std::nullopt;
+        }
+    }
+    return result;
 }
 
 template<SpawnKind Kind> int spawn(lua_State* state)
@@ -2342,6 +2566,15 @@ template<SpawnKind Kind> int spawn(lua_State* state)
             input.shape = box;
         }
         root.attachments.emplace_back(std::move(input));
+    } else if constexpr (Kind == SpawnKind::Collider) {
+        const auto space = handle->context->stage_space();
+        if (!space)
+            return rejected(state, "spatial.transient_unavailable");
+        luaL_checkstack(state, 12, nullptr);
+        auto collider = spawn_collider_options(state, *space == core::StageSpace::Canvas2D);
+        if (!collider)
+            return rejected(state, "spatial.invalid_spawn_options");
+        root.attachments.emplace_back(std::move(*collider));
     } else if constexpr (Kind == SpawnKind::Composition) {
         if (!spawn_id(state, "composition", root.composition) || !root.composition)
             return rejected(state, "spatial.invalid_spawn_options");
@@ -2919,6 +3152,13 @@ void merge_controller_samples(ControllerSamples& target, const ControllerSamples
             destination.material_parameters.insert_or_assign(parameter, parameter_value);
         for (const auto& [region, admits] : value.region_admission)
             destination.region_admission.insert_or_assign(region, admits);
+        for (const auto& [collider, written] : value.colliders) {
+            auto& merged = destination.colliders[collider];
+            if (written.enabled)
+                merged.enabled = written.enabled;
+            if (written.layers)
+                merged.layers = written.layers;
+        }
     }
 }
 
@@ -3176,7 +3416,7 @@ StageControllerContext::spawn(core::StageNode root,
             }
         }
     }
-    m_colliders.reset(); // Transient Nodes may move in memory.
+    m_collider_nodes_changed = true; // Transient Nodes may move in memory.
     invalidate_geometry();
     return m_transients->spawn(*m_project.spatial(), *m_snapshot, m_owner, target, std::move(root),
                                controller->max_transient_nodes);
@@ -3254,7 +3494,7 @@ core::Result<void, core::Diagnostics> StageControllerContext::destroy(core::Stag
     if (!node || !node->transient || !m_transients)
         return transient_failure<void>("spatial.stale_node",
                                        "Node is not an owned transient occurrence");
-    m_colliders.reset(); // It points at Nodes that may go away.
+    m_collider_nodes_changed = true;
     invalidate_geometry();
     auto destroyed = m_transients->destroy(*m_snapshot, m_owner, id);
     if (destroyed) {
@@ -3822,33 +4062,89 @@ const core::Collider* StageControllerContext::collider(core::StageOccurrenceId i
     return nullptr;
 }
 
-std::optional<core::StageColliderRayResult>
-StageControllerContext::raycast(const core::ColliderRay& ray, const core::ColliderFilter& filter)
+core::ColliderOverride StageControllerContext::collider_state(core::StageOccurrenceId id,
+                                                              const core::Collider& collider) const
+{
+    core::ColliderOverride result{collider.enabled, collider.layers};
+    for (const auto* samples : {&m_base_samples->controllers, &m_writes})
+        if (const auto found = samples->find(id); found != samples->end())
+            if (const auto value = found->second.colliders.find(collider.id);
+                value != found->second.colliders.end()) {
+                if (value->second.enabled)
+                    result.enabled = value->second.enabled;
+                if (value->second.layers)
+                    result.layers = value->second.layers;
+            }
+    return result;
+}
+
+void StageControllerContext::override_collider(core::StageOccurrenceId id,
+                                               const core::Collider& collider,
+                                               const core::ColliderOverride& value)
+{
+    auto& written = m_writes[id].colliders[collider.id];
+    if (value.enabled)
+        written.enabled = value.enabled;
+    if (value.layers)
+        written.layers = value.layers;
+    if (m_colliders && !m_collider_nodes_changed)
+        m_colliders->override_collider({id, collider.id}, value);
+}
+
+core::StageColliderQuery* StageControllerContext::collider_query()
 {
     if (!m_snapshot || !m_base_samples)
-        return std::nullopt;
-    if (!m_colliders) {
-        const auto* stage = mounted_stage();
-        if (!stage)
-            return std::nullopt;
-        std::vector<const core::MountedStageNode*> nodes;
-        nodes.reserve(stage->nodes.size());
-        for (const auto& node : stage->nodes)
-            if (!node.transient)
-                nodes.push_back(&node);
-        if (m_transients)
-            m_transients->append_live(nodes);
+        return nullptr;
+    if (m_colliders && !m_collider_nodes_changed)
+        return &*m_colliders;
+    const auto* stage = mounted_stage();
+    if (!stage)
+        return nullptr;
+    std::vector<const core::MountedStageNode*> nodes;
+    nodes.reserve(stage->nodes.size());
+    for (const auto& node : stage->nodes)
+        if (!node.transient)
+            nodes.push_back(&node);
+    if (m_transients)
+        m_transients->append_live(nodes);
+    if (m_colliders)
+        m_colliders->rebuild(nodes);
+    else
         m_colliders.emplace(stage->space == core::StageSpace::Canvas2D ? core::ColliderSpace::Canvas
                                                                        : core::ColliderSpace::World,
                             nodes);
-    }
-    return m_colliders->raycast(ray, filter,
-                                [this](const core::MountedStageNode& node,
-                                       const core::Mat4& parent) -> std::optional<core::Mat4> {
-                                    const auto evaluated = logical_transform(node, parent);
-                                    return evaluated ? std::optional{evaluated->world}
-                                                     : std::nullopt;
-                                });
+    m_collider_nodes_changed = false;
+    for (const ControllerSamples* samples :
+         {&m_base_samples->controllers, &std::as_const(m_writes)})
+        for (const auto& [id, sample] : *samples)
+            for (const auto& [collider, value] : sample.colliders)
+                m_colliders->override_collider({id, collider}, value);
+    return &*m_colliders;
+}
+
+core::StageColliderQuery::WorldTransform StageControllerContext::collider_transform() const
+{
+    return [this](const core::MountedStageNode& node,
+                  const core::Mat4& parent) -> std::optional<core::Mat4> {
+        const auto evaluated = logical_transform(node, parent);
+        return evaluated ? std::optional{evaluated->world} : std::nullopt;
+    };
+}
+
+std::optional<core::StageColliderRayResult>
+StageControllerContext::raycast(const core::ColliderRay& ray, const core::ColliderFilter& filter)
+{
+    auto* query = collider_query();
+    return query ? std::optional{query->raycast(ray, filter, collider_transform())} : std::nullopt;
+}
+
+std::optional<core::StageColliderOverlapResult>
+StageControllerContext::overlap(const core::ColliderVolume& volume,
+                                const core::ColliderFilter& filter)
+{
+    auto* query = collider_query();
+    return query ? std::optional{query->overlap(volume, filter, collider_transform())}
+                 : std::nullopt;
 }
 
 void StageControllerContext::invalidate_geometry() noexcept
@@ -4397,7 +4693,7 @@ bool StageControllerContext::write(core::StageOccurrenceId id, const core::Trans
         return false;
     m_writes[id].transform = candidate;
     if (m_colliders)
-        m_colliders->invalidate_transforms();
+        m_colliders->invalidate_transforms(id);
     invalidate_geometry();
     return true;
 }
@@ -4942,6 +5238,9 @@ void bind_stage_controller_context(lua_State* state, int environment,
     static const luaL_Reg context_methods[] = {{"root", root},
                                                {"node", node},
                                                {"raycast", raycast},
+                                               {"overlap_point", overlap<OverlapKind::Point>},
+                                               {"overlap_sphere", overlap<OverlapKind::Sphere>},
+                                               {"overlap_box", overlap<OverlapKind::Box>},
                                                {"viewport", viewport},
                                                {"world_to_screen", world_to_screen},
                                                {"screen_to_ray", screen_to_ray},
@@ -4963,6 +5262,7 @@ void bind_stage_controller_context(lua_State* state, int environment,
                                                {"spawn_model", spawn<SpawnKind::Model>},
                                                {"spawn_text", spawn<SpawnKind::Text>},
                                                {"spawn_input_region", spawn<SpawnKind::Region>},
+                                               {"spawn_collider", spawn<SpawnKind::Collider>},
                                                {"spawn_composition", spawn<SpawnKind::Composition>},
                                                {"play_sfx", play_sfx},
                                                {"finish", finish_activity},
@@ -5009,6 +5309,10 @@ void bind_stage_controller_context(lua_State* state, int environment,
         {"commit_parameters", stage_parameter_patch<true>},
         {"destroy", destroy_node},
         {"collider_identity", collider_identity},
+        {"collider_enabled", collider_enabled},
+        {"set_collider_enabled", set_collider_enabled},
+        {"collider_layers", collider_layers},
+        {"set_collider_layers", set_collider_layers},
         {"node", child_node},
         {"model_node", model_node},
         {"morph_weight", model_read_override<true>},

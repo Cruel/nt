@@ -270,6 +270,138 @@ TEST_CASE("Stage Controller public transient handles admit whole trees and isola
           core::RuntimeValue{std::int64_t{17}});
 }
 
+TEST_CASE("Stage Controller transient Colliders join queries within the spawn budget",
+          "[spatial][controller-transients][collider]")
+{
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
+        document["compositions"] = noveltea::core::json_access::parse(R"json([
+          {"id":"gate","nodes":[
+            {"id":"left","colliders":[{"id":"post","shape":{"kind":"capsule","radius":1,"height":2}}]},
+            {"id":"right","transform":{"position":[100,0,0]},"colliders":[
+              {"id":"post","shape":{"kind":"capsule","radius":1,"height":2},"role":"trigger"}]}]}
+        ])json")
+                                       .value();
+        for (auto& stage : document["stages"].array_range())
+            for (auto& node : stage["nodes"].array_range())
+                if (node["id"] == "camera")
+                    node["controller"] = noveltea::core::json_access::parse(R"json({
+                      "script":{"kind":"script","id":"controller"},
+                      "maxTransientNodes":4,
+                      "dependencies":{"compositions":[{"kind":"composition","id":"gate"}]}
+                    })json")
+                                             .value();
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
+            {{"id", "controller"},
+             {"source",
+              jsoncons::json::object({{"kind", "inline-lua"}, {"source", "return {}"}})}}));
+    });
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto base = started.publication->stages;
+    const auto& camera = stage_node_named(*base, "camera");
+    auto& gateway = fixture.session->gateway();
+    runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    ScriptRuntime controllers;
+    REQUIRE(controllers.initialize({&fixture.sources}));
+    REQUIRE(controllers.prepare_project_modules(fixture.project));
+    const auto environment = controllers.create_controller_environment();
+    REQUIRE(environment);
+    bool reject = false;
+    auto forest = std::make_shared<StageControllerTransientForest>(
+        [&](const core::StageSnapshot&) -> core::Result<void, core::Diagnostics> {
+            if (reject)
+                return core::Result<void, core::Diagnostics>::failure(
+                    {{.code = "test.reject_transient", .message = "Candidate rejected"}});
+            return core::Result<void, core::Diagnostics>::success();
+        });
+    auto context = std::make_shared<StageControllerContext>(camera.occurrence, &fixture.project,
+                                                            nullptr, forest);
+    core::StageEvaluationSamples samples;
+    const auto invoke = [&](const char* source) {
+        const auto result = controllers.invoke_controller_callback(
+            environment.value(), {.source = source, .chunk_name = "controller-colliders"}, issuer,
+            core::ControllerCommandBatchInput{camera.occurrence, camera.key, {}}, context, &*base,
+            &samples);
+        if (!result)
+            UNSCOPED_INFO(result.error().message);
+        REQUIRE(result);
+    };
+    const auto before = fixture.session->presentation_state().stage_desired_state();
+    invoke(R"(
+        ctx = __nt_controller_ctx
+        function at(x) return {x=x, y=0, z=0} end
+        function count(x, options) return #assert(__nt_controller_ctx:overlap_point(at(x), options)) end
+        function refused(expected, value, why) assert(value == nil and why == expected, why) end
+        assert(ctx:root():set_position(at(0)))
+        assert(count(1000) == 0)
+        barrier = assert(ctx:spawn_collider({id="wall", shape="capsule", radius=2, height=4,
+            position=at(1000), tag="door", layers=6}))
+        local hit = ctx:overlap_point(at(1000))[1]
+        assert(hit.collider_id == "wall" and hit.tag == "door" and hit.layers == 6)
+        assert(hit.node:collider_identity("wall") == hit.identity)
+        first = hit.identity
+        seen = {[first] = true}
+        assert(barrier:set_position(at(2000)) and count(1000) == 0 and count(2000) == 1)
+        assert(barrier:set_collider_layers("wall", 8) and count(2000, {layers=6}) == 0)
+
+        gate = assert(ctx:spawn_composition({composition="gate", position=at(3000)}))
+        assert(count(3000) == 1 and count(3100) == 1 and count(3100, {roles="solid"}) == 0)
+        assert(gate:node("left"):set_collider_enabled("post", false) and count(3000) == 0)
+        assert(count(2000, {layers=8}) == 1)
+        -- One Collider and the three-Node gate fill the budget.
+        refused("spatial.node_limit", ctx:spawn_collider({id="x", shape="capsule", radius=1, height=2}))
+
+        -- A replacement never equals the destroyed Collider, in the same callback or later.
+        assert(barrier:destroy() and count(2000) == 0)
+        refused("spatial.stale_node", barrier:collider_enabled("wall"))
+        refused("spatial.stale_node", barrier:set_collider_layers("wall", 1))
+        barrier = assert(ctx:spawn_collider({id="wall", shape="capsule", radius=2, height=4,
+            position=at(2000), role="trigger"}))
+        local again = ctx:overlap_point(at(2000), {exclude=first})[1]
+        assert(again.identity ~= first and not seen[again.identity] and again.layers == 1)
+        seen[again.identity] = true
+        assert(gate:destroy() and count(3100) == 0)
+    )");
+    CHECK(context->samples().size() == 1); // Destroyed Nodes leave no overrides behind.
+    invoke(R"(
+        local ctx = __nt_controller_ctx
+        assert(seen[ctx:overlap_point(at(2000))[1].identity])
+        for _, change in ipairs({{layers=0}, {layers=0x100000000}, {role="wall"}, {enabled=1},
+                                 {radius="2"}, {size={x=1,y=1,z=1}}, {layer=1}, {shape="cone"},
+                                 {tag=1}, {y_min=0}}) do
+            local options = {id="bad", shape="capsule", radius=1, height=2}
+            for key, value in pairs(change) do options[key] = value end
+            refused("spatial.invalid_spawn_options", ctx:spawn_collider(options))
+        end
+        refused("spatial.invalid_spawn_options", ctx:spawn_collider({shape="capsule", radius=1, height=2}))
+        for _, change in ipairs({{radius=-1}, {height=1}, {role="containment"}, {tag=""}}) do
+            local options = {id="bad", shape="capsule", radius=1, height=2}
+            for key, value in pairs(change) do options[key] = value end
+            refused("spatial.invalid_collider", ctx:spawn_collider(options))
+        end
+        assert(#ctx:overlap_sphere(at(2000), 1) == 1)
+    )");
+    reject = true;
+    invoke(R"(
+        refused("test.reject_transient", __nt_controller_ctx:spawn_collider(
+            {id="wall", shape="capsule", radius=2, height=4, position=at(1000)}))
+        refused("test.reject_transient", barrier:destroy())
+        assert(count(1000) == 0 and count(2000) == 1)
+    )");
+    CHECK(fixture.session->presentation_state().stage_desired_state() == before);
+    const auto slot = core::TypedSaveSlotId::manual(38);
+    REQUIRE(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}).diagnostics.empty());
+    const auto encoded = fixture.saves.read_slot(slot);
+    REQUIRE(encoded);
+    CHECK(encoded.value().find("nt-transient-") == std::string::npos);
+    CHECK(encoded.value().find("\"wall\"") == std::string::npos);
+    context->retire();
+    CHECK(forest->empty());
+    CHECK(context->samples().empty());
+}
+
 TEST_CASE("Stage Controller transient budget is shared by all mounted owners",
           "[spatial][controller-transients]")
 {

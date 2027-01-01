@@ -101,6 +101,25 @@ def main():
             assert "assets/images/dynamic-image.png" in paths
             assert game["saveContract"] != baseline_hash
 
+        # Transient Colliders and spawned Canvas Compositions add no feature, even through a helper.
+        compositions = root / "records/compositions"
+        compositions.mkdir(exist_ok=True)
+        (compositions / "barrier.yaml").write_text(
+            "id: barrier\nlabel: Barrier\ndata:\n  nodes:\n    - id: post\n      colliders:\n"
+            "        - {id: post, shape: {kind: circle, radius: 8}}\n", encoding="utf-8")
+        helper.write_text('return function(ctx)\n'
+                          '  ctx:spawn_collider({id = "wall", shape = "rectangle", size = {x = 4, y = 4}})\n'
+                          '  ctx:spawn_composition({composition = "barrier"})\nend\n',
+                          encoding="utf-8")
+        invoke("validate")
+        if "--package" in sys.argv[3:]:
+            game, controller, manifest, _ = export()
+            assert controller["inferredDependencies"] == {
+                "compositions": [{"kind": "composition", "id": "barrier"}]}
+            assert "requiresSpatial3D" not in controller
+            assert manifest.get("required_features", []) == []
+            assert any(composition["id"] == "barrier" for composition in game["compositions"])
+
         helper.write_text("return {}\n", encoding="utf-8")
         invoke("validate")
         if "--package" in sys.argv[3:]:

@@ -652,7 +652,8 @@ Only Stage Controllers query them.
 - A shape follows the full ancestor transform, including reflections. Scale that a shape cannot represent,
   such as unequal scale on a circle, fails the query with `spatial.invalid_collider_transform`, but only
   when its filters select that Collider.
-- Colliders are authored data and are never saved.
+- Colliders are authored data and are never saved. A Controller may override `enabled` and `layers`; see
+  [Overlaps, overrides and spawned Colliders](#overlaps-overrides-and-spawned-colliders).
 
 ### Controller world transforms
 
@@ -678,10 +679,30 @@ spawned Compositions, and never another mount. The implementation is
 - Solids and triggers are filled: a ray that starts inside hits at distance 0 with the normal opposite to
   its direction. Containment is only its boundary, hit from either side.
 - Canvas rays ignore Node depth.
-- Queries read logical transforms: transforms written earlier in the same callback count, Reactive
-  Drivers do not.
+- Queries read logical transforms: transforms, Collider overrides, spawns and destroyed Nodes from earlier in
+  the same callback count, Reactive Drivers do not.
 - A `ColliderIdentity` stands for one live Node occurrence and Collider ID. It stays comparable after the
   Node is destroyed and never matches a later one.
+
+### Overlaps, overrides and spawned Colliders
+
+`ctx:overlap_point()`, `overlap_sphere()` and `overlap_box()` share the raycast's mount, filters and identities.
+
+- They default to solids and triggers and return every hit, nearest to the query's center first, then in Stage
+  and Collider order. Touching counts. There are no contact callbacks; Lua keeps its own history.
+- A hit's point is the Collider point closest to the query's center. Every role is filled, containment included,
+  unlike a raycast.
+- Tests are exact for tilted, scaled and mirrored shapes. A box is clipped to an extruded shape's span and
+  projected along its axis, so no shape is approximated.
+- `set_collider_enabled()` and `set_collider_layers()` write `StageControllerSample::colliders`, which merges per
+  field like other disposable Controller channels. They reach only the Controller's own subtree and are
+  independent of visibility. Shape, role and tag are fixed.
+- `spawn_collider()` and Colliders in spawned Compositions use the ordinary transient Node budgets. A spawned
+  World containment polygon follows the authored pitch and roll rule.
+- `StageColliderQuery` keeps evaluated matrices across spawns and destruction. A transform write drops only the
+  moved Node's subtree, and a filter write drops none.
+- Overrides and spawned Colliders are never saved, and none of this implies `spatial-3d`. Rebuild a lasting
+  change, such as an open door, from committed state.
 
 ### Controller output queries
 

@@ -415,6 +415,98 @@ for _, direction in ipairs({{x = 0, y = 0, z = 0}, {x = 1, y = 0}, {x = 1/0, y =
 end
 )lua"));
 
+    REQUIRE(run(R"lua(
+local ctx = __nt_controller_ctx
+local rig = ctx:root()
+local arm = rig:node("arm")
+assert(rig:set_position({x = 7, y = 0, z = 0}) and rig:set_scale({x = 1, y = 1, z = 1}))
+local function names(hits)
+    local ids = {}
+    for i, hit in ipairs(hits) do ids[i] = hit.collider_id end
+    return table.concat(ids, " ")
+end
+local at = {x = 7, y = 0, z = 0}
+
+-- Solids and triggers by default, nearest first, then Collider order for the coincident pair.
+local hits = ctx:overlap_sphere(at, 2.5)
+assert(names(hits) == "body panel zone")
+assert(hits[1].distance == 0 and hits[1].identity == body and hits[1].node:position().x == 7)
+assert(hits[2].identity == panel and hits[2].node == nil and hits[2].tag == "door")
+assert(hits[2].distance == 2 and hits[2].point.x == 9 and hits[2].normal.x == -1)
+assert(hits[3].role == "trigger" and hits[3].layers == 4 and hits[3].tag == nil)
+assert(names(ctx:overlap_sphere(at, 2.5, {roles = "trigger"})) == "zone")
+assert(names(ctx:overlap_sphere(at, 2.5, {exclude = {body, panel}})) == "zone")
+assert(#ctx:overlap_sphere(at, 2.5, {layers = 0}) == 0)
+assert(names(ctx:overlap_point({x = 10, y = 0, z = 0})) == "panel zone")
+assert(names(ctx:overlap_box(at, {x = 4.2, y = 1, z = 1})) == "body panel zone")
+assert(names(ctx:overlap_box(at, {x = 3.8, y = 1, z = 1})) == "body")
+
+-- Overrides reach the next query, through any query kind, and never grant access to a sibling.
+assert(rig:collider_enabled("body") == true and rig:collider_layers("body") == 1)
+assert(rig:set_collider_enabled("body", false) and rig:collider_enabled("body") == false)
+assert(names(ctx:overlap_point(at)) == "")
+assert(rig:set_visible(false) and rig:collider_enabled("body") == false)
+assert(rig:set_collider_enabled("body", true) and rig:set_collider_layers("body", 0xFFFFFFFF))
+assert(ctx:overlap_point(at, {layers = 0x40000000})[1].layers == 0xFFFFFFFF)
+assert(ctx:raycast(at, {x = 1, y = 0, z = 0}, {layers = 2}).identity == body)
+assert(rig:set_collider_layers("body", 1) and arm:set_collider_enabled("hand", false))
+
+-- Filters come before the transform check: an unselected bad transform is harmless.
+assert(rig:set_scale({x = 1, y = 2, z = 1}))
+assert(names(ctx:overlap_sphere(at, 2.5, {exclude = body})) == "panel zone")
+local bad, code = ctx:overlap_sphere(at, 2.5)
+assert(bad == nil and code == "spatial.invalid_collider_transform")
+assert(rig:set_collider_enabled("body", false) and #ctx:overlap_sphere(at, 2.5) == 2)
+assert(rig:set_collider_enabled("body", true) and rig:set_scale({x = 1, y = 1, z = 1}))
+
+local function refused(reason, value, why) assert(value == nil and why == reason, why) end
+for _, layers in ipairs({0, -1, 0x100000000, 1.5, "1", true}) do
+    refused("spatial.invalid_collider_layers", rig:set_collider_layers("body", layers))
+end
+refused("spatial.invalid_collider_enabled", rig:set_collider_enabled("body", 1))
+refused("spatial.unknown_collider", rig:set_collider_enabled("hand", false))
+refused("spatial.unknown_collider", rig:set_collider_layers("panel", 1))
+refused("spatial.unknown_collider", rig:collider_layers())
+refused("spatial.unknown_collider", rig:collider_enabled("nope"))
+refused("spatial.invalid_overlap", ctx:overlap_point({x = 0, y = 0}))
+refused("spatial.invalid_overlap", ctx:overlap_sphere(at, 0))
+refused("spatial.invalid_overlap", ctx:overlap_sphere(at, 1/0))
+refused("spatial.invalid_overlap", ctx:overlap_box(at, {x = 1, y = 1, z = 0}))
+refused("spatial.invalid_query_options", ctx:overlap_point(at, {max_distance = 1}))
+refused("spatial.invalid_query_options", ctx:overlap_sphere(at, 1, {roles = "wall"}))
+held = arm
+)lua"));
+    // The override lives in the disposable sample beside the Controller's other writes.
+    const auto hand = core::ColliderId::create("hand").value();
+    const auto& written = context->samples().at(core::StageOccurrenceId::from_number(2));
+    CHECK(written.colliders.at(hand) == core::ColliderOverride{.enabled = false});
+
+    // Another Controller sees it through the merged samples, and its own writes win per field.
+    script::ControllerSamples merged = context->samples();
+    script::merge_controller_samples(merged, {{core::StageOccurrenceId::from_number(2),
+                                               {.colliders = {{hand, {.layers = 64}}}}}});
+    CHECK(merged.at(core::StageOccurrenceId::from_number(2)).colliders.at(hand) ==
+          core::ColliderOverride{false, 64});
+    core::StageEvaluationSamples observed;
+    observed.controllers = merged;
+    auto watcher = std::make_shared<script::StageControllerContext>(
+        core::StageOccurrenceId::from_number(3), &harness.project());
+    const auto watched = scripts.invoke_controller_callback(environment.value(),
+                                                            {.source = R"lua(
+local ctx = __nt_controller_ctx
+local at = {x = 7, y = 4, z = 0}
+assert(#ctx:overlap_point(at) == 0)
+local value, why = held:set_collider_enabled("hand", true)
+assert(value == nil and why == "spatial.stale_node")
+assert(ctx:root():node("arm") == nil)
+)lua",
+                                                             .chunk_name = "controller-watcher"},
+                                                            harness.issuer(), std::nullopt, watcher,
+                                                            &snapshot, &observed);
+    if (!watched)
+        UNSCOPED_INFO(watched.error().message);
+    CHECK(watched);
+
     // The wall is replaced by a new occurrence of the same authored Node, and the Stage becomes
     // a Canvas, where z is optional.
     yard.space = core::StageSpace::Canvas2D;
@@ -427,7 +519,11 @@ local hit = ctx:raycast({x = 0, y = 0}, {x = 1, y = 0}, {layers = 0x80000000})
 assert(hit.collider_id == "panel" and hit.identity ~= panel and panel == panel)
 assert(ctx:raycast({x = 0, y = 0}, {x = 1, y = 0}, {exclude = panel, layers = 0x80000000}))
 assert(ctx:root():collider_identity("body") == body)
-local value, reason = ctx:raycast({x = 0, y = 0}, {x = 1, y = 0, z = 1})
+assert(ctx:overlap_point({x = 10, y = 0}, {exclude = panel})[1].identity == hit.identity)
+assert(#ctx:overlap_box({x = 10, y = 0}, {x = 1, y = 1}) == 2)
+local value, reason = ctx:overlap_box({x = 10, y = 0}, {x = 1, y = 1, z = 1})
+assert(value == nil and reason == "spatial.invalid_overlap")
+value, reason = ctx:raycast({x = 0, y = 0}, {x = 1, y = 0, z = 1})
 assert(value == nil and reason == "spatial.invalid_ray")
 )lua"));
 }

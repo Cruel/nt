@@ -2065,6 +2065,14 @@ private:
     Diagnostics m_errors;
 };
 
+bool defines_containment(const decltype(StageNode::attachments)& attachments)
+{
+    return std::ranges::any_of(attachments, [](const auto& item) {
+        const auto* collider = std::get_if<Collider>(&item);
+        return collider && collider->role == ColliderRole::Containment;
+    });
+}
+
 SavedStageNodeKey project_key(const StageNodeKey& key, const SavedPresentationOwner& owner)
 {
     return SavedStageNodeKey{owner, key.mount.slot, key.address};
@@ -2132,6 +2140,25 @@ prepare_stage_transient_subtree(const SpatialDefinitions& definitions, const Mou
         if (!stage_surface_uses(entry.effective().attachments).empty())
             return fail<StageTransientSubtree>("spatial.transient_surface",
                                                "Transient subtrees cannot show Stage outputs");
+
+    if (stage.space == StageSpace::World3D) {
+        // As for authored Stages, by authored rotations. Later transform writes may still tilt it.
+        bool tilted = false;
+        for (auto at = std::optional{parent}; at && !tilted;) {
+            const auto found = std::ranges::find(stage.nodes, *at, &MountedStageNode::occurrence);
+            tilted = has_pitch_or_roll(found->authored_transform.rotation);
+            at = found->parent;
+        }
+        std::vector<bool> tilts;
+        for (const auto& entry : expanded.value()) {
+            tilts.push_back((entry.parent_index ? tilts[*entry.parent_index] : tilted) ||
+                            has_pitch_or_roll(entry.effective().transform.rotation));
+            if (tilts.back() && defines_containment(entry.effective().attachments))
+                return fail<StageTransientSubtree>(
+                    "spatial.tilted_containment",
+                    "A transient containment Collider and its parents must stay upright");
+        }
+    }
 
     StageTransientSubtree subtree;
     subtree.nodes.reserve(expanded.value().size());
@@ -4411,10 +4438,7 @@ Result<void, Diagnostics> validate_stage_definition(const SpatialDefinitions& de
     const auto& nodes = expanded.value();
     if (stage.space == StageSpace::World3D)
         for (const auto& node : nodes) {
-            if (std::ranges::none_of(node.effective().attachments, [](const auto& item) {
-                    const auto* collider = std::get_if<Collider>(&item);
-                    return collider && collider->role == ColliderRole::Containment;
-                }))
+            if (!defines_containment(node.effective().attachments))
                 continue;
             for (const auto* at = &node; at;
                  at = at->parent_index ? &nodes[*at->parent_index] : nullptr)

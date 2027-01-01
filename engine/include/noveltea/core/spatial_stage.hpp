@@ -1779,6 +1779,7 @@ struct StageControllerSample {
     TransformOverride transform = {};
     std::optional<bool> visible = std::nullopt;
     std::map<InputRegionId, bool> region_admission = {};
+    std::map<ColliderId, ColliderOverride> colliders = {};
     std::optional<double> opacity = std::nullopt;
     std::optional<double> text_reveal = std::nullopt;
     std::optional<std::string> text_content = std::nullopt;
