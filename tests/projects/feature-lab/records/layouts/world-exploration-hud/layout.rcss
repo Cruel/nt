@@ -13,6 +13,7 @@ body { width: 100%; height: 100%; font-family: Liberation Sans; color: #eef5f6; 
 #exploration-controls button { display: inline-block; margin-right: 8px; padding: 10px 14px; background-color: #2b3f52; border: 1px #52798a; pointer-events: auto; }
 #exploration-help, #exploration-help-locked { position: absolute; right: 220px; bottom: 76px; font-size: 16px; }
 #exploration-prompt { position: absolute; margin-left: -80px; width: 160px; padding: 6px; text-align: center; font-size: 16px; background-color: rgba(7, 16, 24, 200); border: 1px #52798a; }
+#exploration-room, #exploration-help, #exploration-prompt { pointer-events: none; }
 #exploration-prompt.ready { border-color: #ffd27f; }
 #exploration-reticle { position: absolute; left: 50%; top: 50%; margin-left: -4px; margin-top: -4px; width: 8px; height: 8px; border-radius: 4px; background-color: #eef5f6; }
 #exploration-reticle.ready { background-color: #ffd27f; }
