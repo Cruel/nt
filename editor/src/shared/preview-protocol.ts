@@ -1901,7 +1901,7 @@ const dialogueSpeechScrubSchema = z
             id: entityIdSchema,
             start: scrubBoundary,
             end: scrubBoundary.optional(),
-          order: z.number().int().nonnegative().safe(),
+            order: z.number().int().nonnegative().safe(),
             expressionId: entityIdSchema,
             weight: z.number().min(0).max(1),
           })

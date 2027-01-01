@@ -63,7 +63,7 @@
       "evidence": "src/renderer/test/comfyui-workflows-editor.test.tsx"
     },
     "dialogues": {
-      "disposition": "native fields; semantic dialogue graph edits and automatic validated atomic Model playback cue commits",
+      "disposition": "native fields; semantic dialogue graph edits, automatic validated atomic Model playback cue commits, and focused speech-scrub preview controls",
       "evidence": "src/renderer/test/dialogue-editor.test.tsx"
     },
     "interactables": {
@@ -311,10 +311,14 @@
       "onCuePositionChange": 1,
       "onDiscardTrack": 1,
       "onFocus": 1,
+      "onFocusedDocumentApplied": 1,
+      "onFocusedDocumentFailure": 1,
       "onImportSidecar": 1,
+      "onLease": 1,
       "onMoveBlock": 1,
       "onPlace": 1,
       "onRemove": 1,
+      "onScrub": 1,
       "onSelectBlock": 1,
       "onSelectCue": 2,
       "onSelectionChange": 1,

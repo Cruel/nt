@@ -266,8 +266,9 @@ describe('DialogueEditor', () => {
     );
     const waveform = within(screen.getByTestId('speech-waveform-editor'));
     const user = userEvent.setup();
-    await user.click(waveform.getByRole('combobox', { name: 'Reveal mode' }));
-    await user.click(screen.getByRole('option', { name: 'Click-ahead' }));
+    waveform.getByRole('combobox', { name: 'Reveal mode' }).focus();
+    await user.keyboard('{ArrowDown}');
+    await user.click(await screen.findByRole('option', { name: 'Click-ahead' }));
     const lane = waveform.getByRole('slider', { name: 'Scrub speech playhead' });
     vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 80));
     fireEvent.pointerDown(lane, { button: 0, clientX: 40 });

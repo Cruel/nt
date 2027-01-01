@@ -833,6 +833,14 @@ export function SpeechWaveformEditor({
   );
   const revealedText = units.slice(0, revealedInSpan).join('');
   const unrevealedText = units.slice(revealedInSpan).join('');
+  const revealModeItems = useMemo(
+    () => [
+      { value: 'ordinary', label: t('speechWaveform.revealModes.ordinary') },
+      { value: 'instant', label: t('speechWaveform.revealModes.instant') },
+      { value: 'click-ahead', label: t('speechWaveform.revealModes.clickAhead') },
+    ],
+    [t],
+  );
 
   return (
     <section
@@ -1093,22 +1101,19 @@ export function SpeechWaveformEditor({
             {t('speechWaveform.markers.delete')}
           </Button>
           <Select
+            items={revealModeItems}
             value={revealMode}
             onValueChange={(value) => setRevealMode(value as SpeechRevealMode)}
           >
             <SelectTrigger aria-label={t('speechWaveform.revealMode')}>
-              <SelectValue>
-                {t(
-                  `speechWaveform.revealModes.${revealMode === 'click-ahead' ? 'clickAhead' : revealMode}`,
-                )}
-              </SelectValue>
+              <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="ordinary">{t('speechWaveform.revealModes.ordinary')}</SelectItem>
-              <SelectItem value="instant">{t('speechWaveform.revealModes.instant')}</SelectItem>
-              <SelectItem value="click-ahead">
-                {t('speechWaveform.revealModes.clickAhead')}
-              </SelectItem>
+              {revealModeItems.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>
