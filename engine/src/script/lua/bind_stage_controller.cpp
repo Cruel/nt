@@ -948,8 +948,14 @@ int set_collider_layers(lua_State* state)
     return 1;
 }
 
+struct ColliderQueryFields {
+    double* maximum_distance = nullptr;
+    core::StageMovement* movement = nullptr; // Takes the slide limit and no roles.
+    bool height = false;                     // Movement only.
+};
+
 bool collider_query_options(lua_State* state, int index, core::ColliderFilter& filter,
-                            double* maximum_distance)
+                            const ColliderQueryFields& fields)
 {
     if (lua_isnoneornil(state, index))
         return true;
@@ -965,7 +971,7 @@ bool collider_query_options(lua_State* state, int index, core::ColliderFilter& f
                 const auto layers = layer_mask(state, value);
                 valid = layers.has_value();
                 filter.layers = layers.value_or(0);
-            } else if (key == "roles") {
+            } else if (key == "roles" && !fields.movement) {
                 filter.roles = 0;
                 valid = one_or_many(
                     state, value, [&](int at) { return add_query_role(state, at, filter.roles); });
@@ -973,10 +979,22 @@ bool collider_query_options(lua_State* state, int index, core::ColliderFilter& f
                 valid = one_or_many(state, value, [&](int at) {
                     return add_query_exclusion(state, at, filter.excluded);
                 });
-            } else if (key == "max_distance" && maximum_distance) {
-                *maximum_distance =
-                    lua_type(state, value) == LUA_TNUMBER ? lua_tonumber(state, value) : -1;
-                valid = std::isfinite(*maximum_distance) && *maximum_distance >= 0;
+            } else if (key == "max_distance" && fields.maximum_distance) {
+                auto& distance = *fields.maximum_distance;
+                distance = lua_type(state, value) == LUA_TNUMBER ? lua_tonumber(state, value) : -1;
+                valid = std::isfinite(distance) && distance >= 0;
+            } else if (key == "max_slides" && fields.movement) {
+                const auto slides = lua_type(state, value) == LUA_TNUMBER
+                                        ? lua_tointegerx(state, value, nullptr)
+                                        : 0;
+                valid = slides >= 1 && slides <= lua_Integer{core::max_movement_slides};
+                if (valid)
+                    fields.movement->max_slides = static_cast<unsigned>(slides);
+            } else if ((key == "y_min" || key == "y_max") && fields.height) {
+                const auto offset = number(state, value);
+                valid = offset.has_value();
+                (key == "y_min" ? fields.movement->y_min : fields.movement->y_max) =
+                    offset.value_or(0);
             }
         }
         lua_settop(state, value - 1);
@@ -985,7 +1003,7 @@ bool collider_query_options(lua_State* state, int index, core::ColliderFilter& f
             return false;
         }
     }
-    return true;
+    return !fields.movement || fields.movement->y_min <= fields.movement->y_max;
 }
 
 void push_collider_hit(lua_State* state, const ContextHandle& handle,
@@ -1032,7 +1050,7 @@ int raycast(lua_State* state)
             return rejected(state, "spatial.invalid_ray");
         core::ColliderRay ray{*origin, *direction, std::numeric_limits<double>::infinity()};
         core::ColliderFilter filter;
-        if (!collider_query_options(state, 4, filter, &ray.maximum_distance))
+        if (!collider_query_options(state, 4, filter, {.maximum_distance = &ray.maximum_distance}))
             return rejected(state, "spatial.invalid_query_options");
         result = handle->context->raycast(ray, filter);
     }
@@ -1083,7 +1101,7 @@ template<OverlapKind Kind> int overlap(lua_State* state)
         core::ColliderFilter filter;
         filter.roles = core::collider_role_bit(core::ColliderRole::Solid) |
                        core::collider_role_bit(core::ColliderRole::Trigger);
-        if (!collider_query_options(state, Kind == OverlapKind::Point ? 3 : 4, filter, nullptr))
+        if (!collider_query_options(state, Kind == OverlapKind::Point ? 3 : 4, filter, {}))
             return rejected(state, "spatial.invalid_query_options");
         result = handle->context->overlap(volume, filter);
     }
@@ -1097,6 +1115,56 @@ template<OverlapKind Kind> int overlap(lua_State* state)
         push_collider_hit(state, *handle, hits[i]);
         lua_rawseti(state, -2, static_cast<lua_Integer>(i + 1));
     }
+    return 1;
+}
+
+int move_and_slide(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    const auto space = handle ? handle->context->stage_space() : std::nullopt;
+    if (!space)
+        return rejected(state, "spatial.invalid_controller_context");
+    luaL_checkstack(state, 14, nullptr);
+    const bool canvas = *space == core::StageSpace::Canvas2D;
+    const auto origin = query_vector(state, 2, canvas);
+    const auto delta = query_vector(state, 3, canvas);
+    const auto radius = number(state, 4);
+    if (!origin || !delta || !radius || !(*radius > 0) || (!canvas && delta->y != 0))
+        return rejected(state, "spatial.invalid_movement");
+    std::optional<core::StageMovementResult> result;
+    {
+        core::StageMovement movement{.origin = *origin, .delta = *delta, .radius = *radius};
+        core::ColliderFilter filter;
+        if (!collider_query_options(state, 5, filter, {.movement = &movement, .height = !canvas}))
+            return rejected(state, "spatial.invalid_query_options");
+        result = handle->context->move_and_slide(movement, filter);
+    }
+    if (!result)
+        return rejected(state, "spatial.invalid_controller_context");
+    if (std::holds_alternative<core::InvalidColliderTransform>(*result))
+        return rejected(state, "spatial.invalid_collider_transform");
+    if (std::holds_alternative<core::NonplanarStageCollider>(*result))
+        return rejected(state, "spatial.nonplanar_collider");
+    if (std::holds_alternative<core::ColliderBudgetExceeded>(*result))
+        return rejected(state, "spatial.query_budget_exceeded");
+    const auto& outcome = std::get<core::StageMovementOutcome>(*result);
+    lua_createtable(state, 0, 6);
+    push_vec(state, outcome.position);
+    lua_setfield(state, -2, "position");
+    push_vec(state, outcome.travel);
+    lua_setfield(state, -2, "travel");
+    push_vec(state, outcome.remainder);
+    lua_setfield(state, -2, "remainder");
+    lua_pushboolean(state, outcome.blocked);
+    lua_setfield(state, -2, "blocked");
+    lua_pushboolean(state, outcome.invalid_start);
+    lua_setfield(state, -2, "invalid_start");
+    lua_createtable(state, static_cast<int>(outcome.contacts.size()), 0);
+    for (std::size_t i = 0; i < outcome.contacts.size(); ++i) {
+        push_collider_hit(state, *handle, outcome.contacts[i]);
+        lua_rawseti(state, -2, static_cast<lua_Integer>(i + 1));
+    }
+    lua_setfield(state, -2, "contacts");
     return 1;
 }
 
@@ -4147,6 +4215,15 @@ StageControllerContext::overlap(const core::ColliderVolume& volume,
                  : std::nullopt;
 }
 
+std::optional<core::StageMovementResult>
+StageControllerContext::move_and_slide(const core::StageMovement& movement,
+                                       const core::ColliderFilter& filter)
+{
+    auto* query = collider_query();
+    return query ? std::optional{query->move_and_slide(movement, filter, collider_transform())}
+                 : std::nullopt;
+}
+
 void StageControllerContext::invalidate_geometry() noexcept
 {
     m_worlds.clear();
@@ -5241,6 +5318,7 @@ void bind_stage_controller_context(lua_State* state, int environment,
                                                {"overlap_point", overlap<OverlapKind::Point>},
                                                {"overlap_sphere", overlap<OverlapKind::Sphere>},
                                                {"overlap_box", overlap<OverlapKind::Box>},
+                                               {"move_and_slide", move_and_slide},
                                                {"viewport", viewport},
                                                {"world_to_screen", world_to_screen},
                                                {"screen_to_ray", screen_to_ray},

@@ -50,6 +50,31 @@ using StageColliderRayResult =
 using StageColliderOverlapResult =
     std::variant<std::vector<StageColliderHit>, InvalidColliderTransform>;
 
+// A circle moving across the Stage plane: Canvas XY, or World XZ with a horizontal `delta`.
+struct StageMovement {
+    Vec3 origin;
+    Vec3 delta;
+    float radius;               // Positive.
+    float y_min = 0, y_max = 0; // World only, ordered, from `origin.y`.
+    unsigned max_slides = default_movement_slides;
+};
+
+struct StageMovementOutcome {
+    Vec3 position;
+    Vec3 travel;
+    Vec3 remainder;
+    std::vector<StageColliderHit> contacts = {}; // In the order met; distance is along the path.
+    bool blocked = false;
+    bool invalid_start = false;
+    std::size_t work = 0; // Against `max_planar_work`.
+};
+struct NonplanarStageCollider {
+    StageColliderKey collider;
+};
+struct ColliderBudgetExceeded {};
+using StageMovementResult = std::variant<StageMovementOutcome, InvalidColliderTransform,
+                                         NonplanarStageCollider, ColliderBudgetExceeded>;
+
 // Colliders of one physical Stage mount. Nodes come in Stage order and must outlive this object or
 // the next rebuild.
 // World matrices are evaluated only for selected Colliders and kept until they are invalidated.
@@ -73,6 +98,11 @@ public:
     [[nodiscard]] StageColliderOverlapResult overlap(const ColliderVolume& volume,
                                                      const ColliderFilter& filter,
                                                      const WorldTransform& transform);
+    // Where the mover would end up; nothing is moved. Only solids obstruct, whatever
+    // `filter.roles`.
+    [[nodiscard]] StageMovementResult move_and_slide(const StageMovement& movement,
+                                                     ColliderFilter filter,
+                                                     const WorldTransform& transform);
 
 private:
     struct Entry {
@@ -88,6 +118,9 @@ private:
         bool evaluated = false;
         std::optional<Mat4> world = std::nullopt;
     };
+    // Calls `use(entry, occurrence, matrix)` for selected Colliders until it returns false.
+    template<class Use>
+    void select(const ColliderFilter& filter, const WorldTransform& transform, const Use& use);
     // Calls `test(collider, matrix)` for selected Colliders and `accept` for its hits.
     template<class Test, class Accept>
     std::optional<InvalidColliderTransform> visit(const ColliderFilter& filter,

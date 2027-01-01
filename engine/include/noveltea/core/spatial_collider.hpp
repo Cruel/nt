@@ -2,6 +2,7 @@
 #ifndef NOVELTEA_CORE_SPATIAL_COLLIDER_HPP
 #define NOVELTEA_CORE_SPATIAL_COLLIDER_HPP
 
+#include "noveltea/core/planar_movement.hpp"
 #include "noveltea/core/spatial_math.hpp"
 #include "noveltea/core/strong_id.hpp"
 
@@ -116,6 +117,23 @@ struct ColliderVolume {
 // surface.
 [[nodiscard]] ColliderQueryResult overlap_collider(const Collider& collider, ColliderSpace space,
                                                    const Mat4& world, const ColliderVolume& volume);
+
+// World heights a mover occupies. Ignored on Canvas.
+struct VerticalSpan {
+    double low = 0, high = 0;
+};
+
+// A World box, capsule, cylinder or prism whose local Y is not vertical.
+struct NonplanarCollider {};
+using ColliderFootprintResult =
+    std::variant<std::monostate, PlanarFootprint, IncompatibleColliderTransform, NonplanarCollider>;
+
+// What a mover within `span` has to walk around: for spheres and upright capsules, their largest
+// section inside it. Empty when the shape is above or below. `elevation` is the preferred height of
+// contacts.
+[[nodiscard]] ColliderFootprintResult collider_footprint(const Collider& collider,
+                                                         ColliderSpace space, const Mat4& world,
+                                                         VerticalSpan span, double elevation);
 
 } // namespace noveltea::core
 

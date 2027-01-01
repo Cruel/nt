@@ -455,6 +455,31 @@
           "description": "Like `overlap_sphere`, for a box along the Stage axes with the full, positive `size` `{x, y, z}`. Canvas Stages take `{x, y}`. Errors: `spatial.invalid_overlap`, `spatial.invalid_query_options` and `spatial.invalid_collider_transform`."
         },
         {
+          "name": "move_and_slide",
+          "params": [
+            {
+              "name": "origin",
+              "type": "table"
+            },
+            {
+              "name": "delta",
+              "type": "table"
+            },
+            {
+              "name": "radius",
+              "type": "number"
+            },
+            {
+              "name": "options",
+              "type": "MovementOptions",
+              "optional": true
+            }
+          ],
+          "returnConvention": "query",
+          "authority": "any",
+          "description": "Sweeps a circle from `origin` by `delta` against the solid Colliders of the caller's mounted Stage, slides along what it meets and returns a `MovementResult`. It never moves a Node; pass `position` to `set_position` yourself. The circle moves in XY on a Canvas Stage, where `z` is optional and must be 0, and in XZ on a World Stage, where `delta.y` must be 0. Triggers and containment do not stop it. Errors: `spatial.invalid_movement`, `spatial.invalid_query_options`, `spatial.invalid_controller_context`, `spatial.invalid_collider_transform`, `spatial.nonplanar_collider` when a selected World box, capsule, cylinder or prism is not upright, and `spatial.query_budget_exceeded` when the geometry needs too much work."
+        },
+        {
           "name": "viewport",
           "params": [
             {
@@ -2442,6 +2467,121 @@
           "name": "distance",
           "type": "number",
           "description": "Distance from the query's center to `point`; 0 when the center is inside."
+        },
+        {
+          "name": "node",
+          "type": "ControllerNode|nil",
+          "description": "The Node, only when it belongs to this Controller's subtree."
+        }
+      ]
+    },
+    "MovementOptions": {
+      "description": "`move_and_slide` options. An unknown field or wrong type returns `spatial.invalid_query_options`.",
+      "fields": [
+        {
+          "name": "layers",
+          "type": "integer",
+          "description": "Bit mask from 0 to 0xFFFFFFFF. A Collider matches on any shared bit. Omit it to select every layer; 0 selects none."
+        },
+        {
+          "name": "exclude",
+          "type": "ColliderIdentity|ColliderIdentity[]",
+          "description": "Colliders to ignore."
+        },
+        {
+          "name": "y_min",
+          "type": "number",
+          "description": "World Stages only. Bottom of the mover as an offset from `origin.y`. Defaults to 0."
+        },
+        {
+          "name": "y_max",
+          "type": "number",
+          "description": "World Stages only. Top of the mover as an offset from `origin.y`, not below `y_min`. Defaults to 0. Without both, only solids at the height of `origin` obstruct."
+        },
+        {
+          "name": "max_slides",
+          "type": "integer",
+          "description": "Contacts to handle before stopping, from 1 to 8. Defaults to 4; 1 stops at the first contact."
+        }
+      ]
+    },
+    "MovementResult": {
+      "description": "Result of `move_and_slide`. Vectors are `{x, y, z}` in Stage space.",
+      "fields": [
+        {
+          "name": "position",
+          "type": "table",
+          "description": "Where the mover ends. `origin` when the start is invalid."
+        },
+        {
+          "name": "travel",
+          "type": "table",
+          "description": "`position` minus `origin`. A mover that started touching a solid is also eased out to the resting gap."
+        },
+        {
+          "name": "remainder",
+          "type": "table",
+          "description": "`delta` minus `travel` when blocked, otherwise zero."
+        },
+        {
+          "name": "blocked",
+          "type": "boolean",
+          "description": "Whether a solid stopped or redirected the move, or the start is invalid."
+        },
+        {
+          "name": "invalid_start",
+          "type": "boolean",
+          "description": "Whether the mover already overlaps a solid. It then stays at `origin` and `contacts` is empty."
+        },
+        {
+          "name": "contacts",
+          "type": "MovementContact[]",
+          "description": "Solids met, in order."
+        }
+      ]
+    },
+    "MovementContact": {
+      "description": "One entry of `contacts` in a `MovementResult`. A Collider can appear more than once.",
+      "fields": [
+        {
+          "name": "identity",
+          "type": "ColliderIdentity",
+          "description": "Stable key of the hit Collider."
+        },
+        {
+          "name": "collider_id",
+          "type": "string",
+          "description": "Authored Collider ID."
+        },
+        {
+          "name": "tag",
+          "type": "string|nil",
+          "description": "Authored tag."
+        },
+        {
+          "name": "layers",
+          "type": "integer",
+          "description": "Layer mask, including Controller writes."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Always `solid`."
+        },
+        {
+          "name": "point",
+          "type": "table",
+          "description": "Touched point of the Collider as `{x, y, z}` in Stage space. In World its height lies within the mover."
+        },
+        {
+          "name": "normal",
+          "type": "table",
+          "description": "Unit `{x, y, z}` from the Collider toward the mover, in the plane of movement."
+        },
+        {
+          "name": "distance",
+          "type": "number",
+          "description": "Distance traveled before this contact."
         },
         {
           "name": "node",

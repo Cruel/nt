@@ -89,6 +89,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/session_operation_id.hpp
     engine/include/noveltea/core/session_random.hpp
     engine/include/noveltea/core/session_state.hpp
+    engine/include/noveltea/core/planar_movement.hpp
     engine/include/noveltea/core/spatial_collider.hpp
     engine/include/noveltea/core/spatial_math.hpp
     engine/include/noveltea/core/stereo_gain.hpp
@@ -159,6 +160,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/src/core/runtime_user_settings.cpp
     engine/src/core/save_state.cpp
     engine/src/core/session_state.cpp
+    engine/src/core/planar_movement.cpp
     engine/src/core/spatial_collider.cpp
     engine/src/core/spatial_math.cpp
     engine/src/vrm/humanoid.cpp

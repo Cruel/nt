@@ -95,6 +95,28 @@ return controller
 - A `containment` polygon is a filled area for overlaps, but only its boundary for raycasts.
 - `overlap_box` takes the full size and follows the Stage axes. Canvas Stages use circles and rectangles.
 
+## Walking with collisions
+
+`ctx:move_and_slide(origin, delta, radius, options)` moves a circle past `solid` Colliders and returns where it ends. It does not move a Node. `origin` is in Stage space, so this works as written for a Node whose parents have no transform:
+
+```lua
+function controller.on_update(ctx, dt)
+    local rig = ctx:root()
+    local move, err = ctx:move_and_slide(rig:position(), {x = 0, y = 0, z = -2 * dt}, 0.3, {
+        y_min = 0.1,
+        y_max = 1.8,
+        exclude = rig:collider_identity("body"),
+    })
+    if move then rig:set_position(move.position) end
+end
+```
+
+- It moves in XZ on a World Stage (`delta.y` must be 0) and in XY on a Canvas Stage (leave `z` out or 0).
+- On a World Stage pass `y_min` and `y_max`, offsets from `origin.y`, for the mover's height. Without them only solids at exactly that height block, and a wall that starts at floor level does not block a mover at floor level.
+- Exclude the mover's own Colliders, or it starts inside itself. `invalid_start` means it overlaps a solid and stayed put.
+- `contacts` lists the solids it met, with the fields of other Collider hits. `blocked` is true if there were any.
+- Triggers and `containment` polygons do not block. Keep solid World shapes upright, or filter them out: a tilted box, capsule, cylinder or polygon returns `spatial.nonplanar_collider`.
+
 ## Opening doors and temporary barriers
 
 - `node:set_collider_enabled(id, enabled)` and `node:set_collider_layers(id, mask)` change a Collider in this controller's own subtree. `collider_enabled` and `collider_layers` read it back. Hiding a Node does not disable its Colliders.

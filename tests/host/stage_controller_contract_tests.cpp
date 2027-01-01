@@ -476,6 +476,61 @@ refused("spatial.invalid_query_options", ctx:overlap_point(at, {max_distance = 1
 refused("spatial.invalid_query_options", ctx:overlap_sphere(at, 1, {roles = "wall"}))
 held = arm
 )lua"));
+    // Only a shape with an upright axis can be nonplanar.
+    std::get<core::Collider>(yard.nodes[1].attachments[0]).shape = {
+        .kind = core::ColliderShapeKind::Box, .size = {1, 1, 1}};
+    REQUIRE(run(R"lua(
+local ctx = __nt_controller_ctx
+local rig = ctx:root()
+assert(rig:set_position({x = 0, y = 0, z = 0}))
+local origin, right = {x = 0, y = 0, z = 0}, {x = 20, y = 0, z = 1}
+local function close(a, b) return math.abs(a - b) < 1e-4 end
+
+-- The mover's own Collider and the sibling panel. The trigger on the same Node never counts.
+assert(ctx:move_and_slide(origin, right, 0.5).invalid_start)
+local move = ctx:move_and_slide(origin, right, 0.5, {exclude = body, max_slides = 1})
+assert(move.blocked and not move.invalid_start and #move.contacts == 1)
+local contact = move.contacts[1]
+assert(contact.identity == panel and contact.collider_id == "panel" and contact.node == nil)
+assert(contact.tag == "door" and contact.role == "solid" and contact.layers == 0x80000000)
+assert(contact.point.y == 0 and contact.normal.x < 0 and contact.distance > 8)
+assert(move.position.y == 0 and move.travel.x == move.position.x)
+assert(close(move.remainder.x, 20 - move.travel.x) and close(move.remainder.z, 1 - move.travel.z))
+assert(rig:position().x == 0)
+assert(ctx:move_and_slide(origin, right, 0.5, {exclude = {body, panel}}).position.x == 20)
+assert(not ctx:move_and_slide(origin, right, 0.5, {layers = 0}).blocked)
+
+-- Heights are offsets, and transforms written in this callback count.
+local high = {x = 0, y = 5, z = 0}
+assert(not ctx:move_and_slide(high, right, 0.5, {layers = 0x80000000}).blocked)
+assert(ctx:move_and_slide(high, right, 0.5, {layers = 0x80000000, y_min = -5, y_max = 0}).blocked)
+assert(rig:set_position({x = 5, y = 0, z = 0}))
+local own = ctx:move_and_slide(origin, right, 0.5, {layers = 1}).contacts[1]
+assert(own.identity == body and own.node:position().x == 5)
+
+local function refused(reason, value, why) assert(value == nil and why == reason, why) end
+assert(rig:set_scale({x = 1, y = 2, z = 1}))
+refused("spatial.invalid_collider_transform", ctx:move_and_slide(origin, right, 0.5))
+assert(rig:set_scale({x = 1, y = 1, z = 1}))
+local arm = rig:node("arm")
+assert(arm:set_collider_enabled("hand", true))
+assert(not ctx:move_and_slide(origin, right, 0.5, {layers = 2}).blocked)
+assert(arm:set_rotation({x = 0.5, y = 0, z = 0, w = 0.8660254}))
+refused("spatial.nonplanar_collider", ctx:move_and_slide(origin, right, 0.5, {layers = 2}))
+assert(arm:set_collider_enabled("hand", false) and arm:set_rotation({x = 0, y = 0, z = 0, w = 1}))
+
+for _, options in ipairs({{y_min = 1}, {y_min = 2, y_max = 1}, {y_max = "1"}, {max_slides = 0},
+                          {max_slides = 9}, {max_slides = 1.5}, {roles = "solid"},
+                          {max_distance = 1}, 7}) do
+    refused("spatial.invalid_query_options", ctx:move_and_slide(origin, right, 0.5, options))
+end
+refused("spatial.invalid_movement", ctx:move_and_slide(origin, {x = 1, y = 0.1, z = 0}, 0.5))
+refused("spatial.invalid_movement", ctx:move_and_slide(origin, {x = 1, y = 0}, 0.5))
+refused("spatial.invalid_movement", ctx:move_and_slide(origin, right, 0))
+refused("spatial.invalid_movement", ctx:move_and_slide(origin, right, 1/0))
+refused("spatial.invalid_movement", ctx:move_and_slide(origin, right))
+)lua"));
+
     // The override lives in the disposable sample beside the Controller's other writes.
     const auto hand = core::ColliderId::create("hand").value();
     const auto& written = context->samples().at(core::StageOccurrenceId::from_number(2));
@@ -525,6 +580,14 @@ local value, reason = ctx:overlap_box({x = 10, y = 0}, {x = 1, y = 1, z = 1})
 assert(value == nil and reason == "spatial.invalid_overlap")
 value, reason = ctx:raycast({x = 0, y = 0}, {x = 1, y = 0, z = 1})
 assert(value == nil and reason == "spatial.invalid_ray")
+local options = {layers = 0x80000000, exclude = panel}
+local move = ctx:move_and_slide({x = 0, y = 0}, {x = 20, y = 0}, 0.5, options)
+assert(math.abs(move.position.x - 8.48) < 1e-4 and move.contacts[1].identity == hit.identity)
+options.y_min = 0
+value, reason = ctx:move_and_slide({x = 0, y = 0}, {x = 20, y = 0}, 0.5, options)
+assert(value == nil and reason == "spatial.invalid_query_options")
+value, reason = ctx:move_and_slide({x = 0, y = 0}, {x = 1, y = 0, z = 1}, 0.5)
+assert(value == nil and reason == "spatial.invalid_movement")
 )lua"));
 }
 

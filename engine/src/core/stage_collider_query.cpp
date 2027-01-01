@@ -95,10 +95,9 @@ const std::optional<Mat4>& StageColliderQuery::world(std::size_t node,
     return placement.world;
 }
 
-template<class Test, class Accept>
-std::optional<InvalidColliderTransform>
-StageColliderQuery::visit(const ColliderFilter& filter, const WorldTransform& transform,
-                          const Test& test, const Accept& accept)
+template<class Use>
+void StageColliderQuery::select(const ColliderFilter& filter, const WorldTransform& transform,
+                                const Use& use)
 {
     for (const auto& entry : m_colliders) {
         const auto& collider = *entry.collider;
@@ -110,15 +109,32 @@ StageColliderQuery::visit(const ColliderFilter& filter, const WorldTransform& tr
                 return key.occurrence == occurrence && key.collider == collider.id;
             }))
             continue;
-        const auto& matrix = world(entry.node, transform);
-        const auto result =
-            matrix ? test(collider, *matrix) : ColliderQueryResult{IncompatibleColliderTransform{}};
-        if (std::holds_alternative<IncompatibleColliderTransform>(result))
-            return InvalidColliderTransform{{occurrence, collider.id}};
-        if (const auto* hit = std::get_if<ColliderHit>(&result))
-            accept(StageColliderHit{occurrence, &collider, entry.layers, *hit});
+        if (!use(entry, occurrence, world(entry.node, transform)))
+            return;
     }
-    return std::nullopt;
+}
+
+template<class Test, class Accept>
+std::optional<InvalidColliderTransform>
+StageColliderQuery::visit(const ColliderFilter& filter, const WorldTransform& transform,
+                          const Test& test, const Accept& accept)
+{
+    std::optional<InvalidColliderTransform> invalid;
+    select(
+        filter, transform,
+        [&](const Entry& entry, StageOccurrenceId occurrence, const std::optional<Mat4>& matrix) {
+            const auto& collider = *entry.collider;
+            const auto result = matrix ? test(collider, *matrix)
+                                       : ColliderQueryResult{IncompatibleColliderTransform{}};
+            if (std::holds_alternative<IncompatibleColliderTransform>(result)) {
+                invalid = InvalidColliderTransform{{occurrence, collider.id}};
+                return false;
+            }
+            if (const auto* hit = std::get_if<ColliderHit>(&result))
+                accept(StageColliderHit{occurrence, &collider, entry.layers, *hit});
+            return true;
+        });
+    return invalid;
 }
 
 StageColliderRayResult StageColliderQuery::raycast(const ColliderRay& ray,
@@ -157,6 +173,73 @@ StageColliderOverlapResult StageColliderQuery::overlap(const ColliderVolume& vol
         return *invalid;
     std::ranges::stable_sort(hits, nearer);
     return hits;
+}
+
+StageMovementResult StageColliderQuery::move_and_slide(const StageMovement& movement,
+                                                       ColliderFilter filter,
+                                                       const WorldTransform& transform)
+{
+    const bool canvas = m_space == ColliderSpace::Canvas;
+    const auto flat = [canvas](Vec3 at) { return PlanarPoint{at.x, canvas ? at.y : at.z}; };
+    const double elevation = movement.origin.y;
+    const VerticalSpan span{elevation + movement.y_min, elevation + movement.y_max};
+    filter.roles = collider_role_bit(ColliderRole::Solid);
+
+    std::vector<PlanarFootprint> footprints;
+    std::vector<StageColliderHit> solids; // Beside `footprints`.
+    std::optional<StageMovementResult> failure;
+    select(
+        filter, transform,
+        [&](const Entry& entry, StageOccurrenceId occurrence, const std::optional<Mat4>& matrix) {
+            const StageColliderKey key{occurrence, entry.collider->id};
+            auto shape =
+                matrix ? collider_footprint(*entry.collider, m_space, *matrix, span, elevation)
+                       : ColliderFootprintResult{IncompatibleColliderTransform{}};
+            if (std::holds_alternative<IncompatibleColliderTransform>(shape))
+                failure = InvalidColliderTransform{key};
+            else if (std::holds_alternative<NonplanarCollider>(shape))
+                failure = NonplanarStageCollider{key};
+            else if (auto* footprint = std::get_if<PlanarFootprint>(&shape)) {
+                footprints.push_back(std::move(*footprint));
+                solids.push_back({occurrence, entry.collider, entry.layers, {}});
+            }
+            return !failure;
+        });
+    if (failure)
+        return *failure;
+
+    StageMovementOutcome outcome{
+        .position = movement.origin, .travel = {}, .remainder = movement.delta};
+    const auto moved =
+        planar_move_and_slide(footprints,
+                              {.origin = flat(movement.origin),
+                               .delta = flat(movement.delta),
+                               .radius = movement.radius,
+                               .tolerance = canvas ? canvas_seam_tolerance : world_seam_tolerance,
+                               .max_slides = movement.max_slides},
+                              outcome.work);
+    if (!moved)
+        return ColliderBudgetExceeded{};
+    outcome.invalid_start = moved->invalid_start;
+    outcome.blocked = moved->invalid_start || !moved->contacts.empty();
+    if (moved->invalid_start)
+        return outcome;
+
+    const auto raise = [canvas](PlanarPoint at, double level) {
+        const auto x = static_cast<float>(at.x), y = static_cast<float>(at.y);
+        return canvas ? Vec3{x, y, 0} : Vec3{x, static_cast<float>(level), y};
+    };
+    outcome.position = raise(moved->position, elevation);
+    const auto less = [](Vec3 a, Vec3 b) { return Vec3{a.x - b.x, a.y - b.y, a.z - b.z}; };
+    outcome.travel = less(outcome.position, movement.origin);
+    outcome.remainder = outcome.blocked ? less(movement.delta, outcome.travel) : Vec3{};
+    for (const auto& contact : moved->contacts) {
+        auto hit = solids[contact.footprint];
+        hit.geometry = {raise(contact.point, footprints[contact.footprint].level),
+                        raise(contact.normal, 0), contact.distance};
+        outcome.contacts.push_back(hit);
+    }
+    return outcome;
 }
 
 } // namespace noveltea::core

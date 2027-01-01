@@ -831,4 +831,98 @@ ColliderQueryResult overlap_collider(const Collider& collider, ColliderSpace spa
     return box ? ColliderQueryResult{hit} : within_reach(hit);
 }
 
+ColliderFootprintResult collider_footprint(const Collider& collider, ColliderSpace space,
+                                           const Mat4& world, VerticalSpan span, double elevation)
+{
+    const auto& shape = collider.shape;
+    const auto basis = compatible_basis(shape.kind, space, world);
+    if (!basis)
+        return IncompatibleColliderTransform{};
+    const bool canvas = space == ColliderSpace::Canvas;
+    const auto center = basis->translation + basis->x * shape.center.x + basis->y * shape.center.y +
+                        basis->z * shape.center.z;
+    const auto flat = [canvas](Vec3d at) { return PlanarPoint{at.x, canvas ? at.y : at.z}; };
+    const double stretch = length(basis->y);
+    PlanarFootprint result;
+    result.radius = shape.radius * length(basis->x);
+
+    // Vertical extent. Capsules and spheres also have a core without their rounded ends.
+    double low = -infinity, high = infinity, core = 0;
+    const bool rounded =
+        shape.kind == ColliderShapeKind::Sphere || shape.kind == ColliderShapeKind::Capsule;
+    if (shape.kind == ColliderShapeKind::Capsule)
+        core = std::max(0.0, shape.height / 2.0 - shape.radius) * stretch;
+    if (!canvas) {
+        if (shape.kind != ColliderShapeKind::Sphere &&
+            std::hypot(basis->y.x, basis->y.z) > basis_tolerance * stretch)
+            return NonplanarCollider{};
+        const auto extend = [&](double from, double to) {
+            low = center.y + std::min(from, to);
+            high = center.y + std::max(from, to);
+        };
+        if (rounded)
+            extend(-core - result.radius, core + result.radius);
+        else if (shape.kind == ColliderShapeKind::Cylinder)
+            extend(-shape.height / 2.0 * stretch, shape.height / 2.0 * stretch);
+        else if (shape.kind == ColliderShapeKind::Box)
+            extend(-shape.size.y / 2.0 * stretch, shape.size.y / 2.0 * stretch);
+        else if (shape.y_min)
+            extend(*shape.y_min * basis->y.y, *shape.y_max * basis->y.y);
+
+        // Spans that only touch do not obstruct, and composed heights carry rounding.
+        const double mover = span.high - span.low;
+        const double thinnest = mover > 0 ? std::min(mover, high - low) : high - low;
+        const double slack = std::min(world_seam_tolerance, thinnest / 4);
+        if (mover > 0 ? std::min(high, span.high) - std::max(low, span.low) <= slack
+                      : span.low - low <= slack || high - span.low <= slack)
+            return std::monostate{};
+        result.level = std::clamp(elevation, std::max(low, span.low), std::min(high, span.high));
+        if (rounded) {
+            const double nearest = std::clamp(center.y, span.low, span.high);
+            const double beyond = std::max(0.0, std::abs(nearest - center.y) - core);
+            result.radius =
+                std::sqrt(std::max(0.0, result.radius * result.radius - beyond * beyond));
+            // Anywhere along the core the section is the same.
+            result.level = beyond > 0 ? nearest
+                                      : std::clamp(elevation, std::max(center.y - core, span.low),
+                                                   std::min(center.y + core, span.high));
+        }
+    }
+
+    const auto across = canvas ? basis->y : basis->z;
+    const auto add = [&](double x, double y) {
+        result.points.push_back(flat(center + basis->x * x + across * y));
+    };
+    switch (shape.kind) {
+    case ColliderShapeKind::Rectangle:
+    case ColliderShapeKind::Box: {
+        const double x = shape.size.x / 2.0, y = (canvas ? shape.size.y : shape.size.z) / 2.0;
+        result.radius = 0;
+        add(-x, -y);
+        add(x, -y);
+        add(x, y);
+        add(-x, y);
+        break;
+    }
+    case ColliderShapeKind::Polygon:
+        result.radius = 0;
+        for (const auto& point : shape.points)
+            add(point.x, point.y);
+        break;
+    case ColliderShapeKind::Capsule:
+        if (canvas && core > 0) {
+            add(0, -core / stretch);
+            add(0, core / stretch);
+            break;
+        }
+        [[fallthrough]];
+    case ColliderShapeKind::Circle:
+    case ColliderShapeKind::Sphere:
+    case ColliderShapeKind::Cylinder:
+        add(0, 0);
+        break;
+    }
+    return result;
+}
+
 } // namespace noveltea::core

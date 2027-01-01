@@ -96,7 +96,7 @@ transform or lens change moves the Node, so every output that uses that Camera s
   See [`audio-and-video.md`](audio-and-video.md).
 - `composition` mounts are containers: no primary drawable, `camera`, `light`, `layoutSurface`, or
   `canvasLayout` on the mounting Node.
-- `colliders` lists named query shapes for Stage Controller raycasts and overlaps. Canvas takes `rectangle`, `circle`,
+- `colliders` lists named query shapes for Stage Controller raycasts, overlaps and movement. Canvas takes `rectangle`, `circle`,
   `capsule` and `polygon`; World takes `box`, `sphere`, `capsule`, `cylinder` and `polygon`. Polygon points
   are XY on Canvas and XZ in World. Use `layers` and `role` (`solid`, `trigger`, `containment`) to filter.
   Shapes cannot rotate on their own, so rotate the Node. See

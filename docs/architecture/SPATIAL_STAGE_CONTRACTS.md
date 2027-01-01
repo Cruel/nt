@@ -704,6 +704,29 @@ spawned Compositions, and never another mount. The implementation is
 - Overrides and spawned Colliders are never saved, and none of this implies `spatial-3d`. Rebuild a lasting
   change, such as an open door, from committed state.
 
+### Movement
+
+`ctx:move_and_slide(origin, delta, radius, options)` sweeps a circle through Canvas XY or World XZ against the
+caller's mounted Stage. It shares the raycast's mount, `layers`, `exclude`, logical transforms and identities, and
+never moves a Node. `collider_footprint()` turns a Collider into a planar footprint and
+`engine/src/core/planar_movement.cpp` solves the movement in double precision.
+
+- Only solids obstruct. Triggers and `containment` are ignored, and there is no `roles` option.
+- World `y_min` and `y_max` are offsets from `origin.y` and default to 0. Spans that only touch do not obstruct, so
+  a mover at floor height needs a `y_max` to meet walls that start at the floor.
+- Spheres and upright capsules obstruct with their largest section inside the mover's span.
+- A selected World box, capsule, cylinder or prism whose local Y is not vertical fails with
+  `spatial.nonplanar_collider`, at any distance or height. Filters come first.
+- Movers rest at twice the seam tolerance from a surface: 0.0002 m in World, 0.02 reference pixels on Canvas. A start
+  may be up to one tolerance too deep, plus the single-precision error of its position; a deeper one returns
+  `invalid_start` and stays put.
+- A mover resting closer than one tolerance is eased back to the full distance, so rounding between calls does not
+  add up. This step never crosses an outline or brings it closer to another solid.
+- `max_slides` is 4 by default and 8 at most. An acute corner stops the mover.
+- Work is counted in outline edges visited, never in time. Passing `max_planar_work` fails with
+  `spatial.query_budget_exceeded`. That limit is provisional until it is benchmarked.
+- `planar_clearance()` is the one distance calculation for valid starts. Containment and recovery should use it too.
+
 ### Controller output queries
 
 `ctx:viewport()`, `world_to_screen()`, `screen_to_ray()`, `screen_to_world()` and `pick_at()` read one output of
