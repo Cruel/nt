@@ -310,7 +310,7 @@ describe('SpeechWaveformEditor component', () => {
   it('repairs a stale track with the text and recording reported by the host', async () => {
     const staleTrack = makeTrack({ displayFingerprint: fp('9') });
     const text = {
-      units: [...'Hi Bob!!'],
+      units: Array.from('Hi Bob!!'),
       spanStart: 0,
       displayFingerprint: fp('1'),
       spokenFingerprint: fp('2'),
