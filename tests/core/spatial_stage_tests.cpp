@@ -7390,7 +7390,8 @@ TEST_CASE("Aiming finds a proper rotation under scaled and mirrored parents", "[
                                       .rotation = euler_yxz_degrees({20, 50, -35}),
                                       .scale = parent_scale});
     REQUIRE(parent);
-    Transform local{.position = {1, 2, 3}, .scale = scale};
+    const auto pivot = GENERATE(Vec3{}, Vec3{0.5f, -1, 2});
+    Transform local{.position = {1, 2, 3}, .scale = scale, .pivot = pivot};
     const Vec3 target{-6, 5, 11};
     const auto solved = solve_aim(local, *parent, target, up);
     REQUIRE_FALSE(solved.failure);
@@ -7402,8 +7403,12 @@ TEST_CASE("Aiming finds a proper rotation under scaled and mirrored parents", "[
     const auto axes = local_matrix({.rotation = pose->rotation});
     REQUIRE(axes);
     const auto forward = transform_vector(*axes, {0, 0, -1});
-    near(forward, unit({target.x - pose->position.x, target.y - pose->position.y,
-                        target.z - pose->position.z}));
+    // The aim starts at the pivot, which a rotation leaves in place. The eye is the local origin.
+    const auto world = multiply(*parent, *matrix);
+    const auto origin = transform_point(*parent, local.position);
+    near(transform_point(world, pivot), origin);
+    near(pose->position, transform_point(world, {}));
+    near(forward, unit({target.x - origin.x, target.y - origin.y, target.z - origin.z}));
     const auto right = transform_vector(*axes, {1, 0, 0});
     const auto wanted = unit({up.x * 1e10f, up.y * 1e10f, up.z * 1e10f});
     CHECK(std::abs(right.x * wanted.x + right.y * wanted.y + right.z * wanted.z) < 1e-3f);
@@ -7427,8 +7432,9 @@ TEST_CASE("Aiming refuses input without one answer", "[spatial][math]")
     CHECK(failure({}, identity_matrix, {0, -4, 0}, y) == AimFailure::CollinearUp);
     CHECK(failure({}, identity_matrix, {1e-6f, 4, 0}, y) == AimFailure::CollinearUp);
     CHECK(failure({}, flat, {0, 0, -1}, y) == AimFailure::SingularParent);
-    CHECK(failure({.pivot = {0, 1, 0}}, identity_matrix, {0, 0, -1}, y) ==
-          AimFailure::UnsupportedPivot);
+    CHECK_FALSE(failure({.pivot = {0, 1, 0}}, identity_matrix, {0, 0, -1}, y));
+    CHECK(failure({.position = {0, 0, -1}, .pivot = {0, 1, 0}}, identity_matrix, {0, 0, -1}, y) ==
+          AimFailure::CoincidentTarget);
 }
 
 TEST_CASE("Euler angles have one canonical YXZ form", "[spatial][math]")

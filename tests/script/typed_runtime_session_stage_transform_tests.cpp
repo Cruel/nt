@@ -513,6 +513,22 @@ TEST_CASE("A Scene lookAt captures one rotation from the destination and the com
     CHECK(lens_transform(restored.value()) == aimed);
 }
 
+TEST_CASE("A Scene aims a Node with a pivot from that pivot", "[spatial][camera]")
+{
+    Fixture fixture("minimal.json", {}, [&](auto& document) {
+        aim_stage(document, steps({pause("ready"), cue("aim", R"json({
+            "set":{"position":[2,1,0],"lookAt":{"worldPoint":[2,1,-9],"up":[0,1,0]}},
+            "target":{"slotId":"main","address":{"compositionInstances":[],"terminal":["judge"]}}
+        })json"),
+                                   pause("after")}));
+    });
+    send(fixture, core::StartRuntimeInput{});
+    send(fixture, core::ContinueInput{});
+    const auto pose = core::camera_world_pose(committed_world(fixture, "judge"));
+    REQUIRE(pose);
+    CHECK(std::abs(pose->rotation.w) > 0.9999f);
+}
+
 TEST_CASE("A lookAt that cannot be solved changes nothing", "[spatial][camera]")
 {
     const auto [fields, code] = GENERATE(table<const char*, const char*>({
@@ -521,9 +537,6 @@ TEST_CASE("A lookAt that cannot be solved changes nothing", "[spatial][camera]")
          "spatial.look_at_coincident"},
         {R"json({"set":{"position":[0,0,0],"lookAt":{"worldPoint":[1,5,0],"up":[0,1,0]}}})json",
          "spatial.look_at_collinear_up"},
-        {R"json({"set":{"lookAt":{"worldPoint":[1,5,0],"up":[0,1,0]}},
-            "target":{"slotId":"main","address":{"compositionInstances":[],"terminal":["judge"]}}})json",
-         "spatial.look_at_unsupported_pivot"},
     }));
     CAPTURE(fields);
     Fixture fixture("minimal.json", {}, [&](auto& document) {

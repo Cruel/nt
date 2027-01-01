@@ -196,10 +196,22 @@ describe('set-stage-transform', () => {
     [0, -90, 0].forEach((value, index) => expect(plain.to.rotationDeg[index]).toBeCloseTo(value));
   });
 
+  it('aims a Node with a pivot from that pivot', () => {
+    const { endpoints, issues } = endpointsOf([
+      step({
+        target: judge,
+        set: { position: [2, 1, 0], lookAt: { worldPoint: [7, 1, 0], up: [0, 1, 0] } },
+      }),
+    ]);
+    expect(issues).toEqual([]);
+    [0, -90, 0].forEach((value, index) =>
+      expect(endpoints.to.rotationDeg[index]).toBeCloseTo(value),
+    );
+  });
+
   it.each([
     ['aimCoincident', lens, { position: [0, 0, 0], lookAt: { worldPoint: [1, 0, 0] } }],
     ['aimCollinearUp', lens, { position: [0, 0, 0], lookAt: { worldPoint: [1, 5, 0] } }],
-    ['aimPivot', judge, { lookAt: { worldPoint: [0, 0, 0] } }],
     [
       'aimOwnSubtree',
       { slotId: 'main', address: node('rig') },

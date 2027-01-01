@@ -5151,30 +5151,25 @@ solve_look_at_change(StageTransformChange change, const Transform& destination,
     }
     const auto solution = solve_aim(destination, *parent, point, aim.up);
     if (solution.failure) {
+        const auto* code = aim_failure_code(*solution.failure);
         switch (*solution.failure) {
         case AimFailure::InvalidInput:
-            return fail<Aimed>("spatial.invalid_look_at_target",
-                               "The lookAt origin and target must be finite.");
-        case AimFailure::UnsupportedPivot:
-            return fail<Aimed>("spatial.look_at_unsupported_pivot",
-                               "lookAt cannot turn a Node with a nonzero pivot. Aim a parent Node "
-                               "without a pivot, or set rotationDeg.");
+            return fail<Aimed>(code, "The lookAt origin and target must be finite.");
         case AimFailure::SingularParent:
-            return fail<Aimed>("spatial.look_at_singular_parent",
+            return fail<Aimed>(code,
                                "lookAt cannot invert the transform of the parent Node. Give every "
                                "ancestor a nonzero scale.");
         case AimFailure::CoincidentTarget:
-            return fail<Aimed>("spatial.look_at_coincident",
+            return fail<Aimed>(code,
                                "The Node is already at the lookAt target. Move either one, or add "
                                "an offset to a target Node.");
         case AimFailure::InvalidUp:
-            return fail<Aimed>("spatial.invalid_look_at_up",
-                               "lookAt up must be a finite, nonzero world direction.");
+            return fail<Aimed>(code, "lookAt up must be a finite, nonzero world direction.");
         case AimFailure::CollinearUp:
-            return fail<Aimed>("spatial.look_at_collinear_up",
+            return fail<Aimed>(code,
                                "lookAt up is parallel to the aim. Choose another up direction.");
         case AimFailure::Unsatisfied:
-            return fail<Aimed>("spatial.look_at_unsatisfied",
+            return fail<Aimed>(code,
                                "No rotation satisfies this lookAt under the scaled or mirrored "
                                "parent. Reduce the parent's nonuniform scale.");
         }

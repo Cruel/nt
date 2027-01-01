@@ -2600,6 +2600,7 @@ export function StageEditor({
                         key={`camera:${selection.key}`}
                         camera={node.camera}
                         space={space}
+                        pivot={node.transform?.pivot}
                         disabled={nodeReadOnly}
                         isStage={!composition && stage.data.kind === 'stage'}
                         isActiveViewportCamera={

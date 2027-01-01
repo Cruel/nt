@@ -127,17 +127,20 @@ set:
 ```
 
 - **Target:** exactly one of `worldPoint` or `node`, a public Node of the same mounted Stage. A Node cannot
-  aim at itself or its own children. The aim starts at the pivot of the target. Only `node` accepts an
+  aim at itself or its own children. A `node` target means its pivot. Only `node` accepts an
   `offset`, in the target's local space, so its scale and rotation carry the point.
 - **Up:** `up` is a world direction, `[0, 1, 0]` by default. It keeps the view level.
-- **Once:** the step points local -Z from where the Node lands after `resetAll`, `clear` and `set`, with the
+- **Once:** the step points local -Z from where the Node's pivot lands after `resetAll`, `clear` and `set`, with the
   inherited Camera offset if `position` is not named. It reads the committed target, without motion in
   progress, ambient tracks, Controllers, Models or Reactive Drivers. Only the solved rotation is saved, so
   later movement of the target or a parent does not turn the Node.
 - **Refused:** a target at the Node's own position (`spatial.look_at_coincident`), an `up` along the aim
-  (`spatial.look_at_collinear_up`), a Node with a pivot (`spatial.look_at_unsupported_pivot`), a parent
-  that cannot be inverted (`spatial.look_at_singular_parent`), and an aim that a check of the finished
-  world transform does not confirm (`spatial.look_at_unsatisfied`). Nothing changes.
+  (`spatial.look_at_collinear_up`), a parent that cannot be inverted (`spatial.look_at_singular_parent`), and
+  an aim that a check of the finished world transform does not confirm (`spatial.look_at_unsatisfied`).
+  Nothing changes.
+- **Cameras with a pivot:** a Camera looks from its local origin, so turning around a nonzero pivot can leave
+  the target off center. The Editor shows a note. For exact framing, put the pivot on a parent Node and keep
+  the Camera's own pivot at zero.
 
 The derived preview samples the step from the authored Node and the earlier `set-stage-transform` steps
 of the Scene. An aim also reads the earlier steps of its target and parents. It leaves out resolve hooks, saved overrides and Motion Tracks, and it needs one known

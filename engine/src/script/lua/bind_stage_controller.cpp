@@ -179,6 +179,22 @@ void push_vec(lua_State* state, Vec3 value)
     lua_setfield(state, -2, "z");
 }
 
+void push_quaternion(lua_State* state, const core::Quaternion& value)
+{
+    push_vec(state, {value.x, value.y, value.z});
+    lua_pushnumber(state, value.w);
+    lua_setfield(state, -2, "w");
+}
+
+void push_matrix(lua_State* state, const core::Mat4& matrix)
+{
+    lua_createtable(state, 16, 0);
+    for (std::size_t i = 0; i < matrix.size(); ++i) {
+        lua_pushnumber(state, matrix[i]);
+        lua_rawseti(state, -2, static_cast<lua_Integer>(i + 1));
+    }
+}
+
 std::optional<float> number(lua_State* state, int index)
 {
     if (lua_type(state, index) != LUA_TNUMBER)
@@ -251,12 +267,7 @@ template<core::Mat4 core::PreparedModelNodePose::*Field> int model_matrix(lua_St
         handle ? handle->context->model_pose(handle->id, handle->index) : std::nullopt;
     if (!pose)
         return rejected(state, "model.stale_controller_node");
-    const auto& matrix = (*pose).*Field;
-    lua_createtable(state, 16, 0);
-    for (std::size_t i = 0; i < matrix.size(); ++i) {
-        lua_pushnumber(state, matrix[i]);
-        lua_rawseti(state, -2, static_cast<lua_Integer>(i + 1));
-    }
+    push_matrix(state, (*pose).*Field);
     return 1;
 }
 
@@ -621,10 +632,7 @@ int rotation(lua_State* state)
     const auto transform = handle ? handle->context->transform(handle->id) : std::nullopt;
     if (!transform)
         return rejected(state, "spatial.stale_node");
-    const auto& q = transform->rotation;
-    push_vec(state, {q.x, q.y, q.z});
-    lua_pushnumber(state, q.w);
-    lua_setfield(state, -2, "w");
+    push_quaternion(state, transform->rotation);
     return 1;
 }
 
@@ -653,6 +661,114 @@ int set_rotation(lua_State* state)
         w ? core::Quaternion{value->x, value->y, value->z, *w} : core::euler_yxz_degrees(*value);
     if (!handle->context->write(handle->id, transform))
         return rejected(state, "spatial.invalid_controller_rotation");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+// A Canvas vector may omit z, which must then be zero.
+std::optional<Vec3> query_vector(lua_State* state, int index, bool canvas)
+{
+    if (!lua_istable(state, index))
+        return std::nullopt;
+    std::array<std::optional<float>, 3> axes;
+    bool missing_z = false;
+    constexpr std::array names{"x", "y", "z"};
+    for (std::size_t i = 0; i < axes.size(); ++i) {
+        lua_pushstring(state, names[i]);
+        lua_rawget(state, index);
+        axes[i] = number(state, -1);
+        missing_z = lua_isnil(state, -1);
+        lua_pop(state, 1);
+    }
+    if (canvas && (missing_z || axes[2] == 0.f))
+        axes[2] = 0.f;
+    else if (canvas)
+        return std::nullopt;
+    return axes[0] && axes[1] && axes[2] ? std::optional{Vec3{*axes[0], *axes[1], *axes[2]}}
+                                         : std::nullopt;
+}
+
+int world_position(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    if (!handle || !handle->context->resolve(handle->id))
+        return rejected(state, "spatial.stale_node");
+    const auto transform = handle->context->transform(handle->id);
+    const auto world = handle->context->world_matrix(handle->id);
+    if (!transform || !world)
+        return rejected(state, "spatial.invalid_world_transform");
+    push_vec(state, core::transform_point(*world, transform->pivot));
+    return 1;
+}
+
+int world_rotation(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    if (!handle || !handle->context->resolve(handle->id))
+        return rejected(state, "spatial.stale_node");
+    const auto world = handle->context->world_matrix(handle->id);
+    const auto pose = world ? core::camera_world_pose(*world) : std::nullopt;
+    if (!pose)
+        return rejected(state, "spatial.invalid_world_transform");
+    push_quaternion(state, pose->rotation);
+    return 1;
+}
+
+int world_matrix(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    if (!handle || !handle->context->resolve(handle->id))
+        return rejected(state, "spatial.stale_node");
+    const auto world = handle->context->world_matrix(handle->id);
+    if (!world)
+        return rejected(state, "spatial.invalid_world_transform");
+    push_matrix(state, *world);
+    return 1;
+}
+
+template<bool ToWorld> int convert_point(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    if (!handle || !handle->context->resolve(handle->id))
+        return rejected(state, "spatial.stale_node");
+    auto point = query_vector(state, 2, false);
+    if (!point && handle->context->stage_space() == core::StageSpace::Canvas2D)
+        point = query_vector(state, 2, true);
+    if (!point)
+        return rejected(state, "spatial.invalid_point");
+    auto matrix = handle->context->world_matrix(handle->id);
+    if (!ToWorld && matrix)
+        matrix = core::inverse_affine(*matrix);
+    if (!matrix)
+        return rejected(state, "spatial.invalid_world_transform");
+    const auto converted = core::transform_point(*matrix, *point);
+    if (!std::isfinite(converted.x) || !std::isfinite(converted.y) || !std::isfinite(converted.z))
+        return rejected(state, "spatial.invalid_point");
+    push_vec(state, converted);
+    return 1;
+}
+
+int look_at(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    if (!handle || !handle->context->resolve(handle->id))
+        return rejected(state, "spatial.stale_node");
+    Vec3 up{0, 1, 0};
+    if (!lua_isnoneornil(state, 3)) {
+        const auto given = query_vector(state, 3, false);
+        if (!given)
+            return rejected(state, "spatial.invalid_look_at_up");
+        up = *given;
+    }
+    const char* failure = "spatial.invalid_look_at_target";
+    if (const auto* target = static_cast<NodeHandle*>(luaL_testudata(state, 2, node_type))) {
+        if (target->context == handle->context)
+            failure = handle->context->look_at(handle->id, target->id, up);
+    } else if (const auto point = query_vector(state, 2, false)) {
+        failure = handle->context->look_at(handle->id, *point, up);
+    }
+    if (failure)
+        return rejected(state, failure);
     lua_pushboolean(state, true);
     return 1;
 }
@@ -715,29 +831,6 @@ const char* collider_role_name(core::ColliderRole role)
         return "containment";
     }
     return "";
-}
-
-// A Canvas vector may omit z, which must then be zero.
-std::optional<Vec3> query_vector(lua_State* state, int index, bool canvas)
-{
-    if (!lua_istable(state, index))
-        return std::nullopt;
-    std::array<std::optional<float>, 3> axes;
-    bool missing_z = false;
-    constexpr std::array names{"x", "y", "z"};
-    for (std::size_t i = 0; i < axes.size(); ++i) {
-        lua_pushstring(state, names[i]);
-        lua_rawget(state, index);
-        axes[i] = number(state, -1);
-        missing_z = lua_isnil(state, -1);
-        lua_pop(state, 1);
-    }
-    if (canvas && (missing_z || axes[2] == 0.f))
-        axes[2] = 0.f;
-    else if (canvas)
-        return std::nullopt;
-    return axes[0] && axes[1] && axes[2] ? std::optional{Vec3{*axes[0], *axes[1], *axes[2]}}
-                                         : std::nullopt;
 }
 
 bool add_query_role(lua_State* state, int index, std::uint8_t& roles)
@@ -2862,6 +2955,7 @@ StageControllerContext::spawn(core::StageNode root,
         }
     }
     m_colliders.reset(); // Transient Nodes may move in memory.
+    m_worlds.clear();
     return m_transients->spawn(*m_project.spatial(), *m_snapshot, m_owner, target, std::move(root),
                                controller->max_transient_nodes);
 }
@@ -2939,6 +3033,7 @@ core::Result<void, core::Diagnostics> StageControllerContext::destroy(core::Stag
         return transient_failure<void>("spatial.stale_node",
                                        "Node is not an owned transient occurrence");
     m_colliders.reset(); // It points at Nodes that may go away.
+    m_worlds.clear();
     auto destroyed = m_transients->destroy(*m_snapshot, m_owner, id);
     if (destroyed) {
         std::erase_if(m_writes, [&](const auto& entry) { return !resolve(entry.first); });
@@ -3116,6 +3211,7 @@ void StageControllerContext::begin(const core::StageSnapshot& snapshot,
     m_snapshot = &snapshot;
     m_base_samples = &samples;
     m_colliders.reset();
+    m_worlds.clear();
     m_batch = std::move(batch);
     std::erase_if(m_writes, [&](const auto& entry) { return !resolve(entry.first); });
     std::erase_if(m_model_clips, [&](const auto& entry) { return !resolve(entry.first); });
@@ -3124,6 +3220,7 @@ void StageControllerContext::begin(const core::StageSnapshot& snapshot,
 void StageControllerContext::end() noexcept
 {
     m_colliders.reset();
+    m_worlds.clear();
     m_snapshot = nullptr;
     m_base_samples = nullptr;
     m_motion_samples = nullptr;
@@ -3402,6 +3499,77 @@ std::optional<core::Transform> StageControllerContext::transform(core::StageOccu
     // Local pose evaluation does not require rebuilding the Stage tree.
     const auto evaluated = logical_transform(*target, core::identity_matrix);
     return evaluated ? std::optional{evaluated->local} : std::nullopt;
+}
+
+std::optional<core::Mat4>
+StageControllerContext::evaluated_parent(const core::MountedStageNode& node)
+{
+    if (!node.parent)
+        return core::identity_matrix;
+    // Ancestors above the owner place the Node but stay out of reach for Lua.
+    const auto* parent = m_transients ? m_transients->resolve(m_owner, *node.parent) : nullptr;
+    if (!parent)
+        parent = find_node(*m_snapshot, *node.parent);
+    return parent ? evaluated_world(*parent) : std::nullopt;
+}
+
+const std::optional<core::Mat4>&
+StageControllerContext::evaluated_world(const core::MountedStageNode& node)
+{
+    const auto [entry, added] = m_worlds.try_emplace(node.occurrence);
+    auto& world = entry->second; // Map entries keep their address while parents are added.
+    if (!added)
+        return world;
+    if (const auto parent = evaluated_parent(node))
+        if (const auto evaluated = logical_transform(node, *parent))
+            world = evaluated->world;
+    return world;
+}
+
+std::optional<core::Mat4> StageControllerContext::world_matrix(core::StageOccurrenceId id)
+{
+    const auto* target = resolve(id);
+    return target ? evaluated_world(*target) : std::nullopt;
+}
+
+const char* StageControllerContext::look_at(core::StageOccurrenceId id, Vec3 target, Vec3 up)
+{
+    const auto* turned = resolve(id);
+    if (!turned)
+        return "spatial.stale_node";
+    if (stage_space() != core::StageSpace::World3D)
+        return "spatial.look_at_requires_world";
+    const auto local = transform(id);
+    if (!local)
+        return core::aim_failure_code(core::AimFailure::Unsatisfied);
+    const auto parent = evaluated_parent(*turned);
+    if (!parent)
+        return core::aim_failure_code(core::AimFailure::SingularParent);
+    const auto solution = core::solve_aim(*local, *parent, target, up);
+    if (solution.failure)
+        return core::aim_failure_code(*solution.failure);
+    core::TransformOverride aimed;
+    aimed.rotation = solution.rotation;
+    return write(id, aimed) ? nullptr : "spatial.invalid_controller_transform";
+}
+
+const char* StageControllerContext::look_at(core::StageOccurrenceId id,
+                                            core::StageOccurrenceId target, Vec3 up)
+{
+    if (!resolve(id))
+        return "spatial.stale_node";
+    const auto* aimed_at = resolve(target);
+    if (!aimed_at)
+        return "spatial.invalid_look_at_target";
+    // Turning a Node also moves its own subtree, so an aim inside it would miss.
+    for (const auto* node = aimed_at; node; node = node->parent ? resolve(*node->parent) : nullptr)
+        if (node->occurrence == id)
+            return "spatial.invalid_look_at_target";
+    const auto local = transform(target);
+    const auto& world = evaluated_world(*aimed_at);
+    if (!local || !world)
+        return "spatial.invalid_look_at_target";
+    return look_at(id, core::transform_point(*world, local->pivot), up);
 }
 
 const core::MountedStage* StageControllerContext::mounted_stage() const
@@ -3891,6 +4059,7 @@ bool StageControllerContext::write(core::StageOccurrenceId id, const core::Trans
     m_writes[id].transform = candidate;
     if (m_colliders)
         m_colliders->invalidate_transforms();
+    m_worlds.clear();
     return true;
 }
 
@@ -4462,6 +4631,12 @@ void bind_stage_controller_context(lua_State* state, int environment,
         {"set_pivot", write_vector<&core::TransformOverride::pivot>},
         {"rotation", rotation},
         {"set_rotation", set_rotation},
+        {"look_at", look_at},
+        {"world_position", world_position},
+        {"world_rotation", world_rotation},
+        {"world_matrix", world_matrix},
+        {"local_to_world", convert_point<true>},
+        {"world_to_local", convert_point<false>},
         {"billboard", billboard},
         {"set_billboard", set_billboard},
         {"visible", visible},

@@ -172,6 +172,13 @@ public:
     [[nodiscard]] bool is_preview() const noexcept { return m_preview; }
     [[nodiscard]] core::Diagnostics take_diagnostics() { return std::exchange(m_diagnostics, {}); }
     [[nodiscard]] std::optional<core::Transform> transform(core::StageOccurrenceId id) const;
+    // The full logical transform of an accessible Node, including this callback's own writes.
+    [[nodiscard]] std::optional<core::Mat4> world_matrix(core::StageOccurrenceId id);
+    // Writes the rotation that aims local -Z from the pivot. Returns an error code, or null. A
+    // failure writes nothing.
+    [[nodiscard]] const char* look_at(core::StageOccurrenceId id, Vec3 target, Vec3 up);
+    [[nodiscard]] const char* look_at(core::StageOccurrenceId id, core::StageOccurrenceId target,
+                                      Vec3 up);
     [[nodiscard]] std::optional<std::uint32_t> model_node(core::StageOccurrenceId id,
                                                           std::string_view selector) const;
     [[nodiscard]] bool set_model_wind(core::StageOccurrenceId id, std::optional<Vec3> wind);
@@ -306,6 +313,9 @@ public:
 private:
     [[nodiscard]] std::optional<core::EvaluatedTransform>
     logical_transform(const core::MountedStageNode& node, const core::Mat4& parent) const;
+    [[nodiscard]] std::optional<core::Mat4> evaluated_parent(const core::MountedStageNode& node);
+    [[nodiscard]] const std::optional<core::Mat4>&
+    evaluated_world(const core::MountedStageNode& node);
     [[nodiscard]] const core::MountedStage* mounted_stage() const;
     [[nodiscard]] std::optional<core::PreparedModelStaticPose>
     evaluate_model(core::StageOccurrenceId id,
@@ -360,6 +370,8 @@ private:
     std::vector<core::MountedCompositionSignal> m_preview_signals;
     // Built by the first query of a callback. Points into the snapshot and live transients.
     std::optional<core::StageColliderQuery> m_colliders;
+    // World matrices read in this callback. Any transform write clears them.
+    std::map<core::StageOccurrenceId, std::optional<core::Mat4>> m_worlds;
 };
 
 void merge_controller_samples(ControllerSamples& target, const ControllerSamples& source);

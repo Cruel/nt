@@ -383,14 +383,30 @@ std::optional<Mat4> local_matrix(const Transform& t)
     return inverse_affine(m) ? std::optional{m} : std::nullopt;
 }
 
+const char* aim_failure_code(AimFailure failure)
+{
+    switch (failure) {
+    case AimFailure::InvalidInput:
+        return "spatial.invalid_look_at_target";
+    case AimFailure::SingularParent:
+        return "spatial.look_at_singular_parent";
+    case AimFailure::CoincidentTarget:
+        return "spatial.look_at_coincident";
+    case AimFailure::InvalidUp:
+        return "spatial.invalid_look_at_up";
+    case AimFailure::CollinearUp:
+        return "spatial.look_at_collinear_up";
+    case AimFailure::Unsatisfied:
+        break;
+    }
+    return "spatial.look_at_unsatisfied";
+}
+
 AimSolution solve_aim(const Transform& local, const Mat4& parent, Vec3 world_target, Vec3 world_up)
 {
     const auto fail = [](AimFailure failure) { return AimSolution{{}, failure}; };
     if (!finite(world_target) || !finite(local.position))
         return fail(AimFailure::InvalidInput);
-    // A pivot moves the origin as the Node turns, so no single origin exists to aim from.
-    if (local.pivot != Vec3{})
-        return fail(AimFailure::UnsupportedPivot);
     const auto up_scale =
         std::max({std::abs(world_up.x), std::abs(world_up.y), std::abs(world_up.z)});
     if (!finite(world_up) || up_scale == 0)
@@ -402,6 +418,7 @@ AimSolution solve_aim(const Transform& local, const Mat4& parent, Vec3 world_tar
     const auto inverse = inverse_affine(parent);
     if (!inverse)
         return fail(AimFailure::SingularParent);
+    // Position places the pivot, so the pivot stays there whatever the rotation.
     const auto origin = transform_point(parent, local.position);
     const auto toward = subtract(world_target, origin);
     const auto extent =

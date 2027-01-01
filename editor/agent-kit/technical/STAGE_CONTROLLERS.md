@@ -31,6 +31,25 @@ For `StageControllerAmbient`, buffered gameplay mutations validate against a can
 
 `ctx:emit_signal(name, payload)` buffers a typed Composition Signal against the controller's own mounted Composition instance (or its innermost containing instance). Read-only callbacks cannot buffer authoritative signals.
 
+## World transforms and aiming
+
+Nodes report and aim in world space, also below scaled or mirrored parents:
+
+```lua
+local rig = ctx:root()
+local lens, door = rig:node("lens"), rig:node("door")
+local muzzle = lens:local_to_world({x = 0, y = 0, z = -1})
+local ok, err = lens:look_at(door)        -- or a world point: lens:look_at({x = 0, y = 1, z = 4})
+```
+
+- `world_position()` is the pivot in world space. `world_rotation()` is the rotation a Camera on that Node views with.
+- `world_to_local` is the inverse of `local_to_world`. It fails when a scale of zero leaves no inverse.
+- Transforms set earlier in the same callback count. Reactive Driver output does not.
+- `look_at(target, up)` turns the Node once, on World Stages only. Call it each update to follow a target. A failed
+  aim returns `nil` and a code, and keeps the rotation.
+- A Camera looks from its local origin, not its pivot. For exact framing, put an orbit pivot on a parent Node and keep the
+  Camera's own pivot at zero.
+
 ## Raycasts
 
 `ctx:raycast(origin, direction, options)` returns the nearest Collider hit on the controller's own mounted Stage, or `nil` for a miss. An invalid call returns `nil` and an error.

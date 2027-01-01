@@ -224,7 +224,6 @@
       "aimCanvas": "⟦Look at works on a World Stage only. Use angles.⟧",
       "aimMissingTarget": "⟦Choose a public Node of the same Stage, or a world point.⟧",
       "aimOwnSubtree": "⟦A Node cannot aim at itself or at its own children.⟧",
-      "aimPivot": "⟦A Node with a pivot cannot aim. Aim a parent Node, or use angles.⟧",
       "aimSingularParent": "⟦A parent Node has a zero scale, so the aim has no answer.⟧",
       "aimCoincident": "⟦The Node is already at the target. Move either one or add an offset.⟧",
       "aimZeroUp": "⟦World up cannot be zero.⟧",
@@ -960,7 +959,8 @@
       "containmentWidth": "⟦Containment Width⟧",
       "containmentHeight": "⟦Containment Height⟧",
       "setActiveViewportCamera": "⟦Set as Active Viewport Camera⟧",
-      "activeViewportCamera": "⟦Active Viewport Camera⟧"
+      "activeViewportCamera": "⟦Active Viewport Camera⟧",
+      "pivotAdvisory": "⟦This Camera looks from its local origin, not its pivot, so turning it can move the view off the target. For exact framing, put the pivot on a parent Node and keep this Camera's pivot at zero.⟧"
     },
     "light": {
       "shadows": "⟦Shadows⟧",

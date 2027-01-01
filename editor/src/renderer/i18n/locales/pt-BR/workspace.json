@@ -224,7 +224,6 @@
       "aimCanvas": "Olhar para funciona apenas em um Stage World. Use ângulos.",
       "aimMissingTarget": "Escolha um Node público do mesmo Stage ou um ponto no mundo.",
       "aimOwnSubtree": "Um Node não pode mirar em si mesmo nem nos próprios filhos.",
-      "aimPivot": "Um Node com pivô não pode mirar. Mire um Node pai ou use ângulos.",
       "aimSingularParent": "Um Node pai tem escala zero, então a mira não tem resposta.",
       "aimCoincident": "O Node já está no alvo. Mova um deles ou adicione um deslocamento.",
       "aimZeroUp": "A direção para cima não pode ser zero.",
@@ -960,7 +959,8 @@
       "containmentWidth": "Largura da Contenção",
       "containmentHeight": "Altura da Contenção",
       "setActiveViewportCamera": "Definir como Câmera Ativa da Viewport",
-      "activeViewportCamera": "Câmera Ativa da Viewport"
+      "activeViewportCamera": "Câmera Ativa da Viewport",
+      "pivotAdvisory": "Esta Camera olha a partir da sua origem local, não do pivô. Girá-la pode tirar o alvo do centro. Para um enquadramento exato, coloque o pivô em um Node pai e mantenha o pivô desta Camera em zero."
     },
     "light": {
       "shadows": "Sombras",

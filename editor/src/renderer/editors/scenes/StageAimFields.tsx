@@ -63,6 +63,10 @@ export function StageAimFields({
         </div>
       </fieldset>
     );
+  const turned = context?.chain.at(-1);
+  const cameraPivot = Boolean(
+    turned?.camera && turned.transform?.pivot?.some((value) => value !== 0),
+  );
   const selected = aim?.node?.terminal.join('/') ?? '';
 
   return (
@@ -145,6 +149,11 @@ export function StageAimFields({
             </p>
           )}
           <p className="text-xs text-muted-foreground">{t('stageTransform.aimNote')}</p>
+          {cameraPivot && (
+            <p role="note" className="text-xs text-amber-500">
+              {t('stageInspector.camera.pivotAdvisory')}
+            </p>
+          )}
         </>
       )}
     </div>

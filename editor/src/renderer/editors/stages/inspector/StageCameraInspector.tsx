@@ -12,6 +12,7 @@ type CameraData = NonNullable<StageNodeData['camera']>;
 export interface StageCameraInspectorProps {
   camera: CameraData;
   space: StageSpace;
+  pivot?: readonly number[];
   disabled: boolean;
   isStage: boolean;
   isActiveViewportCamera: boolean;
@@ -23,6 +24,7 @@ export interface StageCameraInspectorProps {
 export function StageCameraInspector({
   camera,
   space,
+  pivot,
   disabled,
   isStage,
   isActiveViewportCamera,
@@ -238,6 +240,12 @@ export function StageCameraInspector({
             ) : null}
           </div>
         </>
+      ) : null}
+
+      {pivot?.some((value) => value !== 0) ? (
+        <p role="note" className="text-xs text-amber-500">
+          {t('stageInspector.camera.pivotAdvisory')}
+        </p>
       ) : null}
 
       {isStage && onSetActiveViewportCamera ? (

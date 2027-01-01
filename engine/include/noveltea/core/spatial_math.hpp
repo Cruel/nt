@@ -57,7 +57,6 @@ struct EvaluatedTransform {
 [[nodiscard]] Quaternion slerp(Quaternion a, Quaternion b, float fraction);
 enum class AimFailure {
     InvalidInput,
-    UnsupportedPivot,
     SingularParent,
     CoincidentTarget,
     InvalidUp,
@@ -68,9 +67,12 @@ struct AimSolution {
     Quaternion rotation{};
     std::optional<AimFailure> failure = std::nullopt;
 };
-// The parent-local rotation that points local -Z of `local` at a world point, with local +Y as
-// close as possible to world `up`. `local` supplies the position and scale. Its rotation is
-// ignored.
+// The diagnostic code that Scenes, resolve hooks and Stage Controllers report.
+[[nodiscard]] const char* aim_failure_code(AimFailure failure);
+// The parent-local rotation that points local -Z from the transformed pivot of `local` at a world
+// point, with local +Y as close as possible to world `up`. `local` supplies the position and scale.
+// Its rotation is ignored. A nonzero pivot moves the local origin, which is where a Camera looks
+// from, off that line.
 [[nodiscard]] AimSolution solve_aim(const Transform& local, const Mat4& parent, Vec3 world_target,
                                     Vec3 world_up);
 [[nodiscard]] Mat4 multiply(const Mat4& a, const Mat4& b);

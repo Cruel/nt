@@ -123,8 +123,9 @@ mounted Camera, so readers see one committed value, and keeps the value under it
 
 `solve_stage_look_at()` turns a `lookAt` into one parent-local rotation before the write. It reads layers 1 to
 3 of the Node, its parents and its target from the published `StageSnapshot`, or the current draft in a
-resolve hook. `solve_aim()` does the math. It corrects for scaled and mirrored parents and checks the result with
-`camera_world_pose()`. Saves hold only the rotation.
+resolve hook. `solve_aim()` does the math for Scenes, resolve hooks and Stage Controllers. It aims from the
+transformed pivot, corrects for scaled and mirrored parents and checks the result with `camera_world_pose()`.
+Saves hold only the rotation.
 
 Additive samples add positions, multiply rotations base-then-delta, and multiply scale. Pivot and
 visibility only replace. Layers 4 to 9 are never saved, except terminal values an operation commits
@@ -652,6 +653,19 @@ Only Stage Controllers query them.
   such as unequal scale on a circle, fails the query with `spatial.invalid_collider_transform`, but only
   when its filters select that Collider.
 - Colliders are authored data and are never saved.
+
+### Controller world transforms
+
+`world_position()`, `world_rotation()`, `world_matrix()`, `local_to_world()`, `world_to_local()` and `look_at()`
+on a Controller Node use the same logical transforms as raycasts: layers 1 to 8 above, with this callback's
+earlier writes and without Reactive Drivers.
+
+- World position is the transformed pivot. World rotation is the basis of `camera_world_pose()`, so it agrees
+  with a Camera view under mirrored and unevenly scaled parents.
+- Parents above the Controller's Node count, but Lua cannot reach them.
+- `look_at()` writes a disposable rotation once, on World Stages only. Its target is a world point or a Node in
+  the Controller's subtree, except the aiming Node and its children.
+- World matrices are evaluated on first use in a callback and dropped after any transform write.
 
 ### Raycasts
 

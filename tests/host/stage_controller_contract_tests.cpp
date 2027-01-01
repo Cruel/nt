@@ -432,6 +432,177 @@ assert(value == nil and reason == "spatial.invalid_ray")
 )lua"));
 }
 
+TEST_CASE("Stage Controller Nodes read world transforms and aim once",
+          "[stage-controller-contract][spatial]")
+{
+    Harness harness(minimal_project_document());
+    assets::AssetManager sources;
+    script::ScriptRuntime scripts;
+    REQUIRE(scripts.initialize({&sources}));
+    REQUIRE(scripts.prepare_project_modules(harness.project()));
+    const auto environment = scripts.create_controller_environment();
+    REQUIRE(environment);
+
+    const auto stage_id = core::StageId::create("yard").value();
+    const auto mount = core::continuous_stage_mount_key(stage_id);
+    const auto node = [&](std::uint64_t occurrence, const char* name,
+                          std::optional<std::uint64_t> parent, core::Transform transform) {
+        const auto id = core::StageNodeId::create(name).value();
+        return core::MountedStageNode{
+            .key = {mount, {{}, {id}}},
+            .authored = {stage_id, {id}},
+            .occurrence = core::StageOccurrenceId::from_number(occurrence),
+            .parent = parent ? std::optional{core::StageOccurrenceId::from_number(*parent)}
+                             : std::nullopt,
+            .authored_transform = transform,
+            .canvas = {},
+            .attachments = {}};
+    };
+    core::StageSnapshot snapshot;
+    auto& yard = snapshot.stages.emplace_back(mount, stage_id, core::StageSpace::World3D);
+    // The Controller owns `rig`, below a mirrored and unevenly scaled Node that it cannot reach.
+    yard.nodes = {
+        node(1, "world", std::nullopt,
+             {.position = {4, -2, 7},
+              .rotation = core::euler_yxz_degrees({20, 50, -35}),
+              .scale = {-3, 0.5f, 2}}),
+        node(2, "rig", 1, {.rotation = core::euler_yxz_degrees({0, 30, 0})}),
+        node(3, "lens", 2, {.position = {1, 2, 3}, .scale = {1, -1, 2}, .pivot = {0.5f, 0, 1}}),
+        node(4, "tip", 3, {.position = {0, 0, -1}}),
+        node(5, "mark", 2, {.position = {-6, 5, 2}, .pivot = {0, 1, 0}})};
+    core::StageEvaluationSamples samples;
+    // Motion and an earlier Controller both place the rig.
+    const auto rig = core::StageOccurrenceId::from_number(2);
+    samples.motion_additive[rig].position = Vec3{0, 1, 0};
+    samples.controllers[rig].transform.scale = Vec3{2, 1, 1};
+    yard.nodes[1].attachments.emplace_back(
+        core::StageControllerAttachment{core::ScriptId::create("aim").value()});
+    core::StageControllerResourceCatalog catalog;
+    catalog.definitions = std::make_shared<core::SpatialDefinitions>();
+    auto transients = std::make_shared<script::StageControllerTransientForest>(
+        [](const auto&) { return core::Result<void, core::Diagnostics>::success(); });
+    auto context = std::make_shared<script::StageControllerContext>(
+        rig, core::StageControllerResourceView(&catalog),
+        std::function<bool(const core::AssetId&)>{}, transients);
+    const auto run = [&](const char* source) {
+        const auto invoked = scripts.invoke_controller_callback(
+            environment.value(), {.source = source, .chunk_name = "controller-world"},
+            harness.issuer(), std::nullopt, context, &snapshot, &samples);
+        if (!invoked)
+            UNSCOPED_INFO(invoked.error().message);
+        return invoked.has_value();
+    };
+    REQUIRE(run(R"lua(
+local ctx = __nt_controller_ctx
+function near(a, b, slack)
+    for _, axis in ipairs({"x", "y", "z"}) do
+        assert(math.abs(a[axis] - b[axis]) < (slack or 1e-3), axis .. ": " .. a[axis] .. " ~= " .. b[axis])
+    end
+end
+function fails(code, value, reason)
+    assert(value == nil and reason == code, tostring(reason))
+end
+function unit(v)
+    local length = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+    return {x = v.x / length, y = v.y / length, z = v.z / length}
+end
+-- The forward direction of a unit quaternion.
+function forward(q)
+    return {x = -2 * (q.x * q.z + q.w * q.y), y = -2 * (q.y * q.z - q.w * q.x),
+            z = -(1 - 2 * (q.x * q.x + q.y * q.y))}
+end
+function aimed_at(node, point)
+    local from = node:world_position()
+    near(forward(node:world_rotation()),
+         unit({x = point.x - from.x, y = point.y - from.y, z = point.z - from.z}))
+end
+rig = ctx:root()
+lens, mark, tip = rig:node("lens"), rig:node("mark"), rig:node("lens/tip")
+
+-- Matrix, pivot and points agree, and the conversions are inverses.
+local m = lens:world_matrix()
+assert(#m == 16 and m[4] == 0 and m[16] == 1)
+near(lens:local_to_world({x = 0, y = 0, z = 0}), {x = m[13], y = m[14], z = m[15]})
+near(lens:local_to_world(lens:pivot()), lens:world_position())
+near(lens:world_to_local(lens:local_to_world({x = 3, y = -4, z = 5})), {x = 3, y = -4, z = 5})
+near(rig:world_position(), rig:local_to_world({x = 0, y = 0, z = 0}))
+-- World Z alone gives the view direction, whatever the mirroring.
+near(forward(lens:world_rotation()), unit({x = -m[9], y = -m[10], z = -m[11]}))
+
+-- Writes earlier in this callback are seen, through the parent as well.
+local before = tip:world_position()
+assert(rig:set_position({x = 1, y = 0, z = 0}))
+assert(math.abs(tip:world_position().x - before.x) > 1e-2)
+
+-- A point, and the pivot of another Node.
+local point = {x = -6, y = 5, z = 11}
+local pivot = lens:world_position()
+assert(lens:look_at(point))
+aimed_at(lens, point)
+near(lens:world_position(), pivot)
+assert(lens:look_at(mark, {x = 1, y = 0, z = 0}))
+aimed_at(lens, mark:world_position())
+
+-- Aims once.
+local kept = lens:rotation()
+assert(mark:set_position({x = 9, y = 9, z = 9}))
+near(lens:rotation(), kept)
+assert(lens:rotation().w == kept.w)
+
+-- A failure keeps the rotation.
+local at = lens:world_position()
+fails("spatial.look_at_coincident", lens:look_at(at))
+fails("spatial.look_at_collinear_up", lens:look_at({x = at.x, y = at.y + 5, z = at.z}))
+fails("spatial.invalid_look_at_up", lens:look_at(point, {x = 0, y = 0, z = 0}))
+fails("spatial.invalid_look_at_up", lens:look_at(point, {x = 0, y = 1}))
+for _, target in ipairs({{x = 1, y = 2}, {x = 0/0, y = 0, z = 0}, 3, lens, tip, ctx}) do
+    fails("spatial.invalid_look_at_target", lens:look_at(target))
+end
+fails("spatial.invalid_look_at_target", lens:look_at())
+near(lens:rotation(), kept, 1e-9)
+fails("spatial.invalid_point", lens:world_to_local({x = 1, y = 2}))
+
+-- Spawned Nodes count as parents and as targets.
+local arm = assert(ctx:spawn_node({parent = lens, position = {x = 0, y = 0, z = -4}}))
+local hand = assert(ctx:spawn_node({parent = arm, position = {x = 1, y = 0, z = 0}}))
+near(hand:world_position(), lens:local_to_world({x = 1, y = 0, z = -4}))
+assert(mark:look_at(hand))
+aimed_at(mark, hand:world_position())
+assert(hand:look_at(mark))
+aimed_at(hand, mark:world_position())
+assert(arm:destroy())
+fails("spatial.stale_node", hand:world_position())
+fails("spatial.invalid_look_at_target", mark:look_at(hand))
+)lua"));
+
+    // `mark` is replaced, so its old handle no longer names a target.
+    yard.nodes[4].occurrence = core::StageOccurrenceId::from_number(6);
+    CHECK(run(R"lua(
+local kept = lens:rotation()
+fails("spatial.invalid_look_at_target", lens:look_at(mark))
+fails("spatial.stale_node", mark:look_at({x = 1, y = 2, z = 3}))
+fails("spatial.stale_node", mark:world_position())
+fails("spatial.stale_node", mark:world_matrix())
+near(lens:rotation(), kept, 1e-9)
+)lua"));
+
+    yard.nodes[0].authored_transform.scale = {0, 1, 1};
+    CHECK(run(R"lua(
+fails("spatial.look_at_singular_parent", rig:look_at({x = 1, y = 2, z = 3}))
+for _, read in ipairs({"world_position", "world_rotation", "world_matrix"}) do
+    fails("spatial.invalid_world_transform", lens[read](lens))
+end
+fails("spatial.invalid_world_transform", lens:world_to_local({x = 1, y = 2, z = 3}))
+)lua"));
+
+    yard.space = core::StageSpace::Canvas2D;
+    yard.nodes[0].authored_transform = {.position = {10, 20, 0}};
+    CHECK(run(R"lua(
+fails("spatial.look_at_requires_world", lens:look_at({x = 1, y = 2, z = 3}))
+near(rig:world_to_local(rig:local_to_world({x = 3, y = 4})), {x = 3, y = 4, z = 0})
+)lua"));
+}
+
 TEST_CASE("Stage Controller engine budgets equal the contract", "[stage-controller-contract]")
 {
     const auto contract = load_contract();

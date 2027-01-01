@@ -87,7 +87,6 @@ export function nodeChain(record: StageData | CompositionData, path: readonly st
 export type StageAimProblem =
   | 'aimMissingTarget'
   | 'aimOwnSubtree'
-  | 'aimPivot'
   | 'aimSingularParent'
   | 'aimCoincident'
   | 'aimZeroUp'
@@ -163,8 +162,6 @@ export function solveStageAim(
     point = add(direction(world, add(pivot as Vector, aim.offset ?? [0, 0, 0])), world.origin);
   }
   if (!point) return { problem: 'aimMissingTarget' };
-  if ((context.chain.at(-1)?.transform?.pivot ?? []).some((value) => value !== 0))
-    return { problem: 'aimPivot' };
   if (aim.up.every((value) => value === 0)) return { problem: 'aimZeroUp' };
   const parent = worldOf(context.chain.slice(0, -1), settled);
   const rows = parent && [

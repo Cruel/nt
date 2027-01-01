@@ -722,6 +722,68 @@
           "description": "Writes a disposable rotation override. Three numbers are Euler degrees; four numbers or a table with `w` are a quaternion."
         },
         {
+          "name": "look_at",
+          "params": [
+            {
+              "name": "target",
+              "type": "Vec3|ControllerNode"
+            },
+            {
+              "name": "up",
+              "type": "Vec3",
+              "optional": true
+            }
+          ],
+          "returnConvention": "mutation",
+          "authority": "any",
+          "description": "Writes a disposable rotation once, aiming local -Z from this Node's world pivot at a world point `{x, y, z}` or at the pivot of another Node in this controller's subtree. `up` is a world direction, +Y by default. World Stages only. Call it again to follow a moving target. A Camera looks from its local origin, so only a Camera with a zero pivot centers the target. A failure changes nothing. Errors: `spatial.stale_node`, `spatial.look_at_requires_world`, `spatial.invalid_look_at_target`, `spatial.invalid_look_at_up`, `spatial.look_at_coincident`, `spatial.look_at_collinear_up`, `spatial.look_at_singular_parent` and `spatial.look_at_unsatisfied`."
+        },
+        {
+          "name": "world_position",
+          "params": [],
+          "returnConvention": "query",
+          "authority": "any",
+          "description": "Reads the world position of the pivot. Includes Motion, Scene and earlier Controller changes and this callback's own writes, but no Reactive Drivers. Errors: `spatial.stale_node` and `spatial.invalid_world_transform`."
+        },
+        {
+          "name": "world_rotation",
+          "params": [],
+          "returnConvention": "query",
+          "authority": "any",
+          "description": "Reads the world rotation as a unit quaternion `{x, y, z, w}`. It is the rotation a Camera on this Node views with, also under mirrored or unevenly scaled parents. Includes Motion, Scene and earlier Controller changes and this callback's own writes, but no Reactive Drivers. Errors: `spatial.stale_node` and `spatial.invalid_world_transform`."
+        },
+        {
+          "name": "world_matrix",
+          "params": [],
+          "returnConvention": "query",
+          "authority": "any",
+          "description": "Returns the full local-to-world transform as 16 column-major numbers. Includes Motion, Scene and earlier Controller changes and this callback's own writes, but no Reactive Drivers. Errors: `spatial.stale_node` and `spatial.invalid_world_transform`."
+        },
+        {
+          "name": "local_to_world",
+          "params": [
+            {
+              "name": "point",
+              "type": "Vec3"
+            }
+          ],
+          "returnConvention": "query",
+          "authority": "any",
+          "description": "Converts a local point `{x, y, z}` to world space. `z` may be omitted on a Canvas Stage. Includes Motion, Scene and earlier Controller changes and this callback's own writes, but no Reactive Drivers. Errors: `spatial.stale_node`, `spatial.invalid_point` and `spatial.invalid_world_transform`."
+        },
+        {
+          "name": "world_to_local",
+          "params": [
+            {
+              "name": "point",
+              "type": "Vec3"
+            }
+          ],
+          "returnConvention": "query",
+          "authority": "any",
+          "description": "Converts a world point `{x, y, z}` to this Node's local space. `z` may be omitted on a Canvas Stage. Includes Motion, Scene and earlier Controller changes and this callback's own writes, but no Reactive Drivers. Errors: `spatial.stale_node`, `spatial.invalid_point`, and `spatial.invalid_world_transform` when the transform has no inverse."
+        },
+        {
           "name": "billboard",
           "params": [],
           "returnConvention": "query",

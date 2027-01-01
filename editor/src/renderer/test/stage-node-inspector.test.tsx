@@ -564,6 +564,11 @@ describe('Progressive-disclosure Stage Node Inspector (#861)', () => {
         nodes: [
           { id: 'empty-node' },
           { id: 'main-cam', camera: { projection: 'perspective-3d', fovDeg: 45 } },
+          {
+            id: 'orbit-cam',
+            transform: { pivot: [0, 1, 0] },
+            camera: { projection: 'perspective-3d', fovDeg: 45 },
+          },
           { id: 'key-light', light: { kind: 'point', color: '#ffffff', intensity: 2, range: 10 } },
         ],
         outputs: [
@@ -641,6 +646,11 @@ describe('Progressive-disclosure Stage Node Inspector (#861)', () => {
     expect(screen.queryByLabelText('Billboard')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Remove Camera' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Input Regions' })).not.toBeInTheDocument();
+
+    // Only a Camera with a pivot warns that its view does not turn in place
+    expect(screen.queryByText(/looks from its local origin/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'orbit-cam' }));
+    expect(screen.getByText(/looks from its local origin/)).toBeInTheDocument();
 
     // Light node: only Light section rendered
     fireEvent.click(screen.getByRole('button', { name: 'key-light' }));
