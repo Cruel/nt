@@ -115,7 +115,7 @@
       "evidence": "src/renderer/test/scene-editor.test.tsx, src/renderer/test/dialogue-editor.test.tsx, src/renderer/test/model-playback-fields.test.tsx, src/renderer/test/stage-audio-fields.test.tsx"
     },
     "scenes": {
-      "disposition": "native fields and semantic timeline/event operations including automatic validated atomic Model playback instruction commits; Particle Emitter emitting and burst fields; owner-scoped Stage impulse commands and durable numeric drafts; Composition Input easing fields and Ambient Motion Entry actions",
+      "disposition": "native fields and semantic timeline/event operations including automatic validated atomic Model playback instruction commits; Particle Emitter emitting and burst fields; owner-scoped Stage impulse commands and durable numeric drafts; Composition Input easing fields and Ambient Motion Entry actions; Stage Camera Selection, transform, aim and lens fields with preview-only playheads",
       "evidence": "src/renderer/test/scene-editor.test.tsx, src/renderer/test/stage-audio-fields.test.tsx"
     },
     "scripts": {
@@ -587,6 +587,11 @@
       "onChange": 2,
       "onValueChange": 1
     },
+    "scenes/StageCameraFields.tsx": {
+      "onChange": 1,
+      "onCheckedChange": 1,
+      "onValueChange": 1
+    },
     "scenes/StageImpulseFields.tsx": {
       "onChange": 1,
       "onCommit": 1,
@@ -610,6 +615,11 @@
       "onChange": 9,
       "onCheckedChange": 5,
       "onValueChange": 6
+    },
+    "scenes/StageTransformFields.tsx": {
+      "onChange": 3,
+      "onCheckedChange": 1,
+      "onValueChange": 1
     },
     "scripts/ScriptModuleEditor.tsx": {
       "onChange": 1,
@@ -798,11 +808,12 @@
     },
     "stages/inspector/StageOutputsPanel.tsx": {
       "onBlur": 1,
-      "onChange": 10,
+      "onChange": 11,
       "onCheckedChange": 3,
       "onClick": 8,
-      "onCommit": 8,
+      "onCommit": 10,
       "onError": 1,
+      "onKeyDown": 1,
       "onValueChange": 1
     },
     "stages/inspector/StageParameterControl.tsx": {
