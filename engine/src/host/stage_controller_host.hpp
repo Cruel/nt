@@ -92,6 +92,11 @@ public:
         if (m_transients)
             m_transients->set_model_pose_lookup(std::move(lookup));
     }
+    // Borrowed for the life of this host. Without it, projection and picking are unavailable.
+    void set_outputs(const script::StageControllerOutputs* outputs) noexcept
+    {
+        m_outputs = outputs;
+    }
     void set_preview_activity(core::StageOccurrenceId owner, core::CompositionInputs inputs)
     {
         m_preview_activity = owner;
@@ -167,7 +172,8 @@ private:
            const runtime::RuntimeCapabilityIssuer& issuer, bool read_only,
            ControllerCallback callback, std::string_view args, StageControllerFrameResult& result);
     void rebuild_samples(const core::StageSnapshot& snapshot);
-    void suppress_faulted_overlay_regions(const core::StageSnapshot& snapshot);
+    void suppress_faulted_overlay_regions(const core::StageSnapshot& snapshot,
+                                          script::ControllerSamples& samples) const;
     struct PointerCapture {
         core::StageOccurrenceId owner;
         core::StageOccurrenceId target;
@@ -184,6 +190,7 @@ private:
     std::optional<core::StageOccurrenceId> m_preview_activity;
     core::CompositionInputs m_preview_inputs;
     const core::StageMotionNodeSamples* m_motion_samples = nullptr;
+    const script::StageControllerOutputs* m_outputs = nullptr;
     std::map<core::StageOccurrenceId, Occurrence> m_occurrences;
     script::ControllerSamples m_samples;
     std::function<bool(const core::AssetId&)> m_cursor_image_ready;

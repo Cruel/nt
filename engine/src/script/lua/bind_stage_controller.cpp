@@ -976,6 +976,228 @@ int raycast(lua_State* state)
     return 1;
 }
 
+struct OutputQuery {
+    std::optional<core::StageOutputId> output;
+    core::CanvasDepth depth;
+};
+
+// `depth` admits the Canvas-only fields.
+bool output_query_options(lua_State* state, int index, bool depth, OutputQuery& query)
+{
+    if (lua_isnoneornil(state, index))
+        return true;
+    if (!lua_istable(state, index))
+        return false;
+    lua_pushnil(state);
+    while (lua_next(state, index)) {
+        bool valid = false;
+        if (lua_type(state, -2) == LUA_TSTRING) {
+            const std::string_view key = lua_tostring(state, -2);
+            if (key == "output" && lua_type(state, -1) == LUA_TSTRING) {
+                std::size_t size = 0;
+                const auto* text = lua_tolstring(state, -1, &size);
+                if (auto id = core::StageOutputId::create(std::string(text, size))) {
+                    query.output = std::move(id).value();
+                    valid = true;
+                }
+            } else if (depth && key == "zpos") {
+                if (const auto zpos = number(state, -1)) {
+                    query.depth.zpos = *zpos;
+                    valid = true;
+                }
+            } else if (depth && key == "zzoom" && lua_isboolean(state, -1)) {
+                query.depth.zzoom = lua_toboolean(state, -1) != 0;
+                valid = true;
+            }
+        }
+        lua_pop(state, 1);
+        if (!valid) {
+            lua_pop(state, 1);
+            return false;
+        }
+    }
+    return true;
+}
+
+// `{x, y}` in output pixels, or `{u, v}` relative to the viewport. Not both.
+std::optional<Vec2> query_output_position(lua_State* state, int index, Rect viewport)
+{
+    if (!lua_istable(state, index))
+        return std::nullopt;
+    std::array<std::optional<float>, 4> axes;
+    std::array<bool, 4> present{};
+    constexpr std::array names{"x", "y", "u", "v"};
+    for (std::size_t i = 0; i < axes.size(); ++i) {
+        lua_pushstring(state, names[i]);
+        lua_rawget(state, index);
+        axes[i] = number(state, -1);
+        present[i] = !lua_isnil(state, -1);
+        lua_pop(state, 1);
+    }
+    if (axes[0] && axes[1] && !present[2] && !present[3])
+        return Vec2{*axes[0], *axes[1]};
+    if (axes[2] && axes[3] && !present[0] && !present[1])
+        return core::output_position(viewport, {*axes[2], *axes[3]});
+    return std::nullopt;
+}
+
+void set_number(lua_State* state, const char* name, double value)
+{
+    lua_pushnumber(state, value);
+    lua_setfield(state, -2, name);
+}
+
+void push_vec2(lua_State* state, Vec2 value)
+{
+    lua_createtable(state, 0, 2);
+    set_number(state, "x", value.x);
+    set_number(state, "y", value.y);
+}
+
+int rejected(lua_State* state, core::StageOutputFailure failure)
+{
+    return rejected(state, core::stage_output_failure_code(failure));
+}
+
+// Runs one output query. `run` gets the handle, its options and the evaluated view.
+template<class Run> int output_query(lua_State* state, int options, bool depth, const Run& run)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    const auto space = handle ? handle->context->stage_space() : std::nullopt;
+    if (!space)
+        return rejected(state, "spatial.invalid_controller_context");
+    OutputQuery query;
+    if (!output_query_options(state, options, depth && *space == core::StageSpace::Canvas2D, query))
+        return rejected(state, "spatial.invalid_output_options");
+    const auto view = handle->context->output_view(query.output);
+    if (!view)
+        return rejected(state, view.error());
+    return run(*handle, query, view.value());
+}
+
+int viewport(lua_State* state)
+{
+    return output_query(state, 2, false,
+                        [&](const auto&, const auto&, const core::StageOutputView& view) {
+                            lua_createtable(state, 0, 4);
+                            set_number(state, "x", view.viewport.x);
+                            set_number(state, "y", view.viewport.y);
+                            set_number(state, "width", view.viewport.width);
+                            set_number(state, "height", view.viewport.height);
+                            return 1;
+                        });
+}
+
+int world_to_screen(lua_State* state)
+{
+    return output_query(
+        state, 3, true,
+        [&](const ContextHandle& handle, const OutputQuery& query,
+            const core::StageOutputView& view) {
+            const auto point =
+                query_vector(state, 2, handle.context->stage_space() == core::StageSpace::Canvas2D);
+            if (!point)
+                return rejected(state, core::StageOutputFailure::InvalidPoint);
+            const auto projected = core::project_stage_point(view, *point, query.depth);
+            if (!projected)
+                return rejected(state, projected.error());
+            const auto& result = projected.value();
+            lua_createtable(state, 0, 7);
+            if (result.position && result.uv) {
+                set_number(state, "x", result.position->x);
+                set_number(state, "y", result.position->y);
+                set_number(state, "u", result.uv->x);
+                set_number(state, "v", result.uv->y);
+            }
+            if (result.depth)
+                set_number(state, "depth", *result.depth);
+            lua_pushboolean(state, result.in_front);
+            lua_setfield(state, -2, "in_front");
+            lua_pushboolean(state, result.inside);
+            lua_setfield(state, -2, "inside");
+            return 1;
+        });
+}
+
+int screen_to_ray(lua_State* state)
+{
+    return output_query(
+        state, 3, false,
+        [&](const ContextHandle&, const OutputQuery&, const core::StageOutputView& view) {
+            const auto position = query_output_position(state, 2, view.viewport);
+            if (!position)
+                return rejected(state, core::StageOutputFailure::InvalidPoint);
+            const auto ray = core::stage_output_ray(view, *position);
+            if (!ray)
+                return rejected(state, ray.error());
+            lua_createtable(state, 0, 4);
+            push_vec(state, ray.value().origin);
+            lua_setfield(state, -2, "origin");
+            push_vec(state, ray.value().direction);
+            lua_setfield(state, -2, "direction");
+            set_number(state, "min_distance", ray.value().minimum_distance);
+            set_number(state, "max_distance", ray.value().maximum_distance);
+            return 1;
+        });
+}
+
+int screen_to_world(lua_State* state)
+{
+    return output_query(
+        state, 3, true,
+        [&](const ContextHandle&, const OutputQuery& query, const core::StageOutputView& view) {
+            const auto position = query_output_position(state, 2, view.viewport);
+            if (!position)
+                return rejected(state, core::StageOutputFailure::InvalidPoint);
+            const auto point = core::stage_output_canvas_point(view, *position, query.depth);
+            if (!point)
+                return rejected(state, point.error());
+            push_vec(state, {point.value().x, point.value().y, 0});
+            return 1;
+        });
+}
+
+int pick_at(lua_State* state)
+{
+    return output_query(state, 3, false,
+                        [&](const ContextHandle& handle, const OutputQuery& query,
+                            const core::StageOutputView& view) {
+                            const auto position = query_output_position(state, 2, view.viewport);
+                            if (!position)
+                                return rejected(state, core::StageOutputFailure::InvalidPoint);
+                            const auto picked = handle.context->pick_at(query.output, *position);
+                            if (!picked)
+                                return rejected(state, picked.error());
+                            if (!picked.value()) {
+                                lua_pushnil(state);
+                                return 1;
+                            }
+                            const auto& hit = *picked.value();
+                            lua_createtable(state, 0, 7);
+                            lua_pushstring(state, hit.region.text().c_str());
+                            lua_setfield(state, -2, "region");
+                            push_vec(state, hit.local_position);
+                            lua_setfield(state, -2, "local_position");
+                            push_vec(state, hit.world_position);
+                            lua_setfield(state, -2, "world_position");
+                            if (hit.uv) {
+                                push_vec2(state, *hit.uv);
+                                lua_setfield(state, -2, "uv");
+                            }
+                            if (hit.ray_distance)
+                                set_number(state, "ray_distance", *hit.ray_distance);
+                            if (hit.surface_normal) {
+                                push_vec(state, *hit.surface_normal);
+                                lua_setfield(state, -2, "surface_normal");
+                            }
+                            if (const auto* node = handle.context->resolve(hit.node)) {
+                                push_node(state, handle, node);
+                                lua_setfield(state, -2, "node");
+                            }
+                            return 1;
+                        });
+}
+
 int billboard(lua_State* state)
 {
     const auto* handle = node_handle(state);
@@ -2955,7 +3177,7 @@ StageControllerContext::spawn(core::StageNode root,
         }
     }
     m_colliders.reset(); // Transient Nodes may move in memory.
-    m_worlds.clear();
+    invalidate_geometry();
     return m_transients->spawn(*m_project.spatial(), *m_snapshot, m_owner, target, std::move(root),
                                controller->max_transient_nodes);
 }
@@ -3033,7 +3255,7 @@ core::Result<void, core::Diagnostics> StageControllerContext::destroy(core::Stag
         return transient_failure<void>("spatial.stale_node",
                                        "Node is not an owned transient occurrence");
     m_colliders.reset(); // It points at Nodes that may go away.
-    m_worlds.clear();
+    invalidate_geometry();
     auto destroyed = m_transients->destroy(*m_snapshot, m_owner, id);
     if (destroyed) {
         std::erase_if(m_writes, [&](const auto& entry) { return !resolve(entry.first); });
@@ -3211,7 +3433,7 @@ void StageControllerContext::begin(const core::StageSnapshot& snapshot,
     m_snapshot = &snapshot;
     m_base_samples = &samples;
     m_colliders.reset();
-    m_worlds.clear();
+    invalidate_geometry();
     m_batch = std::move(batch);
     std::erase_if(m_writes, [&](const auto& entry) { return !resolve(entry.first); });
     std::erase_if(m_model_clips, [&](const auto& entry) { return !resolve(entry.first); });
@@ -3220,7 +3442,7 @@ void StageControllerContext::begin(const core::StageSnapshot& snapshot,
 void StageControllerContext::end() noexcept
 {
     m_colliders.reset();
-    m_worlds.clear();
+    invalidate_geometry();
     m_snapshot = nullptr;
     m_base_samples = nullptr;
     m_motion_samples = nullptr;
@@ -3627,6 +3849,123 @@ StageControllerContext::raycast(const core::ColliderRay& ray, const core::Collid
                                     return evaluated ? std::optional{evaluated->world}
                                                      : std::nullopt;
                                 });
+}
+
+void StageControllerContext::invalidate_geometry() noexcept
+{
+    m_worlds.clear();
+    m_views.clear();
+}
+
+core::StageEvaluationSamples StageControllerContext::logical_samples() const
+{
+    auto samples = *m_base_samples;
+    merge_controller_samples(samples.controllers, m_writes);
+    return samples;
+}
+
+core::Result<const core::StageOutputSnapshot*, core::StageOutputFailure>
+StageControllerContext::mounted_output(const std::optional<core::StageOutputId>& selector) const
+{
+    using Result = core::Result<const core::StageOutputSnapshot*, core::StageOutputFailure>;
+    const auto* stage = mounted_stage();
+    if (!stage)
+        return Result::failure(core::StageOutputFailure::Unavailable);
+    const auto resolved = core::resolve_stage_output(stage->outputs, selector);
+    if (!resolved)
+        return Result::failure(core::StageOutputFailure::Missing);
+    const auto output = std::ranges::find_if(m_snapshot->outputs, [&](const auto& item) {
+        return item.stage == stage->key && item.authored_index == resolved->index;
+    });
+    if (output == m_snapshot->outputs.end())
+        return Result::failure(core::StageOutputFailure::Unavailable);
+    if (const auto* viewport = std::get_if<core::ViewportOutput>(&output->target);
+        viewport && !viewport->visible)
+        return Result::failure(core::StageOutputFailure::Hidden);
+    return Result::success(&*output);
+}
+
+core::Result<core::StageOutputView, core::StageOutputFailure>
+StageControllerContext::evaluate_view(const core::StageOutputSnapshot& output)
+{
+    using Result = core::Result<core::StageOutputView, core::StageOutputFailure>;
+    const auto* stage = mounted_stage();
+    const auto* camera = find_node(*m_snapshot, output.camera);
+    const auto viewport = m_outputs ? m_outputs->viewport(output) : std::nullopt;
+    if (!stage || !camera || !viewport)
+        return Result::failure(core::StageOutputFailure::Unavailable);
+    const auto world = evaluated_world(*camera);
+    if (!world)
+        return Result::failure(core::StageOutputFailure::Unavailable);
+    // Only the Camera's own channels matter here, so the full samples need no copy.
+    core::StageEvaluationSamples lens;
+    if (const auto eased = m_base_samples->lens_finite.find(output.camera);
+        eased != m_base_samples->lens_finite.end())
+        lens.lens_finite.insert(*eased);
+    const auto zoom = sample(output.camera, &core::StageControllerSample::camera_zoom);
+    const auto fov = sample(output.camera, &core::StageControllerSample::camera_fov);
+    if (zoom || fov) {
+        auto& written = lens.controllers[output.camera];
+        written.camera_zoom = zoom;
+        written.camera_fov = fov;
+    }
+    const auto sampled = core::sample_camera_lens(*stage, output, lens, *world);
+    if (!sampled)
+        return Result::failure(core::StageOutputFailure::Unavailable);
+    core::StageViewOverride view{sampled->projection, sampled->world};
+    if (m_outputs->animates_view(output)) {
+        auto displayed = m_outputs->displayed_view(output, view, logical_samples());
+        if (!displayed)
+            return Result::failure(core::StageOutputFailure::Unavailable);
+        view = std::move(*displayed);
+    }
+    return Result::success({*viewport, std::holds_alternative<core::SurfaceOutput>(output.target),
+                            view.projection, view.world});
+}
+
+core::Result<core::StageOutputView, core::StageOutputFailure>
+StageControllerContext::output_view(const std::optional<core::StageOutputId>& selector)
+{
+    const auto output = mounted_output(selector);
+    if (!output)
+        return core::Result<core::StageOutputView, core::StageOutputFailure>::failure(
+            output.error());
+    const auto index = output.value()->authored_index;
+    if (const auto found = m_views.find(index); found != m_views.end())
+        return found->second;
+    return m_views.emplace(index, evaluate_view(*output.value())).first->second;
+}
+
+core::Result<std::optional<core::SpatialHitResult>, core::StageOutputFailure>
+StageControllerContext::pick_at(const std::optional<core::StageOutputId>& selector, Vec2 position)
+{
+    using Result = core::Result<std::optional<core::SpatialHitResult>, core::StageOutputFailure>;
+    const auto output = mounted_output(selector);
+    if (!output)
+        return Result::failure(output.error());
+    if (std::holds_alternative<core::SurfaceOutput>(output.value()->target))
+        return Result::failure(core::StageOutputFailure::SurfacePick);
+    const auto view = output_view(selector);
+    if (!view)
+        return Result::failure(view.error());
+    if (!view.value().viewport.contains(position))
+        return Result::failure(core::StageOutputFailure::PointOutside);
+    auto samples = logical_samples();
+    std::optional<core::StageSnapshot> augmented;
+    if (m_transients && !m_transients->empty()) {
+        augmented = m_transients->compose(*m_snapshot);
+        for (const auto& stage : augmented->stages)
+            for (const auto& node : stage.nodes)
+                if (attachment<core::Model>(&node))
+                    if (auto input = model_pose_input(node.occurrence, samples))
+                        samples.model_pose_inputs.insert_or_assign(node.occurrence,
+                                                                   std::move(input));
+    }
+    auto hit = m_outputs->pick(augmented ? *augmented : *m_snapshot, samples, position);
+    if (!hit || hit->stage != output.value()->stage ||
+        hit->output != output.value()->authored_index)
+        return Result::success(std::nullopt);
+    return Result::success(std::move(hit->hit));
 }
 
 std::optional<core::PreparedModelStaticPose> StageControllerContext::evaluate_model(
@@ -4059,7 +4398,7 @@ bool StageControllerContext::write(core::StageOccurrenceId id, const core::Trans
     m_writes[id].transform = candidate;
     if (m_colliders)
         m_colliders->invalidate_transforms();
-    m_worlds.clear();
+    invalidate_geometry();
     return true;
 }
 
@@ -4185,6 +4524,7 @@ bool StageControllerContext::set_camera_zoom(core::StageOccurrenceId id, float v
     if (!core::valid_projection(projection))
         return false;
     m_writes[id].camera_zoom = value;
+    m_views.clear();
     return true;
 }
 
@@ -4203,6 +4543,7 @@ bool StageControllerContext::set_camera_fov(core::StageOccurrenceId id, float va
     if (!camera_fov(id) || !std::isfinite(value) || value <= 0 || value >= 180)
         return false;
     m_writes[id].camera_fov = value;
+    m_views.clear();
     return true;
 }
 
@@ -4601,6 +4942,11 @@ void bind_stage_controller_context(lua_State* state, int environment,
     static const luaL_Reg context_methods[] = {{"root", root},
                                                {"node", node},
                                                {"raycast", raycast},
+                                               {"viewport", viewport},
+                                               {"world_to_screen", world_to_screen},
+                                               {"screen_to_ray", screen_to_ray},
+                                               {"screen_to_world", screen_to_world},
+                                               {"pick_at", pick_at},
                                                {"is_down", is_down},
                                                {"is_action_down", is_action_down},
                                                {"axis", axis},

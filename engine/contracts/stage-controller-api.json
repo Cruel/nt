@@ -396,6 +396,87 @@
           "description": "Returns a `RaycastHit` for the nearest matching Collider on the caller's mounted Stage, or a single `nil` for a miss. `origin` and `direction` are `{x, y, z}` tables in Stage space; `direction` may have any nonzero length. On a Canvas Stage `z` may be omitted and must otherwise be zero. The ray sees earlier Motion, Scene and Controller changes and this callback's own writes, but no Reactive Drivers. Equal distances keep Stage order, then Collider order. Errors: `spatial.invalid_ray`, `spatial.invalid_query_options`, `spatial.invalid_controller_context`, and `spatial.invalid_collider_transform` when a selected Collider's transform cannot preserve its shape."
         },
         {
+          "name": "viewport",
+          "params": [
+            {
+              "name": "options",
+              "type": "OutputOptions",
+              "optional": true
+            }
+          ],
+          "returnConvention": "query",
+          "authority": "any",
+          "description": "Returns `{x, y, width, height}` of one output of this Stage, in reference pixels, or in local pixels from `0, 0` for a Render Surface. Output errors: `spatial.output_missing`, `spatial.output_hidden`, `spatial.output_unavailable`. Also `spatial.invalid_output_options` and `spatial.invalid_controller_context`, as in every output query."
+        },
+        {
+          "name": "world_to_screen",
+          "params": [
+            {
+              "name": "point",
+              "type": "table"
+            },
+            {
+              "name": "options",
+              "type": "ProjectionOptions",
+              "optional": true
+            }
+          ],
+          "returnConvention": "query",
+          "authority": "any",
+          "description": "Projects a Stage point and returns a `ProjectedPoint`. It uses the current Camera, lens and geometry, including this callback's own writes, or the running Camera blend. Behind a World Camera `x`, `y`, `u` and `v` are absent. Errors: `spatial.invalid_point`, `spatial.perspective_singularity` at zero depth, `spatial.invalid_parallax`, and the output errors of `viewport`."
+        },
+        {
+          "name": "screen_to_ray",
+          "params": [
+            {
+              "name": "position",
+              "type": "OutputPosition"
+            },
+            {
+              "name": "options",
+              "type": "OutputOptions",
+              "optional": true
+            }
+          ],
+          "returnConvention": "query",
+          "authority": "any",
+          "description": "World Stages only. Returns `{origin, direction, min_distance, max_distance}`, clipped to the Camera's near and far planes; the unit `direction` starts at `origin`, so the two vectors fit `raycast`. Errors: `spatial.requires_world_stage`, `spatial.invalid_point`, `spatial.point_outside_output`, and the output errors of `viewport`."
+        },
+        {
+          "name": "screen_to_world",
+          "params": [
+            {
+              "name": "position",
+              "type": "OutputPosition"
+            },
+            {
+              "name": "options",
+              "type": "ProjectionOptions",
+              "optional": true
+            }
+          ],
+          "returnConvention": "query",
+          "authority": "any",
+          "description": "Canvas Stages only. Returns the Stage point `{x, y, z = 0}` on the given `zpos` and `zzoom`. Errors: `spatial.requires_canvas_stage`, `spatial.invalid_point`, `spatial.point_outside_output`, `spatial.invalid_parallax`, and the output errors of `viewport`."
+        },
+        {
+          "name": "pick_at",
+          "params": [
+            {
+              "name": "position",
+              "type": "OutputPosition"
+            },
+            {
+              "name": "options",
+              "type": "OutputOptions",
+              "optional": true
+            }
+          ],
+          "returnConvention": "query",
+          "authority": "any",
+          "description": "Returns a `RegionPick` for the Input Region that a pointer at `position` would hit, or a single `nil`. It needs no pointer and sends no click. Masks, occlusion, region priority and input admission apply as for a real pointer. The result is `nil` when a blocking Layout or another output takes the input there. Errors: `spatial.surface_pick_unsupported`, `spatial.invalid_point`, `spatial.point_outside_output`, and the output errors of `viewport`."
+        },
+        {
           "name": "capture_pointer",
           "params": [],
           "returnConvention": "mutation",
@@ -1912,6 +1993,141 @@
           "name": "max_distance",
           "type": "number",
           "description": "Longest distance in Stage units, zero or more. Unlimited by default."
+        }
+      ]
+    },
+    "OutputOptions": {
+      "description": "Output query options. An unknown field or wrong type returns `spatial.invalid_output_options`.",
+      "fields": [
+        {
+          "name": "output",
+          "type": "string",
+          "description": "Viewport ID or Render Surface name of this Stage. Defaults to the first authored viewport, even a hidden one."
+        }
+      ]
+    },
+    "ProjectionOptions": {
+      "description": "Output query options. `zpos` and `zzoom` are for Canvas Stages only.",
+      "fields": [
+        {
+          "name": "output",
+          "type": "string",
+          "description": "Viewport ID or Render Surface name of this Stage. Defaults to the first authored viewport, even a hidden one."
+        },
+        {
+          "name": "zpos",
+          "type": "number",
+          "description": "Parallax depth of the point, as on a Node. Defaults to 0."
+        },
+        {
+          "name": "zzoom",
+          "type": "boolean",
+          "description": "Whether that depth keeps the full Camera zoom, as on a Node. Defaults to true."
+        }
+      ]
+    },
+    "OutputPosition": {
+      "description": "A point on an output: either `{x, y}` or `{u, v}`. The center is `{u = 0.5, v = 0.5}`.",
+      "fields": [
+        {
+          "name": "x",
+          "type": "number",
+          "description": "Reference pixels, or local pixels of a Render Surface."
+        },
+        {
+          "name": "y",
+          "type": "number",
+          "description": "As `x`, downward."
+        },
+        {
+          "name": "u",
+          "type": "number",
+          "description": "0 at the left edge of the viewport, 1 at the right."
+        },
+        {
+          "name": "v",
+          "type": "number",
+          "description": "0 at the top edge, 1 at the bottom."
+        }
+      ]
+    },
+    "ProjectedPoint": {
+      "description": "Table returned by `world_to_screen`. Positions are not clamped to the viewport.",
+      "fields": [
+        {
+          "name": "x",
+          "type": "number|nil",
+          "description": "Reference pixels, or local pixels of a Render Surface."
+        },
+        {
+          "name": "y",
+          "type": "number|nil",
+          "description": "As `x`, downward."
+        },
+        {
+          "name": "u",
+          "type": "number|nil",
+          "description": "0 to 1 across the viewport."
+        },
+        {
+          "name": "v",
+          "type": "number|nil",
+          "description": "0 to 1 down the viewport."
+        },
+        {
+          "name": "depth",
+          "type": "number|nil",
+          "description": "World Stages only. Signed distance along the Camera's view direction."
+        },
+        {
+          "name": "in_front",
+          "type": "boolean",
+          "description": "False behind a World Camera."
+        },
+        {
+          "name": "inside",
+          "type": "boolean",
+          "description": "Inside the viewport and, on a World Stage, between the near and far planes."
+        }
+      ]
+    },
+    "RegionPick": {
+      "description": "Table returned by `pick_at`.",
+      "fields": [
+        {
+          "name": "region",
+          "type": "string",
+          "description": "Input Region ID."
+        },
+        {
+          "name": "local_position",
+          "type": "table",
+          "description": "`{x, y, z}` in the Node's space."
+        },
+        {
+          "name": "world_position",
+          "type": "table",
+          "description": "`{x, y, z}` in Stage space."
+        },
+        {
+          "name": "uv",
+          "type": "table|nil",
+          "description": "`{x, y}` on the region."
+        },
+        {
+          "name": "ray_distance",
+          "type": "number|nil",
+          "description": "World Stages only."
+        },
+        {
+          "name": "surface_normal",
+          "type": "table|nil",
+          "description": "World Stages only. Unit `{x, y, z}`."
+        },
+        {
+          "name": "node",
+          "type": "ControllerNode|nil",
+          "description": "The Node, only when it belongs to this Controller's subtree."
         }
       ]
     },

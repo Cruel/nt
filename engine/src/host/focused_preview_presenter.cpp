@@ -1896,7 +1896,7 @@ private:
 FocusedPreviewPresenter::FocusedPreviewPresenter(Dependencies dependencies) noexcept
     : m_dependencies(std::move(dependencies)),
       m_publication_scope(m_dependencies.assets, assets::AssetLeaseLookupScope::FocusedPreview),
-      m_passive_input(*this)
+      m_passive_input(*this), m_controller_outputs(m_dependencies.stage)
 {
 }
 
@@ -4584,6 +4584,7 @@ bool FocusedPreviewPresenter::set_controller_mode(
             m_dependencies.report(script_error(initialized.error()));
             return false;
         }
+        host->set_outputs(&m_controller_outputs);
         host->set_stage_impulse_sink([this](core::StageOccurrenceId node,
                                             const core::StageImpulse& impulse) {
             m_dependencies.stage.inject_stage_impulse(node, impulse, m_controller_clock.current());

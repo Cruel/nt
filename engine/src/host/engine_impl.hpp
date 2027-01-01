@@ -14,6 +14,7 @@
 #include "noveltea/core/typed_save_slot_store.hpp"
 #include "devtools/debug_ui.hpp"
 #include "host/debug_ui_command_executor.hpp"
+#include "host/stage_controller_outputs.hpp"
 #include "host/game_host.hpp"
 #include "host/host_input_router.hpp"
 #include "host/job_executor_bootstrap.hpp"
@@ -50,6 +51,9 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
 
     void handle_events();
     [[nodiscard]] host::HostActionRoutingContext input_action_context();
+    // Ambient samples plus running eases and Motion Tracks. Empty when none runs, or without a
+    // Controller to read them.
+    [[nodiscard]] std::optional<core::StageEvaluationSamples> controller_logical_samples() const;
     void dispatch_input_actions(std::span<const host::HostInputActionEvent> actions);
     void cancel_routed_touch(const host::NormalizedHostEvent& touch);
     bool throttle_frame_start();
@@ -248,6 +252,7 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     std::string m_output_inspection_failure;
 #endif
     StageTransitionBackend m_stage_transitions;
+    host::StageControllerOutputSource m_controller_outputs;
     AudioSystem m_audio;
     PresentationSettings m_presentation_settings{};
     PresentationMetrics m_presentation{};

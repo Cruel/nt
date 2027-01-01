@@ -2,6 +2,7 @@
 
 #include "host/layout_realizer.hpp"
 #include "host/stage_controller_host.hpp"
+#include "host/stage_controller_outputs.hpp"
 
 #include "noveltea/core/stage_acoustics.hpp"
 #include "noveltea/assets/mandatory_asset_gate.hpp"
@@ -385,6 +386,7 @@ private:
     class StageAudition;
     std::unique_ptr<StageAudition> m_stage_audition;
 #endif
+    StageControllerOutputSource m_controller_outputs; // Before the host that borrows it.
     std::unique_ptr<StageControllerHost> m_controller_host;
     std::shared_ptr<runtime::RuntimeQueryProvider> m_controller_queries;
     core::RuntimeClock m_controller_clock;

@@ -850,6 +850,15 @@ struct ChannelTakeoverFixture {
         const auto* arm = find_node_command(outputs.value(), nodes[2].occurrence);
         REQUIRE(body);
         REQUIRE(arm);
+        // Stage Controllers read the same poses without the draw.
+        const auto& live = *stages.frame()->snapshot;
+        const auto logical = transitions.logical_samples();
+        const auto poses =
+            evaluate_stage(live.stages[0], live.desired,
+                           logical ? *logical : stages.frame()->ambient_samples.eval);
+        REQUIRE(poses);
+        CHECK(poses.value()[1].transform.world[12] == Catch::Approx(command_origin(*body).x));
+        CHECK(poses.value()[2].transform.world[12] == Catch::Approx(command_origin(*arm).x));
         const float width = body->affine_corners
                                 ? (*body->affine_corners)[1].x - (*body->affine_corners)[0].x
                                 : body->rect.width;

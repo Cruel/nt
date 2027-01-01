@@ -1183,13 +1183,46 @@ struct CameraSelectionFixture {
     StageViewOverride view(std::uint32_t index) const
     {
         for (const auto& output : outputs())
-            if (output.authored_index == index)
-                return output.world ? StageViewOverride{output.world->geometry.projection,
-                                                        output.world->geometry.camera_world}
-                                    : StageViewOverride{output.geometry.projection,
-                                                        output.geometry.camera_world};
+            if (output.authored_index == index) {
+                const auto shown = output.world
+                                       ? StageViewOverride{output.world->geometry.projection,
+                                                           output.world->geometry.camera_world}
+                                       : StageViewOverride{output.geometry.projection,
+                                                           output.geometry.camera_world};
+                const auto logical = logical_view(index);
+                CHECK(logical.projection == shown.projection);
+                for (std::size_t i = 0; i < shown.world.size(); ++i)
+                    CHECK(logical.world[i] == Catch::Approx(shown.world[i]).margin(1e-5));
+                return shown;
+            }
         FAIL("The output is not realized");
         return {};
+    }
+    StageEvaluationSamples samples() const
+    {
+        const auto running = transitions.logical_samples();
+        return running ? *running : stages.frame()->ambient_samples.eval;
+    }
+    // What a Stage Controller sees. It must match the picture.
+    StageViewOverride logical_view(std::uint32_t index) const
+    {
+        const auto& live = *stages.frame()->snapshot;
+        const auto logical = samples();
+        const auto output =
+            std::ranges::find(live.outputs, index, &StageOutputSnapshot::authored_index);
+        const auto poses = evaluate_stage(live.stages[0], live.desired, logical);
+        REQUIRE(poses);
+        const auto pose =
+            std::ranges::find(poses.value(), output->camera, &EvaluatedStageNode::occurrence);
+        const auto lens =
+            sample_camera_lens(live.stages[0], *output, logical, pose->transform.world);
+        REQUIRE(lens);
+        const StageViewOverride own{lens->projection, lens->world};
+        if (!transitions.animates_view(*output))
+            return own;
+        const auto shown = transitions.logical_view(*output, own, logical);
+        REQUIRE(shown);
+        return *shown;
     }
     float x(std::uint32_t index) const { return view(index).world[12]; }
     // How each operation went since the last call, such as "2 running".
@@ -1407,7 +1440,15 @@ TEST_CASE("Input hits what a Camera Selection blend shows, through a pause and S
     stage.publish();
     const auto hits = [&] {
         stage.stages.set_input_sample(stage.outputs());
-        return stage.stages.pick({50, 0.5f}).has_value();
+        const auto hit = stage.stages.pick({50, 0.5f});
+        const auto logical = stage.stages.pick_logical(
+            *stage.stages.frame()->snapshot, stage.samples(),
+            [&](const auto& output) {
+                return std::optional{stage.logical_view(output.authored_index)};
+            },
+            {50, 0.5f});
+        CHECK(logical.has_value() == hit.has_value());
+        return hit.has_value();
     };
     CHECK_FALSE(hits());
     REQUIRE(stage.blend(0, "other"));

@@ -42,6 +42,7 @@ class PresentationTransitionBackend;
 
 namespace script {
 class ScriptRuntime;
+class StageControllerOutputs;
 struct ScriptDebugMessage;
 } // namespace script
 
@@ -125,6 +126,7 @@ public:
             controller_model_pose_lookup = {};
         std::function<void(core::StageOccurrenceId, const core::StageImpulse&)>
             controller_stage_impulse = {};
+        const script::StageControllerOutputs* controller_outputs = nullptr;
         std::function<void(core::StageOccurrenceId, std::uint32_t)> controller_particle_burst = {};
         std::function<bool(core::StageOccurrenceId)> controller_character_blink_trigger = {};
     };
@@ -178,6 +180,10 @@ public:
     }
     [[nodiscard]] std::shared_ptr<const core::StageSnapshot>
     compose_controller_transients(std::shared_ptr<const core::StageSnapshot> base) const;
+    [[nodiscard]] bool has_stage_controllers() const noexcept
+    {
+        return m_stage_controllers != nullptr;
+    }
     [[nodiscard]] bool has_stage_controller_cursor_requests() const noexcept;
     [[nodiscard]] bool stage_controller_capture_active() const noexcept;
     [[nodiscard]] std::optional<core::StageControllerCursorSelection>

@@ -72,6 +72,14 @@ public:
     [[nodiscard]] core::Result<std::vector<RealizedStageOutput>, core::Diagnostics>
     sample_active_world_outputs(const RealizedStageFrame& candidate,
                                 const core::CoordinatedOperationDelivery* pending = nullptr) const;
+    // Logical queries against the live frame, for Stage Controllers. They follow compose().
+    // The ambient samples with every running finite operation, or empty when none moves a Node.
+    [[nodiscard]] std::optional<core::StageEvaluationSamples> logical_samples() const;
+    [[nodiscard]] bool animates_view(const core::StageOutputSnapshot& output) const;
+    // What an animated output shows, given the logical view of its own Camera. Empty on failure.
+    [[nodiscard]] std::optional<core::StageViewOverride>
+    logical_view(const core::StageOutputSnapshot& output, const core::StageViewOverride& live,
+                 const core::StageEvaluationSamples& samples) const;
     // Bound every possible direct Canvas sample before publication, including
     // retained whole-stage endpoints, node blend duplicates, and camera flashes.
     [[nodiscard]] DirectCanvasDemand
@@ -204,8 +212,16 @@ private:
     prepare_room_camera(const RealizedStageFrame& source, const RealizedStageFrame& target,
                         const core::WholeStageFiniteEffect& effect) const;
     [[nodiscard]] core::Result<core::StageViewOverride, core::Diagnostics>
-    room_camera_sample(const RealizedStageFrame& frame, const RealizedStageOutput& output,
-                       const RoomCameraEffect& effect, float progress) const;
+    room_camera_sample(const RealizedStageFrame& frame, const core::StageViewOverride& target,
+                       const core::StageMotionNodeSamples& ambient, const RoomCameraEffect& effect,
+                       float progress) const;
+    // The view one pan, focus, shake or punch makes of a Canvas view, if `active` is one.
+    [[nodiscard]] core::Result<std::optional<core::StageViewOverride>, core::Diagnostics>
+    canvas_camera_effect(const core::MountedStage& stage, core::StageOccurrenceId camera_node,
+                         const core::Canvas2D& projection, const core::Mat4& world,
+                         const Active& active, bool blended) const;
+    [[nodiscard]] const RealizedStageOutput*
+    realized_output(const core::StageOutputSnapshot& output) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     apply_room_camera_sample(const RealizedStageFrame& frame, RealizedStageOutput& output,
                              const core::StageViewOverride& view) const;

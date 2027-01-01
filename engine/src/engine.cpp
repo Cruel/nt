@@ -461,6 +461,12 @@ Engine::Impl::Impl()
                                                           : WorldTransitionSceneMode::SourceOnly,
                   admit);
           }),
+      m_controller_outputs(
+          m_stage_presentation, &m_stage_transitions,
+          [this] {
+              return m_game_host.runtime_layouts().evaluate_input_policy().gameplay ==
+                     presentation::GameplayInputDisposition::BlockedByLayout;
+          }),
       m_audio(make_miniaudio_backend()),
       m_screenshot_service(m_renderer, *m_job_execution.executor),
       m_checkpoint_thumbnail_captures(m_screenshot_service),
@@ -550,6 +556,7 @@ Engine::Impl::Impl()
                   m_stage_presentation.inject_stage_impulse(node, impulse,
                                                             m_runtime_clock.current());
               },
+          .controller_outputs = &m_controller_outputs,
           .controller_particle_burst =
               [this](core::StageOccurrenceId node, std::uint32_t count) {
                   m_stage_presentation.trigger_particle_burst(node, count);
@@ -2786,12 +2793,15 @@ bool Engine::Impl::tick()
         const auto* motion_samples = controller_motion
                                          ? &*controller_motion
                                          : (stage_frame ? &stage_frame->ambient_samples : nullptr);
-        (void)m_game_host.advance(
-            {.frame_clock = m_game_host_values.frame_clock,
-             .effective_gameplay_pause = std::move(*effective_pause),
-             .runtime_input_admitted = runtime_input_admitted,
-             .stage_samples = stage_frame ? &stage_frame->ambient_samples.eval : nullptr,
-             .stage_motion_samples = motion_samples});
+        const auto logical = controller_logical_samples();
+        (void)m_game_host.advance({.frame_clock = m_game_host_values.frame_clock,
+                                   .effective_gameplay_pause = std::move(*effective_pause),
+                                   .runtime_input_admitted = runtime_input_admitted,
+                                   .stage_samples = logical ? &*logical
+                                                    : stage_frame
+                                                        ? &stage_frame->ambient_samples.eval
+                                                        : nullptr,
+                                   .stage_motion_samples = motion_samples});
         update_presentation_audio_backends(runtime_input_admitted);
     }
     if (auto* game = m_game_host.running_game())
@@ -3611,6 +3621,12 @@ host::HostActionRoutingContext Engine::Impl::input_action_context()
                                    : std::nullopt};
 }
 
+std::optional<core::StageEvaluationSamples> Engine::Impl::controller_logical_samples() const
+{
+    return m_game_host.has_stage_controllers() ? m_stage_transitions.logical_samples()
+                                               : std::nullopt;
+}
+
 void Engine::Impl::dispatch_input_actions(std::span<const host::HostInputActionEvent> actions)
 {
     using Mode = host::HostActionMode;
@@ -3625,7 +3641,8 @@ void Engine::Impl::dispatch_input_actions(std::span<const host::HostInputActionE
             continue;
         const auto* frame = m_stage_presentation.frame();
         const auto motion = m_stage_presentation.controller_motion_sample();
-        const auto* samples = frame ? &frame->ambient_samples.eval : nullptr;
+        const auto logical = controller_logical_samples();
+        const auto* samples = logical ? &*logical : frame ? &frame->ambient_samples.eval : nullptr;
         const auto* motion_samples = motion ? &*motion : nullptr;
         const auto paused = current_effective_gameplay_pause().paused;
         if (event.action == "cancel" && event.mode == Mode::ModalActivity) {
@@ -3998,10 +4015,13 @@ void Engine::Impl::handle_events()
                     normalized.controller_key != core::StageControllerKey::Unknown) {
                     const auto* frame = m_stage_presentation.frame();
                     const auto controller_motion = m_stage_presentation.controller_motion_sample();
+                    const auto logical = controller_logical_samples();
                     controller_consumed = m_game_host.route_stage_controller_key(
                         normalized.controller_key,
                         normalized.kind == host::NormalizedHostEventKind::KeyDown, controller_pause,
-                        frame ? &frame->ambient_samples.eval : nullptr,
+                        logical ? &*logical
+                        : frame ? &frame->ambient_samples.eval
+                                : nullptr,
                         controller_motion ? &*controller_motion : nullptr,
                         input_action_context().mode != host::HostActionMode::Inactive);
                     if (controller_consumed)
@@ -4164,9 +4184,12 @@ void Engine::Impl::handle_events()
                     controller_event.admitted = controller_pointer_admitted;
                     const auto* frame = m_stage_presentation.frame();
                     const auto controller_motion = m_stage_presentation.controller_motion_sample();
+                    const auto logical = controller_logical_samples();
                     controller_pointer_consumed = m_game_host.route_stage_controller_pointer(
                         controller_event, stage_hit, controller_pause,
-                        frame ? &frame->ambient_samples.eval : nullptr,
+                        logical ? &*logical
+                        : frame ? &frame->ambient_samples.eval
+                                : nullptr,
                         controller_motion ? &*controller_motion : nullptr);
                 } else if (!panel.consumed && focused_controller_playing) {
                     auto controller_event = pointer_event;

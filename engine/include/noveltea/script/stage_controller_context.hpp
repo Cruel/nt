@@ -7,6 +7,7 @@
 #include "noveltea/core/stage_collider_query.hpp"
 #include "noveltea/core/stage_controller_input.hpp"
 #include "noveltea/core/stage_motion.hpp"
+#include "noveltea/core/stage_output_view.hpp"
 #include "noveltea/core/runtime_world_types.hpp"
 #include "noveltea/core/runtime_clock.hpp"
 #include "noveltea/runtime/runtime_capabilities.hpp"
@@ -34,6 +35,31 @@ using ControllerStageImpulse =
 using ControllerParticleBurst = std::function<void(core::StageOccurrenceId, std::uint32_t)>;
 using ControllerAudioTrigger = std::function<void(core::StageOccurrenceId)>;
 using ControllerCharacterBlinkTrigger = std::function<bool(core::StageOccurrenceId)>;
+
+// The live presentation as Controllers query it. Borrowed by the host for its lifetime.
+class StageControllerOutputs {
+public:
+    struct Hit {
+        core::StageMountKey stage;
+        std::uint32_t output = 0; // StageOutputSnapshot::authored_index
+        core::SpatialHitResult hit;
+    };
+    virtual ~StageControllerOutputs() = default;
+    // Empty when the live frame has no such output.
+    [[nodiscard]] virtual std::optional<Rect>
+    viewport(const core::StageOutputSnapshot& output) const = 0;
+    // True while a running operation shows something other than the output's own Camera.
+    [[nodiscard]] virtual bool animates_view(const core::StageOutputSnapshot& output) const = 0;
+    // `live` is the logical view of the output's own Camera.
+    [[nodiscard]] virtual std::optional<core::StageViewOverride>
+    displayed_view(const core::StageOutputSnapshot& output, const core::StageViewOverride& live,
+                   const core::StageEvaluationSamples& samples) const = 0;
+    // The ordinary input stack at one reference-pixel point, over the given logical state and the
+    // admitted rasters.
+    [[nodiscard]] virtual std::optional<Hit> pick(const core::StageSnapshot& snapshot,
+                                                  const core::StageEvaluationSamples& samples,
+                                                  Vec2 position) const = 0;
+};
 
 // One forest per presentation-side controller host. A successful admission is the
 // only operation allowed to change the live forest or its aggregate accounting.
@@ -138,6 +164,7 @@ public:
     {
         m_motion_samples = samples;
     }
+    void set_outputs(const StageControllerOutputs* outputs) noexcept { m_outputs = outputs; }
     void set_locale(std::string_view locale) noexcept { m_locale = locale; }
     void retire() noexcept;
     [[nodiscard]] const core::StageActivityContract* activity_contract() const;
@@ -306,6 +333,13 @@ public:
     // nullopt outside a callback.
     [[nodiscard]] std::optional<core::StageColliderRayResult>
     raycast(const core::ColliderRay& ray, const core::ColliderFilter& filter);
+    // What an output of this Controller's mount shows now. No selector means the first authored
+    // viewport.
+    [[nodiscard]] core::Result<core::StageOutputView, core::StageOutputFailure>
+    output_view(const std::optional<core::StageOutputId>& selector);
+    // Empty when nothing is hit, or when another output takes the input at that point.
+    [[nodiscard]] core::Result<std::optional<core::SpatialHitResult>, core::StageOutputFailure>
+    pick_at(const std::optional<core::StageOutputId>& selector, Vec2 position);
     [[nodiscard]] std::optional<core::StageSpace> stage_space() const;
     [[nodiscard]] const core::Collider* collider(core::StageOccurrenceId id,
                                                  std::string_view collider_id) const;
@@ -317,6 +351,13 @@ private:
     [[nodiscard]] const std::optional<core::Mat4>&
     evaluated_world(const core::MountedStageNode& node);
     [[nodiscard]] const core::MountedStage* mounted_stage() const;
+    [[nodiscard]] core::Result<const core::StageOutputSnapshot*, core::StageOutputFailure>
+    mounted_output(const std::optional<core::StageOutputId>& selector) const;
+    [[nodiscard]] core::Result<core::StageOutputView, core::StageOutputFailure>
+    evaluate_view(const core::StageOutputSnapshot& output);
+    // The base samples with everything this Controller has written so far.
+    [[nodiscard]] core::StageEvaluationSamples logical_samples() const;
+    void invalidate_geometry() noexcept;
     [[nodiscard]] std::optional<core::PreparedModelStaticPose>
     evaluate_model(core::StageOccurrenceId id,
                    std::optional<std::pair<std::uint32_t, core::TransformOverride>> write =
@@ -341,6 +382,7 @@ private:
     const core::StageSnapshot* m_snapshot = nullptr;
     const core::StageEvaluationSamples* m_base_samples = nullptr;
     const core::StageMotionNodeSamples* m_motion_samples = nullptr;
+    const StageControllerOutputs* m_outputs = nullptr;
     std::string_view m_locale;
     std::shared_ptr<runtime::ControllerCommandBatch> m_batch;
     std::optional<core::CompleteStageActivityInput> m_activity_completion;
@@ -372,6 +414,8 @@ private:
     std::optional<core::StageColliderQuery> m_colliders;
     // World matrices read in this callback. Any transform write clears them.
     std::map<core::StageOccurrenceId, std::optional<core::Mat4>> m_worlds;
+    // Views read in this callback, by authored output. Transform and lens writes clear them.
+    std::map<std::uint32_t, core::Result<core::StageOutputView, core::StageOutputFailure>> m_views;
 };
 
 void merge_controller_samples(ControllerSamples& target, const ControllerSamples& source);

@@ -235,6 +235,7 @@ std::optional<bool> StageControllerHost::invoke(
     }
     source += ") == true end)()";
     occurrence.context->set_motion_sample(m_motion_samples);
+    occurrence.context->set_outputs(m_outputs);
     occurrence.context->prepare_pointer_capture(callback == ControllerCallback::PointerDown &&
                                                     !m_capture,
                                                 m_capture && m_capture->owner == node.occurrence);
@@ -425,6 +426,7 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
     }
     auto samples = base;
     samples.controllers.clear();
+    suppress_faulted_overlay_regions(snapshot, samples.controllers); // For picks in callbacks.
     for (const auto& entry : entries) {
         const auto& node = *entry.node;
         const auto& attachment = *entry.attachment;
@@ -514,7 +516,7 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
         script::merge_controller_samples(samples.controllers, occurrence.context->samples());
     }
     m_samples = std::move(samples.controllers);
-    suppress_faulted_overlay_regions(snapshot);
+    suppress_faulted_overlay_regions(snapshot, m_samples);
     return result;
 }
 
@@ -675,10 +677,11 @@ void StageControllerHost::rebuild_samples(const core::StageSnapshot& snapshot)
             if (found != m_occurrences.end() && !found->second.faulted)
                 script::merge_controller_samples(m_samples, found->second.context->samples());
         }
-    suppress_faulted_overlay_regions(snapshot);
+    suppress_faulted_overlay_regions(snapshot, m_samples);
 }
 
-void StageControllerHost::suppress_faulted_overlay_regions(const core::StageSnapshot& snapshot)
+void StageControllerHost::suppress_faulted_overlay_regions(const core::StageSnapshot& snapshot,
+                                                           script::ControllerSamples& samples) const
 {
     if (std::ranges::none_of(m_occurrences, [](const auto& entry) { return entry.second.faulted; }))
         return;
@@ -696,7 +699,7 @@ void StageControllerHost::suppress_faulted_overlay_regions(const core::StageSnap
             suppressed.insert(node.occurrence);
             for (const auto& attachment : node.attachments)
                 if (const auto* region = std::get_if<core::InputRegion>(&attachment))
-                    m_samples[node.occurrence].region_admission.insert_or_assign(region->id, false);
+                    samples[node.occurrence].region_admission.insert_or_assign(region->id, false);
         }
     }
 }

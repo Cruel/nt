@@ -5926,6 +5926,156 @@ const RealizedStageFrame* StagePresentationBackend::input_resource_frame() const
                                                : live;
 }
 
+// One output's hit, from the given geometry and the rasters admitted with `raster`.
+static std::optional<core::SpatialHitResult>
+pick_realized_output(const RealizedStageFrame& resources, const RealizedStageOutput& raster,
+                     const core::CanvasStageOutputFrame* canvas_geometry,
+                     const core::WorldStageOutputFrame* world_geometry, Vec2 point)
+{
+    const auto mask_raster =
+        [&](const core::InputRegion& region) -> std::optional<core::InputRegionRasterCoverage> {
+        if (region.alpha_mask) {
+            if (region.uses_explicit_mask_coverage()) {
+                const auto mask = resources.explicit_region_masks.find(*region.alpha_mask);
+                if (mask == resources.explicit_region_masks.end() || !mask->second.texture_lease)
+                    return std::nullopt;
+                const auto& coverage = mask->second.texture_lease->asset().region_mask_coverage;
+                if (!coverage)
+                    return std::nullopt;
+                return core::InputRegionRasterCoverage{
+                    coverage->width, coverage->height,
+                    [coverage, threshold = region.alpha_threshold,
+                     key = region.mask_index](Vec2 uv) -> std::optional<float> {
+                        return assets::sample_region_mask_coverage(*coverage, uv.x, uv.y, threshold,
+                                                                   key)
+                                   ? std::optional{1.f}
+                                   : std::nullopt;
+                    },
+                    [index = coverage->spatial_index, threshold = region.alpha_threshold,
+                     key = region.mask_index](auto x, auto y, auto side) -> std::optional<bool> {
+                        return index ? index->classify(x, y, side, threshold, key, true)
+                                     : std::nullopt;
+                    }};
+            }
+            const auto mask = resources.alpha_masks.find(*region.alpha_mask);
+            if (mask != resources.alpha_masks.end() && mask->second.texture_lease)
+                return texture_raster(&mask->second.texture_lease->asset(), region.alpha_threshold);
+        }
+        return std::nullopt;
+    };
+    if (world_geometry) {
+        const auto& world = *world_geometry;
+        return core::pick_world_output(
+            world, point,
+            [&](auto node, const auto& region) -> std::optional<core::InputRegionRasterCoverage> {
+                if (!region.sample_visual_alpha)
+                    return mask_raster(region);
+                for (auto draw = world.draws.rbegin(); draw != world.draws.rend(); ++draw) {
+                    if (draw->node != node)
+                        continue;
+                    const auto found = resources.sprites.find({node, draw->attachment_index});
+                    if (found == resources.sprites.end())
+                        continue;
+                    const auto& sprite = found->second;
+                    if (const auto& video = sprite.resource.video_stream;
+                        video && video->has_alpha_mask())
+                        return video_raster(video);
+                    if (sprite.visual.source)
+                        return texture_raster(displayed_texture(sprite), region.alpha_threshold);
+                }
+                return std::nullopt;
+            });
+    }
+    const auto& geometry = *canvas_geometry;
+    // A logical sample already places its regions; only the drawn frame has sampled corners.
+    const bool sampled = canvas_geometry == &raster.geometry && raster.input_transforms_sampled;
+    std::optional<core::CanvasStageOutputFrame> animated_geometry;
+    if (!resources.animated_regions.empty() || sampled) {
+        animated_geometry.emplace(geometry.stage, geometry.camera, geometry.viewport,
+                                  geometry.admits_input, std::vector<core::CanvasSpriteDraw>{},
+                                  geometry.regions, geometry.camera_zoom);
+        for (auto& target : animated_geometry->regions) {
+            const auto shape = resources.animated_regions.find({target.node, target.region.id});
+            if (shape == resources.animated_regions.end() && !sampled)
+                continue;
+            const auto highlight =
+                resources.region_highlights.find({target.node, target.region.id});
+            const auto draw = std::ranges::find_if(
+                geometry.sprites.rbegin(), geometry.sprites.rend(), [&](const auto& sprite) {
+                    return sprite.node == target.node && sprite.visual.source &&
+                           (highlight == resources.region_highlights.end() ||
+                            sprite.attachment_index == highlight->second.owner_attachment);
+                });
+            if (draw == geometry.sprites.rend())
+                continue;
+            const auto index = static_cast<std::size_t>(draw.base() - geometry.sprites.begin() - 1);
+            if (sampled && index < raster.batch.commands().size()) {
+                const auto& command = raster.batch.commands()[index];
+                if (command.affine_corners)
+                    map_sampled_transform(target, draw->visual.bounds, *command.affine_corners);
+            }
+            if (shape == resources.animated_regions.end())
+                continue;
+            sample_canvas_region(target.region, shape->second, *draw, resources, raster);
+        }
+    }
+    // Batches line up with the drawn sprites. Logical sprites find theirs by identity.
+    const auto batch_index = [&](std::ptrdiff_t at) {
+        if (canvas_geometry == &raster.geometry)
+            return static_cast<std::size_t>(at);
+        const auto& wanted = geometry.sprites[static_cast<std::size_t>(at)];
+        const auto& drawn = raster.geometry.sprites;
+        const auto found = std::ranges::find_if(drawn, [&](const auto& sprite) {
+            return sprite.node == wanted.node && sprite.attachment_index == wanted.attachment_index;
+        });
+        return static_cast<std::size_t>(found - drawn.begin());
+    };
+    return core::pick_canvas_output(
+        animated_geometry ? *animated_geometry : geometry, point,
+        [&](auto node, const auto& region) -> std::optional<core::InputRegionRasterCoverage> {
+            if (region.sample_visual_alpha) {
+                // The frontmost raster Visual on the node supplies the sample.
+                for (auto draw = geometry.sprites.rbegin(); draw != geometry.sprites.rend();
+                     ++draw) {
+                    if (draw->node != node || !draw->visual.source)
+                        continue;
+                    const auto index = batch_index(draw.base() - geometry.sprites.begin() - 1);
+                    const StageSpriteKey key{node, draw->attachment_index};
+                    const auto sprite = resources.sprites.find(key);
+                    if (index < raster.batch.commands().size()) {
+                        const auto& command = raster.batch.commands()[index];
+                        if (command.video_alpha_mask) {
+                            const auto page =
+                                resources.replay_video_alpha.find(command.video_alpha_mask->handle);
+                            if (page != resources.replay_video_alpha.end())
+                                return video_raster(page->second,
+                                                    sprite != resources.sprites.end()
+                                                        ? sprite->second.resource.video_content_rect
+                                                        : std::nullopt);
+                        }
+                    }
+                    const auto motion = raster.motion_samples.find(key);
+                    if (motion != raster.motion_samples.end()) {
+                        const auto& sample = motion->second;
+                        if (sample.stream && sample.stream->has_alpha_mask())
+                            return video_raster(sample.stream);
+                        if (sample.texture)
+                            return texture_raster(&sample.texture->asset(), region.alpha_threshold);
+                    }
+                    if (sprite == resources.sprites.end())
+                        continue;
+                    if (const auto& video = sprite->second.resource.video_stream;
+                        video && video->has_alpha_mask())
+                        return video_raster(video);
+                    return texture_raster(displayed_texture(sprite->second),
+                                          region.alpha_threshold);
+                }
+                return std::nullopt;
+            }
+            return mask_raster(region);
+        });
+}
+
 std::optional<core::SpatialHitResult>
 StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
                                bool screen_consumed) const
@@ -5944,153 +6094,69 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
                                                geometry.admits_input};
         },
         [&](std::size_t index) -> std::optional<core::SpatialHitResult> {
-            const auto* it = &outputs[index];
-            const auto mask_raster = [&](const core::InputRegion& region)
-                -> std::optional<core::InputRegionRasterCoverage> {
-                if (region.alpha_mask) {
-                    if (region.uses_explicit_mask_coverage()) {
-                        const auto mask = current->explicit_region_masks.find(*region.alpha_mask);
-                        if (mask == current->explicit_region_masks.end() ||
-                            !mask->second.texture_lease)
-                            return std::nullopt;
-                        const auto& coverage =
-                            mask->second.texture_lease->asset().region_mask_coverage;
-                        if (!coverage)
-                            return std::nullopt;
-                        return core::InputRegionRasterCoverage{
-                            coverage->width, coverage->height,
-                            [coverage, threshold = region.alpha_threshold,
-                             key = region.mask_index](Vec2 uv) -> std::optional<float> {
-                                return assets::sample_region_mask_coverage(*coverage, uv.x, uv.y,
-                                                                           threshold, key)
-                                           ? std::optional{1.f}
-                                           : std::nullopt;
-                            },
-                            [index = coverage->spatial_index, threshold = region.alpha_threshold,
-                             key = region.mask_index](auto x, auto y,
-                                                      auto side) -> std::optional<bool> {
-                                return index ? index->classify(x, y, side, threshold, key, true)
-                                             : std::nullopt;
-                            }};
-                    }
-                    const auto mask = current->alpha_masks.find(*region.alpha_mask);
-                    if (mask != current->alpha_masks.end() && mask->second.texture_lease)
-                        return texture_raster(&mask->second.texture_lease->asset(),
-                                              region.alpha_threshold);
-                }
-                return std::nullopt;
-            };
-            if (it->world) {
-                const auto& world = it->world->geometry;
-                return core::pick_world_output(
-                    world, point,
-                    [&](auto node,
-                        const auto& region) -> std::optional<core::InputRegionRasterCoverage> {
-                        if (!region.sample_visual_alpha)
-                            return mask_raster(region);
-                        for (auto draw = world.draws.rbegin(); draw != world.draws.rend(); ++draw) {
-                            if (draw->node != node)
-                                continue;
-                            const auto found =
-                                current->sprites.find({node, draw->attachment_index});
-                            if (found == current->sprites.end())
-                                continue;
-                            const auto& sprite = found->second;
-                            if (const auto& video = sprite.resource.video_stream;
-                                video && video->has_alpha_mask())
-                                return video_raster(video);
-                            if (sprite.visual.source)
-                                return texture_raster(displayed_texture(sprite),
-                                                      region.alpha_threshold);
-                        }
-                        return std::nullopt;
-                    });
-            }
-            const auto& geometry = it->geometry;
-            std::optional<core::CanvasStageOutputFrame> animated_geometry;
-            if (!current->animated_regions.empty() || it->input_transforms_sampled) {
-                animated_geometry.emplace(
-                    geometry.stage, geometry.camera, geometry.viewport, geometry.admits_input,
-                    std::vector<core::CanvasSpriteDraw>{}, geometry.regions, geometry.camera_zoom);
-                for (auto& target : animated_geometry->regions) {
-                    const auto shape =
-                        current->animated_regions.find({target.node, target.region.id});
-                    if (shape == current->animated_regions.end() && !it->input_transforms_sampled)
-                        continue;
-                    const auto highlight =
-                        current->region_highlights.find({target.node, target.region.id});
-                    const auto draw = std::ranges::find_if(
-                        geometry.sprites.rbegin(), geometry.sprites.rend(),
-                        [&](const auto& sprite) {
-                            return sprite.node == target.node && sprite.visual.source &&
-                                   (highlight == current->region_highlights.end() ||
-                                    sprite.attachment_index == highlight->second.owner_attachment);
-                        });
-                    if (draw == geometry.sprites.rend())
-                        continue;
-                    const auto index =
-                        static_cast<std::size_t>(draw.base() - geometry.sprites.begin() - 1);
-                    if (it->input_transforms_sampled && index < it->batch.commands().size()) {
-                        const auto& command = it->batch.commands()[index];
-                        if (command.affine_corners)
-                            map_sampled_transform(target, draw->visual.bounds,
-                                                  *command.affine_corners);
-                    }
-                    if (shape == current->animated_regions.end())
-                        continue;
-                    sample_canvas_region(target.region, shape->second, *draw, *current, *it);
-                }
-            }
-            return core::pick_canvas_output(
-                animated_geometry ? *animated_geometry : geometry, point,
-                [&](auto node,
-                    const auto& region) -> std::optional<core::InputRegionRasterCoverage> {
-                    if (region.sample_visual_alpha) {
-                        // The frontmost raster Visual on the node supplies the sample.
-                        for (auto draw = it->geometry.sprites.rbegin();
-                             draw != it->geometry.sprites.rend(); ++draw) {
-                            if (draw->node != node || !draw->visual.source)
-                                continue;
-                            const auto index = static_cast<std::size_t>(
-                                draw.base() - it->geometry.sprites.begin() - 1);
-                            const StageSpriteKey key{node, draw->attachment_index};
-                            const auto sprite = current->sprites.find(key);
-                            if (index < it->batch.commands().size()) {
-                                const auto& command = it->batch.commands()[index];
-                                if (command.video_alpha_mask) {
-                                    const auto page = current->replay_video_alpha.find(
-                                        command.video_alpha_mask->handle);
-                                    if (page != current->replay_video_alpha.end())
-                                        return video_raster(
-                                            page->second,
-                                            sprite != current->sprites.end()
-                                                ? sprite->second.resource.video_content_rect
-                                                : std::nullopt);
-                                }
-                            }
-                            const auto motion = it->motion_samples.find(key);
-                            if (motion != it->motion_samples.end()) {
-                                const auto& sample = motion->second;
-                                if (sample.stream && sample.stream->has_alpha_mask())
-                                    return video_raster(sample.stream);
-                                if (sample.texture)
-                                    return texture_raster(&sample.texture->asset(),
-                                                          region.alpha_threshold);
-                            }
-                            if (sprite == current->sprites.end())
-                                continue;
-                            if (const auto& video = sprite->second.resource.video_stream;
-                                video && video->has_alpha_mask())
-                                return video_raster(video);
-                            return texture_raster(displayed_texture(sprite->second),
-                                                  region.alpha_threshold);
-                        }
-                        return std::nullopt;
-                    }
-                    return mask_raster(region);
-                });
+            const auto& output = outputs[index];
+            return pick_realized_output(*current, output, &output.geometry,
+                                        output.world ? &output.world->geometry : nullptr, point);
         });
     return selected ? std::optional{selected->hit} : std::nullopt;
+}
+
+std::optional<StagePresentationBackend::LogicalHit>
+StagePresentationBackend::pick_logical(const core::StageSnapshot& snapshot,
+                                       const core::StageEvaluationSamples& samples,
+                                       const LogicalView& displayed_view, Vec2 point) const
+{
+    const auto* live = frame();
+    const auto* resources = input_resource_frame();
+    if (!live || !resources)
+        return std::nullopt;
+    const auto realized =
+        [&](std::span<const RealizedStageOutput> outputs,
+            const core::StageOutputSnapshot& output) -> const RealizedStageOutput* {
+        const auto found = std::ranges::find_if(outputs, [&](const auto& item) {
+            return item.geometry.stage == output.stage &&
+                   item.authored_index == output.authored_index;
+        });
+        return found == outputs.end() ? nullptr : &*found;
+    };
+    const Rect target{0, 0, live->viewport.width, live->viewport.height};
+    const auto selected = core::pick_admitting_stage_stack(
+        &snapshot, snapshot.outputs.size(), point,
+        [&](std::size_t index) {
+            const auto& output = snapshot.outputs[index];
+            const auto* viewport = std::get_if<core::ViewportOutput>(&output.target);
+            return core::StageStackInputOutput{
+                output.stage, viewport ? core::viewport_output_rect(*viewport, target) : Rect{},
+                viewport && viewport->visible && viewport->admits_input};
+        },
+        [&](std::size_t index) -> std::optional<core::SpatialHitResult> {
+            const auto& output = snapshot.outputs[index];
+            const auto stage =
+                std::ranges::find(snapshot.stages, output.stage, &core::MountedStage::key);
+            const auto* raster = realized(input_outputs(), output);
+            if (!raster)
+                raster = realized(live->outputs, output);
+            if (stage == snapshot.stages.end() || !raster)
+                return std::nullopt;
+            const auto view = displayed_view ? displayed_view(output) : std::nullopt;
+            const auto* shown = view ? &*view : nullptr;
+            if (stage->space == core::StageSpace::Canvas2D) {
+                const auto geometry = core::evaluate_canvas_output(
+                    *stage, output, target, snapshot.desired, samples, shown);
+                return geometry ? pick_realized_output(*resources, *raster, &geometry.value(),
+                                                       nullptr, point)
+                                : std::nullopt;
+            }
+            const auto geometry = core::evaluate_world_output(*stage, output, target,
+                                                              snapshot.desired, samples, shown);
+            return geometry ? pick_realized_output(*resources, *raster, nullptr, &geometry.value(),
+                                                   point)
+                            : std::nullopt;
+        });
+    if (!selected)
+        return std::nullopt;
+    const auto& output = snapshot.outputs[selected->output_index];
+    return LogicalHit{output.stage, output.authored_index, selected->hit};
 }
 
 } // namespace noveltea

@@ -2258,6 +2258,7 @@ bool GameHost::advance(GameHostAdvanceInput input)
             if (initialized)
                 m_stage_controllers->set_model_pose_lookup(
                     m_dependencies.controller_model_pose_lookup);
+            m_stage_controllers->set_outputs(m_dependencies.controller_outputs);
             m_stage_controllers->set_stage_impulse_sink(
                 [this](core::StageOccurrenceId node, const core::StageImpulse& impulse) {
                     if (m_dependencies.controller_stage_impulse && m_running_game &&

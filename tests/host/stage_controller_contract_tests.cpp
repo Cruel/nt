@@ -603,6 +603,245 @@ near(rig:world_to_local(rig:local_to_world({x = 3, y = 4})), {x = 3, y = 4, z = 
 )lua"));
 }
 
+namespace {
+// Shows every output except "unplugged" in a 200 by 100 game.
+struct FixedOutputs final : script::StageControllerOutputs {
+    std::optional<core::StageViewOverride> blended;
+    mutable std::optional<core::StageEvaluationSamples> picked_with;
+    std::optional<Hit> hit;
+
+    std::optional<Rect> viewport(const core::StageOutputSnapshot& output) const override
+    {
+        if (output.authored_index == 3)
+            return std::nullopt;
+        if (std::holds_alternative<core::SurfaceOutput>(output.target))
+            return Rect{0, 0, 40, 80};
+        return core::viewport_output_rect(std::get<core::ViewportOutput>(output.target),
+                                          {0, 0, 200, 100});
+    }
+    bool animates_view(const core::StageOutputSnapshot&) const override
+    {
+        return blended.has_value();
+    }
+    std::optional<core::StageViewOverride>
+    displayed_view(const core::StageOutputSnapshot&, const core::StageViewOverride&,
+                   const core::StageEvaluationSamples&) const override
+    {
+        return blended;
+    }
+    std::optional<Hit> pick(const core::StageSnapshot&, const core::StageEvaluationSamples& samples,
+                            Vec2) const override
+    {
+        picked_with = samples;
+        return hit;
+    }
+};
+} // namespace
+
+TEST_CASE("Stage Controllers project, invert and pick through Stage outputs",
+          "[stage-controller-contract][spatial]")
+{
+    Harness harness(minimal_project_document());
+    assets::AssetManager sources;
+    script::ScriptRuntime scripts;
+    REQUIRE(scripts.initialize({&sources}));
+    REQUIRE(scripts.prepare_project_modules(harness.project()));
+    const auto environment = scripts.create_controller_environment();
+    REQUIRE(environment);
+
+    const auto stage_id = core::StageId::create("yard").value();
+    const auto mount = core::continuous_stage_mount_key(stage_id);
+    const auto rig = core::StageOccurrenceId::from_number(1);
+    const auto lens = core::StageOccurrenceId::from_number(2);
+    const auto camera_address =
+        core::StageNodeAddress{{}, {core::StageNodeId::create("lens").value()}};
+    FixedOutputs outputs;
+    core::StageEvaluationSamples samples;
+    core::StageSnapshot snapshot;
+    const auto mount_stage = [&](core::StageSpace space, const core::CameraProjection& projection) {
+        snapshot.stages.clear();
+        snapshot.outputs.clear();
+        auto& yard = snapshot.stages.emplace_back(mount, stage_id, space);
+        const auto node = [&](core::StageOccurrenceId occurrence, const char* name) {
+            const auto id = core::StageNodeId::create(name).value();
+            return core::MountedStageNode{.key = {mount, {{}, {id}}},
+                                          .authored = {stage_id, {id}},
+                                          .occurrence = occurrence,
+                                          .parent = std::nullopt,
+                                          .authored_transform = {},
+                                          .canvas = {},
+                                          .attachments = {}};
+        };
+        yard.nodes = {node(rig, "rig"), node(lens, "lens")};
+        yard.nodes[1].parent = rig;
+        yard.nodes[1].attachments.emplace_back(core::Camera{projection});
+        const auto named = [](const char* name) {
+            return std::optional{core::StageOutputId::create(name).value()};
+        };
+        yard.outputs = {
+            {.camera = camera_address,
+             .target = core::SurfaceOutput{core::RenderSurfaceId::create("monitor").value()}},
+            {.camera = camera_address, .target = core::ViewportOutput{}, .id = named("main")},
+            {.camera = camera_address,
+             .target = core::ViewportOutput{.bounds = {0.5f, 0, 0.5f, 0.5f}},
+             .id = named("inset")},
+            {.camera = camera_address, .target = core::ViewportOutput{}, .id = named("unplugged")}};
+        for (std::uint32_t index = 0; index < yard.outputs.size(); ++index) {
+            core::StageOutputSnapshot output{mount, lens, yard.outputs[index].target};
+            output.authored_index = index;
+            snapshot.outputs.push_back(output);
+        }
+    };
+    auto context = std::make_shared<script::StageControllerContext>(rig, &harness.project());
+    const auto run = [&](const char* source) {
+        const auto invoked = scripts.invoke_controller_callback(
+            environment.value(), {.source = source, .chunk_name = "controller-outputs"},
+            harness.issuer(), std::nullopt, context, &snapshot, &samples);
+        if (!invoked)
+            UNSCOPED_INFO(invoked.error().message);
+        return invoked.has_value();
+    };
+
+    mount_stage(core::StageSpace::World3D, core::Perspective3D{90, 1, 10});
+    REQUIRE(run(R"lua(
+ctx = __nt_controller_ctx
+center = {u = 0.5, v = 0.5}
+function near(a, b) assert(math.abs(a - b) < 1e-3, a .. " ~= " .. b) end
+function fails(code, ...)
+    local value, reason = ...
+    assert(value == nil and reason == code, tostring(reason) .. " ~= " .. code)
+end
+fails("spatial.output_unavailable", ctx:viewport())
+)lua"));
+    context->set_outputs(&outputs);
+    REQUIRE(run(R"lua(
+local bounds = ctx:viewport()
+assert(bounds.x == 0 and bounds.y == 0 and bounds.width == 200 and bounds.height == 100)
+bounds = ctx:viewport({output = "inset"})
+assert(bounds.x == 100 and bounds.width == 100 and bounds.height == 50)
+assert(ctx:viewport({output = "monitor"}).width == 40)
+fails("spatial.output_missing", ctx:viewport({output = "nowhere"}))
+fails("spatial.output_unavailable", ctx:viewport({output = "unplugged"}))
+fails("spatial.invalid_output_options", ctx:viewport({outputs = "main"}))
+fails("spatial.invalid_output_options", ctx:world_to_screen({x = 0, y = 0, z = -2}, {zpos = 1}))
+fails("spatial.requires_canvas_stage", ctx:screen_to_world(center))
+
+-- Two units ahead, the 90 degree view is 4 high and 8 wide.
+local p = ctx:world_to_screen({x = 1, y = 1, z = -2})
+near(p.x, 125) near(p.y, 25) near(p.u, 0.625) near(p.v, 0.25) near(p.depth, 2)
+assert(p.in_front and p.inside)
+-- Off screen keeps its direction, and the clip planes bound `inside` only.
+p = ctx:world_to_screen({x = -6, y = -3, z = -2})
+assert(p.x < 0 and p.u < 0 and p.y > 100 and p.v > 1 and p.in_front and not p.inside)
+p = ctx:world_to_screen({x = 0, y = 0, z = -0.5})
+assert(p.u == 0.5 and p.in_front and not p.inside)
+assert(not ctx:world_to_screen({x = 0, y = 0, z = -11}).inside)
+p = ctx:world_to_screen({x = 1, y = 0, z = 3})
+assert(p.depth == -3 and not p.in_front and not p.inside)
+assert(p.x == nil and p.y == nil and p.u == nil and p.v == nil)
+fails("spatial.perspective_singularity", ctx:world_to_screen({x = 1, y = 0, z = 0}))
+fails("spatial.invalid_point", ctx:world_to_screen({x = 1, y = 0}))
+-- Each output keeps its own aspect ratio and pixels.
+p = ctx:world_to_screen({x = 1, y = 1, z = -2}, {output = "inset"})
+near(p.x, 162.5) near(p.y, 12.5) near(p.u, 0.625)
+p = ctx:world_to_screen({x = 1, y = 1, z = -2}, {output = "monitor"})
+near(p.x, 40) near(p.y, 20)
+
+-- The ray starts at the eye and meets the planes at its two distances.
+local ray = ctx:screen_to_ray({x = 125, y = 25})
+near(ray.direction.x / -ray.direction.z, 0.5) near(ray.direction.y / -ray.direction.z, 0.5)
+near(ray.min_distance * -ray.direction.z, 1) near(ray.max_distance * -ray.direction.z, 10)
+fails("spatial.point_outside_output", ctx:screen_to_ray({x = -1, y = 25}))
+fails("spatial.invalid_point", ctx:screen_to_ray({x = 1, v = 0}))
+
+-- Writes take effect at once: the parent's pose, then the lens.
+ctx:root():set_position({x = 0, y = 0, z = 3})
+near(ctx:world_to_screen({x = 0, y = 0, z = 0}).depth, 3)
+near(ctx:screen_to_ray(center).origin.z, 3)
+local lens = ctx:node("lens")
+near(ctx:world_to_screen({x = 0, y = 3, z = 0}).v, 0)
+assert(lens:set_fov(2 * math.deg(math.atan(2))))
+near(ctx:world_to_screen({x = 0, y = 3, z = 0}).v, 0.25)
+)lua"));
+
+    SECTION("a blend replaces the Camera view")
+    {
+        outputs.blended = core::StageViewOverride{
+            core::Perspective3D{90, 1, 10}, core::local_matrix({.position = {0, 0, 8}}).value()};
+        CHECK(run("near(ctx:world_to_screen({x = 0, y = 0, z = 0}).depth, 8)"));
+    }
+    SECTION("an orthographic Camera has a valid eye plane")
+    {
+        mount_stage(core::StageSpace::World3D,
+                    core::Orthographic3D{.vertical_size = 10, .near_clip = 0.5f, .far_clip = 10});
+        CHECK(run(R"lua(
+local p = ctx:world_to_screen({x = 0, y = 2.5, z = 3})
+assert(p.depth == 0 and p.in_front and not p.inside) near(p.v, 0.25)
+assert(ctx:world_to_screen({x = 0, y = 2.5, z = 2}).inside)
+p = ctx:world_to_screen({x = 0, y = 2.5, z = 4})
+assert(p.depth == -1 and not p.in_front and p.x == nil)
+)lua"));
+    }
+    SECTION("a hidden default is still the default")
+    {
+        std::get<core::ViewportOutput>(snapshot.outputs[1].target).visible = false;
+        CHECK(run(R"lua(
+fails("spatial.output_hidden", ctx:viewport())
+fails("spatial.output_hidden", ctx:pick_at(center))
+assert(ctx:viewport({output = "inset"}))
+)lua"));
+    }
+    SECTION("picks answer for the selected output only")
+    {
+        outputs.hit = FixedOutputs::Hit{mount,
+                                        1,
+                                        {.node = lens,
+                                         .region = core::InputRegionId::create("dial").value(),
+                                         .local_position = {1, 2, 3},
+                                         .world_position = {4, 5, 6},
+                                         .ray_distance = 7.f,
+                                         .uv = Vec2{0.25f, 0.5f},
+                                         .surface_normal = Vec3{0, 0, 1}}};
+        REQUIRE(run(R"lua(
+local hit = ctx:pick_at(center)
+assert(hit.region == "dial" and hit.node and hit.uv.x == 0.25 and hit.ray_distance == 7)
+assert(hit.local_position.z == 3 and hit.world_position.x == 4 and hit.surface_normal.z == 1)
+-- The full viewport took the input, so the inset below it cannot claim a hit.
+assert(select("#", ctx:pick_at(center, {output = "inset"})) == 1)
+fails("spatial.surface_pick_unsupported", ctx:pick_at(center, {output = "monitor"}))
+fails("spatial.point_outside_output", ctx:pick_at({x = 10, y = 10}, {output = "inset"}))
+)lua"));
+        // The pick saw what this Controller wrote.
+        REQUIRE(outputs.picked_with);
+        CHECK(outputs.picked_with->controllers.at(rig).transform.position == Vec3{0, 0, 3});
+        CHECK(outputs.picked_with->controllers.at(lens).camera_fov.has_value());
+    }
+    SECTION("Canvas depth holds both ways")
+    {
+        context = std::make_shared<script::StageControllerContext>(rig, &harness.project());
+        context->set_outputs(&outputs);
+        mount_stage(core::StageSpace::Canvas2D, core::Canvas2D{{200, 100}, 2, 100});
+        CHECK(run(R"lua(
+ctx = __nt_controller_ctx
+ctx:node("lens"):set_position({x = 20, y = 10, z = 0})
+local p = ctx:world_to_screen({x = 120, y = 60})
+near(p.x, 100) near(p.v, 0.5)
+assert(p.depth == nil and p.in_front and p.inside)
+for _, options in ipairs({{}, {zpos = 100}, {zpos = 100, zzoom = false}, {zpos = -50, zzoom = false, output = "inset"}}) do
+    local at = ctx:screen_to_world({u = 0.2, v = 0.7}, options)
+    local back = ctx:world_to_screen(at, options)
+    near(back.u, 0.2) near(back.v, 0.7)
+end
+-- Twice as far, the Camera pans half as much and may zoom half as much.
+near(ctx:screen_to_world(center, {zpos = 100}).x, 110)
+near(ctx:world_to_screen({x = 120, y = 55}, {zpos = 100}).x, 120)
+near(ctx:world_to_screen({x = 120, y = 55}, {zpos = 100, zzoom = false}).x, 110)
+fails("spatial.invalid_parallax", ctx:world_to_screen({x = 0, y = 0}, {zpos = -100}))
+fails("spatial.requires_world_stage", ctx:screen_to_ray(center))
+)lua"));
+    }
+}
+
 TEST_CASE("Stage Controller engine budgets equal the contract", "[stage-controller-contract]")
 {
     const auto contract = load_contract();

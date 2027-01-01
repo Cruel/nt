@@ -1049,6 +1049,13 @@ TEST_CASE("Stage Canvas publication retains pixels, input and leases on late out
     CHECK(backend.pick({10, 10})->node != hit->node);
     // A topmost viewport miss must not fall through to the previous output.
     CHECK_FALSE(backend.pick({30, 30}));
+    for (const Vec2 point : {Vec2{10, 10}, Vec2{30, 30}, Vec2{70, 30}}) {
+        const auto drawn = backend.pick(point);
+        const auto logical = backend.pick_logical(*backend.frame()->snapshot, {}, {}, point);
+        CHECK((logical ? std::optional{logical->hit} : std::nullopt) == drawn);
+        if (point == Vec2{10, 10})
+            CHECK(logical->stage == backend.frame()->outputs[1].geometry.stage);
+    }
     CHECK_FALSE(backend.pick({10, 10}, LayoutInputMode::Normal, true));
     CHECK_FALSE(backend.pick({10, 10}, LayoutInputMode::Modal));
 
@@ -4637,6 +4644,20 @@ TEST_CASE("Stage indexed masks pick exact keys and reject a late missing key ato
     CHECK(backend.pick({52, 50})->region == second.id);
     CHECK_FALSE(backend.pick({60, 50}));
     CHECK_FALSE(backend.pick({90, 50}));
+    // A reticle reads the same mask and priority, and can follow a Camera that has not drawn yet.
+    const auto& live = *backend.frame()->snapshot;
+    const auto reticle = [&](Vec2 point, const StageEvaluationSamples& samples) {
+        const auto hit = backend.pick_logical(live, samples, {}, point);
+        return hit ? std::optional{hit->hit.region} : std::nullopt;
+    };
+    for (const float x : {10.f, 27.f, 40.f, 52.f, 60.f, 90.f}) {
+        const auto drawn = backend.pick({x, 50});
+        CHECK(reticle({x, 50}, {}) == (drawn ? std::optional{drawn->region} : std::nullopt));
+    }
+    StageEvaluationSamples panned;
+    panned.controllers[live.stages[0].nodes[0].occurrence].transform.position = Vec3{30, 0, 0};
+    CHECK(reticle({10, 50}, panned) == second.id);
+    CHECK(reticle({60, 50}, panned) == std::nullopt);
     CHECK(backend.frame()->explicit_region_masks.size() == 1);
     REQUIRE(backend.frame()->region_highlights.size() == 2);
     const auto selected = backend.pick({52, 50});

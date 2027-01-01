@@ -683,6 +683,24 @@ spawned Compositions, and never another mount. The implementation is
 - A `ColliderIdentity` stands for one live Node occurrence and Collider ID. It stays comparable after the
   Node is destroyed and never matches a later one.
 
+### Controller output queries
+
+`ctx:viewport()`, `world_to_screen()`, `screen_to_ray()`, `screen_to_world()` and `pick_at()` read one output of
+the caller's Stage. `engine/src/core/stage_output_view.cpp` has the projection,
+`engine/src/host/stage_controller_outputs.cpp` connects the live backends and `bind_stage_controller.cpp` is Lua.
+
+- Selectors are the viewport IDs and Render Surface names of `resolve_stage_output()`. Omitted means the first
+  authored viewport, and a hidden one is an error rather than skipped.
+- The Camera pose, lens and geometry are logical: layers 1 to 8, running eases and Motion Tracks, and this
+  callback's writes, without Reactive Drivers. `StageTransitionBackend::logical_samples()` adds the running
+  operations for every Controller read, including raycasts.
+- While a Room navigation, Camera blend or Canvas emphasis runs, the view is the one on screen.
+  `StageTransitionBackend::logical_view()` must follow the same order as `compose()`.
+- `pick_at()` runs the [Picking](#picking) rules over that state with the rasters already admitted. A hit counts
+  only when the selected output is the one that takes input at that point. A Layout that blocks gameplay input
+  blocks it; individual elements of other Layouts do not. Brief Sprite-only animation, such as a Gesture or a
+  slide, does not move its regions here.
+
 The Editor draws the Colliders of selected Nodes as edit-only
 [wireframes](../editor/preview/STAGE_VIEWPORT.md).
 

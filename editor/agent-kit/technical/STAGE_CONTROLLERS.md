@@ -70,6 +70,29 @@ end
 - Use `hit.identity` as a table key. `node:collider_identity(id)` gives the same key before any query.
 - Transforms set earlier in the same callback count. Reactive Driver output does not.
 
+## Screen projection and reticles
+
+Output queries convert between the Stage and what one of its outputs shows:
+
+```lua
+local p = ctx:world_to_screen(ctx:node("door"):world_position())
+local prompt_visible = p and p.inside     -- p.u and p.v run from 0 to 1 across the viewport
+local aimed = ctx:pick_at({u = 0.5, v = 0.5})
+if aimed and aimed.region == "painting" then ctx:emit_signal("looked-at") end
+```
+
+- `options.output` is a viewport ID or Render Surface name of this Stage. Without it the first authored viewport is used.
+  A hidden one fails with `spatial.output_hidden`; the query never moves on to another.
+- Screen positions are `{x, y}` in reference pixels, as from `ctx:pointer()`, or `{u, v}`. Render Surfaces use their own pixels.
+- `world_to_screen` does not clamp, so a prompt can slide off an edge. Behind a World Camera `x`, `y`, `u` and `v` are `nil`,
+  so check `in_front` first.
+- World Stages have `screen_to_ray`; its `origin` and `direction` fit `raycast`. Canvas Stages have `screen_to_world`. Pass the
+  Node's `zpos` and `zzoom` in both Canvas directions when it has parallax.
+- `pick_at` tests Input Regions, not Colliders. It needs no pointer and sends no click. It returns `nil` when a blocking
+  Layout or another viewport takes the input at that point. Render Surfaces cannot be picked.
+- Camera moves and lens changes made earlier in the same callback count. During a Camera blend, queries follow the blended
+  picture.
+
 ## Save, rollback, and teardown
 
 - Disposable handles, transient children, cursor requests, and disposable SFX voices are never saved in `SessionState`. Save File writes and successful continuous Stage retention do not restart mounted controllers.

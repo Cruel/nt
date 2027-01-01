@@ -730,6 +730,19 @@ public:
     [[nodiscard]] std::optional<core::SpatialHitResult>
     pick(Vec2 logical_position, core::LayoutInputMode screen_ui = core::LayoutInputMode::Normal,
          bool screen_consumed = false) const;
+    struct LogicalHit {
+        core::StageMountKey stage;
+        std::uint32_t output = 0; // StageOutputSnapshot::authored_index
+        core::SpatialHitResult hit;
+    };
+    // The view an operation shows instead of the output's own Camera, or empty.
+    using LogicalView =
+        std::function<std::optional<core::StageViewOverride>(const core::StageOutputSnapshot&)>;
+    // The same stack over logical state that is not drawn yet, with the admitted rasters. The
+    // caller applies Screen UI admission.
+    [[nodiscard]] std::optional<LogicalHit>
+    pick_logical(const core::StageSnapshot& snapshot, const core::StageEvaluationSamples& samples,
+                 const LogicalView& displayed_view, Vec2 logical_position) const;
     void set_input_sample(std::vector<RealizedStageOutput> outputs,
                           std::shared_ptr<const RealizedStageFrame> resources = {});
     [[nodiscard]] std::span<const RealizedStageOutput> input_outputs() const noexcept;
