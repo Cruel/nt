@@ -1,9 +1,11 @@
 # Stylized Viseme Lip-Sync, Mouth Arbitration, and Expressive Avatar Control
 
-Status: proposed. This records the design for stylized 3D/VRM speech lip-sync, categorical
-mouth-channel arbitration, morph-target headroom, Twink-backed facial smoothing, and gaze/blink
-ergonomics, building on [ADR 0017](0017-humanoid-characters-vrm-vrma-mtoon.md) and
-[ADR 0028](0028-voice-playback-prepared-speech-tracks-and-dialogue-reveal-authority.md).
+Status: proposed. Implemented in #1065 to #1074. Acceptance waits on the two open performance
+gates in #1075: matched 2D frame time and high-morph frame time on a hardware GPU. This records
+the design for stylized 3D/VRM speech lip-sync, categorical mouth-channel arbitration,
+morph-target headroom, Twink-backed facial smoothing, and gaze/blink ergonomics, building on [ADR
+0017](0017-humanoid-characters-vrm-vrma-mtoon.md) and [ADR
+0028](0028-voice-playback-prepared-speech-tracks-and-dialogue-reveal-authority.md).
 
 Real VRoid and VRM 1.0 avatars frequently ship with more than 64 blendshapes per mesh, require
 stylized viseme articulation across multiple languages without shipping ML runtimes to players,
