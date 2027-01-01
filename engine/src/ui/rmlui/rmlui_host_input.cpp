@@ -419,7 +419,8 @@ bool RmlUiHost::wants_keyboard_input() const
         if (!focus || focus == record.context->GetRootElement())
             return false;
         const auto* document = focus->GetOwnerDocument();
-        return document && focus != document && document->IsVisible();
+        // RmlUi leaves focus on an element after it or a parent is hidden.
+        return document && focus != document && focus->IsVisible(true);
     });
 }
 

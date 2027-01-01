@@ -1466,6 +1466,10 @@ TEST_CASE("RuntimeUI keeps ambient documents alive but inert while a Stage Activ
     REQUIRE(driver->element("next", "action")->Focus());
     driver->document("next")->GetContext()->Update();
     CHECK(ui.wants_keyboard_input());
+    // A button that hides its own panel keeps RmlUi focus but not the keyboard.
+    driver->element("next", "action")->SetProperty("display", "none");
+    driver->document("next")->GetContext()->Update();
+    CHECK_FALSE(ui.wants_keyboard_input());
 }
 
 TEST_CASE("RuntimeUI position hints derive activation advice from Trigger Context")
