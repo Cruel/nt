@@ -1,6 +1,7 @@
 # Keep spatial queries and HUD Channels local to the live presentation
 
-Accepted design (2026-12-31) for [Stage Controller interaction](../runtime/plans/INTERACTIVE_GAMEPLAY_ROADMAP.md#2-spatial-controller-primitives-kinematic-collider-3d-input--two-way-controller--rmlui-channel) ([#1090](https://github.com/Cruel/nt/issues/1090)), pending implementation.
+Status: accepted. Implemented in #1091 to #1104. Certification evidence and open gates are in #1105.
+This records the design for [Stage Controller interaction](../runtime/plans/INTERACTIVE_GAMEPLAY_ROADMAP.md#2-spatial-controller-primitives-kinematic-collider-3d-input--two-way-controller--rmlui-channel) ([#1090](https://github.com/Cruel/nt/issues/1090)).
 
 ## A Controller can encounter geometry it cannot edit
 

@@ -749,6 +749,20 @@ TEST_CASE("A HUD connection follows its continuous Stage through Rooms and a loa
     CHECK(connections == 1);
     CHECK(encoded.find("\"none\"") == std::string::npos);
 
+    {
+        const auto& history = fixture.session->checkpoint_service().rollback_history();
+        std::uint64_t latest = 1;
+        while (history.find(latest + 1))
+            ++latest;
+        auto rolled_back = fixture.session->prepare_rollback_candidate(
+            latest, fixture.script_port, fixture.presentation, fixture.saves);
+        REQUIRE(rolled_back);
+        const auto initial = rolled_back.value()->publish_initial_state();
+        REQUIRE(initial.diagnostics.empty());
+        REQUIRE(initial.publication);
+        (void)receiver(*initial.publication);
+    }
+
     REQUIRE(fixture.session->dispatch(core::LoadRuntimeInput{quicksave}).diagnostics.empty());
     commit_load_candidate(fixture, quicksave);
     auto restored = dispatch_settled(
