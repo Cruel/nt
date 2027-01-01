@@ -271,6 +271,12 @@ public:
     }
     [[nodiscard]] CaptureRequest capture_request() const noexcept { return m_capture_request; }
     void clear_input() noexcept;
+    void clear_analog() noexcept;
+    void set_analog(const core::StageControllerAnalogState& state) noexcept;
+    [[nodiscard]] float analog_axis(core::StageControllerAnalogAxis axis,
+                                    float deadzone = 0.0f) const noexcept;
+    [[nodiscard]] core::StageControllerStickValue stick(core::StageControllerStick which,
+                                                        float deadzone = 0.0f) const noexcept;
     [[nodiscard]] bool set_key(core::StageControllerKey key, bool down);
     [[nodiscard]] bool set_action(std::string_view action, bool down);
     [[nodiscard]] bool knows_action(std::string_view action) const;
@@ -319,6 +325,7 @@ private:
     std::map<core::StageOccurrenceId, core::ModelPlayback> m_model_clips;
     std::set<core::StageControllerKey> m_held;
     std::set<std::string, std::less<>> m_held_actions;
+    core::StageControllerAnalogState m_analog{};
     std::optional<Vec2> m_pointer;
     std::optional<core::StageOccurrenceId> m_pointer_target;
     CaptureRequest m_capture_request = CaptureRequest::None;

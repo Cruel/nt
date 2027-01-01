@@ -1431,5 +1431,229 @@ TEST_CASE("HostInputRouter offers wheel bindings only after scrollable UI admiss
     CHECK_FALSE(shell.route_diagnostics.runtime_ui_processed);
 }
 
+TEST_CASE("HostInputRouter normalizes gamepad analog axes, selects active device, and clears on "
+          "interruption",
+          "[input-actions][gamepad-analog]")
+{
+    const auto surface = make_host_surface_metrics(1000, 1000, 1000, 1000);
+    const auto presentation = test_presentation();
+    const auto catalog = core::builtin_input_actions();
+    const auto settings = core::RuntimeUserSettings::defaults();
+
+    const auto axis_event = [&](SDL_JoystickID device, SDL_GamepadAxis axis, Sint16 value) {
+        SDL_Event event{};
+        event.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+        event.gaxis.which = device;
+        event.gaxis.axis = static_cast<Uint8>(axis);
+        event.gaxis.value = value;
+        return normalize_host_event(event, surface);
+    };
+    const auto removed_event = [&](SDL_JoystickID device) {
+        SDL_Event event{};
+        event.type = SDL_EVENT_GAMEPAD_REMOVED;
+        event.gdevice.which = device;
+        return normalize_host_event(event, surface);
+    };
+
+    SECTION("stick and trigger normalization preserves endpoints, Y-down, and L2/R2 midpoint")
+    {
+        using Axis = core::StageControllerAnalogAxis;
+        using K = core::StageControllerKey;
+        const auto lx_min = axis_event(1, SDL_GAMEPAD_AXIS_LEFTX, -32768);
+        CHECK(lx_min.kind == NormalizedHostEventKind::GamepadAxisMotion);
+        CHECK(lx_min.analog_axis == Axis::LeftX);
+        CHECK(lx_min.analog_value == -1.0f);
+
+        const auto lx_zero = axis_event(1, SDL_GAMEPAD_AXIS_LEFTX, 0);
+        CHECK(lx_zero.analog_value == 0.0f);
+
+        const auto ly_down = axis_event(1, SDL_GAMEPAD_AXIS_LEFTY, 32767);
+        CHECK(ly_down.analog_axis == Axis::LeftY);
+        CHECK(ly_down.analog_value == 1.0f);
+
+        const auto rx_max = axis_event(1, SDL_GAMEPAD_AXIS_RIGHTX, 32767);
+        CHECK(rx_max.analog_axis == Axis::RightX);
+        CHECK(rx_max.analog_value == 1.0f);
+
+        const auto ry_up = axis_event(1, SDL_GAMEPAD_AXIS_RIGHTY, -32768);
+        CHECK(ry_up.analog_axis == Axis::RightY);
+        CHECK(ry_up.analog_value == -1.0f);
+
+        const auto lt_zero = axis_event(1, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 0);
+        CHECK(lt_zero.kind == NormalizedHostEventKind::KeyUp);
+        CHECK(lt_zero.controller_key == K::GamepadL2);
+        CHECK(lt_zero.analog_axis == Axis::LeftTrigger);
+        CHECK(lt_zero.analog_value == 0.0f);
+
+        const auto lt_below = axis_event(1, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 16383);
+        CHECK(lt_below.kind == NormalizedHostEventKind::KeyUp);
+        CHECK(lt_below.controller_key == K::GamepadL2);
+        CHECK(lt_below.analog_value > 0.499f);
+        CHECK(lt_below.analog_value < 0.5f);
+
+        const auto lt_mid = axis_event(1, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 16384);
+        CHECK(lt_mid.kind == NormalizedHostEventKind::KeyDown);
+        CHECK(lt_mid.controller_key == K::GamepadL2);
+        CHECK(lt_mid.analog_value > 0.5f);
+
+        const auto rt_max = axis_event(1, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 32767);
+        CHECK(rt_max.kind == NormalizedHostEventKind::KeyDown);
+        CHECK(rt_max.controller_key == K::GamepadR2);
+        CHECK(rt_max.analog_axis == Axis::RightTrigger);
+        CHECK(rt_max.analog_value == 1.0f);
+    }
+
+    SECTION("scalar and rescaled radial deadzones preserve direction and usable range")
+    {
+        CHECK(core::apply_scalar_deadzone(0.0f, 0.2f, true) == 0.0f);
+        CHECK(core::apply_scalar_deadzone(0.2f, 0.2f, true) == 0.0f);
+        CHECK(core::apply_scalar_deadzone(-0.2f, 0.2f, true) == 0.0f);
+        CHECK(std::abs(core::apply_scalar_deadzone(0.6f, 0.2f, true) - 0.5f) < 1e-5f);
+        CHECK(std::abs(core::apply_scalar_deadzone(-0.6f, 0.2f, true) + 0.5f) < 1e-5f);
+        CHECK(core::apply_scalar_deadzone(1.0f, 0.2f, true) == 1.0f);
+        CHECK(core::apply_scalar_deadzone(-1.0f, 0.2f, true) == -1.0f);
+        CHECK(core::apply_scalar_deadzone(-0.5f, 0.0f, false) == 0.0f);
+        CHECK(core::apply_scalar_deadzone(0.19f, 0.2f, false) == 0.0f);
+        CHECK(std::abs(core::apply_scalar_deadzone(0.6f, 0.2f, false) - 0.5f) < 1e-5f);
+        CHECK(core::apply_scalar_deadzone(1.0f, 0.2f, false) == 1.0f);
+
+        const auto inside = core::apply_radial_deadzone(0.12f, 0.16f, 0.2f);
+        CHECK(inside.x == 0.0f);
+        CHECK(inside.y == 0.0f);
+        const auto mid = core::apply_radial_deadzone(0.36f, 0.48f, 0.2f);
+        CHECK(std::abs(mid.x - 0.3f) < 1e-5f);
+        CHECK(std::abs(mid.y - 0.4f) < 1e-5f);
+        const auto outer = core::apply_radial_deadzone(0.6f, 0.8f, 0.2f);
+        CHECK(std::abs(outer.x - 0.6f) < 1e-5f);
+        CHECK(std::abs(outer.y - 0.8f) < 1e-5f);
+        const auto diag = core::apply_radial_deadzone(1.0f, 1.0f, 0.2f);
+        CHECK(std::abs(diag.x - 0.70710677f) < 1e-5f);
+        CHECK(std::abs(diag.y - 0.70710677f) < 1e-5f);
+    }
+
+    SECTION("competing devices ignore drift, switch cleanly, and keep VN digital trigger parity")
+    {
+        using Axis = core::StageControllerAnalogAxis;
+        HostInputRoutingContext context{.presentation = &presentation,
+                                        .actions = {.mode = HostActionMode::Exploration,
+                                                    .settings = &settings,
+                                                    .catalog = catalog}};
+        HostInputRouter router;
+
+        // Resting drift on an inactive gamepad never selects it.
+        const auto drift1 =
+            router.route(axis_event(1, SDL_GAMEPAD_AXIS_LEFTX, 3000), context, passive_consumers());
+        CHECK_FALSE(drift1.analog_update.has_value());
+
+        // Meaningful activity selects device 1.
+        const auto dev1 = router.route(axis_event(1, SDL_GAMEPAD_AXIS_LEFTX, 24000), context,
+                                       passive_consumers());
+        REQUIRE(dev1.analog_update.has_value());
+        CHECK(dev1.analog_update->get(Axis::LeftX) > 0.7f);
+
+        // Drift on device 2 does not steal selection from device 1.
+        const auto drift2 =
+            router.route(axis_event(2, SDL_GAMEPAD_AXIS_LEFTX, 3500), context, passive_consumers());
+        CHECK_FALSE(drift2.analog_update.has_value());
+
+        // Active device returning to center still updates.
+        const auto dev1_center =
+            router.route(axis_event(1, SDL_GAMEPAD_AXIS_LEFTX, 0), context, passive_consumers());
+        REQUIRE(dev1_center.analog_update.has_value());
+        CHECK(dev1_center.analog_update->get(Axis::LeftX) == 0.0f);
+
+        // Hold device 1 again, then meaningfully activate device 2 on another axis:
+        // stale axes from device 1 must not linger.
+        REQUIRE(
+            router.route(axis_event(1, SDL_GAMEPAD_AXIS_LEFTX, 24000), context, passive_consumers())
+                .analog_update.has_value());
+        const auto dev2 = router.route(axis_event(2, SDL_GAMEPAD_AXIS_RIGHTX, -20000), context,
+                                       passive_consumers());
+        REQUIRE(dev2.analog_update.has_value());
+        CHECK(dev2.analog_update->get(Axis::RightX) < -0.6f);
+        CHECK(dev2.analog_update->get(Axis::LeftX) > 0.0f); // device 2's prior axis, not dev1's
+        CHECK(std::abs(dev2.analog_update->get(Axis::LeftX) - (3500.0f / 32767.0f)) < 1e-5f);
+
+        // In VN mode, L2 retains its digital skip_hold binding at the midpoint.
+        context.actions.mode = HostActionMode::VN;
+        (void)router.synchronize_actions(context.actions);
+        const auto l2_press = router.route(axis_event(2, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 16384),
+                                           context, passive_consumers());
+        CHECK(l2_press.input_actions ==
+              std::vector<HostInputActionEvent>{{"skip_hold", true, HostActionMode::VN}});
+        const auto l2_release = router.route(axis_event(2, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 16383),
+                                             context, passive_consumers());
+        CHECK(l2_release.input_actions ==
+              std::vector<HostInputActionEvent>{{"skip_hold", false, HostActionMode::VN}});
+    }
+
+    SECTION("focus loss, blocking UI, removal, pause and reconnect rules")
+    {
+        using Axis = core::StageControllerAnalogAxis;
+        HostInputRoutingContext context{.presentation = &presentation,
+                                        .actions = {.mode = HostActionMode::Exploration,
+                                                    .settings = &settings,
+                                                    .catalog = catalog}};
+        HostInputRouter router;
+
+        const auto active = router.route(axis_event(1, SDL_GAMEPAD_AXIS_LEFTX, 26000), context,
+                                         passive_consumers());
+        REQUIRE(active.analog_update.has_value());
+
+        // Removing an inactive device leaves the active device untouched.
+        const auto other_removed = router.route(removed_event(2), context, passive_consumers());
+        CHECK_FALSE(other_removed.clear_analog_input);
+
+        // Removing the active device clears analog samples.
+        const auto active_removed = router.route(removed_event(1), context, passive_consumers());
+        CHECK(active_removed.clear_analog_input);
+
+        // Re-activate, then lose focus; regaining focus alone produces no sample.
+        REQUIRE(
+            router.route(axis_event(1, SDL_GAMEPAD_AXIS_LEFTX, 26000), context, passive_consumers())
+                .analog_update.has_value());
+        const auto lost = router.route({.kind = NormalizedHostEventKind::FocusLost}, context,
+                                       passive_consumers());
+        CHECK(lost.clear_analog_input);
+        const auto regained = router.route({.kind = NormalizedHostEventKind::FocusGained}, context,
+                                           passive_consumers());
+        CHECK_FALSE(regained.analog_update.has_value());
+        CHECK_FALSE(
+            router.route(axis_event(1, SDL_GAMEPAD_AXIS_LEFTX, 2000), context, passive_consumers())
+                .analog_update.has_value());
+        REQUIRE(
+            router.route(axis_event(1, SDL_GAMEPAD_AXIS_LEFTX, 22000), context, passive_consumers())
+                .analog_update.has_value());
+
+        // Blocking UI clears analog input.
+        auto blocked_context = context;
+        blocked_context.layout_admission.gameplay = GameplayInputDisposition::BlockedByLayout;
+        const auto blocked = router.route(axis_event(1, SDL_GAMEPAD_AXIS_LEFTX, 22000),
+                                          blocked_context, passive_consumers());
+        CHECK(blocked.clear_analog_input);
+        CHECK_FALSE(blocked.analog_update.has_value());
+
+        // Gameplay pause keeps controller_input_admitted true for unscaled-clock Controllers
+        // and emits analog updates without setting clear_analog_input.
+        auto paused_context = context;
+        paused_context.effective_pause.paused = true;
+        const auto paused = router.route(axis_event(1, SDL_GAMEPAD_AXIS_LEFTY, 20000),
+                                         paused_context, passive_consumers());
+        CHECK(paused.route_diagnostics.controller_input_admitted);
+        CHECK_FALSE(paused.clear_analog_input);
+        REQUIRE(paused.analog_update.has_value());
+        CHECK(paused.analog_update->get(Axis::LeftY) > 0.6f);
+
+        // Modal entry clears remembered device state so drift after returning emits nothing.
+        auto modal_context = context;
+        modal_context.actions.mode = HostActionMode::ModalActivity;
+        (void)router.synchronize_actions(modal_context.actions);
+        CHECK_FALSE(router
+                        .route(axis_event(1, SDL_GAMEPAD_AXIS_LEFTY, 2000), modal_context,
+                               passive_consumers())
+                        .analog_update.has_value());
+    }
+}
+
 } // namespace
 } // namespace noveltea::host

@@ -226,6 +226,10 @@ const char* host_event_name(host::NormalizedHostEventKind kind) noexcept
         return "touch-motion";
     case Kind::TouchCanceled:
         return "touch-canceled";
+    case Kind::GamepadAxisMotion:
+        return "gamepad-axis-motion";
+    case Kind::GamepadRemoved:
+        return "gamepad-removed";
     }
     return "unknown";
 }
@@ -3735,7 +3739,21 @@ void Engine::Impl::cancel_routed_touch(const host::NormalizedHostEvent& touch)
 
 void Engine::Impl::handle_events()
 {
-    dispatch_input_actions(m_input_router.synchronize_actions(input_action_context()));
+    const auto previous_action_mode = m_input_router.action_mode();
+    const auto action_context = input_action_context();
+    dispatch_input_actions(m_input_router.synchronize_actions(action_context));
+    if (previous_action_mode != action_context.mode &&
+        (action_context.mode == host::HostActionMode::Shell ||
+         action_context.mode == host::HostActionMode::ModalActivity ||
+         action_context.mode == host::HostActionMode::HiddenUi ||
+         action_context.mode == host::HostActionMode::Inactive)) {
+        m_game_host.clear_stage_controller_input();
+    }
+    if (m_game_host.runtime_layouts().evaluate_input_policy().gameplay ==
+        presentation::GameplayInputDisposition::BlockedByLayout) {
+        m_input_router.clear_analog_state();
+        m_game_host.clear_stage_controller_analog();
+    }
     m_platform.poll_events();
 
     for (const SDL_Event& event : sdl_platform::events(m_platform)) {
@@ -3766,6 +3784,7 @@ void Engine::Impl::handle_events()
             case Kind::TouchUp:
             case Kind::TouchMotion:
             case Kind::TouchCanceled:
+            case Kind::GamepadAxisMotion:
                 // The application overlay owns Edit input, including SDL compatibility events.
                 m_game_host.clear_stage_controller_input();
                 continue;
@@ -3968,28 +3987,35 @@ void Engine::Impl::handle_events()
             normalized.kind == host::NormalizedHostEventKind::EnteredBackground ||
             normalized.kind == host::NormalizedHostEventKind::QuitRequested) {
             m_game_host.clear_stage_controller_input();
-        } else if (routed.route_diagnostics.controller_input_admitted) {
-            if (controller_key_event &&
-                normalized.controller_key != core::StageControllerKey::Unknown) {
-                const auto* frame = m_stage_presentation.frame();
-                const auto controller_motion = m_stage_presentation.controller_motion_sample();
-                controller_consumed = m_game_host.route_stage_controller_key(
-                    normalized.controller_key,
-                    normalized.kind == host::NormalizedHostEventKind::KeyDown, controller_pause,
-                    frame ? &frame->ambient_samples.eval : nullptr,
-                    controller_motion ? &*controller_motion : nullptr,
-                    input_action_context().mode != host::HostActionMode::Inactive);
-                if (controller_consumed)
-                    routed.disposition = host::HostInputDisposition::Consumed;
+        } else {
+            if (routed.clear_analog_input)
+                m_game_host.clear_stage_controller_analog();
+            if (routed.route_diagnostics.controller_input_admitted) {
+                if (routed.analog_update)
+                    m_game_host.update_stage_controller_analog(*routed.analog_update,
+                                                               controller_pause);
+                if (controller_key_event &&
+                    normalized.controller_key != core::StageControllerKey::Unknown) {
+                    const auto* frame = m_stage_presentation.frame();
+                    const auto controller_motion = m_stage_presentation.controller_motion_sample();
+                    controller_consumed = m_game_host.route_stage_controller_key(
+                        normalized.controller_key,
+                        normalized.kind == host::NormalizedHostEventKind::KeyDown, controller_pause,
+                        frame ? &frame->ambient_samples.eval : nullptr,
+                        controller_motion ? &*controller_motion : nullptr,
+                        input_action_context().mode != host::HostActionMode::Inactive);
+                    if (controller_consumed)
+                        routed.disposition = host::HostInputDisposition::Consumed;
+                }
+                if (routed.pointer_update)
+                    m_game_host.update_stage_controller_pointer(
+                        routed.pointer_update->valid
+                            ? std::optional{routed.pointer_update->reference_position}
+                            : std::nullopt,
+                        controller_pause);
+            } else if (routed.pointer_update && !routed.pointer_update->valid) {
+                m_game_host.update_stage_controller_pointer(std::nullopt, controller_pause);
             }
-            if (routed.pointer_update)
-                m_game_host.update_stage_controller_pointer(
-                    routed.pointer_update->valid
-                        ? std::optional{routed.pointer_update->reference_position}
-                        : std::nullopt,
-                    controller_pause);
-        } else if (routed.pointer_update && !routed.pointer_update->valid) {
-            m_game_host.update_stage_controller_pointer(std::nullopt, controller_pause);
         }
         if (focused_controller_playing) {
             const bool blocked =
@@ -4003,6 +4029,10 @@ void Engine::Impl::handle_events()
             if (blocked)
                 m_preview_host.clear_focused_controller_input();
             else {
+                if (routed.clear_analog_input)
+                    m_preview_host.clear_focused_controller_analog();
+                if (focused_controller_input_admitted && routed.analog_update)
+                    m_preview_host.update_focused_controller_analog(*routed.analog_update);
                 if (controller_key_event &&
                     normalized.controller_key != core::StageControllerKey::Unknown) {
                     controller_consumed = m_preview_host.route_focused_controller_key(

@@ -307,6 +307,42 @@
           "description": "Returns -1, 0 or 1 from the held state of two keys."
         },
         {
+          "name": "analog_axis",
+          "params": [
+            {
+              "name": "axis",
+              "type": "string"
+            },
+            {
+              "name": "deadzone",
+              "type": "number",
+              "optional": true
+            }
+          ],
+          "returnConvention": "query",
+          "authority": "any",
+          "facet": "input",
+          "description": "Normalized sample from the most recently meaningfully active connected gamepad (`left_x`, `left_y`, `right_x`, `right_y` in [-1, 1] with positive Y down; `left_trigger`, `right_trigger` in [0, 1]). Optional scalar deadzone in [0, 1) (default 0) rescales the remaining range to [0, 1] (or [-1, 1]). Clears on focus loss, blocking UI, modal entry, device removal, and on gameplay-clock pause for `gameplay`-clock Controllers; resumption requires a fresh admitted sample. Unknown axis returns `nil, \"spatial.invalid_analog_axis\"`; invalid deadzone returns `nil, \"spatial.invalid_deadzone\"`."
+        },
+        {
+          "name": "stick",
+          "params": [
+            {
+              "name": "stick",
+              "type": "string"
+            },
+            {
+              "name": "deadzone",
+              "type": "number",
+              "optional": true
+            }
+          ],
+          "returnConvention": "query",
+          "authority": "any",
+          "facet": "input",
+          "description": "Paired `{x, y}` sample from the most recently meaningfully active connected gamepad (`left` or `right`, positive Y down). Applies an optional rescaled radial deadzone in [0, 1) (default 0) that preserves direction and maps radial magnitude from `[deadzone, 1]` onto `[0, 1]`. Clears on focus loss, blocking UI, modal entry, device removal, and on gameplay-clock pause for `gameplay`-clock Controllers; resumption requires a fresh admitted sample. Unknown stick returns `nil, \"spatial.invalid_stick\"`; invalid deadzone returns `nil, \"spatial.invalid_deadzone\"`."
+        },
+        {
           "name": "pointer",
           "params": [],
           "returnConvention": "direct",
@@ -483,7 +519,7 @@
         {
           "name": "input",
           "type": "ControllerContext",
-          "description": "Alias of the context itself; poll input through `ctx.input:is_down(key)`, `:axis`, `:pointer` and `:is_action_down`."
+          "description": "Alias of the context itself; poll input through `ctx.input:is_down(key)`, `:axis`, `:analog_axis`, `:stick`, `:pointer` and `:is_action_down`."
         },
         {
           "name": "inputs",

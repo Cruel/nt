@@ -62,6 +62,22 @@ modal Stage Activity, VN or Exploration.
 - Distances are logical host pixels: 12 for a tap, at least 48 for a swipe, and the main axis at least 1.25
   times the other.
 
+### Gamepad analog input
+
+`HostInputRouter` normalizes SDL gamepad stick axes to `[-1, 1]` (positive Y down) and trigger axes to
+`[0, 1]`. Trigger axes keep their existing digital midpoint routing (`>= 16384` presses `GamepadL2` /
+`GamepadR2`) alongside the normalized analog sample.
+
+- Device selection tracks the most recently meaningfully active connected gamepad, ignoring resting drift
+  below `gamepad_active_stick_threshold` / `gamepad_active_trigger_threshold`. A full
+  `StageControllerAnalogState` snapshot is forwarded whenever the active device updates or switches so
+  stale axes from a previous device cannot linger.
+- Focus loss, blocking UI, modal entry and removal of the active device zero analog samples across all
+  Controllers (including `unscaled`-clock Controllers). Gameplay pause zeroes `gameplay`-clock
+  Controllers while leaving eligible `unscaled`-clock Controllers active.
+- Resumption after any clear requires a fresh admitted sample. Analog samples are disposable and never
+  enter Save data or Replay.
+
 ## Layout realization
 
 `layout_realization_contracts.hpp` holds the requests to realize, remove or recreate a mounted Layout.

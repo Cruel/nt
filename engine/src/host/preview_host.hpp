@@ -244,9 +244,17 @@ public:
     {
         m_focused_presenter->update_controller_pointer(pointer);
     }
+    void update_focused_controller_analog(const core::StageControllerAnalogState& state) noexcept
+    {
+        m_focused_presenter->update_controller_analog(state);
+    }
     void clear_focused_controller_input() noexcept
     {
         m_focused_presenter->clear_controller_input();
+    }
+    void clear_focused_controller_analog() noexcept
+    {
+        m_focused_presenter->clear_controller_analog();
     }
     void present_focused_preview_acoustics(core::StageAcousticFrame frame,
                                            const core::RuntimeClockUpdate& clock)

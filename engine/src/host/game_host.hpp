@@ -184,6 +184,7 @@ public:
     stage_controller_cursor(Vec2 normalized_pointer,
                             const std::optional<core::SpatialHitResult>& hit) const;
     void clear_stage_controller_input() noexcept;
+    void clear_stage_controller_analog() noexcept;
     [[nodiscard]] bool
     route_stage_controller_key(core::StageControllerKey key, bool down, bool gameplay_paused,
                                const core::StageEvaluationSamples* samples,
@@ -194,6 +195,8 @@ public:
                                   const core::StageEvaluationSamples* samples,
                                   const core::StageMotionNodeSamples* motion = nullptr);
     void update_stage_controller_pointer(std::optional<Vec2> pointer, bool gameplay_paused);
+    void update_stage_controller_analog(const core::StageControllerAnalogState& state,
+                                        bool gameplay_paused) noexcept;
     [[nodiscard]] bool route_stage_controller_pointer(
         const WorldPointerEvent& event, const std::optional<core::SpatialHitResult>& hit,
         bool gameplay_paused, const core::StageEvaluationSamples* samples,

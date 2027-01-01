@@ -2111,6 +2111,58 @@ int axis(lua_State* state)
     return 1;
 }
 
+bool read_deadzone(lua_State* state, int index, float& out)
+{
+    if (lua_isnoneornil(state, index)) {
+        out = 0.0f;
+        return true;
+    }
+    if (lua_type(state, index) != LUA_TNUMBER)
+        return false;
+    const double value = lua_tonumber(state, index);
+    if (!std::isfinite(value) || value < 0.0 || value >= 1.0)
+        return false;
+    out = static_cast<float>(value);
+    return true;
+}
+
+int analog_axis(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    std::size_t size = 0;
+    const auto* name = lua_type(state, 2) == LUA_TSTRING ? lua_tolstring(state, 2, &size) : nullptr;
+    const auto which = name ? core::stage_controller_analog_axis_from_name({name, size})
+                            : core::StageControllerAnalogAxis::Unknown;
+    if (!handle || which == core::StageControllerAnalogAxis::Unknown)
+        return rejected(state, "spatial.invalid_analog_axis");
+    float deadzone = 0.0f;
+    if (!read_deadzone(state, 3, deadzone))
+        return rejected(state, "spatial.invalid_deadzone");
+    lua_pushnumber(state, handle->context->analog_axis(which, deadzone));
+    return 1;
+}
+
+int stick(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    std::size_t size = 0;
+    const auto* name = lua_type(state, 2) == LUA_TSTRING ? lua_tolstring(state, 2, &size) : nullptr;
+    const auto which = name ? core::stage_controller_stick_from_name({name, size})
+                            : core::StageControllerStick::Unknown;
+    if (!handle || which == core::StageControllerStick::Unknown)
+        return rejected(state, "spatial.invalid_stick");
+    float deadzone = 0.0f;
+    if (!read_deadzone(state, 3, deadzone))
+        return rejected(state, "spatial.invalid_deadzone");
+    const auto value = handle->context->stick(which, deadzone);
+    lua_createtable(state, 0, 2);
+    lua_pushnumber(state, value.x);
+    lua_setfield(state, -2, "x");
+    lua_pushnumber(state, value.y);
+    lua_setfield(state, -2, "y");
+    return 1;
+}
+
 int is_action_down(lua_State* state)
 {
     const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
@@ -2935,7 +2987,35 @@ void StageControllerContext::clear_input() noexcept
 {
     m_held.clear();
     m_held_actions.clear();
+    m_analog.clear();
     m_pointer.reset();
+}
+
+void StageControllerContext::clear_analog() noexcept { m_analog.clear(); }
+
+void StageControllerContext::set_analog(const core::StageControllerAnalogState& state) noexcept
+{
+    m_analog = state;
+}
+
+float StageControllerContext::analog_axis(core::StageControllerAnalogAxis axis,
+                                          float deadzone) const noexcept
+{
+    if (!m_snapshot || axis == core::StageControllerAnalogAxis::Unknown ||
+        axis == core::StageControllerAnalogAxis::Count)
+        return 0.0f;
+    return core::apply_scalar_deadzone(m_analog.get(axis), deadzone,
+                                       !core::is_trigger_analog_axis(axis));
+}
+
+core::StageControllerStickValue StageControllerContext::stick(core::StageControllerStick which,
+                                                              float deadzone) const noexcept
+{
+    if (!m_snapshot || which == core::StageControllerStick::Unknown ||
+        which == core::StageControllerStick::Count)
+        return {};
+    const auto raw = m_analog.stick(which);
+    return core::apply_radial_deadzone(raw.x, raw.y, deadzone);
 }
 
 bool StageControllerContext::set_key(core::StageControllerKey key, bool down)
@@ -4034,6 +4114,8 @@ void bind_stage_controller_context(lua_State* state, int environment,
                                                {"is_down", is_down},
                                                {"is_action_down", is_action_down},
                                                {"axis", axis},
+                                               {"analog_axis", analog_axis},
+                                               {"stick", stick},
                                                {"pointer", pointer},
                                                {"emit_signal", emit_signal},
                                                {"pointer_target", pointer_target},

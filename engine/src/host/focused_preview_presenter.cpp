@@ -4787,10 +4787,23 @@ void FocusedPreviewPresenter::update_controller_pointer(std::optional<Vec2> poin
         m_controller_host->update_pointer(m_committed.occurrences.snapshot(), pointer, false);
 }
 
+void FocusedPreviewPresenter::update_controller_analog(
+    const core::StageControllerAnalogState& state) noexcept
+{
+    if (controller_playing())
+        m_controller_host->update_analog(m_committed.occurrences.snapshot(), state, false);
+}
+
 void FocusedPreviewPresenter::clear_controller_input() noexcept
 {
     if (m_controller_host)
         m_controller_host->clear_input();
+}
+
+void FocusedPreviewPresenter::clear_controller_analog() noexcept
+{
+    if (m_controller_host)
+        m_controller_host->clear_analog();
 }
 
 bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest request)

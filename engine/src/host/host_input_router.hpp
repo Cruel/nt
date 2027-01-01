@@ -169,6 +169,8 @@ enum class NormalizedHostEventKind : std::uint8_t {
     TouchUp,
     TouchMotion,
     TouchCanceled,
+    GamepadAxisMotion,
+    GamepadRemoved,
 };
 
 enum class NormalizedHostKey : std::uint8_t {
@@ -182,6 +184,8 @@ struct NormalizedHostEvent {
     NormalizedHostEventKind kind = NormalizedHostEventKind::Unknown;
     NormalizedHostKey key = NormalizedHostKey::Unknown;
     core::StageControllerKey controller_key = core::StageControllerKey::Unknown;
+    core::StageControllerAnalogAxis analog_axis = core::StageControllerAnalogAxis::Unknown;
+    float analog_value = 0.0f;
     std::int32_t scancode = 0;
     std::uint32_t input_device = 0;
     std::uint8_t mouse_button = 0;
@@ -344,6 +348,8 @@ struct HostInputRouteResult {
     std::optional<core::DesktopInputBinding> captured_binding;
     bool cancel_binding_capture = false;
     std::optional<HostPointerStateUpdate> pointer_update;
+    std::optional<core::StageControllerAnalogState> analog_update;
+    bool clear_analog_input = false;
     std::optional<NormalizedHostEvent> canceled_touch;
     DebugInputResult debug_result;
     RuntimeUiInputResult runtime_ui_result;
@@ -371,6 +377,12 @@ public:
     // The host also synchronizes at publication/frame boundaries without physical input.
     [[nodiscard]] std::vector<HostInputActionEvent>
     synchronize_actions(const HostActionRoutingContext& context);
+    [[nodiscard]] HostActionMode action_mode() const noexcept { return m_action_mode; }
+    void clear_analog_state() noexcept
+    {
+        m_gamepad_states.clear();
+        m_active_gamepad.reset();
+    }
     [[nodiscard]] bool gesture_captured() const noexcept { return m_gesture_captured; }
     void reset() noexcept;
 
@@ -433,6 +445,10 @@ private:
     Vec2 m_pointer_position{};
     bool m_pointer_valid = false;
     std::unordered_set<std::uint64_t> m_active_touches;
+    // Per-device raw analog values for drift-free active-gamepad selection; cleared on
+    // focus loss, mode change, blocking UI and device removal.
+    std::map<std::uint32_t, core::StageControllerAnalogState> m_gamepad_states;
+    std::optional<std::uint32_t> m_active_gamepad;
 };
 
 } // namespace noveltea::host

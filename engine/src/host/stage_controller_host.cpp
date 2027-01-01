@@ -545,6 +545,13 @@ void StageControllerHost::clear_input(bool gameplay_only) noexcept
             occurrence.context->clear_input();
 }
 
+void StageControllerHost::clear_analog(bool gameplay_only) noexcept
+{
+    for (auto& [_, occurrence] : m_occurrences)
+        if (!gameplay_only || occurrence.attachment.clock == core::LayoutClockDomain::Gameplay)
+            occurrence.context->clear_analog();
+}
+
 bool StageControllerHost::has_cursor_requests() const noexcept
 {
     return std::ranges::any_of(m_occurrences, [](const auto& item) {
@@ -633,6 +640,28 @@ void StageControllerHost::update_pointer(const core::StageSnapshot& snapshot,
                                                  core::LayoutClockDomain::UnscaledPresentation)
                     ? pointer
                     : std::nullopt);
+        }
+    }
+}
+
+void StageControllerHost::update_analog(const core::StageSnapshot& snapshot,
+                                        const core::StageControllerAnalogState& state,
+                                        bool gameplay_paused) noexcept
+{
+    for (const auto& stage : snapshot.stages) {
+        const bool admitted = admits_input(snapshot, stage);
+        for (const auto& node : stage.nodes) {
+            const auto found = m_occurrences.find(node.occurrence);
+            if (found == m_occurrences.end())
+                continue;
+            auto& occurrence = found->second;
+            if (admitted && occurrence.mounted && !occurrence.faulted &&
+                (!gameplay_paused ||
+                 occurrence.attachment.clock == core::LayoutClockDomain::UnscaledPresentation)) {
+                occurrence.context->set_analog(state);
+            } else {
+                occurrence.context->clear_analog();
+            }
         }
     }
 }

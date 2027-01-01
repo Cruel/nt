@@ -2375,6 +2375,12 @@ void GameHost::clear_stage_controller_input() noexcept
         m_stage_controllers->clear_input();
 }
 
+void GameHost::clear_stage_controller_analog() noexcept
+{
+    if (m_stage_controllers)
+        m_stage_controllers->clear_analog();
+}
+
 bool GameHost::route_stage_controller_key(core::StageControllerKey key, bool down,
                                           bool gameplay_paused,
                                           const core::StageEvaluationSamples* samples,
@@ -2440,6 +2446,19 @@ void GameHost::update_stage_controller_pointer(std::optional<Vec2> pointer, bool
     if (m_stage_controllers && m_runtime_publication && m_runtime_publication->stages)
         m_stage_controllers->update_pointer(*m_runtime_publication->stages, pointer,
                                             gameplay_paused);
+}
+
+void GameHost::update_stage_controller_analog(const core::StageControllerAnalogState& state,
+                                              bool gameplay_paused) noexcept
+{
+    if (!m_stage_controllers || !m_running_game || !m_runtime_publication ||
+        !m_runtime_publication->stages || m_lifecycle_state != LoadedGameLifecycleState::Running ||
+        mandatory_assets_pending() || !m_running_game->session().controller_snapshot_settled() ||
+        m_dependencies.host_values.host_suspended || m_backend_reset_active) {
+        clear_stage_controller_analog();
+        return;
+    }
+    m_stage_controllers->update_analog(*m_runtime_publication->stages, state, gameplay_paused);
 }
 
 bool GameHost::route_stage_controller_pointer(const WorldPointerEvent& event,

@@ -130,6 +130,7 @@ using ControllerKey = core::StageControllerKey;
     case NormalizedHostEventKind::TouchUp:
     case NormalizedHostEventKind::TouchMotion:
     case NormalizedHostEventKind::TouchCanceled:
+    case NormalizedHostEventKind::GamepadAxisMotion:
         return true;
     default:
         return false;
@@ -316,17 +317,49 @@ NormalizedHostEvent normalize_host_event(const SDL_Event& event,
         if (event.gbutton.button == SDL_GAMEPAD_BUTTON_EAST)
             normalized.key = NormalizedHostKey::Escape;
         break;
+    case SDL_EVENT_GAMEPAD_REMOVED:
+        normalized.kind = NormalizedHostEventKind::GamepadRemoved;
+        normalized.input_device = event.gdevice.which;
+        break;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-        // SDL exposes analog triggers as axes. Normalize them to digital held
-        // state at the midpoint; the controller router handles edge deduplication.
-        if (event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ||
-            event.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) {
-            normalized.input_device = event.gaxis.which;
+        normalized.input_device = event.gaxis.which;
+        switch (event.gaxis.axis) {
+        case SDL_GAMEPAD_AXIS_LEFTX:
+            normalized.kind = NormalizedHostEventKind::GamepadAxisMotion;
+            normalized.analog_axis = core::StageControllerAnalogAxis::LeftX;
+            normalized.analog_value = core::normalize_gamepad_stick_axis(event.gaxis.value);
+            break;
+        case SDL_GAMEPAD_AXIS_LEFTY:
+            normalized.kind = NormalizedHostEventKind::GamepadAxisMotion;
+            normalized.analog_axis = core::StageControllerAnalogAxis::LeftY;
+            normalized.analog_value = core::normalize_gamepad_stick_axis(event.gaxis.value);
+            break;
+        case SDL_GAMEPAD_AXIS_RIGHTX:
+            normalized.kind = NormalizedHostEventKind::GamepadAxisMotion;
+            normalized.analog_axis = core::StageControllerAnalogAxis::RightX;
+            normalized.analog_value = core::normalize_gamepad_stick_axis(event.gaxis.value);
+            break;
+        case SDL_GAMEPAD_AXIS_RIGHTY:
+            normalized.kind = NormalizedHostEventKind::GamepadAxisMotion;
+            normalized.analog_axis = core::StageControllerAnalogAxis::RightY;
+            normalized.analog_value = core::normalize_gamepad_stick_axis(event.gaxis.value);
+            break;
+        case SDL_GAMEPAD_AXIS_LEFT_TRIGGER:
+        case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER:
+            // SDL exposes analog triggers as axes. Preserve digital held state at
+            // the midpoint while carrying the normalized analog sample alongside it.
             normalized.controller_key = event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER
                                             ? ControllerKey::GamepadL2
                                             : ControllerKey::GamepadR2;
             normalized.kind = event.gaxis.value >= 16384 ? NormalizedHostEventKind::KeyDown
                                                          : NormalizedHostEventKind::KeyUp;
+            normalized.analog_axis = event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER
+                                         ? core::StageControllerAnalogAxis::LeftTrigger
+                                         : core::StageControllerAnalogAxis::RightTrigger;
+            normalized.analog_value = core::normalize_gamepad_trigger_axis(event.gaxis.value);
+            break;
+        default:
+            break;
         }
         break;
     case SDL_EVENT_TEXT_INPUT:
@@ -385,6 +418,16 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
         m_canceled_action_touches.clear();
         m_action_touch_owned = false;
         m_unhide_mouse_buttons.clear();
+        m_gamepad_states.clear();
+        m_active_gamepad.reset();
+        result.clear_analog_input = true;
+    }
+    if (event.kind == NormalizedHostEventKind::GamepadRemoved) {
+        m_gamepad_states.erase(event.input_device);
+        if (!m_active_gamepad || *m_active_gamepad == event.input_device) {
+            m_active_gamepad.reset();
+            result.clear_analog_input = true;
+        }
     }
     const PhysicalActionKey physical_key{event.controller_key, event.scancode, event.input_device};
     bool new_press = false;
@@ -541,6 +584,11 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
                 result.input_actions.push_back({"hide_ui", true, actions.mode});
             (void)route_action_touch(event, actions, false, result);
             if (is_interactive_event(event.kind)) {
+                if (event.analog_axis != core::StageControllerAnalogAxis::Unknown) {
+                    m_gamepad_states.clear();
+                    m_active_gamepad.reset();
+                    result.clear_analog_input = true;
+                }
                 consume_semantic_action(result);
                 return result;
             }
@@ -701,6 +749,32 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
             !(is_pointer_event(event.kind) ? result.runtime_ui_result.wants_pointer
                                            : result.runtime_ui_result.wants_keyboard);
 
+        if (event.analog_axis != core::StageControllerAnalogAxis::Unknown) {
+            if (diagnostics.controller_input_admitted) {
+                auto& state = m_gamepad_states[event.input_device];
+                state.set(event.analog_axis, event.analog_value);
+                if (state.is_axis_active(event.analog_axis)) {
+                    m_active_gamepad = event.input_device;
+                    result.analog_update = state;
+                } else if (m_active_gamepad && *m_active_gamepad == event.input_device) {
+                    result.analog_update = state;
+                }
+            } else {
+                m_gamepad_states.clear();
+                m_active_gamepad.reset();
+                result.clear_analog_input = true;
+            }
+        } else if (diagnostics.controller_input_admitted &&
+                   event.kind == NormalizedHostEventKind::KeyDown &&
+                   core::is_gamepad_key(event.controller_key) &&
+                   (!m_active_gamepad || *m_active_gamepad != event.input_device)) {
+            m_active_gamepad = event.input_device;
+            const auto found = m_gamepad_states.find(event.input_device);
+            result.analog_update = found != m_gamepad_states.end()
+                                       ? found->second
+                                       : core::StageControllerAnalogState{};
+        }
+
         if (!diagnostics.gameplay_admitted) {
             result.disposition = HostInputDisposition::Consumed;
         } else if (event.proposed_runtime_input) {
@@ -785,9 +859,10 @@ HostInputRouter::synchronize_actions(const HostActionRoutingContext& context)
     const auto& bindings =
         context.settings ? context.settings->preferences().input_bindings : no_bindings;
     const bool touch_enabled = has_touch_actions(context);
-    if (context.mode != m_action_mode || context.generation != m_action_generation ||
-        bindings != m_action_bindings || touch_enabled != m_touch_actions_enabled ||
-        context.capture_gamepad != m_capture_gamepad) {
+    const bool mode_or_gen_changed =
+        context.mode != m_action_mode || context.generation != m_action_generation;
+    if (mode_or_gen_changed || bindings != m_action_bindings ||
+        touch_enabled != m_touch_actions_enabled || context.capture_gamepad != m_capture_gamepad) {
         release_actions(events);
         cancel_action_touch();
         m_action_touch.reset();
@@ -796,6 +871,10 @@ HostInputRouter::synchronize_actions(const HostActionRoutingContext& context)
         m_action_bindings = bindings;
         m_touch_actions_enabled = touch_enabled;
         m_capture_gamepad = context.capture_gamepad;
+        if (mode_or_gen_changed) {
+            m_gamepad_states.clear();
+            m_active_gamepad.reset();
+        }
     }
     return events;
 }
@@ -1023,6 +1102,8 @@ void HostInputRouter::reset() noexcept
     m_pointer_position = {};
     m_pointer_valid = false;
     m_active_touches.clear();
+    m_gamepad_states.clear();
+    m_active_gamepad.reset();
 }
 
 std::optional<Vec2> HostInputRouter::project_pointer(const NormalizedHostEvent& event,

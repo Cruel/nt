@@ -124,6 +124,9 @@ public:
                  const core::StageEvaluationSamples& base, bool read_only = false);
     void update_pointer(const core::StageSnapshot& snapshot, std::optional<Vec2> pointer,
                         bool gameplay_paused);
+    void update_analog(const core::StageSnapshot& snapshot,
+                       const core::StageControllerAnalogState& state,
+                       bool gameplay_paused) noexcept;
     [[nodiscard]] StageControllerFrameResult
     route_pointer(const core::StageSnapshot& snapshot, const WorldPointerEvent& event,
                   const std::optional<core::SpatialHitResult>& hit, bool gameplay_paused,
@@ -131,6 +134,7 @@ public:
                   const core::StageEvaluationSamples& base, bool read_only = false);
     [[nodiscard]] bool capture_active() const noexcept { return m_capture.has_value(); }
     void clear_input(bool gameplay_only = false) noexcept;
+    void clear_analog(bool gameplay_only = false) noexcept;
     void set_locale(std::string_view locale);
     // Borrowed only for the duration of a single host advance or input dispatch.
     void set_motion_sample(const core::StageMotionNodeSamples* samples) noexcept

@@ -715,4 +715,117 @@ TEST_CASE("Stage Controller trigger_blink resolves Character roots and unique ca
     CHECK(frame.batches.empty());
 }
 
+TEST_CASE("Stage Controller analog_axis and stick enforce contract, clock domains, and clears",
+          "[stage-controller-contract][gamepad-analog]")
+{
+    ControllerStage fixture("gameplay-ctrl");
+    fixture.document["stages"][0]["nodes"][0]["children"].push_back(jsoncons::json::object(
+        {{"id", "unscaled-child"},
+         {"controller",
+          jsoncons::json::object(
+              {{"script", jsoncons::json::object({{"kind", "script"}, {"id", "unscaled-ctrl"}})},
+               {"clock", "unscaled"},
+               {"fixedStepMs", 10}})}}));
+
+    const std::string probe = R"(
+        local M = {}
+        local function sample(ctx)
+            local lx = ctx.input:analog_axis('left_x')
+            local ly = ctx.input:analog_axis('left_y', 0.2)
+            local lt = ctx.input:analog_axis('left_trigger', 0.2)
+            local s = ctx.input:stick('left', 0.2)
+            print('ANALOG:' .. TAG .. ':' ..
+                  string.format('%.4f,%.4f,%.4f,%.4f,%.4f', lx, ly, lt, s.x, s.y))
+        end
+        M.on_mount = function(ctx)
+            local v, err = ctx.input:analog_axis('bogus')
+            assert(v == nil and err == 'spatial.invalid_analog_axis')
+            v, err = ctx.input:stick('bogus')
+            assert(v == nil and err == 'spatial.invalid_stick')
+            for _, bad in ipairs({-0.1, 1.0, 1.5, '0.2', 0/0, math.huge}) do
+                v, err = ctx.input:analog_axis('left_x', bad)
+                assert(v == nil and err == 'spatial.invalid_deadzone')
+                v, err = ctx.input:stick('left', bad)
+                assert(v == nil and err == 'spatial.invalid_deadzone')
+            end
+            sample(ctx)
+        end
+        M.on_update = function(ctx, _dt)
+            sample(ctx)
+        end
+        return M
+    )";
+    std::string gameplay_src = probe;
+    gameplay_src.replace(gameplay_src.find("TAG"), 3, "'G'");
+    std::string unscaled_src = probe;
+    unscaled_src.replace(unscaled_src.find("TAG"), 3, "'U'");
+    add_module(fixture.document, "gameplay-ctrl", gameplay_src);
+    add_module(fixture.document, "unscaled-ctrl", unscaled_src);
+
+    Harness harness(fixture.document);
+    assets::AssetManager sources;
+    std::map<std::string, std::string> last_sample;
+    StageControllerHost host;
+    REQUIRE(
+        host.initialize(harness.project(), sources, [&](const script::ScriptDebugMessage& message) {
+            if (message.message.starts_with("ANALOG:G:"))
+                last_sample["G"] = message.message.substr(9);
+            else if (message.message.starts_with("ANALOG:U:"))
+                last_sample["U"] = message.message.substr(9);
+        }));
+
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(*harness.project().spatial(),
+                                  {controller_mount(harness.state(), fixture.stage_id)}));
+    const auto& snapshot = occurrences.snapshot();
+    core::StageEvaluationSamples samples;
+    core::RuntimeClock clock;
+
+    auto step = [&](bool paused) {
+        auto tick = clock.advance(0.016, paused, false);
+        REQUIRE(tick);
+        auto frame = host.advance(snapshot, tick.value(), harness.issuer(), samples, false);
+        REQUIRE(frame.diagnostics.empty());
+        CHECK(frame.batches.empty());
+    };
+
+    step(false);
+    CHECK(last_sample["G"] == "0.0000,0.0000,0.0000,0.0000,0.0000");
+    CHECK(last_sample["U"] == "0.0000,0.0000,0.0000,0.0000,0.0000");
+
+    // Feed live normalized sample: left stick (0.36, 0.48) -> radial deadzone 0.2 yields (0.3,
+    // 0.4); left_trigger 0.6 -> scalar deadzone 0.2 yields 0.5; left_y 0.48 -> scalar deadzone 0.2
+    // yields 0.35.
+    core::StageControllerAnalogState state;
+    state.set(core::StageControllerAnalogAxis::LeftX, 0.36f);
+    state.set(core::StageControllerAnalogAxis::LeftY, 0.48f);
+    state.set(core::StageControllerAnalogAxis::LeftTrigger, 0.6f);
+    host.update_analog(snapshot, state, false);
+    step(false);
+    CHECK(last_sample["G"] == "0.3600,0.3500,0.5000,0.3000,0.4000");
+    CHECK(last_sample["U"] == "0.3600,0.3500,0.5000,0.3000,0.4000");
+
+    // Gameplay pause zeroes gameplay-clock Controllers while leaving unscaled-clock Controllers
+    // active.
+    host.update_analog(snapshot, state, true);
+    step(true);
+    CHECK(last_sample["U"] == "0.3600,0.3500,0.5000,0.3000,0.4000");
+    // Unpause without a fresh admitted sample keeps gameplay-clock Controller at zero.
+    step(false);
+    CHECK(last_sample["G"] == "0.0000,0.0000,0.0000,0.0000,0.0000");
+    CHECK(last_sample["U"] == "0.3600,0.3500,0.5000,0.3000,0.4000");
+
+    // Fresh admitted sample restores gameplay-clock Controller.
+    host.update_analog(snapshot, state, false);
+    step(false);
+    CHECK(last_sample["G"] == "0.3600,0.3500,0.5000,0.3000,0.4000");
+
+    // Focus loss / blocking UI / modal entry / device removal clears ALL Controllers including
+    // unscaled.
+    host.clear_analog(false);
+    step(false);
+    CHECK(last_sample["G"] == "0.0000,0.0000,0.0000,0.0000,0.0000");
+    CHECK(last_sample["U"] == "0.0000,0.0000,0.0000,0.0000,0.0000");
+}
+
 } // namespace noveltea::host

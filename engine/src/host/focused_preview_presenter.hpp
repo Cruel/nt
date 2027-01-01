@@ -172,7 +172,9 @@ public:
     [[nodiscard]] bool route_controller_pointer(const WorldPointerEvent& event,
                                                 const std::optional<core::SpatialHitResult>& hit);
     void update_controller_pointer(std::optional<Vec2> pointer);
+    void update_controller_analog(const core::StageControllerAnalogState& state) noexcept;
     void clear_controller_input() noexcept;
+    void clear_controller_analog() noexcept;
     void present_preview_acoustics(core::StageAcousticFrame frame,
                                    const core::RuntimeClockUpdate& clock);
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
