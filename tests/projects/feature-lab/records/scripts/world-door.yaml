@@ -1,0 +1,4 @@
+id: world-door
+label: World exploration door Controller
+data:
+  source: {kind: project-file, path: scripts/world-door.lua}

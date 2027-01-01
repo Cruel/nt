@@ -1,0 +1,31 @@
+id: world-exploration-hall
+label: World Exploration hall
+data:
+  displayName: Hall
+  description: {localized: feature_lab.empty, markup: active-text}
+  stages:
+  - {slotId: courtyard, stage: world-exploration}
+  scriptHooks:
+  - hook: after-enter
+    handler: {module: world-exploration, export: enter_hall}
+  - hook: after-leave
+    handler: {module: world-exploration, export: after_leave}
+  regionBindings:
+  - slotId: courtyard
+    node:
+      compositionInstances: []
+      terminal: [door]
+    regionId: handle
+    target: {kind: owner-feature, featureId: door}
+  features:
+  - id: door
+    label: Study door
+    traits: []
+    localProperties: []
+    defaultProperties: []
+    inventories: []
+  exits:
+  - {id: gallery, label: Go to the gallery, direction: north, target: world-exploration-gallery}
+  - {id: study, label: Go to the study, direction: east, target: world-exploration-study}
+  - {id: canvas, label: Canvas companion, direction: south, target: canvas-exploration}
+  - {id: leave, label: Return to Feature Lab home, direction: west, target: feature-lab-home}

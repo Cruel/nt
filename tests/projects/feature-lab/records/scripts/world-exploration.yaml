@@ -1,0 +1,4 @@
+id: world-exploration
+label: World exploration rules
+data:
+  source: {kind: project-file, path: scripts/world-exploration.lua}

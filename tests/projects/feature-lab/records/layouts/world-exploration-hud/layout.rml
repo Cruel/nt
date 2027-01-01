@@ -1,0 +1,24 @@
+<rml>
+<head><title>World Exploration HUD</title></head>
+<!-- A focused button keeps the keyboard from the Controller, so each click gives the focus back to the document. -->
+<body data-model="noveltea">
+  <div id="exploration-map" data-if="hud_connected">
+    <div class="room" id="map-hall"></div>
+    <div class="room" id="map-gallery-east"></div>
+    <div class="room" id="map-gallery-north"></div>
+    <div class="room" id="map-study"></div>
+    <div id="map-door" data-if="!hud.door_open"></div>
+    <div id="map-player" data-style-left="hud.map_left + 'px'" data-style-top="hud.map_top + 'px'" data-style-transform="'rotate(' + hud.heading + 'deg)'"><div id="map-nose"></div></div>
+  </div>
+  <div id="exploration-room" data-if="hud_connected">{{ hud.room }}</div>
+  <div id="exploration-controls" data-if="hud_connected">
+    <button id="exploration-look" data-if="hud.look != 'acquired'" onclick="Game.ui.send_stage_event('look', {}); document:Focus()">Look around</button>
+    <button id="exploration-use" data-if="hud.can_use &amp;&amp; hud.look != 'acquired'" onclick="Game.ui.send_stage_event('use', {}); document:Focus()">Use</button>
+    <button id="exploration-return" data-if="hud.look != 'acquired'" onclick="Game.ui.send_stage_event('return_to_entrance', {}); document:Focus()">Back to the entrance</button>
+  </div>
+  <div id="exploration-help" data-if="hud.look == 'pending'">Click the picture to look around</div>
+  <div id="exploration-help-locked" data-if="hud.look == 'acquired'">Q or Escape frees the cursor</div>
+  <div id="exploration-prompt" data-if="hud.prompt != ''" data-class-ready="hud.can_use" data-style-left="hud.prompt_left + '%'" data-style-top="hud.prompt_top + '%'">{{ hud.prompt }}</div>
+  <div id="exploration-reticle" data-if="hud.look == 'acquired'" data-class-ready="hud.can_use"></div>
+</body>
+</rml>

@@ -1,0 +1,38 @@
+id: world-exploration-evidence
+label: Inspect the sealed box
+data:
+  displayName: Inspect the sealed box
+  stage: {kind: inherited}
+  events:
+  - id: inspect
+    type: run-stage-activity
+    stage: world-evidence-inspection
+    bounds:
+      x: 0.3
+      "y": 0.16
+      width: 0.4
+      height: 0.56
+    inputs:
+      count: {globalProperty: exploration-inspections}
+    outcomes:
+      examined: {targetStepId: examined, payloadProperty: exploration-inspections}
+    onCancel: cancelled
+    onFault: cancelled
+  - id: examined
+    type: run-lua
+    mayYield: false
+    source: |-
+      assert(Game.set_prop('exploration-evidence', 'examined'))
+      noveltea.notify('The seal on the back is unbroken.')
+  - id: end
+    type: conditional-branch
+    branches: []
+    fallbackStepId: done
+  - {id: cancelled, type: run-lua, mayYield: false, source: noveltea.notify('You put the box back.')}
+  - id: done
+    type: run-lua
+    mayYield: false
+    source: |-
+      -- Both paths return to the walk.
+      return
+  terminal: {kind: return, outcome: null}

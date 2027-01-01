@@ -1,0 +1,26 @@
+id: world-exploration-hud
+label: World Exploration HUD
+data:
+  displayName: World Exploration HUD
+  lua: {sourceMode: none}
+  mount: {defaultParent: nt-layout-preview-mount}
+  rcss: {sourceMode: file}
+  rml: {sourceMode: file}
+  script: {enabled: false}
+  contract:
+    hud:
+      fields:
+        room: {type: string, defaultValue: ''}
+        map_left: {type: number, defaultValue: 0.0}
+        map_top: {type: number, defaultValue: 0.0}
+        heading: {type: number, defaultValue: 0.0}
+        door_open: {type: boolean, defaultValue: false}
+        look: {type: string, defaultValue: released}
+        can_use: {type: boolean, defaultValue: false}
+        prompt: {type: string, defaultValue: ''}
+        prompt_left: {type: number, defaultValue: 50.0}
+        prompt_top: {type: number, defaultValue: 50.0}
+      events:
+        look: {}
+        use: {}
+        return_to_entrance: {}

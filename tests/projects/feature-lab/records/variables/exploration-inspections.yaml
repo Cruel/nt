@@ -1,0 +1,3 @@
+id: exploration-inspections
+label: World exploration finished inspections
+data: {type: integer, value: 0}

@@ -1,0 +1,4 @@
+id: world-evidence
+label: Evidence inspection Controller
+data:
+  source: {kind: project-file, path: scripts/world-evidence.lua}

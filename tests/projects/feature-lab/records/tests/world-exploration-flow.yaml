@@ -1,0 +1,244 @@
+id: world-exploration-flow
+label: World Exploration Rooms, door, evidence and checkpoint
+data:
+  displayName: World Exploration Rooms, door, evidence and checkpoint
+  steps:
+  - {id: start, label: Start fresh, input: tick}
+  - id: verbs
+    label: Enter Verbs & Offers
+    input: navigate
+    navigate: {exitId: verbs-and-offers-test-entry}
+  - id: hall
+    label: Enter the hall
+    input: navigate
+    navigate: {exitId: world-exploration-test-entry}
+    expectations:
+    - id: room
+      type: current-room
+      operator: eq
+      currentRoom: {roomId: world-exploration-hall}
+    - id: exploration-room
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-room, value: hall}
+    - id: exploration-x
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-x, value: 0}
+    - id: exploration-z
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-z, value: 4.6}
+    - id: layout-world-exploration-hud
+      type: layout
+      operator: present
+      layout: {layoutId: world-exploration-hud, field: mounted}
+  - id: open-door
+    label: Open the door from the hall
+    input: primary-activate
+    subjectAction:
+      subject:
+        kind: feature
+        feature: {ownerKind: room, room: world-exploration-hall, featureId: door}
+    expectations:
+    - id: exploration-door-open
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-door-open, value: true}
+  - id: gallery
+    label: Go to the gallery
+    input: navigate
+    navigate: {exitId: gallery}
+    expectations:
+    - id: room
+      type: current-room
+      operator: eq
+      currentRoom: {roomId: world-exploration-gallery}
+    - id: exploration-room
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-room, value: gallery}
+    - id: exploration-x
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-x, value: 4}
+    - id: exploration-z
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-z, value: 1.2}
+    - id: layout-world-exploration-hud
+      type: layout
+      operator: present
+      layout: {layoutId: world-exploration-hud, field: mounted}
+  - id: study
+    label: Go to the study
+    input: navigate
+    navigate: {exitId: study}
+    expectations:
+    - id: room
+      type: current-room
+      operator: eq
+      currentRoom: {roomId: world-exploration-study}
+    - id: exploration-x
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-x, value: -4}
+    - id: exploration-yaw
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-yaw, value: 90}
+    - id: layout-world-exploration-hud
+      type: layout
+      operator: present
+      layout: {layoutId: world-exploration-hud, field: mounted}
+  - id: save
+    label: Save in the study
+    input: save
+    saveSlot: {slotId: slot-1}
+  - id: open-evidence
+    label: Open the inspection
+    input: primary-activate
+    subjectAction:
+      subject:
+        kind: feature
+        feature: {ownerKind: room, room: world-exploration-study, featureId: evidence}
+    expectations:
+    - id: flow
+      type: active-flow
+      operator: eq
+      activeFlow: {kind: scene, flowId: world-exploration-evidence}
+  - id: examined
+    label: Examine the seal
+    input: stage-activity-outcome
+    stageActivityOutcome:
+      outcome: examined
+      payload: 1
+      expectInputs: {count: 0}
+    expectations:
+    - id: room
+      type: current-room
+      operator: eq
+      currentRoom: {roomId: world-exploration-study}
+    - id: exploration-evidence
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-evidence, value: examined}
+    - id: exploration-inspections
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-inspections, value: 1}
+    - id: layout-world-exploration-hud
+      type: layout
+      operator: present
+      layout: {layoutId: world-exploration-hud, field: mounted}
+  - id: reopen-evidence
+    label: Open the inspection again
+    input: primary-activate
+    subjectAction:
+      subject:
+        kind: feature
+        feature: {ownerKind: room, room: world-exploration-study, featureId: evidence}
+    expectations:
+    - id: flow
+      type: active-flow
+      operator: eq
+      activeFlow: {kind: scene, flowId: world-exploration-evidence}
+  - id: reexamined
+    label: Examine the seal again
+    input: stage-activity-outcome
+    stageActivityOutcome:
+      outcome: examined
+      payload: 2
+      expectInputs: {count: 1}
+    expectations:
+    - id: room
+      type: current-room
+      operator: eq
+      currentRoom: {roomId: world-exploration-study}
+    - id: exploration-inspections
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-inspections, value: 2}
+  - id: close-door
+    label: Close the door from the study
+    input: primary-activate
+    subjectAction:
+      subject:
+        kind: feature
+        feature: {ownerKind: room, room: world-exploration-study, featureId: door}
+    expectations:
+    - id: exploration-door-open
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-door-open, value: false}
+  - id: return-hall
+    label: Return to the hall
+    input: navigate
+    navigate: {exitId: hall}
+    expectations:
+    - id: room
+      type: current-room
+      operator: eq
+      currentRoom: {roomId: world-exploration-hall}
+    - id: exploration-room
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-room, value: hall}
+    - id: exploration-x
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-x, value: 0}
+  - id: load
+    label: Load the save in the study
+    input: load
+    saveSlot: {slotId: slot-1}
+    expectations:
+    - id: room
+      type: current-room
+      operator: eq
+      currentRoom: {roomId: world-exploration-study}
+    - id: exploration-room
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-room, value: study}
+    - id: exploration-x
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-x, value: -4}
+    - id: exploration-z
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-z, value: -4}
+    - id: exploration-yaw
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-yaw, value: 90}
+    - id: exploration-door-open
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-door-open, value: true}
+    - id: exploration-evidence
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-evidence, value: unseen}
+    - id: exploration-inspections
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-inspections, value: 0}
+    - id: layout-world-exploration-hud
+      type: layout
+      operator: present
+      layout: {layoutId: world-exploration-hud, field: mounted}
+  - id: leave
+    label: Leave the building
+    input: navigate
+    navigate: {exitId: leave}
+    expectations:
+    - id: room
+      type: current-room
+      operator: eq
+      currentRoom: {roomId: feature-lab-home}
+    - id: layout-world-exploration-hud
+      type: layout
+      operator: absent
+      layout: {layoutId: world-exploration-hud, field: mounted}

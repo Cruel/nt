@@ -1,0 +1,18 @@
+body { width: 100%; height: 100%; font-family: Liberation Sans; color: #eef5f6; pointer-events: none; }
+#exploration-map { position: absolute; right: 20px; bottom: 20px; width: 180px; height: 180px; background-color: rgba(7, 16, 24, 224); }
+.room { position: absolute; background-color: #52798a; }
+#map-hall { left: 0; top: 120px; width: 180px; height: 60px; }
+#map-gallery-east { left: 120px; top: 60px; width: 60px; height: 60px; }
+#map-gallery-north { left: 60px; top: 0; width: 120px; height: 60px; }
+#map-study { left: 0; top: 0; width: 60px; height: 120px; }
+#map-door { position: absolute; left: 18px; top: 118px; width: 24px; height: 4px; background-color: #e07a4a; }
+#map-player { position: absolute; margin-left: -5px; margin-top: -5px; width: 10px; height: 10px; background-color: #ffd27f; border-radius: 5px; }
+#map-nose { position: absolute; left: 4px; top: -7px; width: 2px; height: 8px; background-color: #ffd27f; }
+#exploration-room { position: absolute; right: 20px; bottom: 206px; font-size: 20px; }
+#exploration-controls { position: absolute; right: 220px; bottom: 20px; }
+#exploration-controls button { display: inline-block; margin-right: 8px; padding: 10px 14px; background-color: #2b3f52; border: 1px #52798a; pointer-events: auto; }
+#exploration-help, #exploration-help-locked { position: absolute; right: 220px; bottom: 76px; font-size: 16px; }
+#exploration-prompt { position: absolute; margin-left: -80px; width: 160px; padding: 6px; text-align: center; font-size: 16px; background-color: rgba(7, 16, 24, 200); border: 1px #52798a; }
+#exploration-prompt.ready { border-color: #ffd27f; }
+#exploration-reticle { position: absolute; left: 50%; top: 50%; margin-left: -4px; margin-top: -4px; width: 8px; height: 8px; border-radius: 4px; background-color: #eef5f6; }
+#exploration-reticle.ready { background-color: #ffd27f; }

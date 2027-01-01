@@ -1,0 +1,140 @@
+id: world-evidence-inspection
+label: Evidence inspection
+data:
+  space: world-3d
+  toneMapping: none
+  nodes:
+  - id: camera
+    transform:
+      position: [0, 0, 4]
+    camera: {projection: perspective-3d, fovDeg: 40, near: 0.1, far: 30}
+  - id: fill
+    light: {kind: hemisphere, skyColor: '#ffffff', groundColor: '#707070', intensity: 0.9}
+  - id: key
+    transform:
+      rotationDeg: [-35, -25, 0]
+    light: {kind: directional, color: '#ffffff', intensity: 0.8}
+  - id: backdrop
+    transform:
+      position: [0, 0, -4]
+    mesh:
+      primitive: box
+      size: [14, 9, 0.1]
+      materialApplication:
+        material: lab-world-pbr
+        parameters:
+          u_baseColorFactor:
+            type: vec4
+            source:
+              kind: literal
+              value: [0.08, 0.11, 0.16, 1]
+          u_pbrParams:
+            type: vec4
+            source:
+              kind: literal
+              value: [0, 0.8, 1, 1]
+        textures: {}
+  - id: box
+    controller:
+      script: world-evidence
+      escapeBehavior: cancel-activity
+      hudLayout: world-evidence-hud
+      activityContract:
+        inputs:
+          count: {type: integer}
+        outcomes:
+          examined:
+            payload: {type: integer}
+        allowCancel: true
+    inputRegions:
+    - id: turn
+      shape: box
+      minimum: [-1, -1, -1]
+      maximum: [1, 1, 1]
+    children:
+    - id: body
+      transform:
+        position: [0, 0, 0]
+      mesh:
+        primitive: box
+        size: [1.5, 1.1, 1.1]
+        materialApplication:
+          material: lab-world-pbr
+          parameters:
+            u_baseColorFactor:
+              type: vec4
+              source:
+                kind: literal
+                value: [0.75, 0.16, 0.14, 1]
+            u_pbrParams:
+              type: vec4
+              source:
+                kind: literal
+                value: [0, 0.8, 1, 1]
+          textures: {}
+    - id: ribbon
+      transform:
+        position: [0, 0, 0]
+      mesh:
+        primitive: box
+        size: [0.2, 1.13, 1.13]
+        materialApplication:
+          material: lab-world-pbr
+          parameters:
+            u_baseColorFactor:
+              type: vec4
+              source:
+                kind: literal
+                value: [0.9, 0.75, 0.3, 1]
+            u_pbrParams:
+              type: vec4
+              source:
+                kind: literal
+                value: [0, 0.8, 1, 1]
+          textures: {}
+    - id: front-label
+      transform:
+        position: [0.42, 0.1, 0.56]
+      mesh:
+        primitive: box
+        size: [0.45, 0.35, 0.02]
+        materialApplication:
+          material: lab-world-pbr
+          parameters:
+            u_baseColorFactor:
+              type: vec4
+              source:
+                kind: literal
+                value: [0.95, 0.93, 0.85, 1]
+            u_pbrParams:
+              type: vec4
+              source:
+                kind: literal
+                value: [0, 0.8, 1, 1]
+          textures: {}
+    - id: seal
+      transform:
+        position: [-0.4, 0, -0.57]
+      mesh:
+        primitive: box
+        size: [0.5, 0.5, 0.06]
+        materialApplication:
+          material: lab-world-pbr
+          parameters:
+            u_baseColorFactor:
+              type: vec4
+              source:
+                kind: literal
+                value: [0.25, 0.85, 0.55, 1]
+            u_pbrParams:
+              type: vec4
+              source:
+                kind: literal
+                value: [0, 0.8, 1, 1]
+          textures: {}
+  outputs:
+  - id: main
+    camera:
+      compositionInstances: []
+      terminal: [camera]
+    target: {kind: viewport}

@@ -1,0 +1,16 @@
+id: world-exploration-gallery
+label: World Exploration gallery
+data:
+  displayName: Gallery
+  description: {localized: feature_lab.empty, markup: active-text}
+  stages:
+  - {slotId: courtyard, stage: world-exploration}
+  scriptHooks:
+  - hook: after-enter
+    handler: {module: world-exploration, export: enter_gallery}
+  - hook: after-leave
+    handler: {module: world-exploration, export: after_leave}
+  exits:
+  - {id: hall, label: Go to the hall, direction: north, target: world-exploration-hall}
+  - {id: study, label: Go to the study, direction: east, target: world-exploration-study}
+  - {id: leave, label: Return to Feature Lab home, direction: west, target: feature-lab-home}

@@ -1,0 +1,106 @@
+id: world-exploration-ui
+label: World Exploration catalog, HUD and evidence overlay
+data:
+  displayName: World Exploration catalog, HUD and evidence overlay
+  steps:
+  - {id: start, label: Fresh Lab home, input: tick}
+  - id: category
+    label: Open the World category
+    input: ui-click
+    uiClick: {documentId: runtime_game, mountInstanceId: null, selector: '#feature-lab-category-world-interaction'}
+  - id: launch
+    label: Launch the station
+    input: ui-click
+    uiClick: {documentId: runtime_game, mountInstanceId: null, selector: '#feature-lab-launch-world-exploration'}
+    expectations:
+    - id: room
+      type: current-room
+      operator: eq
+      currentRoom: {roomId: world-exploration-hall}
+    - id: layout-world-exploration-hud
+      type: layout
+      operator: present
+      layout: {layoutId: world-exploration-hud, field: mounted}
+  - id: gallery
+    label: Press the gallery Exit
+    input: ui-click
+    uiClick: {documentId: runtime_game, mountInstanceId: null, selector: '#feature-lab-exits button:nth-child(1)'}
+    expectations:
+    - id: room
+      type: current-room
+      operator: eq
+      currentRoom: {roomId: world-exploration-gallery}
+    - id: exploration-room
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-room, value: gallery}
+  - id: study
+    label: Press the study Exit
+    input: ui-click
+    uiClick: {documentId: runtime_game, mountInstanceId: null, selector: '#feature-lab-exits button:nth-child(2)'}
+    expectations:
+    - id: room
+      type: current-room
+      operator: eq
+      currentRoom: {roomId: world-exploration-study}
+    - id: layout-world-exploration-hud
+      type: layout
+      operator: present
+      layout: {layoutId: world-exploration-hud, field: mounted}
+  - id: evidence
+    label: Click the sealed box
+    input: primary-activate
+    subjectAction:
+      subject:
+        kind: feature
+        feature: {ownerKind: room, room: world-exploration-study, featureId: evidence}
+    expectations:
+    - id: flow
+      type: active-flow
+      operator: eq
+      activeFlow: {kind: scene, flowId: world-exploration-evidence}
+    - id: layout-world-evidence-hud
+      type: layout
+      operator: present
+      layout: {layoutId: world-evidence-hud, field: mounted}
+    - id: layout-world-exploration-hud
+      type: layout
+      operator: present
+      layout: {layoutId: world-exploration-hud, field: mounted}
+  - id: examined
+    label: Examine the seal
+    input: stage-activity-outcome
+    stageActivityOutcome:
+      outcome: examined
+      payload: 1
+      expectInputs: {count: 0}
+    expectations:
+    - id: room
+      type: current-room
+      operator: eq
+      currentRoom: {roomId: world-exploration-study}
+    - id: exploration-evidence
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-evidence, value: examined}
+    - id: layout-world-evidence-hud
+      type: layout
+      operator: absent
+      layout: {layoutId: world-evidence-hud, field: mounted}
+    - id: layout-world-exploration-hud
+      type: layout
+      operator: present
+      layout: {layoutId: world-exploration-hud, field: mounted}
+  - id: leave
+    label: Press the leave Exit
+    input: ui-click
+    uiClick: {documentId: runtime_game, mountInstanceId: null, selector: '#feature-lab-exits button:nth-child(3)'}
+    expectations:
+    - id: room
+      type: current-room
+      operator: eq
+      currentRoom: {roomId: feature-lab-home}
+    - id: layout-world-exploration-hud
+      type: layout
+      operator: absent
+      layout: {layoutId: world-exploration-hud, field: mounted}

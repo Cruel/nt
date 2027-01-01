@@ -188,6 +188,8 @@ Use Project Input Actions (`ctx.input:is_action_down(action)` and `on_action(ctx
 
 Pointer events dispatch after UI and Layout Surface admission, with the innermost controller containing the hit Input Region receiving first refusal. Returning `true` consumes without capturing; calling `ctx:capture_pointer()` in `on_pointer_down` consumes and captures until `ctx:release_pointer()`, UI consumption, focus loss, pause, unmount, or fault.
 
+An Input Region with no `target` or `signal` starts off. Turn it on with `node:set_admits_input(region, true)`, for example in `on_mount`, before the Controller can receive its pointer events.
+
 ### Pointer lock for mouse look
 
 Use `capture_pointer()` for an inspection drag. For first-person mouse look, ask for the lock explicitly:

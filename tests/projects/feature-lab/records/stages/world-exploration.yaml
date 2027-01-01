@@ -1,0 +1,695 @@
+id: world-exploration
+label: World exploration courtyard
+data:
+  space: world-3d
+  continuity: continuous
+  toneMapping: none
+  nodes:
+  # Controllers update in Stage order and see only earlier writes, so the door comes before the player.
+  - id: door
+    transform:
+      position: [-4, 1.2, 2]
+    controller: {script: world-door}
+    colliders:
+    - id: panel
+      shape:
+        kind: box
+        size: [1.6, 2.4, 0.12]
+    - id: proximity
+      role: trigger
+      tag: door
+      shape:
+        kind: box
+        size: [2.4, 2.4, 3]
+    inputRegions:
+    - id: handle
+      shape: box
+      minimum: [-0.8, -1.2, -0.1]
+      maximum: [0.8, 1.2, 0.1]
+    children:
+    - id: leaf
+      transform:
+        position: [0, 0, 0]
+      mesh:
+        primitive: box
+        size: [1.6, 2.4, 0.12]
+        materialApplication:
+          material: lab-world-pbr
+          parameters:
+            u_baseColorFactor:
+              type: vec4
+              source:
+                kind: literal
+                value: [0.55, 0.27, 0.12, 1]
+            u_pbrParams:
+              type: vec4
+              source:
+                kind: literal
+                value: [0, 0.8, 1, 1]
+          textures: {}
+  - id: player
+    transform:
+      position: [0, 0, 4.6]
+    controller: {script: world-explorer, hudLayout: world-exploration-hud}
+    children:
+    - id: eye
+      transform:
+        position: [0, 1.5, 0]
+      camera: {projection: perspective-3d, fovDeg: 62, near: 0.05, far: 80}
+      children:
+      - id: view
+        transform:
+          position: [0, 0, -0.1]
+        inputRegions:
+        - id: look
+          shape: rect
+          rect:
+            x: -0.3
+            "y": -0.2
+            width: 0.6
+            height: 0.4
+  - id: sky-light
+    light: {kind: hemisphere, skyColor: '#dfeaf5', groundColor: '#58524a', intensity: 0.75}
+  - id: sun
+    transform:
+      rotationDeg: [-50, -32, 0]
+    light: {kind: directional, color: '#fff0d8', intensity: 0.9}
+  - id: hall-floor
+    colliders:
+    - id: walkable
+      role: containment
+      shape:
+        kind: polygon
+        points:
+        - [-6, 2]
+        - [6, 2]
+        - [6, 6]
+        - [-6, 6]
+    - id: zone
+      role: trigger
+      tag: hall
+      shape:
+        kind: polygon
+        points:
+        - [-5.6, 2.4]
+        - [5.6, 2.4]
+        - [5.6, 5.6]
+        - [-5.6, 5.6]
+    children:
+    - id: tile-0
+      transform:
+        position: [0, -0.05, 4]
+      mesh:
+        primitive: box
+        size: [12, 0.1, 4]
+        materialApplication:
+          material: lab-world-pbr
+          parameters:
+            u_baseColorFactor:
+              type: vec4
+              source:
+                kind: literal
+                value: [0.45, 0.3, 0.2, 1]
+            u_pbrParams:
+              type: vec4
+              source:
+                kind: literal
+                value: [0, 0.8, 1, 1]
+          textures: {}
+  - id: gallery-floor
+    colliders:
+    - id: walkable
+      role: containment
+      shape:
+        kind: polygon
+        points:
+        - [2, 2]
+        - [2, -2]
+        - [-2, -2]
+        - [-2, -6]
+        - [6, -6]
+        - [6, 2]
+    - id: zone
+      role: trigger
+      tag: gallery
+      shape:
+        kind: polygon
+        points:
+        - [2.4, 1.6]
+        - [2.4, -2.4]
+        - [-1.6, -2.4]
+        - [-1.6, -5.6]
+        - [5.6, -5.6]
+        - [5.6, 1.6]
+    children:
+    - id: tile-0
+      transform:
+        position: [4, -0.05, 0]
+      mesh:
+        primitive: box
+        size: [4, 0.1, 4]
+        materialApplication:
+          material: lab-world-pbr
+          parameters:
+            u_baseColorFactor:
+              type: vec4
+              source:
+                kind: literal
+                value: [0.24, 0.36, 0.46, 1]
+            u_pbrParams:
+              type: vec4
+              source:
+                kind: literal
+                value: [0, 0.8, 1, 1]
+          textures: {}
+    - id: tile-1
+      transform:
+        position: [2, -0.05, -4]
+      mesh:
+        primitive: box
+        size: [8, 0.1, 4]
+        materialApplication:
+          material: lab-world-pbr
+          parameters:
+            u_baseColorFactor:
+              type: vec4
+              source:
+                kind: literal
+                value: [0.24, 0.36, 0.46, 1]
+            u_pbrParams:
+              type: vec4
+              source:
+                kind: literal
+                value: [0, 0.8, 1, 1]
+          textures: {}
+  - id: study-floor
+    colliders:
+    - id: walkable
+      role: containment
+      shape:
+        kind: polygon
+        points:
+        - [-6, -6]
+        - [-2, -6]
+        - [-2, 2]
+        - [-6, 2]
+    - id: zone
+      role: trigger
+      tag: study
+      shape:
+        kind: polygon
+        points:
+        - [-5.6, -5.6]
+        - [-2.4, -5.6]
+        - [-2.4, 1.6]
+        - [-5.6, 1.6]
+    children:
+    - id: tile-0
+      transform:
+        position: [-4, -0.05, -2]
+      mesh:
+        primitive: box
+        size: [4, 0.1, 8]
+        materialApplication:
+          material: lab-world-pbr
+          parameters:
+            u_baseColorFactor:
+              type: vec4
+              source:
+                kind: literal
+                value: [0.28, 0.4, 0.28, 1]
+            u_pbrParams:
+              type: vec4
+              source:
+                kind: literal
+                value: [0, 0.8, 1, 1]
+          textures: {}
+  - id: courtyard-lawn
+    transform:
+      position: [0, -0.02, 0]
+    mesh:
+      primitive: box
+      size: [4, 0.08, 4]
+      materialApplication:
+        material: lab-world-pbr
+        parameters:
+          u_baseColorFactor:
+            type: vec4
+            source:
+              kind: literal
+              value: [0.2, 0.5, 0.18, 1]
+          u_pbrParams:
+            type: vec4
+            source:
+              kind: literal
+              value: [0, 0.8, 1, 1]
+        textures: {}
+  - id: fountain
+    transform:
+      position: [0, 0.3, 0]
+    mesh:
+      primitive: box
+      size: [1.1, 0.6, 1.1]
+      materialApplication:
+        material: lab-world-pbr
+        parameters:
+          u_baseColorFactor:
+            type: vec4
+            source:
+              kind: literal
+              value: [0.6, 0.66, 0.72, 1]
+          u_pbrParams:
+            type: vec4
+            source:
+              kind: literal
+              value: [0, 0.8, 1, 1]
+        textures: {}
+  - id: railing-0
+    transform:
+      position: [0, 0.35, 2]
+    mesh:
+      primitive: box
+      size: [4, 0.7, 0.12]
+      materialApplication:
+        material: lab-world-pbr
+        parameters:
+          u_baseColorFactor:
+            type: vec4
+            source:
+              kind: literal
+              value: [0.75, 0.72, 0.66, 1]
+          u_pbrParams:
+            type: vec4
+            source:
+              kind: literal
+              value: [0, 0.8, 1, 1]
+        textures: {}
+  - id: railing-1
+    transform:
+      position: [0, 0.35, -2]
+    mesh:
+      primitive: box
+      size: [4, 0.7, 0.12]
+      materialApplication:
+        material: lab-world-pbr
+        parameters:
+          u_baseColorFactor:
+            type: vec4
+            source:
+              kind: literal
+              value: [0.75, 0.72, 0.66, 1]
+          u_pbrParams:
+            type: vec4
+            source:
+              kind: literal
+              value: [0, 0.8, 1, 1]
+        textures: {}
+  - id: railing-2
+    transform:
+      position: [2, 0.35, 0]
+    mesh:
+      primitive: box
+      size: [0.12, 0.7, 4]
+      materialApplication:
+        material: lab-world-pbr
+        parameters:
+          u_baseColorFactor:
+            type: vec4
+            source:
+              kind: literal
+              value: [0.75, 0.72, 0.66, 1]
+          u_pbrParams:
+            type: vec4
+            source:
+              kind: literal
+              value: [0, 0.8, 1, 1]
+        textures: {}
+  - id: railing-3
+    transform:
+      position: [-2, 0.35, 0]
+    mesh:
+      primitive: box
+      size: [0.12, 0.7, 4]
+      materialApplication:
+        material: lab-world-pbr
+        parameters:
+          u_baseColorFactor:
+            type: vec4
+            source:
+              kind: literal
+              value: [0.75, 0.72, 0.66, 1]
+          u_pbrParams:
+            type: vec4
+            source:
+              kind: literal
+              value: [0, 0.8, 1, 1]
+        textures: {}
+  - id: outer-wall-0
+    transform:
+      position: [0, 1.5, 6.1]
+    mesh:
+      primitive: box
+      size: [12.4, 3, 0.2]
+      materialApplication:
+        material: lab-world-pbr
+        parameters:
+          u_baseColorFactor:
+            type: vec4
+            source:
+              kind: literal
+              value: [0.52, 0.5, 0.47, 1]
+          u_pbrParams:
+            type: vec4
+            source:
+              kind: literal
+              value: [0, 0.8, 1, 1]
+        textures: {}
+  - id: outer-wall-1
+    transform:
+      position: [0, 1.5, -6.1]
+    mesh:
+      primitive: box
+      size: [12.4, 3, 0.2]
+      materialApplication:
+        material: lab-world-pbr
+        parameters:
+          u_baseColorFactor:
+            type: vec4
+            source:
+              kind: literal
+              value: [0.52, 0.5, 0.47, 1]
+          u_pbrParams:
+            type: vec4
+            source:
+              kind: literal
+              value: [0, 0.8, 1, 1]
+        textures: {}
+  - id: outer-wall-2
+    transform:
+      position: [6.1, 1.5, 0]
+    mesh:
+      primitive: box
+      size: [0.2, 3, 12.4]
+      materialApplication:
+        material: lab-world-pbr
+        parameters:
+          u_baseColorFactor:
+            type: vec4
+            source:
+              kind: literal
+              value: [0.52, 0.5, 0.47, 1]
+          u_pbrParams:
+            type: vec4
+            source:
+              kind: literal
+              value: [0, 0.8, 1, 1]
+        textures: {}
+  - id: outer-wall-3
+    transform:
+      position: [-6.1, 1.5, 0]
+    mesh:
+      primitive: box
+      size: [0.2, 3, 12.4]
+      materialApplication:
+        material: lab-world-pbr
+        parameters:
+          u_baseColorFactor:
+            type: vec4
+            source:
+              kind: literal
+              value: [0.52, 0.5, 0.47, 1]
+          u_pbrParams:
+            type: vec4
+            source:
+              kind: literal
+              value: [0, 0.8, 1, 1]
+        textures: {}
+  - id: hall-door-west
+    transform:
+      position: [-5.4, 1.5, 2]
+    mesh:
+      primitive: box
+      size: [1.2, 3, 0.16]
+      materialApplication:
+        material: lab-world-pbr
+        parameters:
+          u_baseColorFactor:
+            type: vec4
+            source:
+              kind: literal
+              value: [0.52, 0.5, 0.47, 1]
+          u_pbrParams:
+            type: vec4
+            source:
+              kind: literal
+              value: [0, 0.8, 1, 1]
+        textures: {}
+    colliders:
+    - id: body
+      shape:
+        kind: box
+        size: [1.2, 3, 0.16]
+  - id: hall-door-east
+    transform:
+      position: [-2.6, 1.5, 2]
+    mesh:
+      primitive: box
+      size: [1.2, 3, 0.16]
+      materialApplication:
+        material: lab-world-pbr
+        parameters:
+          u_baseColorFactor:
+            type: vec4
+            source:
+              kind: literal
+              value: [0.52, 0.5, 0.47, 1]
+          u_pbrParams:
+            type: vec4
+            source:
+              kind: literal
+              value: [0, 0.8, 1, 1]
+        textures: {}
+    colliders:
+    - id: body
+      shape:
+        kind: box
+        size: [1.2, 3, 0.16]
+  - id: hall-arch-west
+    transform:
+      position: [2.5, 1.5, 2]
+    mesh:
+      primitive: box
+      size: [1, 3, 0.16]
+      materialApplication:
+        material: lab-world-pbr
+        parameters:
+          u_baseColorFactor:
+            type: vec4
+            source:
+              kind: literal
+              value: [0.52, 0.5, 0.47, 1]
+          u_pbrParams:
+            type: vec4
+            source:
+              kind: literal
+              value: [0, 0.8, 1, 1]
+        textures: {}
+    colliders:
+    - id: body
+      shape:
+        kind: box
+        size: [1, 3, 0.16]
+  - id: hall-arch-east
+    transform:
+      position: [5.5, 1.5, 2]
+    mesh:
+      primitive: box
+      size: [1, 3, 0.16]
+      materialApplication:
+        material: lab-world-pbr
+        parameters:
+          u_baseColorFactor:
+            type: vec4
+            source:
+              kind: literal
+              value: [0.52, 0.5, 0.47, 1]
+          u_pbrParams:
+            type: vec4
+            source:
+              kind: literal
+              value: [0, 0.8, 1, 1]
+        textures: {}
+    colliders:
+    - id: body
+      shape:
+        kind: box
+        size: [1, 3, 0.16]
+  - id: study-arch-north
+    transform:
+      position: [-2, 1.5, -5.5]
+    mesh:
+      primitive: box
+      size: [0.16, 3, 1]
+      materialApplication:
+        material: lab-world-pbr
+        parameters:
+          u_baseColorFactor:
+            type: vec4
+            source:
+              kind: literal
+              value: [0.52, 0.5, 0.47, 1]
+          u_pbrParams:
+            type: vec4
+            source:
+              kind: literal
+              value: [0, 0.8, 1, 1]
+        textures: {}
+    colliders:
+    - id: body
+      shape:
+        kind: box
+        size: [0.16, 3, 1]
+  - id: study-arch-south
+    transform:
+      position: [-2, 1.5, -2.5]
+    mesh:
+      primitive: box
+      size: [0.16, 3, 1]
+      materialApplication:
+        material: lab-world-pbr
+        parameters:
+          u_baseColorFactor:
+            type: vec4
+            source:
+              kind: literal
+              value: [0.52, 0.5, 0.47, 1]
+          u_pbrParams:
+            type: vec4
+            source:
+              kind: literal
+              value: [0, 0.8, 1, 1]
+        textures: {}
+    colliders:
+    - id: body
+      shape:
+        kind: box
+        size: [0.16, 3, 1]
+  - id: lantern
+    transform:
+      position: [5.2, 0.6, -5.2]
+    mesh:
+      primitive: box
+      size: [0.4, 1.2, 0.4]
+      materialApplication:
+        material: lab-world-pbr
+        parameters:
+          u_baseColorFactor:
+            type: vec4
+            source:
+              kind: literal
+              value: [0.9, 0.65, 0.2, 1]
+          u_pbrParams:
+            type: vec4
+            source:
+              kind: literal
+              value: [0, 0.8, 1, 1]
+        textures: {}
+    colliders:
+    - id: post
+      shape: {kind: cylinder, radius: 0.28, height: 1.2}
+    - id: proximity
+      role: trigger
+      tag: lantern
+      shape: {kind: cylinder, radius: 1.4, height: 2}
+    children:
+    - id: glow
+      transform:
+        position: [0, 1, 0]
+      light: {kind: point, color: '#ffb648', intensity: 3, range: 5}
+  - id: bench
+    transform:
+      position: [3.4, 0.3, -4.2]
+      rotationDeg: [0, 35, 0]
+    mesh:
+      primitive: box
+      size: [2, 0.6, 0.5]
+      materialApplication:
+        material: lab-world-pbr
+        parameters:
+          u_baseColorFactor:
+            type: vec4
+            source:
+              kind: literal
+              value: [0.4, 0.24, 0.14, 1]
+          u_pbrParams:
+            type: vec4
+            source:
+              kind: literal
+              value: [0, 0.8, 1, 1]
+        textures: {}
+    colliders:
+    - id: body
+      shape:
+        kind: box
+        size: [2, 0.6, 0.5]
+  - id: table
+    transform:
+      position: [-5, 0.4, -1]
+    mesh:
+      primitive: box
+      size: [1, 0.8, 1.4]
+      materialApplication:
+        material: lab-world-pbr
+        parameters:
+          u_baseColorFactor:
+            type: vec4
+            source:
+              kind: literal
+              value: [0.42, 0.26, 0.15, 1]
+          u_pbrParams:
+            type: vec4
+            source:
+              kind: literal
+              value: [0, 0.8, 1, 1]
+        textures: {}
+    colliders:
+    - id: body
+      shape:
+        kind: box
+        size: [1, 0.8, 1.4]
+  - id: evidence
+    transform:
+      position: [-5, 1, -1]
+    mesh:
+      primitive: box
+      size: [0.4, 0.4, 0.4]
+      materialApplication:
+        material: lab-world-pbr
+        parameters:
+          u_baseColorFactor:
+            type: vec4
+            source:
+              kind: literal
+              value: [0.75, 0.16, 0.14, 1]
+          u_pbrParams:
+            type: vec4
+            source:
+              kind: literal
+              value: [0, 0.5, 1, 1]
+        textures: {}
+    colliders:
+    - id: proximity
+      role: trigger
+      tag: evidence
+      shape: {kind: sphere, radius: 2}
+    inputRegions:
+    - id: examine
+      shape: box
+      minimum: [-0.25, -0.25, -0.25]
+      maximum: [0.25, 0.25, 0.25]
+  outputs:
+  - id: main
+    camera:
+      compositionInstances: []
+      terminal: [player, eye]
+    target: {kind: viewport}

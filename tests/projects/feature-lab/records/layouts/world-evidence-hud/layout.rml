@@ -1,0 +1,15 @@
+<rml>
+<head><title>Evidence Inspection HUD</title></head>
+<body data-model="noveltea">
+  <div id="evidence-status" data-style-left="activity_bounds.x * 100 + '%'" data-style-top="activity_bounds.y * 100 + '%'" data-style-width="activity_bounds.width * 100 + '%'">
+    <span data-if="!hud.seal_visible">Drag the box. Find the seal on its back.</span><span data-if="hud.seal_visible">The seal is in view.</span> Inspections: {{ hud.count }}
+  </div>
+  <div id="evidence-controls" data-style-left="activity_bounds.x * 100 + '%'" data-style-top="(activity_bounds.y + activity_bounds.height) * 100 + '%'" data-style-width="activity_bounds.width * 100 + '%'">
+    <button id="evidence-left" onclick="Game.ui.send_stage_event('rotate', {steps = -1}); document:Focus()">Turn left</button>
+    <button id="evidence-right" onclick="Game.ui.send_stage_event('rotate', {steps = 1}); document:Focus()">Turn right</button>
+    <button id="evidence-reset" onclick="Game.ui.send_stage_event('reset', {}); document:Focus()">Reset</button>
+    <button id="evidence-examine" data-class-ready="hud.seal_visible" onclick="Game.ui.send_stage_event('examine', {}); document:Focus()">Examine seal</button>
+    <button id="evidence-cancel" onclick="Game.ui.send_stage_event('cancel', {}); document:Focus()">Put it back</button>
+  </div>
+</body>
+</rml>

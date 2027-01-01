@@ -1,0 +1,3 @@
+id: exploration-room
+label: World exploration Room
+data: {type: string, value: ''}

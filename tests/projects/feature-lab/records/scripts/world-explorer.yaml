@@ -1,0 +1,4 @@
+id: world-explorer
+label: World exploration player Controller
+data:
+  source: {kind: project-file, path: scripts/world-explorer.lua}

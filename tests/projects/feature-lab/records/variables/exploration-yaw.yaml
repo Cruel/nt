@@ -1,0 +1,3 @@
+id: exploration-yaw
+label: World exploration view direction
+data: {type: number, value: 0.0}

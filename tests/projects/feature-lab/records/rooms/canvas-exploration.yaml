@@ -1,0 +1,59 @@
+id: canvas-exploration
+label: Canvas Exploration
+data:
+  displayName: Canvas Exploration
+  description: {localized: feature_lab.empty, markup: active-text}
+  stages:
+  - {slotId: floor, stage: canvas-exploration}
+  regionBindings:
+  - slotId: floor
+    node:
+      compositionInstances: []
+      terminal: [field, token-west]
+    regionId: pick
+    target: {kind: owner-feature, featureId: token-west}
+  - slotId: floor
+    node:
+      compositionInstances: []
+      terminal: [field, token-east]
+    regionId: pick
+    target: {kind: owner-feature, featureId: token-east}
+  - slotId: floor
+    node:
+      compositionInstances: []
+      terminal: [field, token-far]
+    regionId: pick
+    target: {kind: owner-feature, featureId: token-far}
+  - slotId: floor
+    node:
+      compositionInstances: []
+      terminal: [reset-plate]
+    regionId: press
+    target: {kind: owner-feature, featureId: reset}
+  features:
+  - id: token-west
+    label: Token (west)
+    traits: []
+    localProperties: []
+    defaultProperties: []
+    inventories: []
+  - id: token-east
+    label: Token (east)
+    traits: []
+    localProperties: []
+    defaultProperties: []
+    inventories: []
+  - id: token-far
+    label: Token (far)
+    traits: []
+    localProperties: []
+    defaultProperties: []
+    inventories: []
+  - id: reset
+    label: Put the tokens back
+    traits: []
+    localProperties: []
+    defaultProperties: []
+    inventories: []
+  exits:
+  - {id: leave, label: Return to Feature Lab home, direction: west, target: feature-lab-home}

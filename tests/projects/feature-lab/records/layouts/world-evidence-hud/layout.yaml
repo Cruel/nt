@@ -1,0 +1,22 @@
+id: world-evidence-hud
+label: Evidence Inspection HUD
+data:
+  displayName: Evidence Inspection HUD
+  lua: {sourceMode: none}
+  mount: {defaultParent: nt-layout-preview-mount}
+  rcss: {sourceMode: file}
+  rml: {sourceMode: file}
+  script: {enabled: false}
+  contract:
+    hud:
+      fields:
+        seal_visible: {type: boolean, defaultValue: false}
+        count: {type: integer, defaultValue: 0}
+      events:
+        rotate:
+          fields:
+            steps:
+              shape: {type: integer}
+        reset: {}
+        examine: {}
+        cancel: {}

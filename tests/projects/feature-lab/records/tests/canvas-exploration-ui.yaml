@@ -1,0 +1,53 @@
+id: canvas-exploration-ui
+label: Canvas Exploration catalog and controls
+data:
+  displayName: Canvas Exploration catalog and controls
+  steps:
+  - {id: start, label: Fresh Lab home, input: tick}
+  - id: category
+    label: Open the World category
+    input: ui-click
+    uiClick: {documentId: runtime_game, mountInstanceId: null, selector: '#feature-lab-category-world-interaction'}
+  - id: launch
+    label: Launch the station
+    input: ui-click
+    uiClick: {documentId: runtime_game, mountInstanceId: null, selector: '#feature-lab-launch-canvas-exploration'}
+    expectations:
+    - id: room
+      type: current-room
+      operator: eq
+      currentRoom: {roomId: canvas-exploration}
+    - id: clickable-token-west
+      type: spatial-clickable
+      operator: present
+      spatialClickable: {targetKind: room-feature, roomId: canvas-exploration, targetId: token-west}
+    - id: clickable-token-east
+      type: spatial-clickable
+      operator: present
+      spatialClickable: {targetKind: room-feature, roomId: canvas-exploration, targetId: token-east}
+    - id: clickable-reset
+      type: spatial-clickable
+      operator: present
+      spatialClickable: {targetKind: room-feature, roomId: canvas-exploration, targetId: reset}
+  - id: east
+    label: Click the mirrored token
+    input: primary-activate
+    subjectAction:
+      subject:
+        kind: feature
+        feature: {ownerKind: room, room: canvas-exploration, featureId: token-east}
+    verifyClickable: true
+    expectations:
+    - id: canvas-exploration-tokens
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: canvas-exploration-tokens, value: 2}
+  - id: leave
+    label: Leave without launching the station again
+    input: navigate
+    navigate: {exitId: leave}
+    expectations:
+    - id: room
+      type: current-room
+      operator: eq
+      currentRoom: {roomId: feature-lab-home}

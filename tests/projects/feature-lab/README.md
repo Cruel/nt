@@ -306,6 +306,25 @@ readings, so a Test can tell a reading after Load or Rollback from a restored va
 and `camera-choreography-ui` cover the station. They read committed state and run the cues of a Line only
 when it is left. Blend pictures, mid-Line timing, clicks during a blend and sound need the checks by hand.
 
+`world-exploration` walks one continuous World Stage through three Rooms around a courtyard. It covers:
+
+- **Movement:** `world-explorer` sweeps the player through linked containment. Entering a Room trigger commits
+  the position and then takes the Exit, so the Stage and its session HUD carry over.
+- **Door:** the panel is solid and a separate trigger senses the player. Both read `exploration-door-open`, and
+  only `world-door` changes the panel. `door` comes before `player` in the Stage on purpose: a Controller's update
+  sees only the Collider changes of Controllers before it.
+- **Looking:** mouse look, release and resume, a minimap, floating prompts, and a center pick while locked.
+- **Evidence:** the `world-evidence-inspection` Activity is inset, with drag and HUD buttons. The exploration HUD
+  stays visible but inert.
+- **Checkpoints:** `exploration-*` Properties hold the last Room crossing, lantern rest or inspection. A load
+  returns there, not to the last step.
+
+`canvas-exploration` does the same on a Canvas Stage with polygon floors, a mirrored half and token triggers
+that are rebuilt from the saved tokens.
+
+The semantic Tests reach the same results through Exits, Features and Interactions, because authored Tests do not
+run Controller Lua. Walking, picking, dragging and cursor lock need the checks by hand.
+
 ### Language, Display & Persistence
 
 `localized-story` compares named Messages, managed Lua plural/select/tr calls, live `nt-tr`

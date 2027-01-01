@@ -56,6 +56,8 @@
     { "id": "sound-desk", "roomId": "sound-desk" },
     { "id": "spatial-listening", "roomId": "spatial-listening" },
     { "id": "camera-choreography", "roomId": "camera-choreography" },
+    { "id": "canvas-exploration", "roomId": "canvas-exploration" },
+    { "id": "world-exploration", "roomId": "world-exploration-hall" },
     { "id": "video-theatre", "roomId": "video-theatre" },
     {
       "id": "home",
@@ -637,6 +639,168 @@
         { "id": "rmlui-decorator-material", "title": "Decorator geometry and clipping", "action": "Inspect blue WorldOverlay box, resize and change UI scale; child exceeds overflow-hidden parent.", "expected": "Ordinary shader() Material uses renderer-owned geometry/texture and clips at the parent with premultiplied blending. No authored source replaces its reserved texture.", "verification": "visual", "status": "ready", "created": "2026-10-04T06:27:26Z", "modified": "2026-10-04T06:27:26Z", "assetRequirements": [], "automation": [] },
         { "id": "postprocess-scopes", "title": "Scoped replacement and stacking", "action": "Continue World grade, Full grade, Stack, ordered inversion after/before tint, then clear. Resize to bars and compare UI/world.", "expected": "Same grade identity moves scope; only full-game affects admitted UI, neither bars. World second effect stacks independently; reorder the noncommuting full-game tint/inversion pair to see order change. Clearing world retains full-game; clear restores original and owner end cleans remaining effects.", "verification": "visual", "status": "ready", "created": "2026-10-04T06:27:26Z", "modified": "2026-10-04T06:27:26Z", "assetRequirements": ["pilot-room-backdrop"], "automation": [] },
         { "id": "parameter-tween", "title": "Occurrence parameter tween/replace/skip", "action": "Launch the Materials & Engine2D station; Continue into the blue tween, then replace it with the warm tween and use Fast Forward.", "expected": "The occurrence parameter has one semantic identity: replacement supersedes the prior finite operation and skip settles the logical warm target rather than a transient interpolation value.", "verification": "semantic", "status": "ready", "created": "2026-10-04T06:27:26Z", "modified": "2026-10-04T10:15:00Z", "assetRequirements": [], "automation": [{ "kind": "ui-test", "id": "materials-engine2d-ui" }] }
+      ]
+    },
+    {
+      "id": "world-exploration",
+      "categoryId": "world-interaction",
+      "title": "World Exploration",
+      "description": "Walk three joined Rooms around a closed courtyard on one continuous Stage, with a live HUD, a door, mouse look and an inset evidence inspection.",
+      "status": "ready",
+      "created": "2027-01-01T17:30:00Z",
+      "modified": "2027-01-01T17:30:00Z",
+      "launch": {
+        "entry": "world-exploration"
+      },
+      "checks": [
+        {
+          "id": "walk",
+          "title": "Walk around the courtyard",
+          "action": "Walk with W A S D or the left stick. Turn with the arrow keys or the right stick. Follow the hall, gallery and study, and push against the walls and the slanted bench.",
+          "expected": "Movement is smooth between Rooms and slides along obstacles. The courtyard stays closed. The Room name and minimap follow without a flash or a restart.",
+          "status": "ready",
+          "verification": "manual",
+          "created": "2027-01-01T17:30:00Z",
+          "modified": "2027-01-01T17:30:00Z",
+          "assetRequirements": [],
+          "automation": [
+            {
+              "kind": "semantic-test",
+              "id": "world-exploration-flow"
+            }
+          ]
+        },
+        {
+          "id": "door",
+          "title": "Open and close the study door",
+          "action": "Walk to the door in the hall and press E. Walk through, turn around and close it, also while standing in the doorway.",
+          "expected": "The closed door stops you and the open one does not. Closing it in the doorway moves you to a free place beside it.",
+          "status": "ready",
+          "verification": "manual",
+          "created": "2027-01-01T17:30:00Z",
+          "modified": "2027-01-01T17:30:00Z",
+          "assetRequirements": [],
+          "automation": [
+            {
+              "kind": "semantic-test",
+              "id": "world-exploration-flow"
+            }
+          ]
+        },
+        {
+          "id": "look",
+          "title": "Look around and free the cursor",
+          "action": "Choose Look around, or click the picture. Aim at the sealed box in the study and click. Press Q or Escape to free the cursor, then Q to lock it again.",
+          "expected": "The view follows the mouse. The reticle turns yellow on a usable target. The HUD buttons work again after the cursor is free.",
+          "status": "ready",
+          "verification": "manual",
+          "created": "2027-01-01T17:30:00Z",
+          "modified": "2027-01-01T17:30:00Z",
+          "assetRequirements": [],
+          "automation": []
+        },
+        {
+          "id": "prompts",
+          "title": "Follow the floating prompts",
+          "action": "Stand near the door, the lantern or the sealed box and turn around.",
+          "expected": "The prompt stays on its object, slides off the edge of the picture and does not appear behind you.",
+          "status": "ready",
+          "verification": "visual",
+          "created": "2027-01-01T17:30:00Z",
+          "modified": "2027-01-01T17:30:00Z",
+          "assetRequirements": [],
+          "automation": []
+        },
+        {
+          "id": "evidence",
+          "title": "Inspect the sealed box",
+          "action": "Open the box in the study. Drag it, use both turn buttons and Reset. Bring the green seal into view and choose Examine seal. Open it again and put it back.",
+          "expected": "The box opens in an inset picture with its buttons below. The minimap stays visible but cannot be used. Examine seal works only while the seal is in view. Both ways out return you to the same place.",
+          "status": "ready",
+          "verification": "manual",
+          "created": "2027-01-01T17:30:00Z",
+          "modified": "2027-01-01T17:30:00Z",
+          "assetRequirements": [],
+          "automation": [
+            {
+              "kind": "semantic-test",
+              "id": "world-exploration-flow"
+            },
+            {
+              "kind": "ui-test",
+              "id": "world-exploration-ui"
+            }
+          ]
+        },
+        {
+          "id": "checkpoint",
+          "title": "Keep progress at a checkpoint",
+          "action": "Open the door, rest at the lantern in the gallery, walk a few steps, save and load.",
+          "expected": "You stand at the lantern and the door is still open. The steps after the rest are not kept.",
+          "status": "ready",
+          "verification": "manual",
+          "created": "2027-01-01T17:30:00Z",
+          "modified": "2027-01-01T17:30:00Z",
+          "assetRequirements": [],
+          "automation": [
+            {
+              "kind": "semantic-test",
+              "id": "world-exploration-flow"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "canvas-exploration",
+      "categoryId": "world-interaction",
+      "title": "Canvas Exploration",
+      "description": "Top-down walking on a Canvas Stage with polygon floors, mirrored geometry and pickups that exist only while needed.",
+      "status": "ready",
+      "created": "2027-01-01T17:30:00Z",
+      "modified": "2027-01-01T17:30:00Z",
+      "launch": {
+        "entry": "canvas-exploration"
+      },
+      "checks": [
+        {
+          "id": "mirrored",
+          "title": "Walk the mirrored halves",
+          "action": "Walk with W A S D, the arrow keys or the left stick through the left room, the passage and the right room. Push against both crates.",
+          "expected": "The right half behaves as the mirror image of the left one. You slide along the crates and cannot leave the blue floor.",
+          "status": "ready",
+          "verification": "manual",
+          "created": "2027-01-01T17:30:00Z",
+          "modified": "2027-01-01T17:30:00Z",
+          "assetRequirements": [],
+          "automation": [
+            {
+              "kind": "semantic-test",
+              "id": "canvas-exploration-flow"
+            }
+          ]
+        },
+        {
+          "id": "pickups",
+          "title": "Collect, restore and reset the tokens",
+          "action": "Walk over the yellow tokens, or click them. Save with two collected, take the third and load. Click the red plate.",
+          "expected": "Each token disappears once. The lamp is bright with all three. Loading brings back only the third token, and the plate brings back all of them.",
+          "status": "ready",
+          "verification": "manual",
+          "created": "2027-01-01T17:30:00Z",
+          "modified": "2027-01-01T17:30:00Z",
+          "assetRequirements": [],
+          "automation": [
+            {
+              "kind": "semantic-test",
+              "id": "canvas-exploration-flow"
+            },
+            {
+              "kind": "ui-test",
+              "id": "canvas-exploration-ui"
+            }
+          ]
+        }
       ]
     },
     {

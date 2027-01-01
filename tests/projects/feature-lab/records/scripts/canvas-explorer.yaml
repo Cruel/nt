@@ -1,0 +1,4 @@
+id: canvas-explorer
+label: Canvas exploration Controller
+data:
+  source: {kind: project-file, path: scripts/canvas-explorer.lua}

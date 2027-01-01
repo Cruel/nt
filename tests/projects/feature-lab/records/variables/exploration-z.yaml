@@ -1,0 +1,3 @@
+id: exploration-z
+label: World exploration position Z
+data: {type: number, value: 4.6}

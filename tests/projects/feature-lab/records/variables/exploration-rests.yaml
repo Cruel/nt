@@ -1,0 +1,3 @@
+id: exploration-rests
+label: World exploration rests at the lantern
+data: {type: integer, value: 0}

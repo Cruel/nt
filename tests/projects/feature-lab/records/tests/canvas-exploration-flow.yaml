@@ -1,0 +1,121 @@
+id: canvas-exploration-flow
+label: Canvas Exploration tokens and checkpoint
+data:
+  displayName: Canvas Exploration tokens and checkpoint
+  steps:
+  - {id: start, label: Start fresh, input: tick}
+  - id: verbs
+    label: Enter Verbs & Offers
+    input: navigate
+    navigate: {exitId: verbs-and-offers-test-entry}
+  - id: hall
+    label: Enter the hall
+    input: navigate
+    navigate: {exitId: world-exploration-test-entry}
+    expectations:
+    - id: room
+      type: current-room
+      operator: eq
+      currentRoom: {roomId: world-exploration-hall}
+    - id: exploration-room
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-room, value: hall}
+    - id: exploration-x
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-x, value: 0}
+    - id: exploration-z
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: exploration-z, value: 4.6}
+    - id: layout-world-exploration-hud
+      type: layout
+      operator: present
+      layout: {layoutId: world-exploration-hud, field: mounted}
+  - id: canvas
+    label: Open the Canvas companion
+    input: navigate
+    navigate: {exitId: canvas}
+    expectations:
+    - id: room
+      type: current-room
+      operator: eq
+      currentRoom: {roomId: canvas-exploration}
+    - id: canvas-exploration-tokens
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: canvas-exploration-tokens, value: 0}
+    - id: layout-world-exploration-hud
+      type: layout
+      operator: absent
+      layout: {layoutId: world-exploration-hud, field: mounted}
+  - id: west
+    label: Take the west token
+    input: primary-activate
+    subjectAction:
+      subject:
+        kind: feature
+        feature: {ownerKind: room, room: canvas-exploration, featureId: token-west}
+    verifyClickable: true
+    expectations:
+    - id: canvas-exploration-tokens
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: canvas-exploration-tokens, value: 1}
+  - id: east
+    label: Take the mirrored east token
+    input: primary-activate
+    subjectAction:
+      subject:
+        kind: feature
+        feature: {ownerKind: room, room: canvas-exploration, featureId: token-east}
+    verifyClickable: true
+    expectations:
+    - id: canvas-exploration-tokens
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: canvas-exploration-tokens, value: 3}
+  - id: save
+    label: Save with two tokens
+    input: save
+    saveSlot: {slotId: slot-1}
+  - id: far
+    label: Take the last token
+    input: primary-activate
+    subjectAction:
+      subject:
+        kind: feature
+        feature: {ownerKind: room, room: canvas-exploration, featureId: token-far}
+    verifyClickable: true
+    expectations:
+    - id: canvas-exploration-tokens
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: canvas-exploration-tokens, value: 7}
+  - id: load
+    label: Load with two tokens
+    input: load
+    saveSlot: {slotId: slot-1}
+    expectations:
+    - id: room
+      type: current-room
+      operator: eq
+      currentRoom: {roomId: canvas-exploration}
+    - id: canvas-exploration-tokens
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: canvas-exploration-tokens, value: 3}
+  - id: reset
+    label: Put the tokens back
+    input: primary-activate
+    subjectAction:
+      subject:
+        kind: feature
+        feature: {ownerKind: room, room: canvas-exploration, featureId: reset}
+    verifyClickable: true
+    expectations:
+    - id: canvas-exploration-tokens
+      type: property
+      operator: eq
+      property: {scope: global, propertyId: canvas-exploration-tokens, value: 0}

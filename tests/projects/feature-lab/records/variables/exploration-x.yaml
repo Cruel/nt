@@ -1,0 +1,3 @@
+id: exploration-x
+label: World exploration position X
+data: {type: number, value: 0.0}

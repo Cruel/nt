@@ -210,6 +210,11 @@ inputActions:
   court-press:
     keyboard:
       - p
+  exploration-use:
+    keyboard:
+      - e
+    gamepad:
+      - gamepad_west
 inventories:
   - id: inventory
     label: Inventory

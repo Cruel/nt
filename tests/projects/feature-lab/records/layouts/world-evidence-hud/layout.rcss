@@ -1,0 +1,5 @@
+body { width: 100%; height: 100%; font-family: Liberation Sans; color: #eef5f6; pointer-events: none; }
+#evidence-status { position: absolute; padding: 10px; font-size: 18px; text-align: center; box-sizing: border-box; }
+#evidence-controls { position: absolute; padding-top: 10px; text-align: center; }
+#evidence-controls button { display: inline-block; margin: 0 4px; padding: 10px 14px; background-color: #2b3f52; border: 1px #52798a; pointer-events: auto; }
+#evidence-controls button.ready { border-color: #ffd27f; color: #ffd27f; }

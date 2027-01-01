@@ -1,0 +1,42 @@
+id: world-exploration-study
+label: World Exploration study
+data:
+  displayName: Study
+  description: {localized: feature_lab.empty, markup: active-text}
+  stages:
+  - {slotId: courtyard, stage: world-exploration}
+  scriptHooks:
+  - hook: after-enter
+    handler: {module: world-exploration, export: enter_study}
+  - hook: after-leave
+    handler: {module: world-exploration, export: after_leave}
+  regionBindings:
+  - slotId: courtyard
+    node:
+      compositionInstances: []
+      terminal: [evidence]
+    regionId: examine
+    target: {kind: owner-feature, featureId: evidence}
+  - slotId: courtyard
+    node:
+      compositionInstances: []
+      terminal: [door]
+    regionId: handle
+    target: {kind: owner-feature, featureId: door}
+  features:
+  - id: evidence
+    label: Sealed box
+    traits: []
+    localProperties: []
+    defaultProperties: []
+    inventories: []
+  - id: door
+    label: Study door
+    traits: []
+    localProperties: []
+    defaultProperties: []
+    inventories: []
+  exits:
+  - {id: hall, label: Go to the hall, direction: north, target: world-exploration-hall}
+  - {id: gallery, label: Go to the gallery, direction: east, target: world-exploration-gallery}
+  - {id: leave, label: Return to Feature Lab home, direction: west, target: feature-lab-home}

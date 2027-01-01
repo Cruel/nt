@@ -71,7 +71,9 @@ local function lifecycle_reject_enter()
   noveltea.notify('Target reject-enter hook ran after declarative rejection handling.')
 end
 
-local function route_startup()
+local function route_startup(transition)
+  -- Walking back home must not launch the station again.
+  if transition.origin then return end
   local context = Game.startup_context()
   if type(context) ~= 'table' then
     return

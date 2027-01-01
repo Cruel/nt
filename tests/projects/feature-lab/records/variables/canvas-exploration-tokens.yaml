@@ -1,0 +1,3 @@
+id: canvas-exploration-tokens
+label: Canvas exploration tokens found (one bit each)
+data: {type: integer, value: 0}
