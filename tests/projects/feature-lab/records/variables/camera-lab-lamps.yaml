@@ -1,0 +1,5 @@
+id: camera-lab-lamps
+label: Camera Choreography lamp positions
+data:
+  type: string
+  value: ""

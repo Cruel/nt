@@ -1,0 +1,5 @@
+id: camera-lab-feed
+label: Camera Choreography monitor shot
+data:
+  type: string
+  value: ""

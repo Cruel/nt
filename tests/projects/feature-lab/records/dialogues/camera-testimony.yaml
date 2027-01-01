@@ -1,0 +1,154 @@
+id: camera-testimony
+label: Camera direction during testimony
+data:
+  displayName: Camera direction during testimony
+  manualAdvance: true
+  defaultSpeaker: lab-seed-host
+  entryBlockId: testimony
+  interrupts:
+    - id: objection
+      label: Objection
+      sources:
+        - kind: dialogue-control
+      routes:
+        - id: recess
+          target: {
+              kind: handoff,
+              resumeBlockId: after-recess
+            }
+  blocks:
+    - id: testimony
+      type: sequence
+      label: Testimony
+      defaultSpeaker: lab-seed-host
+      segments:
+        - id: aim
+          type: line
+          text: {
+              localized: camera.testimony.aim
+            }
+          cues:
+            - id: show-witness
+              kind: set-stage-camera
+              position: {
+                  start: 12
+                }
+              owner: invocation
+              target: {
+                  slotId: court
+                }
+              selectionOwner: invocation
+              camera: {
+                  compositionInstances: [],
+                  terminal: [
+                    witness-camera
+                  ]
+                }
+              durationMs: 900
+              easing: ease-in-out
+            - id: aim-at-face
+              kind: set-stage-transform
+              position: {
+                  start: 12,
+                  order: 1
+                }
+              owner: invocation
+              target: {
+                  slotId: court,
+                  address: {
+                    compositionInstances: [],
+                    terminal: [
+                      witness-camera
+                    ]
+                  }
+                }
+              set:
+                lookAt:
+                  node: {
+                      compositionInstances: [],
+                      terminal: [
+                        witness
+                      ]
+                    }
+                  offset: [
+                    0,
+                    1.35,
+                    0
+                    ]
+              durationMs: 900
+              easing: ease-in-out
+        - id: push-in
+          type: line
+          text: {
+              localized: camera.testimony.push_in
+            }
+          cues:
+            - id: dolly-and-lens
+              kind: set-stage-transform
+              position: {
+                  start: 16
+                }
+              owner: invocation
+              target: {
+                  slotId: court,
+                  address: {
+                    compositionInstances: [],
+                    terminal: [
+                      witness-camera
+                    ]
+                  }
+                }
+              set:
+                position: [
+                  -1.9,
+                  1.45,
+                  1.2
+                  ]
+                lookAt:
+                  node: {
+                      compositionInstances: [],
+                      terminal: [
+                        witness
+                      ]
+                    }
+                  offset: [
+                    0,
+                    1.35,
+                    0
+                    ]
+                lens: {
+                    fovDeg: 28
+                  }
+              durationMs: 1400
+              easing: ease-in-out
+              await: true
+        - id: record-testimony
+          type: run-lua
+          mayYield: false
+          source: assert(Game.set_prop('camera-lab-testimony', assert(noveltea.stages.get_camera({owner = 'active-room', slot_id = 'court'}))))
+        - id: yield
+          type: handoff
+    - id: after-recess
+      type: sequence
+      label: After the recess
+      defaultSpeaker: lab-seed-host
+      interrupts:
+        - interruptId: objection
+          disabled: true
+      segments:
+        - id: resumed
+          type: line
+          text: {
+              localized: camera.testimony.resumed
+            }
+        - id: record-resumed
+          type: run-lua
+          mayYield: false
+          source: assert(Game.set_prop('camera-lab-resumed', assert(noveltea.stages.get_camera({owner = 'active-room', slot_id = 'court'}))))
+  edges:
+    - id: testimony-to-recess
+      kind: next
+      fromBlockId: testimony
+      toBlockId: after-recess
+  completion:
+    kind: return

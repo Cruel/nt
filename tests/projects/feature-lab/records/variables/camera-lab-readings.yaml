@@ -1,0 +1,5 @@
+id: camera-lab-readings
+label: Camera Choreography readings
+data:
+  type: integer
+  value: 0

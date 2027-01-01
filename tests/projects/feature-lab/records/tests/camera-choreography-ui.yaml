@@ -1,0 +1,157 @@
+id: camera-choreography-ui
+label: Camera Choreography catalog and controls
+data:
+  displayName: Camera Choreography catalog and controls
+  steps:
+    - id: start
+      label: Fresh Lab home
+      input: tick
+    - id: category
+      label: Open the Dialogue category
+      input: ui-click
+      uiClick: {
+          documentId: runtime_game,
+          mountInstanceId: null,
+          selector: '#feature-lab-category-dialogue-presentation'
+        }
+    - id: launch
+      label: Launch Camera Choreography
+      input: ui-click
+      uiClick: {
+          documentId: runtime_game,
+          mountInstanceId: null,
+          selector: '#feature-lab-launch-camera-choreography'
+        }
+      expectations:
+        - id: room
+          type: current-room
+          operator: eq
+          currentRoom: {
+              roomId: camera-choreography
+            }
+        - id: flow
+          type: active-flow
+          operator: eq
+          activeFlow: {
+              kind: scene,
+              flowId: camera-choreography
+            }
+    - id: testify
+      label: Choose the testimony
+      input: ui-click
+      uiClick: {
+          documentId: runtime_scene_choice,
+          mountInstanceId: null,
+          selector: '#scene_choice_panel button:nth-child(4)'
+        }
+      expectations:
+        - id: flow
+          type: active-flow
+          operator: eq
+          activeFlow: {
+              kind: dialogue,
+              flowId: camera-testimony
+            }
+    - id: next
+      label: Cross the cues of the first Line
+      input: continue
+    - id: object
+      label: Press the built-in Objection control
+      input: ui-click
+      uiClick: {
+          documentId: runtime_dialogue,
+          mountInstanceId: null,
+          selector: '#nt-interrupt-objection'
+        }
+      expectations:
+        - id: flow
+          type: active-flow
+          operator: eq
+          activeFlow: {
+              kind: scene,
+              flowId: camera-choreography
+            }
+        - id: camera-lab-recess
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-recess,
+              value: "crane/wide"
+            }
+    - id: resume
+      label: Resume the Dialogue
+      input: continue
+      expectations:
+        - id: flow
+          type: active-flow
+          operator: eq
+          activeFlow: {
+              kind: dialogue,
+              flowId: camera-testimony
+            }
+    - id: finish
+      label: End the Dialogue
+      input: continue
+      expectations:
+        - id: flow
+          type: active-flow
+          operator: eq
+          activeFlow: {
+              kind: scene,
+              flowId: camera-choreography
+            }
+        - id: camera-lab-resumed
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-resumed,
+              value: "witness-camera"
+            }
+    - id: back
+      label: Return to the menu
+      input: continue
+      expectations:
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "crane/wide"
+            }
+    - id: evidence
+      label: Choose the evidence demonstration
+      input: ui-click
+      uiClick: {
+          documentId: runtime_scene_choice,
+          mountInstanceId: null,
+          selector: '#scene_choice_panel button:nth-child(6)'
+        }
+    - id: blend
+      label: Start the long blend
+      input: continue
+    - id: inspect
+      label: Inspect the evidence
+      input: primary-activate
+      subjectAction: {
+          subject: {
+            kind: feature,
+            feature: {
+              ownerKind: room,
+              room: camera-choreography,
+              featureId: evidence
+            }
+          }
+        }
+      verifyClickable: true
+      expectations:
+        - id: camera-lab-evidence
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-evidence,
+              value: 1
+            }

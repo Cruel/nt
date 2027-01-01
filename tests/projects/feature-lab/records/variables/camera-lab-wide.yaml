@@ -1,0 +1,5 @@
+id: camera-lab-wide
+label: Camera Choreography wide Camera position
+data:
+  type: string
+  value: ""

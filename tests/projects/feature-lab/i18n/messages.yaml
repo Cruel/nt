@@ -61,4 +61,16 @@ messages:
     key: expressive.mismatch
     kind: named
     source: You did it! You did it! The mouth follows the recording, not this text.
+  25700000-0000-4000-8000-000000000012:
+    key: camera.testimony.aim
+    kind: named
+    source: 'I checked the seal myself, and nobody else touched the box.'
+  25700000-0000-4000-8000-000000000013:
+    key: camera.testimony.push_in
+    kind: named
+    source: 'Look closely at me: the seal was already broken that morning.'
+  25700000-0000-4000-8000-000000000014:
+    key: camera.testimony.resumed
+    kind: named
+    source: 'As I was saying, the box was open before I arrived.'
 structuredMessageIds: {}

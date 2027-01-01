@@ -1,0 +1,137 @@
+id: camera-choreography-dialogue-flow
+label: Camera Choreography testimony and Handoff
+data:
+  displayName: Camera Choreography testimony and Handoff
+  steps:
+    - id: start
+      label: Start fresh
+      input: tick
+    - id: route
+      label: Enter the presentation corridor
+      input: navigate
+      navigate: {
+          exitId: world-composition-test-entry
+        }
+    - id: enter
+      label: Enter Camera Choreography
+      input: navigate
+      navigate: {
+          exitId: camera-choreography-test-entry
+        }
+      expectations:
+        - id: room
+          type: current-room
+          operator: eq
+          currentRoom: {
+              roomId: camera-choreography
+            }
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "crane/wide"
+            }
+        - id: camera-lab-feed
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-feed,
+              value: "evidence-camera"
+            }
+    - id: testify
+      label: Start the testimony
+      input: scene-choice
+      sceneChoice: {
+          optionId: testimony
+        }
+      expectations:
+        - id: flow
+          type: active-flow
+          operator: eq
+          activeFlow: {
+              kind: dialogue,
+              flowId: camera-testimony
+            }
+    - id: next
+      label: Go to the push-in Line
+      input: continue
+    - id: yield
+      label: Hand off to the Scene
+      input: continue
+      expectations:
+        - id: flow
+          type: active-flow
+          operator: eq
+          activeFlow: {
+              kind: scene,
+              flowId: camera-choreography
+            }
+        - id: camera-lab-testimony
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-testimony,
+              value: "witness-camera"
+            }
+        - id: camera-lab-recess
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-recess,
+              value: "crane/wide"
+            }
+    - id: resume
+      label: Resume the Dialogue
+      input: continue
+      expectations:
+        - id: flow
+          type: active-flow
+          operator: eq
+          activeFlow: {
+              kind: dialogue,
+              flowId: camera-testimony
+            }
+    - id: finish
+      label: End the Dialogue
+      input: continue
+      expectations:
+        - id: flow
+          type: active-flow
+          operator: eq
+          activeFlow: {
+              kind: scene,
+              flowId: camera-choreography
+            }
+        - id: camera-lab-resumed
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-resumed,
+              value: "witness-camera"
+            }
+    - id: back
+      label: Return to the wide shot
+      input: continue
+      expectations:
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "crane/wide"
+            }
+        - id: camera-lab-witness
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-witness,
+              value: "-1.90,1.45,1.20 fov 28"
+            }

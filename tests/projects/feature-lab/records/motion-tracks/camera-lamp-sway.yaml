@@ -1,0 +1,28 @@
+id: camera-lamp-sway
+label: Additive lamp sway
+data:
+  durationMs: 900
+  loop: ping-pong
+  blend: additive
+  root:
+    type: keyframes
+    durationMs: 900
+    target: self
+    property: position
+    frames:
+      - {
+          timeMs: 0,
+          value: [
+            0,
+            0,
+            0
+          ]
+        }
+      - {
+          timeMs: 900,
+          value: [
+            0.35,
+            0,
+            0
+          ]
+        }

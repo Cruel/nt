@@ -1,0 +1,183 @@
+id: camera-choreography-flow
+label: Camera Choreography shots, feed and ambient motion
+data:
+  displayName: Camera Choreography shots, feed and ambient motion
+  steps:
+    - id: start
+      label: Start fresh
+      input: tick
+    - id: route
+      label: Enter the presentation corridor
+      input: navigate
+      navigate: {
+          exitId: world-composition-test-entry
+        }
+    - id: enter
+      label: Enter Camera Choreography
+      input: navigate
+      navigate: {
+          exitId: camera-choreography-test-entry
+        }
+      expectations:
+        - id: room
+          type: current-room
+          operator: eq
+          currentRoom: {
+              roomId: camera-choreography
+            }
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "crane/wide"
+            }
+        - id: camera-lab-feed
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-feed,
+              value: "evidence-camera"
+            }
+    - id: shots
+      label: Cut to the judge
+      input: scene-choice
+      sceneChoice: {
+          optionId: shots
+        }
+    - id: shots-blend
+      label: Blend to the witness
+      input: continue
+    - id: shots-interrupt
+      label: Start and interrupt a blend
+      input: continue
+    - id: shots-wait
+      label: Let the interruption pass
+      input: tick
+      tick: {
+          deltaSeconds: 4
+        }
+      expectations:
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "evidence-camera"
+            }
+    - id: shots-back
+      label: Blend back to the wide shot
+      input: continue
+      expectations:
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "crane/wide"
+            }
+    - id: rig
+      label: Blend to the moving rig
+      input: scene-choice
+      sceneChoice: {
+          optionId: rig
+        }
+      expectations:
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "dolly/dolly-camera"
+            }
+    - id: rig-back
+      label: Blend back
+      input: continue
+      expectations:
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "crane/wide"
+            }
+    - id: feed
+      label: Blend the monitor feed
+      input: scene-choice
+      sceneChoice: {
+          optionId: feed
+        }
+      expectations:
+        - id: camera-lab-feed
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-feed,
+              value: "judge-camera"
+            }
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "crane/wide"
+            }
+    - id: feed-back
+      label: Restore the monitor feed
+      input: continue
+      expectations:
+        - id: camera-lab-feed
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-feed,
+              value: "evidence-camera"
+            }
+    - id: lamps
+      label: Ease the additive lamp
+      input: scene-choice
+      sceneChoice: {
+          optionId: lamps
+        }
+    - id: lamps-orbit
+      label: Ease the replaced lamp
+      input: continue
+    - id: lamps-wait
+      label: Let the ambient track take over
+      input: tick
+      tick: {
+          deltaSeconds: 4
+        }
+    - id: lamps-disable
+      label: Disable the ambient entry
+      input: continue
+      expectations:
+        - id: camera-lab-lamps
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-lamps,
+              value: "-1.30,2.20,-1.50 1.30,1.80,-1.50"
+            }
+    - id: lamps-back
+      label: Restore both lamps
+      input: continue
+      expectations:
+        - id: camera-lab-lamps
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-lamps,
+              value: "-1.30,3.20,-1.50 1.30,3.20,-1.50"
+            }

@@ -1,0 +1,5 @@
+id: camera-lab-witness
+label: Camera Choreography witness framing
+data:
+  type: string
+  value: ""

@@ -1,0 +1,194 @@
+id: camera-choreography-interrupt-flow
+label: Camera Choreography Line Interrupt
+data:
+  displayName: Camera Choreography Line Interrupt
+  steps:
+    - id: start
+      label: Start fresh
+      input: tick
+    - id: route
+      label: Enter the presentation corridor
+      input: navigate
+      navigate: {
+          exitId: world-composition-test-entry
+        }
+    - id: enter
+      label: Enter Camera Choreography
+      input: navigate
+      navigate: {
+          exitId: camera-choreography-test-entry
+        }
+      expectations:
+        - id: room
+          type: current-room
+          operator: eq
+          currentRoom: {
+              roomId: camera-choreography
+            }
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "crane/wide"
+            }
+        - id: camera-lab-feed
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-feed,
+              value: "evidence-camera"
+            }
+    - id: testify
+      label: Start the testimony
+      input: scene-choice
+      sceneChoice: {
+          optionId: testimony
+        }
+    - id: object
+      label: Interrupt before the cues
+      input: line-interrupt
+      lineInterrupt: {
+          interruptId: objection
+        }
+      expectations:
+        - id: flow
+          type: active-flow
+          operator: eq
+          activeFlow: {
+              kind: scene,
+              flowId: camera-choreography
+            }
+        - id: camera-lab-recess
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-recess,
+              value: "crane/wide"
+            }
+    - id: resume
+      label: Resume at the declared block
+      input: continue
+      expectations:
+        - id: flow
+          type: active-flow
+          operator: eq
+          activeFlow: {
+              kind: dialogue,
+              flowId: camera-testimony
+            }
+    - id: finish
+      label: End the Dialogue
+      input: continue
+      expectations:
+        - id: flow
+          type: active-flow
+          operator: eq
+          activeFlow: {
+              kind: scene,
+              flowId: camera-choreography
+            }
+    - id: back
+      label: Uncrossed cues left the Camera alone
+      input: continue
+      expectations:
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "crane/wide"
+            }
+        - id: camera-lab-witness
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-witness,
+              value: "-1.40,1.50,2.60 fov 42"
+            }
+    - id: testify-again
+      label: Start the testimony again
+      input: scene-choice
+      sceneChoice: {
+          optionId: testimony
+        }
+    - id: next
+      label: Cross the cues of the first Line
+      input: continue
+    - id: object-again
+      label: Interrupt the second Line before its cue
+      input: line-interrupt
+      lineInterrupt: {
+          interruptId: objection
+        }
+      expectations:
+        - id: flow
+          type: active-flow
+          operator: eq
+          activeFlow: {
+              kind: scene,
+              flowId: camera-choreography
+            }
+        - id: camera-lab-recess
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-recess,
+              value: "crane/wide"
+            }
+    - id: resume-again
+      label: Resume with the crossed shot
+      input: continue
+      expectations:
+        - id: flow
+          type: active-flow
+          operator: eq
+          activeFlow: {
+              kind: dialogue,
+              flowId: camera-testimony
+            }
+    - id: finish-again
+      label: End the Dialogue
+      input: continue
+      expectations:
+        - id: flow
+          type: active-flow
+          operator: eq
+          activeFlow: {
+              kind: scene,
+              flowId: camera-choreography
+            }
+        - id: camera-lab-resumed
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-resumed,
+              value: "witness-camera"
+            }
+    - id: back-again
+      label: The push-in did not run
+      input: continue
+      expectations:
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "crane/wide"
+            }
+        - id: camera-lab-witness
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-witness,
+              value: "-1.40,1.50,2.60 fov 42"
+            }

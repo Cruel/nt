@@ -1,0 +1,57 @@
+id: camera-choreography-gallery
+label: Camera Choreography gallery
+data:
+  displayName: Camera Choreography gallery
+  description: The same Stage from a second Room. This Room moves the crane, but the inherited wide Camera stays in place. Click the small box to read the committed shot.
+  stages:
+    - {
+        slotId: court,
+        stage: camera-choreography-court,
+        camera: inherit
+      }
+  scriptHooks:
+    - {
+        hook: resolve,
+        handler: {
+          module: camera-choreography,
+          export: resolve_gallery
+        }
+      }
+  lifecycle:
+    afterEnter:
+      - id: read
+        kind: call-scene
+        scene: camera-lab-readout
+      - id: tell
+        kind: run-lua
+        source: |-
+          noveltea.notify('Main shot: ' .. Game.prop('camera-lab-shot') .. '. Wide Camera, local: ' .. Game.prop('camera-lab-wide') .. '.')
+  regionBindings:
+    - {
+        slotId: court,
+        node: {
+          compositionInstances: [],
+          terminal: [
+            clerk-bell
+          ]
+        },
+        regionId: ring,
+        target: {
+          kind: owner-feature,
+          featureId: clerk-bell
+        }
+      }
+  features:
+    - {
+        id: clerk-bell,
+        label: Clerk's bell,
+        traits: [],
+        localProperties: [],
+        defaultProperties: [],
+        inventories: []
+      }
+  exits:
+    - id: court
+      label: Return to the courtroom
+      direction: west
+      target: camera-choreography

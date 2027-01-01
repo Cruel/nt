@@ -1,0 +1,249 @@
+id: camera-choreography-rooms-flow
+label: Camera Choreography Rooms and Load
+data:
+  displayName: Camera Choreography Rooms and Load
+  steps:
+    - id: start
+      label: Start fresh
+      input: tick
+    - id: route
+      label: Enter the presentation corridor
+      input: navigate
+      navigate: {
+          exitId: world-composition-test-entry
+        }
+    - id: enter
+      label: Enter Camera Choreography
+      input: navigate
+      navigate: {
+          exitId: camera-choreography-test-entry
+        }
+      expectations:
+        - id: room
+          type: current-room
+          operator: eq
+          currentRoom: {
+              roomId: camera-choreography
+            }
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "crane/wide"
+            }
+        - id: camera-lab-feed
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-feed,
+              value: "evidence-camera"
+            }
+    - id: own
+      label: Open the ownership menu
+      input: scene-choice
+      sceneChoice: {
+          optionId: ownership
+        }
+    - id: visit
+      label: Keep the shot for this visit
+      input: scene-choice
+      sceneChoice: {
+          optionId: visit
+        }
+    - id: visit-explore
+      label: Explore
+      input: continue
+      expectations:
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "witness-camera"
+            }
+    - id: visit-gallery
+      label: The visit shot ends and the wide Camera is inherited
+      input: navigate
+      navigate: {
+          exitId: gallery
+        }
+      expectations:
+        - id: room
+          type: current-room
+          operator: eq
+          currentRoom: {
+              roomId: camera-choreography-gallery
+            }
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "crane/wide"
+            }
+        - id: camera-lab-wide
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-wide,
+              value: "-1.50,2.40,10.00"
+            }
+    - id: visit-court
+      label: The named Camera drops the offset
+      input: navigate
+      navigate: {
+          exitId: court
+        }
+      expectations:
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "crane/wide"
+            }
+        - id: camera-lab-wide
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-wide,
+              value: "0.00,2.40,8.00"
+            }
+    - id: own-again
+      label: Open the ownership menu again
+      input: scene-choice
+      sceneChoice: {
+          optionId: ownership
+        }
+    - id: stage
+      label: Keep the shot on the shared Stage
+      input: scene-choice
+      sceneChoice: {
+          optionId: stage
+        }
+    - id: stage-explore
+      label: Explore
+      input: continue
+    - id: stage-gallery
+      label: The Stage shot stays in the gallery
+      input: navigate
+      navigate: {
+          exitId: gallery
+        }
+      expectations:
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "witness-camera"
+            }
+        - id: camera-lab-wide
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-wide,
+              value: "-1.50,2.40,10.00"
+            }
+    - id: save
+      label: Save in the gallery
+      input: save
+      saveSlot: {
+          slotId: slot-1
+        }
+    - id: stage-court
+      label: Return to the courtroom
+      input: navigate
+      navigate: {
+          exitId: court
+        }
+    - id: own-clear
+      label: Open the ownership menu
+      input: scene-choice
+      sceneChoice: {
+          optionId: ownership
+        }
+    - id: clear
+      label: Clear the kept shots
+      input: scene-choice
+      sceneChoice: {
+          optionId: clear
+        }
+      expectations:
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "crane/wide"
+            }
+        - id: camera-lab-wide
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-wide,
+              value: "0.00,2.40,8.00"
+            }
+    - id: load
+      label: Load the gallery
+      input: load
+      saveSlot: {
+          slotId: slot-1
+        }
+      expectations:
+        - id: room
+          type: current-room
+          operator: eq
+          currentRoom: {
+              roomId: camera-choreography-gallery
+            }
+    - id: read-loaded
+      label: Read the restored Stage
+      input: primary-activate
+      subjectAction: {
+          subject: {
+            kind: feature,
+            feature: {
+              ownerKind: room,
+              room: camera-choreography-gallery,
+              featureId: clerk-bell
+            }
+          }
+        }
+      expectations:
+        - id: camera-lab-readings
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-readings,
+              value: 7
+            }
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "witness-camera"
+            }
+        - id: camera-lab-wide
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-wide,
+              value: "-1.50,2.40,10.00"
+            }

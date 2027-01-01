@@ -1,0 +1,5 @@
+id: camera-lab-recess
+label: Camera Choreography shot during a Handoff
+data:
+  type: string
+  value: ""

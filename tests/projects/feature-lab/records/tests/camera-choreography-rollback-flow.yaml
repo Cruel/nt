@@ -1,0 +1,151 @@
+id: camera-choreography-rollback-flow
+label: Camera Choreography Rollback
+data:
+  displayName: Camera Choreography Rollback
+  steps:
+    - id: start
+      label: Start fresh
+      input: tick
+    - id: route
+      label: Enter the presentation corridor
+      input: navigate
+      navigate: {
+          exitId: world-composition-test-entry
+        }
+    - id: enter
+      label: Enter Camera Choreography
+      input: navigate
+      navigate: {
+          exitId: camera-choreography-test-entry
+        }
+      expectations:
+        - id: room
+          type: current-room
+          operator: eq
+          currentRoom: {
+              roomId: camera-choreography
+            }
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "crane/wide"
+            }
+        - id: camera-lab-feed
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-feed,
+              value: "evidence-camera"
+            }
+    - id: own
+      label: Open the ownership menu
+      input: scene-choice
+      sceneChoice: {
+          optionId: ownership
+        }
+    - id: stage
+      label: Keep the shot on the shared Stage
+      input: scene-choice
+      sceneChoice: {
+          optionId: stage
+        }
+    - id: explore
+      label: Explore
+      input: continue
+    - id: gallery
+      label: Take the shot to the gallery
+      input: navigate
+      navigate: {
+          exitId: gallery
+        }
+      expectations:
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "witness-camera"
+            }
+    - id: court
+      label: Return to the courtroom
+      input: navigate
+      navigate: {
+          exitId: court
+        }
+    - id: own-clear
+      label: Open the ownership menu
+      input: scene-choice
+      sceneChoice: {
+          optionId: ownership
+        }
+    - id: clear
+      label: Clear the kept shots
+      input: scene-choice
+      sceneChoice: {
+          optionId: clear
+        }
+      expectations:
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "crane/wide"
+            }
+    - id: rollback
+      label: Roll back to the gallery
+      input: rollback
+      rollback: {
+          steps: 3
+        }
+      expectations:
+        - id: room
+          type: current-room
+          operator: eq
+          currentRoom: {
+              roomId: camera-choreography-gallery
+            }
+    - id: read
+      label: Read the restored Stage
+      input: primary-activate
+      subjectAction: {
+          subject: {
+            kind: feature,
+            feature: {
+              ownerKind: room,
+              room: camera-choreography-gallery,
+              featureId: clerk-bell
+            }
+          }
+        }
+      expectations:
+        - id: camera-lab-readings
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-readings,
+              value: 4
+            }
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "witness-camera"
+            }
+        - id: camera-lab-wide
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-wide,
+              value: "-1.50,2.40,10.00"
+            }

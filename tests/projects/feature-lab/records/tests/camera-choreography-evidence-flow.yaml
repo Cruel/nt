@@ -1,0 +1,122 @@
+id: camera-choreography-evidence-flow
+label: Camera Choreography evidence picking
+data:
+  displayName: Camera Choreography evidence picking
+  steps:
+    - id: start
+      label: Start fresh
+      input: tick
+    - id: route
+      label: Enter the presentation corridor
+      input: navigate
+      navigate: {
+          exitId: world-composition-test-entry
+        }
+    - id: enter
+      label: Enter Camera Choreography
+      input: navigate
+      navigate: {
+          exitId: camera-choreography-test-entry
+        }
+      expectations:
+        - id: room
+          type: current-room
+          operator: eq
+          currentRoom: {
+              roomId: camera-choreography
+            }
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "crane/wide"
+            }
+        - id: camera-lab-feed
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-feed,
+              value: "evidence-camera"
+            }
+    - id: evidence
+      label: Open the evidence shot
+      input: scene-choice
+      sceneChoice: {
+          optionId: evidence
+        }
+    - id: blend
+      label: Start the long blend and explore
+      input: continue
+      expectations:
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "crane/wide"
+            }
+        - id: clickable-evidence
+          type: spatial-clickable
+          operator: present
+          spatialClickable: {
+              targetKind: room-feature,
+              roomId: camera-choreography,
+              targetId: evidence
+            }
+        - id: clickable-clerk-bell
+          type: spatial-clickable
+          operator: present
+          spatialClickable: {
+              targetKind: room-feature,
+              roomId: camera-choreography,
+              targetId: clerk-bell
+            }
+    - id: inspect
+      label: Inspect the evidence
+      input: primary-activate
+      subjectAction: {
+          subject: {
+            kind: feature,
+            feature: {
+              ownerKind: room,
+              room: camera-choreography,
+              featureId: evidence
+            }
+          }
+        }
+      verifyClickable: true
+      expectations:
+        - id: camera-lab-evidence
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-evidence,
+              value: 1
+            }
+    - id: bell
+      label: Reopen the menu
+      input: primary-activate
+      subjectAction: {
+          subject: {
+            kind: feature,
+            feature: {
+              ownerKind: room,
+              room: camera-choreography,
+              featureId: clerk-bell
+            }
+          }
+        }
+      verifyClickable: true
+      expectations:
+        - id: flow
+          type: active-flow
+          operator: eq
+          activeFlow: {
+              kind: scene,
+              flowId: camera-choreography
+            }

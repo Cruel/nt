@@ -1,0 +1,5 @@
+id: camera-lab-evidence
+label: Camera Choreography evidence clicks
+data:
+  type: integer
+  value: 0

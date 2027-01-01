@@ -1,0 +1,71 @@
+id: camera-choreography
+label: Camera Choreography
+data:
+  displayName: Camera Choreography
+  description: Click the box on the evidence table, also while the camera moves. Click the small box on the floor to reopen the menu. The gallery shares this Stage.
+  stages:
+    - {
+        slotId: court,
+        stage: camera-choreography-court,
+        camera: wide
+      }
+  lifecycle:
+    afterEnter:
+      - id: begin
+        kind: call-scene
+        scene: camera-choreography
+  regionBindings:
+    - {
+        slotId: court,
+        node: {
+          compositionInstances: [],
+          terminal: [
+            evidence
+          ]
+        },
+        regionId: inspect,
+        target: {
+          kind: owner-feature,
+          featureId: evidence
+        }
+      }
+    - {
+        slotId: court,
+        node: {
+          compositionInstances: [],
+          terminal: [
+            clerk-bell
+          ]
+        },
+        regionId: ring,
+        target: {
+          kind: owner-feature,
+          featureId: clerk-bell
+        }
+      }
+  features:
+    - {
+        id: evidence,
+        label: Sealed evidence,
+        traits: [],
+        localProperties: [],
+        defaultProperties: [],
+        inventories: []
+      }
+    - {
+        id: clerk-bell,
+        label: Clerk's bell,
+        traits: [],
+        localProperties: [],
+        defaultProperties: [],
+        inventories: []
+      }
+  exits:
+    - id: gallery
+      label: Walk to the gallery (keeps the camera)
+      direction: east
+      target: camera-choreography-gallery
+    - id: leave
+      label: Return to Feature Lab home
+      direction: west
+      target: feature-lab-home

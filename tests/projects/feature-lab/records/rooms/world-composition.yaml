@@ -478,6 +478,10 @@ data:
       label: Spatial Listening Station (automation entry)
       direction: southeast
       target: spatial-listening
+    - id: camera-choreography-test-entry
+      label: Camera Choreography (automation entry)
+      direction: northwest
+      target: camera-choreography
     - id: presentation-effects-test-entry
       label: Presentation Effects
       direction: south

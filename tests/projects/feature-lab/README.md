@@ -283,6 +283,29 @@ acceptance. Use a shader-compiled stereo player for the catalog's later pixel/li
 The category menu is separate from the numbered scenario guide: catalog launches hide the former
 and display the latter. Direct Room entry does not supply Feature Lab scenario startup context.
 
+`camera-choreography` directs one continuous courtroom Stage (`camera-choreography-court`) from a Scene,
+a Dialogue, Lua and two Rooms. Its menu covers:
+
+- **Three Cameras:** a cut, a blend, and a blend that interrupts another one from the picture on screen.
+- **Moving rig:** a blend to `dolly/dolly-camera`, whose parent runs an ambient track.
+- **Monitor feed:** a Camera Selection on the `courtroom-feed` surface. The main picture stays, and the
+  radio follows only the main picture because the Stage names no `audioListener`.
+- **Testimony:** `camera-testimony` changes the shot and aims with `lookAt` and an offset in the middle of a
+  Line, then moves and zooms with one cue. Objection and the end of the testimony hand off to the Scene,
+  which shows the judge until the Dialogue resumes with its own shot.
+- **Ambient motion:** the left lamp eases under an additive track. The right lamp eases under a replace
+  track, which covers the saved position again until the Scene disables the entry. That step uses Lua,
+  because validation warns about such a Scene step with `motion.ease_returns_to_ambient`.
+- **Evidence:** an eight-second blend that nothing awaits, so the evidence box can be clicked while it moves.
+- **Kept shots:** `active-room` and `continuous` Camera Selections, taken to `camera-choreography-gallery`.
+  That Room mounts the Stage with `camera: inherit`, and its `resolve` hook moves the parent of the wide
+  Camera, which must keep its place in the world.
+
+The child Scene `camera-lab-readout` stores the committed state in `camera-lab-*` variables and counts its
+readings, so a Test can tell a reading after Load or Rollback from a restored variable. Six semantic Tests
+and `camera-choreography-ui` cover the station. They read committed state and run the cues of a Line only
+when it is left. Blend pictures, mid-Line timing, clicks during a blend and sound need the checks by hand.
+
 ### Language, Display & Persistence
 
 `localized-story` compares named Messages, managed Lua plural/select/tr calls, live `nt-tr`

@@ -1,0 +1,460 @@
+id: camera-choreography
+label: Camera Choreography
+data:
+  displayName: Camera Choreography
+  stage:
+    kind: inherited
+  events:
+    - id: read
+      type: call-scene
+      scene: camera-lab-readout
+    - id: hub
+      autosaveSafePoint: true
+      type: choice
+      prompt: "Camera Choreography. One continuous courtroom Stage. Wear headphones: the radio on the left follows the picture, never the monitor. Choose a demonstration:"
+      options:
+        - id: shots
+          label: Three Cameras (cut, blend, interrupted blend)
+          condition: always
+          targetStepId: cut-judge
+        - id: rig
+          label: Blend to a moving Camera rig
+          condition: always
+          targetStepId: rig-blend
+        - id: feed
+          label: Switch the monitor feed only
+          condition: always
+          targetStepId: feed-blend
+        - id: testimony
+          label: Witness testimony (Dialogue cues)
+          condition: always
+          targetStepId: testimony
+        - id: lamps
+          label: Easing with ambient motion
+          condition: always
+          targetStepId: sway-ease
+        - id: evidence
+          label: Click evidence during a blend
+          condition: always
+          targetStepId: evidence-cut
+        - id: ownership
+          label: Keep a shot (visit or shared Stage)
+          condition: always
+          targetStepId: ownership-menu
+        - id: explore
+          label: Explore the courtroom
+          condition: always
+          targetStepId: goodbye
+    - id: cut-judge
+      type: set-stage-camera
+      owner: active-room
+      target: {
+          slotId: court
+        }
+      camera: {
+          compositionInstances: [],
+          terminal: [
+            judge-camera
+          ]
+        }
+    - id: cut-judge-text
+      type: show-text
+      text: "Cut to the judge. Continue to blend to the witness."
+    - id: blend-witness
+      type: set-stage-camera
+      owner: active-room
+      target: {
+          slotId: court
+        }
+      camera: {
+          compositionInstances: [],
+          terminal: [
+            witness-camera
+          ]
+        }
+      durationMs: 1500
+      easing: ease-in-out
+      await: true
+    - id: blend-witness-text
+      type: show-text
+      text: "Blended to the witness. Continue: a slow blend to the judge starts, and a blend to the evidence interrupts it halfway. The picture must not jump."
+    - id: interrupt-from
+      type: set-stage-camera
+      owner: active-room
+      target: {
+          slotId: court
+        }
+      camera: {
+          compositionInstances: [],
+          terminal: [
+            judge-camera
+          ]
+        }
+      durationMs: 3000
+      easing: ease-in-out
+    - id: interrupt-pause
+      type: wait
+      waitKind: duration
+      durationMs: 1200
+    - id: interrupt-to
+      type: set-stage-camera
+      owner: active-room
+      target: {
+          slotId: court
+        }
+      camera: {
+          compositionInstances: [],
+          terminal: [
+            evidence-camera
+          ]
+        }
+      durationMs: 1800
+      easing: ease-in-out
+      await: true
+    - id: shots-read
+      type: call-scene
+      scene: camera-lab-readout
+    - id: shots-done
+      type: show-text
+      text: "The interrupted blend landed on the evidence. Continue to return to the wide shot."
+    - id: shots-back
+      type: conditional-branch
+      branches: []
+      fallbackStepId: clear-shot
+    - id: rig-blend
+      type: set-stage-camera
+      owner: active-room
+      target: {
+          slotId: court
+        }
+      camera: {
+          compositionInstances: [],
+          terminal: [
+            dolly,
+            dolly-camera
+          ]
+        }
+      durationMs: 2500
+      easing: ease-in-out
+      await: true
+    - id: rig-read
+      type: call-scene
+      scene: camera-lab-readout
+    - id: rig-text
+      type: show-text
+      text: "The blend landed on a Camera whose parent rig never stopped moving. Continue to blend back."
+    - id: rig-back
+      type: conditional-branch
+      branches: []
+      fallbackStepId: clear-shot
+    - id: feed-blend
+      type: set-stage-camera
+      owner: active-room
+      target: {
+          slotId: court,
+          output: courtroom-feed
+        }
+      selectionOwner: continuous
+      camera: {
+          compositionInstances: [],
+          terminal: [
+            judge-camera
+          ]
+        }
+      durationMs: 1500
+      easing: ease-in-out
+      await: true
+    - id: feed-read
+      type: call-scene
+      scene: camera-lab-readout
+    - id: feed-text
+      type: show-text
+      text: "Only the monitor changed. The main picture and the radio stayed as they were. Continue to restore the feed."
+    - id: feed-clear
+      type: set-stage-camera
+      owner: active-room
+      target: {
+          slotId: court,
+          output: courtroom-feed
+        }
+      selectionOwner: continuous
+      clear: true
+      durationMs: 1000
+      easing: ease-in-out
+      await: true
+    - id: feed-back
+      type: conditional-branch
+      branches: []
+      fallbackStepId: read
+    - id: testimony
+      type: call-dialogue
+      dialogue: camera-testimony
+      startBlockId: null
+    - id: recess-read
+      type: run-lua
+      mayYield: false
+      source: assert(Game.set_prop('camera-lab-recess', assert(noveltea.stages.get_camera({owner = 'active-room', slot_id = 'court'}))))
+    - id: recess-judge
+      type: set-stage-camera
+      owner: active-room
+      target: {
+          slotId: court
+        }
+      camera: {
+          compositionInstances: [],
+          terminal: [
+            judge-camera
+          ]
+        }
+      durationMs: 900
+      easing: ease-in-out
+      await: true
+    - id: recess-text
+      type: show-text
+      text: "The Dialogue handed control to this Scene, so its shot is suspended. Continue to resume the witness and the witness shot."
+    - id: resume-testimony
+      type: resume-dialogue
+    - id: testimony-done
+      type: show-text
+      text: "The Dialogue ended and dropped its shot. The witness Camera keeps its new place and lens. Continue to blend back to the wide shot."
+    - id: testimony-back
+      type: conditional-branch
+      branches: []
+      fallbackStepId: clear-shot
+    - id: sway-ease
+      type: set-stage-transform
+      owner: active-room
+      target: {
+          slotId: court,
+          address: {
+            compositionInstances: [],
+            terminal: [
+              sway-lamp
+            ]
+          }
+        }
+      set: {
+          position: [
+            -1.3,
+            2.2,
+            -1.5
+          ]
+        }
+      durationMs: 1500
+      easing: ease-in-out
+      await: true
+    - id: sway-text
+      type: show-text
+      text: "The left lamp moved down and kept its additive sway. Continue: the right lamp eases down, but its replacing ambient track takes the picture back when the easing ends."
+    - id: orbit-ease
+      type: run-lua
+      mayYield: false
+      source: assert(noveltea.stages.set_transform({owner = 'active-room', slot_id = 'court'}, 'orbit-lamp', {position = {x = 1.3, y = 1.8, z = -1.5}}, {duration_ms = 1500, easing = 'ease-in-out'}))
+    - id: orbit-pause
+      type: wait
+      waitKind: duration
+      durationMs: 2600
+    - id: orbit-text
+      type: show-text
+      text: "The track covers the saved position again. Continue to disable the ambient entry, which shows the saved position."
+    - id: orbit-disable
+      type: stage-motion
+      owner: active-room
+      target: {
+          slotId: court,
+          address: {
+            compositionInstances: [],
+            terminal: [
+              orbit-lamp
+            ]
+          }
+        }
+      mode: ambient
+      action: disable
+      entry: orbit
+      track: null
+    - id: lamps-read
+      type: call-scene
+      scene: camera-lab-readout
+    - id: lamps-text
+      type: show-text
+      text: "The right lamp rests at its saved position. Continue to restore both lamps."
+    - id: orbit-restore
+      type: stage-motion
+      owner: active-room
+      target: {
+          slotId: court,
+          address: {
+            compositionInstances: [],
+            terminal: [
+              orbit-lamp
+            ]
+          }
+        }
+      mode: ambient
+      action: clear
+      entry: orbit
+      track: null
+    - id: orbit-clear
+      type: run-lua
+      mayYield: false
+      source: assert(noveltea.stages.set_transform({owner = 'active-room', slot_id = 'court'}, 'orbit-lamp', nil, {clear = {'position'}}))
+    - id: sway-clear
+      type: set-stage-transform
+      owner: active-room
+      target: {
+          slotId: court,
+          address: {
+            compositionInstances: [],
+            terminal: [
+              sway-lamp
+            ]
+          }
+        }
+      clear: [
+        position
+        ]
+      durationMs: 800
+      easing: ease-in-out
+      await: true
+    - id: lamps-back
+      type: conditional-branch
+      branches: []
+      fallbackStepId: read
+    - id: evidence-cut
+      type: set-stage-camera
+      owner: active-room
+      target: {
+          slotId: court
+        }
+      selectionOwner: active-room
+      camera: {
+          compositionInstances: [],
+          terminal: [
+            judge-camera
+          ]
+        }
+    - id: evidence-text
+      type: show-text
+      text: "After this line the camera takes eight seconds to reach the wide shot. Click the box on the evidence table while the picture moves. The clerk's bell, the small box on the floor, reopens this menu."
+    - id: evidence-blend
+      type: set-stage-camera
+      owner: active-room
+      target: {
+          slotId: court
+        }
+      selectionOwner: active-room
+      camera: {
+          compositionInstances: [],
+          terminal: [
+            crane,
+            wide
+          ]
+        }
+      durationMs: 8000
+      easing: ease-in-out
+    - id: evidence-release
+      type: conditional-branch
+      branches: []
+      fallbackStepId: end
+    - id: ownership-menu
+      type: choice
+      prompt: "Keep the witness shot after this Scene ends, then walk to the gallery and read the result. A shot of this visit ends when you leave. A shot of the shared Stage stays in both Rooms."
+      options:
+        - id: visit
+          label: Keep it for this Room visit
+          condition: always
+          targetStepId: own-visit
+        - id: stage
+          label: Keep it on the shared Stage
+          condition: always
+          targetStepId: own-stage
+        - id: clear
+          label: Clear both and return
+          condition: always
+          targetStepId: own-clear-visit
+    - id: own-visit
+      type: set-stage-camera
+      owner: active-room
+      target: {
+          slotId: court
+        }
+      selectionOwner: active-room
+      camera: {
+          compositionInstances: [],
+          terminal: [
+            witness-camera
+          ]
+        }
+      durationMs: 1200
+      easing: ease-in-out
+      await: true
+    - id: own-visit-release
+      type: conditional-branch
+      branches: []
+      fallbackStepId: goodbye
+    - id: own-stage
+      type: set-stage-camera
+      owner: active-room
+      target: {
+          slotId: court
+        }
+      selectionOwner: continuous
+      camera: {
+          compositionInstances: [],
+          terminal: [
+            witness-camera
+          ]
+        }
+      durationMs: 1200
+      easing: ease-in-out
+      await: true
+    - id: own-stage-release
+      type: conditional-branch
+      branches: []
+      fallbackStepId: goodbye
+    - id: own-clear-visit
+      type: set-stage-camera
+      owner: active-room
+      target: {
+          slotId: court
+        }
+      selectionOwner: active-room
+      clear: true
+    - id: own-clear-stage
+      type: set-stage-camera
+      owner: active-room
+      target: {
+          slotId: court
+        }
+      selectionOwner: continuous
+      clear: true
+      durationMs: 800
+      easing: ease-in-out
+      await: true
+    - id: own-back
+      type: conditional-branch
+      branches: []
+      fallbackStepId: read
+    - id: clear-shot
+      type: set-stage-camera
+      owner: active-room
+      target: {
+          slotId: court
+        }
+      clear: true
+      durationMs: 1200
+      easing: ease-in-out
+      await: true
+    - id: clear-back
+      type: conditional-branch
+      branches: []
+      fallbackStepId: read
+    - id: goodbye
+      type: show-text
+      text: "Exploring. The evidence and the clerk's bell can be clicked. The exits lead to the gallery and back to Feature Lab home."
+    - id: end
+      type: call-scene
+      scene: camera-lab-readout
+  terminal:
+    kind: release-to-exploration

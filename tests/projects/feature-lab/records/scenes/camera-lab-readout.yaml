@@ -1,0 +1,34 @@
+id: camera-lab-readout
+label: Read the committed Camera state
+data:
+  displayName: Read the committed Camera state
+  stage:
+    kind: inherited
+  events:
+    - id: read
+      type: run-lua
+      mayYield: false
+      source: |-
+        -- Getters return committed values: the same during a blend and after it.
+        local court = {owner = 'active-room', slot_id = 'court'}
+        local function store(id, value, err)
+          assert(value ~= nil, err)
+          assert(Game.set_prop(id, value))
+        end
+        local function position(path)
+          local transform, err = noveltea.stages.get_transform(court, path)
+          assert(transform, err)
+          local p = transform.position
+          return string.format('%.2f,%.2f,%.2f', p.x, p.y, p.z)
+        end
+        store('camera-lab-readings', Game.prop('camera-lab-readings') + 1)
+        store('camera-lab-shot', noveltea.stages.get_camera(court))
+        store('camera-lab-feed', noveltea.stages.get_camera(court, 'courtroom-feed'))
+        store('camera-lab-wide', position('crane/wide'))
+        store('camera-lab-lamps', position('sway-lamp') .. ' ' .. position('orbit-lamp'))
+        local lens, err = noveltea.stages.get_camera_lens(court, 'witness-camera')
+        assert(lens, err)
+        store('camera-lab-witness', position('witness-camera') .. string.format(' fov %.0f', lens.fov_deg))
+  terminal:
+    kind: return
+    outcome: null

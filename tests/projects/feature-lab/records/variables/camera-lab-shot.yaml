@@ -1,0 +1,5 @@
+id: camera-lab-shot
+label: Camera Choreography main shot
+data:
+  type: string
+  value: ""

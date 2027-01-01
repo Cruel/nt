@@ -1,0 +1,6 @@
+id: camera-choreography
+label: Camera Choreography resolve hook
+data:
+  source:
+    kind: project-file
+    path: scripts/camera-choreography.lua

@@ -1,0 +1,82 @@
+id: camera-choreography
+label: Camera Choreography
+data:
+  rules:
+    - id: evidence
+      verb: inspect-ui
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject:
+                kind: feature
+                feature: {
+                    ownerKind: room,
+                    room: camera-choreography,
+                    featureId: evidence
+                  }
+      offer: {
+          slotId: target,
+          rank: 10,
+          primary: true
+        }
+      priority: 10
+      program:
+        instructions:
+          - id: count
+            kind: run-lua
+            source: |-
+              assert(Game.set_prop('camera-lab-evidence', Game.prop('camera-lab-evidence') + 1))
+              noveltea.notify('Evidence inspected: ' .. tostring(Game.prop('camera-lab-evidence')) .. '.')
+    - id: court-bell
+      verb: inspect-ui
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject:
+                kind: feature
+                feature: {
+                    ownerKind: room,
+                    room: camera-choreography,
+                    featureId: clerk-bell
+                  }
+      offer: {
+          slotId: target,
+          rank: 10,
+          primary: true
+        }
+      priority: 10
+      program:
+        instructions:
+          - id: menu
+            kind: call-scene
+            scene: camera-choreography
+    - id: gallery-bell
+      verb: inspect-ui
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject:
+                kind: feature
+                feature: {
+                    ownerKind: room,
+                    room: camera-choreography-gallery,
+                    featureId: clerk-bell
+                  }
+      offer: {
+          slotId: target,
+          rank: 10,
+          primary: true
+        }
+      priority: 10
+      program:
+        instructions:
+          - id: read
+            kind: call-scene
+            scene: camera-lab-readout
+          - id: tell
+            kind: run-lua
+            source: |-
+              noveltea.notify('Main shot: ' .. Game.prop('camera-lab-shot') .. '. Wide Camera, local: ' .. Game.prop('camera-lab-wide') .. '.')

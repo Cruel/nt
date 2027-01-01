@@ -1,0 +1,5 @@
+id: camera-lab-resumed
+label: Camera Choreography shot after a Handoff
+data:
+  type: string
+  value: ""
