@@ -39,6 +39,8 @@ data:
     - id: performers
 %s      children:
         - id: pink
+        - id: look
+          transform: {position: [0, 1.4, 4]}
   cast:
     - {id: pink, node: [performers, pink], character: expressive-pink, condition: always,
        profileId: world, poseId: rest, expressionId: %s}
@@ -96,15 +98,8 @@ return {
     on_update = function(ctx)
         local pink = assert(ctx:node("pink"))
         if frame % 90 == 0 then
-            local away = frame % 180 == 0
-            assert(pink:model_clip({
-                action = "set-gaze",
-                gaze = {
-                    kind = away and "none" or "activeCamera",
-                    smooth_ms = 180,
-                    eye_offset_deg = away and {yaw = 25, pitch = 5} or nil,
-                },
-            }))
+            local side = frame % 180 == 0 and 3 or -4
+            assert(assert(ctx:node("look")):set_position(side, 1.4, 4))
         end
         if frame % 45 == 0 then assert(pink:trigger_blink()) end
         frame = frame + 1
@@ -134,6 +129,12 @@ def make_fixture(destination, cli, speaking):
     if source.count(entry) != 1:
         raise RuntimeError("Feature Lab entrypoint changed; update this workload")
     project.write_text(source.replace(entry, entry.replace("feature-lab-home", "avatar-benchmark")))
+    # The Lab's own HUD opens a menu over the avatar.
+    source = project.read_text()
+    hud = "      game-hud: feature-lab-hud\n"
+    if source.count(hud) != 1:
+        raise RuntimeError("Feature Lab HUD changed; update this workload")
+    project.write_text(source.replace(hud, ""))
     if not speaking:
         # At rest nothing may move: no idle clip, no blinking, no springs left to settle.
         character = records / "characters/expressive-pink.yaml"
@@ -145,6 +146,13 @@ def make_fixture(destination, cli, speaking):
         start, end = text.index("        blink: {"), text.index("        speaking:")
         character.write_text(text[:start] + text[end:])
         return
+    character = records / "characters/expressive-pink.yaml"
+    text = character.read_text()
+    gaze = "          kind: activeCamera,\n"
+    if text.count(gaze) != 1:
+        raise RuntimeError("Pink avatar gaze changed; update this workload")
+    character.write_text(text.replace(gaze, "          kind: stageNode,\n          address: {compositionInstances: [], "
+                                            "terminal: [performers, look]},\n          eyeOffsetDeg: {yaw: 5, pitch: -4},\n"))
     (records / "scripts/avatar-benchmark.yaml").write_text(SCRIPT_RECORD)
     (destination / "scripts/avatar-benchmark.lua").write_text(SCRIPT)
     (records / "assets/avatar-benchmark-voice.yaml").write_text(VOICE_ASSET)
@@ -188,10 +196,14 @@ def main():
             continue
         for profile in ("clean", "diagnostic"):
             path = output / f"{name}-{profile}.json"
-            run(args.benchmark.resolve(), "--scenario", "engine-feature-lab", "--feature-lab-package", package,
+            measured = subprocess.run([str(part) for part in (args.benchmark.resolve(), "--scenario", "engine-feature-lab", "--feature-lab-package", package,
                 "--feature-lab-audio", "--width", 1280, "--height", 720, "--clock-policy", "fixed-step",
                 "--warmup-seconds", 2, "--frames", args.frames, "--repeats", args.repeats, "--raw-samples",
-                "--profile", profile, "--output", path)
+                "--profile", profile, "--output", path)], cwd=ROOT, check=True, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            (output / f"{name}-{profile}.log").write_text(measured.stdout)
+            if "controller_fault" in measured.stdout or (name == "speaking" and "started voice" not in measured.stdout):
+                raise RuntimeError(f"the workload did not run as authored: {path.with_suffix('.log')}")
             report = json.loads(path.read_text())
             build = report["build"]
             if report["outcome"] != "complete" or (args.require_clean and build["tracked_source_dirty"] is not False):
