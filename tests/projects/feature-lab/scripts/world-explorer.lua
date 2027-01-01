@@ -152,7 +152,6 @@ local function publish(ctx)
 end
 
 local function resume_look(ctx)
-  if drag_only then return end
   ctx:request_pointer_lock()
 end
 
@@ -237,8 +236,9 @@ end
 
 function M.on_pointer_lock_changed(ctx, state)
   admit_view(ctx, not locked(ctx))
-  -- Android has no lock. Dragging the view works everywhere.
-  if state == 'denied' then drag_only = true end
+  -- Android has no lock, and a browser refuses one for a moment after Escape. Dragging the view
+  -- works everywhere, and the button and Q ask again.
+  if state == 'denied' then drag_only = true elseif state == 'acquired' then drag_only = false end
 end
 
 function M.on_ui_event(ctx, name)
