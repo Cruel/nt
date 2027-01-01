@@ -218,7 +218,8 @@ The derived preview samples the lens from the authored Camera and the earlier st
   warning `spatial.camera_blend_projection_incompatible`. On Canvas, a blend that would turn an unflattened
   child clip fails with `spatial.clip_requires_isolation`.
 - **During a blend:** clicks hit what the picture shows, and the Stage's sounds follow it. `await` does not
-  block input. `activeCamera` gaze uses the chosen Camera from the start.
+  block input. In Room Exploration, a press on a visible target activates it and the blend runs on. Any
+  other primary press skips the blend, as it skips other motion. `activeCamera` gaze uses the chosen Camera from the start.
 - An isolated Scene cannot reach a continuous Stage of the Room.
 
 ### Stage playback

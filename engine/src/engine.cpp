@@ -3898,7 +3898,15 @@ void Engine::Impl::handle_events()
         }
 
         bool presentation_pointer_consumed = false;
-        if (std::any_of(
+        // In Exploration a press on a visible target activates it and leaves running motion alone.
+        // A Room transition or cinematic still covers the picture, so there a press skips.
+        const bool press_targets_region =
+            routed.pointer_update && routed.pointer_update->valid && !m_focused_stage.frame() &&
+            !m_stage_transitions.render_state() &&
+            !m_game_host.runtime_presentation().cinematic_claims_skip() &&
+            m_stage_hotspots.exploration_target_at(routed.pointer_update->reference_position);
+        if (!press_targets_region &&
+            std::any_of(
                 routed.tooling_actions.begin(), routed.tooling_actions.end(),
                 [](const auto& action) {
                     return std::holds_alternative<host::FastForwardPresentationToolingAction>(

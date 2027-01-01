@@ -31,6 +31,8 @@ public:
     }
     [[nodiscard]] bool capture_active() const noexcept { return m_capture.has_value(); }
     [[nodiscard]] WorldHotspotDebugObservation debug_observation() const;
+    // True when a primary press at `point` would start activating a region in Room Exploration.
+    [[nodiscard]] bool exploration_target_at(Vec2 point) const;
     void target_completed();
     void presentation_changed();
     void realization_changed();

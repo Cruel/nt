@@ -57,6 +57,14 @@ std::optional<StageInputController::Selection> StageInputController::pick(Vec2 p
     return std::nullopt;
 }
 
+bool StageInputController::exploration_target_at(Vec2 point) const
+{
+    const auto revision = m_stages.revision();
+    const auto* snapshot = revision ? m_stages.snapshot(*revision) : nullptr;
+    return snapshot && snapshot->mode == core::PresentationRuntimeMode::Room &&
+           pick(point).has_value();
+}
+
 std::optional<Rect> StageInputController::owner_bounds(const Selection& selection) const
 {
     const auto outputs = m_stages.input_outputs();

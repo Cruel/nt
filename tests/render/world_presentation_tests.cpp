@@ -7341,6 +7341,33 @@ TEST_CASE(
     CHECK_FALSE(overlay.hotspot_pressed);
 }
 
+TEST_CASE("only Room Exploration lets a press claim a visible target before a presentation skip")
+{
+    FakeWorldResources resources;
+    resources.add_texture("room-image", 17, 100, 100);
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    StageInputController controller(backend);
+    CHECK_FALSE(controller.exploration_target_at({25, 50}));
+
+    auto snapshot = room_draft();
+    snapshot.background = PresentationBackground{.asset = id<AssetId>("room-image"),
+                                                 .fit = compiled::BackgroundFit::Stretch};
+    snapshot.publication.hotspots.push_back(
+        {compiled::RoomHotspotRef{id<RoomId>("room"), id<HotspotId>("desk")}, "Desk", true, true,
+         semantic_target("desk"), compiled::NormalizedRect{0.0, 0.0, 0.5, 1.0}, 0,
+         compiled::DefaultHotspotHighlight{}, id<AssetId>("room-image"), 100, 100});
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {100.0f, 100.0f}));
+    CHECK(controller.exploration_target_at({25, 50}));
+    CHECK_FALSE(controller.exploration_target_at({75, 50}));
+
+    snapshot.publication.mode = PresentationRuntimeMode::Flow;
+    snapshot.publication.revision =
+        PresentationSnapshotRevision::from_number(snapshot.publication.revision.number() + 1);
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {100.0f, 100.0f}));
+    CHECK_FALSE(controller.exploration_target_at({25, 50}));
+}
+
 TEST_CASE("no-highlight hotspots stay semantic and allocate no overlay resources")
 {
     FakeWorldResources resources;

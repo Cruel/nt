@@ -103,7 +103,9 @@ files. Layouts are mounted by `engine/src/host/presentation_layout_reconciler.cp
    handle, then resumes the Scene, Dialogue or Lua call.
 
 **Skip.** `PresentationCoordinator::fast_forward_one()` ends the active skippable operation, awaited or
-not, as completed. An awaited one resumes its owner in the normal way. `RuntimeSession` then handles `FastForwardInput` for the rest. Carry the authored
+not, as completed. An awaited one resumes its owner in the normal way. A primary press also skips, except in Room
+Exploration on a visible target: that press activates the target and the operation runs on. A Room
+transition or cinematic still takes the press. `RuntimeSession` then handles `FastForwardInput` for the rest. Carry the authored
 setting in the operation's `skippable` field in step 2b.
 
 A waiting Lua call resumes through `RuntimeExecutor::resume_script()`, then `ScriptRuntime::resume()`. If
