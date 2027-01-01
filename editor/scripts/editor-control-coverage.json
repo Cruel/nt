@@ -571,7 +571,7 @@
       "onCheckedChange": 23,
       "onClick": 22,
       "onCommit": 7,
-      "onValueChange": 76
+      "onValueChange": 77
     },
     "scenes/SceneInputEasingFields.tsx": {
       "onChange": 1,
@@ -579,7 +579,8 @@
       "onValueChange": 2
     },
     "scenes/SceneStageFields.tsx": {
-      "onClick": 1,
+      "onCheckedChange": 1,
+      "onClick": 2,
       "onValue": 10,
       "onValueChange": 6
     },
@@ -751,7 +752,7 @@
       "onClick": 3
     },
     "stages/inspector/StageCanvasLayoutInspector.tsx": {
-      "onChange": 3,
+      "onChange": 4,
       "onClick": 2,
       "onCommit": 1
     },
@@ -953,7 +954,7 @@
       "onClick": 8,
       "onCommit": 2,
       "onValue": 6,
-      "onValueChange": 6
+      "onValueChange": 7
     },
     "stages/StageEditor.tsx": {
       "onAddGpuAttachment": 1,
