@@ -306,3 +306,111 @@ TEST_CASE("Native interactive Engine3D swatch matches static render",
     }
     REQUIRE(pixels.good());
 }
+
+TEST_CASE("Focused Dialogue speech seeks reproduce rendered text and speaker weights",
+          "[.][dialogue-speech-preview][gpu]")
+{
+    const auto* directory = std::getenv("NOVELTEA_DIALOGUE_SPEECH_FOCUSED");
+    REQUIRE(directory);
+    const std::filesystem::path root(directory);
+    std::ifstream input(root / "focused-document.json");
+    REQUIRE(input.good());
+    auto decoded = editor::decode_focused_editor_document_request_text(
+        noveltea::core::json_access::dump(noveltea::core::json_access::parse(input).value()));
+    REQUIRE(decoded);
+    auto request = std::move(decoded).value();
+    REQUIRE(request.dialogue_speech_adapter);
+    const auto generation = request.apply_sequence;
+    const auto kind = root.filename().string();
+    Engine engine;
+    struct Shutdown {
+        Engine& engine;
+        ~Shutdown() { engine.shutdown(); }
+    } shutdown{engine};
+    const std::filesystem::path runtime_assets{NOVELTEA_TEST_RUNTIME_ASSET_ROOT};
+    REQUIRE(EngineTooling::initialize(engine,
+                                      {.title = "Dialogue speech",
+                                       .width = 640,
+                                       .height = 360,
+                                       .resizable = false,
+                                       .vsync = false},
+                                      {.system_asset_root = runtime_assets / "system",
+                                       .project_asset_root = root,
+                                       .load_title_screen = false,
+                                       .enable_audio = false},
+                                      {.fixed_delta_seconds = 1.0 / 60.0, .preview_widget = true}));
+    auto& preview = EngineTooling::preview(engine);
+    REQUIRE(preview.apply_focused_editor_document(std::move(request)));
+    for (int frame = 0; frame < 240 && !EngineTooling::focused_stage_view(engine); ++frame)
+        REQUIRE(engine.tick());
+    for (const auto& diagnostic : preview.preview_diagnostics())
+        INFO(diagnostic.code << ": " << diagnostic.message);
+    REQUIRE(EngineTooling::focused_stage_view(engine));
+
+    using Request = editor::FocusedPreviewSampleTimeRequest;
+    using Mode = Request::RevealMode;
+    Request sample{.generation = generation,
+                   .sample_time_ms = 400,
+                   .reveal_mode = Mode::Ordinary,
+                   .dialogue_speech_scrub = Request::DialogueSpeechScrub{
+                       .voice = Request::DialogueSpeechScrub::Voice{0, 10, {{0, 0}, {1000, 10}}},
+                       .expressions = {{DialogueCueId::create("span").value(),
+                                        {2, 0, 7},
+                                        CharacterExpressionId::create("stretch").value(),
+                                        0.75}},
+                   }};
+    auto& renderer = EngineTooling::renderer(engine);
+    const auto seek = [&](std::uint64_t time, Mode mode, float reveal, double weight) {
+        ++sample.request_seq;
+        sample.sample_time_ms = time;
+        sample.reveal_mode = mode;
+        sample.dialogue_speech_scrub->expressions.front().expression_weight = weight;
+        REQUIRE(EngineTooling::set_focused_preview_sample_time(engine, sample));
+        REQUIRE(engine.tick());
+        const auto view = EngineTooling::focused_stage_view(engine);
+        REQUIRE(view);
+        REQUIRE(view->frame->texts.size() == 1);
+        CHECK(view->frame->texts.begin()->second.preview_playback.state.reveal_progress == reveal);
+        CHECK(view->frame->snapshot->stages.size() == (kind == "narration" ? 1 : 2));
+        CHECK(view->frame->snapshot->model_playback.empty());
+        CHECK(view->frame->neutral_model_springs);
+        if (kind == "model") {
+            REQUIRE(view->frame->character_model_playbacks.size() == 1);
+            const auto& actor = view->frame->character_model_playbacks.begin()->second;
+            CHECK_FALSE(actor.expression_smoothing_active());
+            CHECK_FALSE(actor.semantic.actor_speaking);
+            CHECK_FALSE(actor.automatic_sampled_at);
+        }
+        REQUIRE(renderer.request_screenshot_capture({sample.request_seq, 640, 360}));
+        std::optional<RendererScreenshotCapture> capture;
+        for (int frame = 0; frame < 30 && !capture; ++frame) {
+            REQUIRE(engine.tick());
+            capture = renderer.take_screenshot_capture();
+        }
+        REQUIRE(capture);
+        return std::move(capture->pixels);
+    };
+    const auto ordinary = seek(400, Mode::Ordinary, .4f, .75);
+    CHECK(seek(900, Mode::Ordinary, .9f, .75) != ordinary);
+    CHECK(seek(400, Mode::Ordinary, .4f, .75) == ordinary);
+    const auto full = seek(400, Mode::Instant, 1.0f, .75);
+    CHECK(full != ordinary);
+    CHECK(seek(400, Mode::ClickAhead, 1.0f, .75) == full);
+    const auto zero = seek(400, Mode::Ordinary, .4f, 0);
+    const auto below_half = seek(400, Mode::Ordinary, .4f, .25);
+    if (kind == "layered") {
+        CHECK(ordinary != zero);
+        CHECK(below_half == zero);
+        CHECK(seek(400, Mode::Ordinary, .4f, .5) == ordinary);
+    } else if (kind == "model") {
+        CHECK(ordinary != below_half);
+        CHECK(below_half != zero);
+    } else {
+        CHECK(ordinary == zero);
+    }
+    sample.dialogue_speech_scrub->voice.reset();
+    (void)seek(400, Mode::Instant, 0, 1);
+    engine.shutdown();
+    ++sample.request_seq;
+    CHECK_FALSE(EngineTooling::set_focused_preview_sample_time(engine, sample));
+}

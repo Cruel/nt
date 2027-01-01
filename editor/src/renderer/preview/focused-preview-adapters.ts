@@ -8,6 +8,7 @@ import {
   characterPreviewInputsSchema,
   materialPreviewInputsSchema,
   textStylePreviewInputsSchema,
+  dialogueSpeechPreviewInputsSchema,
   transportPinnedFocusedDocument,
   type FocusedPreviewDocumentKind,
   type FocusedPreviewHostCapabilities,
@@ -80,10 +81,13 @@ async function prepareNativeDocument(
                   ? 'room'
                   : root.kind === 'text-style-preview'
                     ? 'text-style'
-                    : 'layout',
+                    : root.kind === 'dialogue-speech-preview'
+                      ? 'dialogue-speech'
+                      : 'layout',
     recordId: root.recordId,
     locale:
-      root.kind === 'text-style-preview' && typeof locale === 'string'
+      (root.kind === 'text-style-preview' || root.kind === 'dialogue-speech-preview') &&
+      typeof locale === 'string'
         ? locale
         : effectivePreviewLocale(context.project),
     displayPreference,
@@ -127,6 +131,7 @@ for (const [kind, collection, inputSchema, topologyDependent] of [
   ['room-preview', 'rooms', roomPreviewInputsSchema, true],
   ['layout-preview', 'layouts', layoutPreviewInputsSchema, false],
   ['text-style-preview', 'typography/styles', textStylePreviewInputsSchema, false],
+  ['dialogue-speech-preview', 'dialogues', dialogueSpeechPreviewInputsSchema, false],
 ] as const) {
   adapters.set(kind, {
     inputSchema,

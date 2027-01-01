@@ -134,6 +134,7 @@ export const focusedPreviewDocumentKindValues = [
   'material-preview',
   'composition-preview',
   'text-style-preview',
+  'dialogue-speech-preview',
 ] as const;
 export const focusedPreviewDocumentKindSchema = z.enum(focusedPreviewDocumentKindValues);
 export type FocusedPreviewDocumentKind = (typeof focusedPreviewDocumentKindValues)[number];
@@ -310,6 +311,11 @@ export const characterPreviewInputsSchema = spatialPreviewInputsSchema.extend({
   speechPreviewLevel: z.number().finite().min(0).max(1).optional(),
 });
 export type CharacterPreviewInputs = z.infer<typeof characterPreviewInputsSchema>;
+export const dialogueSpeechPreviewInputsSchema = strict({
+  displayPreference: previewDisplayPreferenceSchema,
+  lineId: entityIdSchema,
+  locale: z.string().max(256),
+});
 export const compositionPreviewInputsSchema = spatialPreviewInputsSchema.extend({
   springBonePreview: springBonePreviewSchema.optional(),
   modelAudition: modelAuditionSchema.optional(),

@@ -62,6 +62,7 @@ export interface SpeechScrubEvaluation {
   activeExpressionSpan: DialogueLineCue | null;
   baselineExpression: DialogueLineCue | null;
   activeExpressionId: string | null;
+  weight: number;
 }
 
 export interface LinkedDialogueUse {
@@ -137,15 +138,17 @@ export function revealPositionAtTime(
   timeMs: number,
 ): number {
   if (markers.length === 0) return 0;
-  if (timeMs <= markers[0]!.timeMs) return markers[0]!.grapheme;
+  if (timeMs < markers[0]!.timeMs) return markers[0]!.grapheme;
   for (let index = 1; index < markers.length; index++) {
     const previous = markers[index - 1]!;
     const current = markers[index]!;
     if (timeMs < current.timeMs) {
       const span = current.timeMs - previous.timeMs;
       if (span <= 0) return previous.grapheme;
-      const t = (timeMs - previous.timeMs) / span;
-      return previous.grapheme + (current.grapheme - previous.grapheme) * t;
+      return (
+        previous.grapheme +
+        ((current.grapheme - previous.grapheme) * (timeMs - previous.timeMs)) / span
+      );
     }
     if (timeMs === current.timeMs) {
       // Of markers sharing the same timestamp, the last one counts.
@@ -548,16 +551,43 @@ export function evaluateSpeechScrub(options: {
   /** Length of the Voice Cue's span, and where it starts in the Line. */
   totalGraphemes: number;
   spanStart?: number;
+  lineGraphemes?: number;
 }): SpeechScrubEvaluation {
   const { cues, markers, timeMs, revealMode, totalGraphemes } = options;
   // Markers hold recording times and count from the start of the span. Cues count from the Line.
   const spanStart = options.spanStart ?? 0;
   const spanEnd = spanStart + totalGraphemes;
-  const voiceGrapheme = spanStart + revealPositionAtTime(markers, timeMs);
+  const lineEnd = options.lineGraphemes ?? spanEnd;
+  if (
+    !Number.isFinite(timeMs) ||
+    totalGraphemes <= 0 ||
+    spanEnd > lineEnd ||
+    markers.length < 2 ||
+    markers.some((marker, index) => {
+      const previous = markers[index - 1];
+      return (
+        marker.grapheme > totalGraphemes ||
+        (previous !== undefined &&
+          (marker.grapheme < previous.grapheme ||
+            marker.timeMs < previous.timeMs ||
+            (marker.timeMs === previous.timeMs && marker.grapheme === previous.grapheme)))
+      );
+    })
+  ) {
+    return {
+      timeMs,
+      revealMode,
+      revealedGrapheme: 0,
+      activeExpressionSpan: null,
+      baselineExpression: null,
+      activeExpressionId: null,
+      weight: 1,
+    };
+  }
+  const spanGrapheme = revealPositionAtTime(markers, timeMs);
+  const voiceGrapheme = spanStart + spanGrapheme;
   const revealedGrapheme =
-    revealMode === 'ordinary'
-      ? Math.max(spanStart, Math.min(spanEnd, Math.floor(voiceGrapheme)))
-      : spanEnd;
+    revealMode === 'ordinary' ? spanStart + Math.floor(spanGrapheme) : lineEnd;
 
   // Latest durable baseline point expression at or before the revealed position.
   let baselineExpression: DialogueLineCue | null = null;
@@ -567,8 +597,7 @@ export function evaluateSpeechScrub(options: {
     if (cue.kind !== 'speaker-expression' || cue.position.end !== undefined) continue;
     const order = cue.position.order ?? 0;
     if (
-      // Instant reveal shows the whole Line, so it also crosses cues after this span.
-      (revealMode !== 'ordinary' || cue.position.start <= revealedGrapheme) &&
+      cue.position.start <= revealedGrapheme &&
       (cue.position.start > baselinePos ||
         (cue.position.start === baselinePos && order >= baselineOrder))
     ) {
@@ -578,11 +607,17 @@ export function evaluateSpeechScrub(options: {
     }
   }
 
-  // Active temporary Expression span follows the Voice playhead position even in instant/click-ahead.
+  // A span crossing this Voice follows the recording. Other spans follow logical reveal.
   let activeExpressionSpan: DialogueLineCue | null = null;
   for (const cue of cues) {
-    if (cue.kind !== 'speaker-expression' || cue.position.end === undefined) continue;
-    if (voiceGrapheme >= cue.position.start && voiceGrapheme < cue.position.end) {
+    const { start, end } = cue.position;
+    if (cue.kind !== 'speaker-expression' || end === undefined || end > lineEnd) continue;
+    if (start < spanEnd && spanStart < end) {
+      if (start <= voiceGrapheme && voiceGrapheme < end) {
+        activeExpressionSpan = cue;
+        break;
+      }
+    } else if (!activeExpressionSpan && start <= revealedGrapheme && revealedGrapheme < end) {
       activeExpressionSpan = cue;
     }
   }
@@ -595,6 +630,7 @@ export function evaluateSpeechScrub(options: {
     activeExpressionSpan,
     baselineExpression,
     activeExpressionId: chosen && chosen.kind === 'speaker-expression' ? chosen.expressionId : null,
+    weight: chosen?.kind === 'speaker-expression' ? (chosen.weight ?? 1) : 1,
   };
 }
 

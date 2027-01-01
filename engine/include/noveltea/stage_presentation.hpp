@@ -222,6 +222,7 @@ struct RealizedStageFrame {
     std::map<core::StageOccurrenceId, StageSurfacePass> layout_surface_materials;
     std::map<StageSpriteKey, StageSpriteResource> sprites;
     std::map<StageSpriteKey, PreparedStageText> texts;
+    std::optional<std::size_t> fixed_text_graphemes = std::nullopt;
     std::map<core::StageOccurrenceId, PreparedStageModel> models;
     struct AmbientMotion {
         core::AmbientMotionEntryId entry;
@@ -579,6 +580,7 @@ public:
     focused_model_pose() const;
     [[nodiscard]] bool sample_focused_text_playback(std::uint64_t time_ms, bool seek, bool click,
                                                     bool reveal_complete = false);
+    [[nodiscard]] bool set_focused_text_graphemes(std::size_t revealed);
     [[nodiscard]] const core::RuntimeClockUpdate* fixed_clock() const noexcept
     {
         return m_fixed_sample && m_clock ? &*m_clock : nullptr;

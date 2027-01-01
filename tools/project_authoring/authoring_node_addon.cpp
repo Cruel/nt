@@ -1243,7 +1243,7 @@ napi_value call(napi_env env, napi_callback_info info)
             const auto locale = request.at("locale").as<std::string>();
             if ((subject != "stage" && subject != "composition" && subject != "room" &&
                  subject != "layout" && subject != "text-style" && subject != "model" &&
-                 subject != "material" && subject != "character") ||
+                 subject != "material" && subject != "character" && subject != "dialogue-speech") ||
                 id.empty() || id.size() > 256 || locale.size() > 256)
                 throw std::runtime_error("Invalid focused working subject, ID or locale.");
             std::set<std::string> input_owners;
@@ -1305,7 +1305,9 @@ napi_value call(napi_env env, napi_callback_info info)
                     : std::string{};
             const auto prepared = session.project->prepare_focused_working(
                 static_cast<std::uint64_t>(revision), subject, id, locale, input_owners, true,
-                sample_text);
+                sample_text,
+                subject == "dialogue-speech" ? preview_inputs.at("lineId").as<std::string>()
+                                             : std::string{});
             Json result = Json::object();
             result["accepted"] = prepared.accepted;
             result["error"] = prepared.error;

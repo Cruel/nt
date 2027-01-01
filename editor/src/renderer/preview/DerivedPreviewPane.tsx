@@ -95,7 +95,9 @@ export function focusedPreviewTarget(root: PreviewRootKey): PreviewTarget {
                     ? 'compositions'
                     : root.kind === 'text-style-preview'
                       ? 'typography'
-                      : 'rooms',
+                      : root.kind === 'dialogue-speech-preview'
+                        ? 'dialogues'
+                        : 'rooms',
     entityId: root.recordId,
     kind: root.kind.replace('-preview', ''),
   };
@@ -204,7 +206,8 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
       root?.kind === 'character-preview' ||
       root?.kind === 'material-preview' ||
       root?.kind === 'composition-preview' ||
-      root?.kind === 'text-style-preview'
+      root?.kind === 'text-style-preview' ||
+      root?.kind === 'dialogue-speech-preview'
         ? { ...(inputs as Record<string, unknown>), displayPreference: previewDisplay }
         : inputs,
     [inputs, previewDisplay, root?.kind],

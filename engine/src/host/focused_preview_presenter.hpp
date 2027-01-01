@@ -5,6 +5,7 @@
 
 #include "noveltea/core/stage_acoustics.hpp"
 #include "noveltea/assets/mandatory_asset_gate.hpp"
+#include "noveltea/core/displayed_text.hpp"
 #include "noveltea/core/editor_preview_contracts.hpp"
 #include "noveltea/core/feature_view.hpp"
 #include "noveltea/core/room_presentation_contracts.hpp"
@@ -210,6 +211,14 @@ public:
     }
 
 private:
+    struct FocusedDialogueSpeech {
+        core::DisplayedTextMap text;
+        std::shared_ptr<const core::CompiledProject> speaker_project;
+        std::shared_ptr<const core::SpatialDefinitions> definitions;
+        std::vector<core::RoomStageMount> mounts = {};
+        std::optional<std::pair<core::CharacterExpressionId, double>> expression = std::nullopt;
+    };
+
     struct FocusedState {
         FocusedContentOwnerState owner;
         std::uint64_t resource_stage_generation = 0;
@@ -227,6 +236,7 @@ private:
         core::editor::FocusedSpringBonePreview spring_bone_preview =
             core::editor::FocusedSpringBonePreview::Neutral;
         std::optional<FocusedCharacterAudition> character_audition;
+        std::optional<FocusedDialogueSpeech> dialogue_speech;
         std::optional<core::editor::TypedEditorStagePreviewDocument::HotspotFocus> hotspot_focus;
         bool static_only = false;
         std::set<assets::AssetCacheKey> leased_asset_keys;
@@ -234,7 +244,7 @@ private:
         std::vector<core::editor::FocusedEditorManifestProjection> manifest_resources;
         std::string manifest_resource_revision;
         std::uint64_t leased_source_generation = 0;
-        std::array<bool, 4> adapter_flags{};
+        std::array<bool, 5> adapter_flags{};
         std::map<core::StageNodeKey, std::vector<core::StageControllerAttachment>>
             controller_attachments;
 #if defined(NOVELTEA_ENABLE_EDITOR_VIEWPORT) && NOVELTEA_ENABLE_EDITOR_VIEWPORT
@@ -331,6 +341,14 @@ private:
         std::optional<core::RoomId> room = std::nullopt,
         std::optional<core::StageOccurrences> projected = std::nullopt,
         bool defer_script_environment = false);
+    [[nodiscard]] core::Result<std::unique_ptr<FocusedState>, core::Diagnostics>
+    prepare_dialogue_speech_state(
+        const core::editor::FocusedEditorDocumentRequest& request,
+        const core::editor::TypedEditorStagePreviewDocument& document,
+        std::vector<core::editor::TypedFocusedRoomLayoutDefinition>& mounted_layouts);
+    [[nodiscard]] bool
+    sample_dialogue_speech(const core::editor::FocusedPreviewSampleTimeRequest& request);
+    std::uint64_t m_dialogue_sample_revision = std::uint64_t{1} << 61;
     void release_state(FocusedState& state) noexcept;
     void
     supersede_candidate(std::unique_ptr<assets::MandatoryAssetRequestGroup>* handoff = nullptr);

@@ -5,15 +5,50 @@
 #include "noveltea/core/displayed_text.hpp"
 #include "noveltea/core/flow.hpp"
 #include "noveltea/core/line_voice_position.hpp"
+#include "noveltea/core/prepared_speech.hpp"
 
 #include <optional>
+#include <span>
 #include <string_view>
 
 namespace noveltea::core {
 
-class PreparedSpeech;
 class SessionState;
 struct PresentedTextState;
+
+enum class DialogueSpeechRevealMode {
+    Ordinary,
+    Instant,
+    ClickAhead
+};
+
+struct DialogueSpeechVoice {
+    std::uint64_t start = 0;
+    std::uint64_t end = 0;
+    std::uint32_t display_length = 0;
+    std::span<const RevealTimingMarker> markers;
+};
+
+struct PlacedDialogueExpression {
+    const compiled::DialogueSpeakerExpressionCue* cue;
+    DialogueCuePlacementInput placement;
+};
+
+struct DialogueSpeechSample {
+    std::size_t revealed_graphemes = 0;
+    const compiled::DialogueSpeakerExpressionCue* baseline = nullptr;
+    const compiled::DialogueSpeakerExpressionCue* span = nullptr;
+
+    [[nodiscard]] const compiled::DialogueSpeakerExpressionCue* expression() const noexcept
+    {
+        return span ? span : baseline;
+    }
+};
+
+[[nodiscard]] DialogueSpeechSample
+evaluate_dialogue_speech(const DisplayedTextMap& map, const DialogueSpeechVoice& voice,
+                         std::span<const PlacedDialogueExpression> expressions, double time_ms,
+                         DialogueSpeechRevealMode mode);
 
 [[nodiscard]] DialogueCueId dialogue_cue_id(const compiled::DialogueSemanticCue& cue);
 

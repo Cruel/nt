@@ -34,6 +34,7 @@ struct SpeechRealization {
     };
     std::vector<std::string> units;
     std::uint64_t start = 0; // of the cue span in the displayed Line
+    std::size_t line_length = 0;
     std::vector<Phrase> phrases;
     std::string display_fingerprint;
     std::string spoken_fingerprint;

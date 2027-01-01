@@ -4442,6 +4442,8 @@
     }
   },
   "speechWaveform": {
+    "revealMode": "Modo de revelação",
+    "dialoguePreviewFailed": "Não foi possível renderizar a prévia da fala do diálogo.",
     "visemes": {
       "previous": "Quadro-chave anterior",
       "next": "Próximo quadro-chave",

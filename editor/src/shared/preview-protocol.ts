@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { visemeKeyframeSchema } from './project-schema/authoring-speech';
+import { revealTimingMarkerSchema, visemeKeyframeSchema } from './project-schema/authoring-speech';
 import {
   previewPlayerHandleSchema,
   previewPlayerOperationSchema,
@@ -49,7 +49,7 @@ export {
 import { shaderVariantSchema, type ShaderVariant } from './shader-variants';
 import { compiledCompositionSchemas } from './project-schema/authoring-composition-contract';
 import type { StageNodeWire } from './project-schema/compiled-project';
-import { entityIdPattern } from './project-schema/authoring-common';
+import { entityIdPattern, entityIdSchema } from './project-schema/authoring-common';
 import {
   isAssetProfilerWirePayload,
   isCanonicalUnsignedDecimal,
@@ -1880,6 +1880,38 @@ const focusedSpeechAuditionSchema = z
   .refine(({ keyframes }) => keyframes.length < 2 || keyframes[0]!.timeMs < keyframes[1]!.timeMs);
 export type FocusedSpeechAudition = z.infer<typeof focusedSpeechAuditionSchema>;
 
+const scrubBoundary = z.number().int().min(0).max(0xffffffff);
+const dialogueSpeechScrubSchema = z
+  .object({
+    voice: z
+      .object({
+        start: scrubBoundary,
+        length: scrubBoundary,
+        markers: z
+          .array(revealTimingMarkerSchema.omit({ locked: true }))
+          .min(2)
+          .max(65_536),
+      })
+      .strict()
+      .nullable(),
+    expressions: z
+      .array(
+        z
+          .object({
+            id: entityIdSchema,
+            start: scrubBoundary,
+            end: scrubBoundary.optional(),
+          order: z.number().int().nonnegative().safe(),
+            expressionId: entityIdSchema,
+            weight: z.number().min(0).max(1),
+          })
+          .strict(),
+      )
+      .max(65_536),
+  })
+  .strict();
+export type FocusedDialogueSpeechScrub = z.infer<typeof dialogueSpeechScrubSchema>;
+
 export type EditorToPreviewMessage =
   | { version: 1; type: 'play'; requestId: string }
   | { version: 1; type: 'stop'; requestId: string }
@@ -2082,6 +2114,7 @@ export type EditorToPreviewMessage =
       revealMode?: 'ordinary' | 'instant' | 'click-ahead';
       videoTargetNodePath?: string[];
       speechAudition?: FocusedSpeechAudition;
+      dialogueSpeechScrub?: FocusedDialogueSpeechScrub;
     }
   | ({
       version: 1;
@@ -3925,6 +3958,7 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
             'revealMode',
             'videoTargetNodePath',
             'speechAudition',
+            'dialogueSpeechScrub',
           ].includes(key),
         ) &&
         (value.speechAudition === undefined ||
@@ -3933,6 +3967,13 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
             value.textPlaybackAction === undefined &&
             value.revealMode === undefined &&
             focusedSpeechAuditionSchema.safeParse(value.speechAudition).success)) &&
+        (value.dialogueSpeechScrub === undefined ||
+          (value.sampleTimeMs !== null &&
+            value.speechAudition === undefined &&
+            value.videoTargetNodePath === undefined &&
+            value.textPlaybackAction === undefined &&
+            value.revealMode !== undefined &&
+            dialogueSpeechScrubSchema.safeParse(value.dialogueSpeechScrub).success)) &&
         (value.textPlaybackAction === undefined ||
           (value.sampleTimeMs !== null &&
             value.videoTargetNodePath === undefined &&

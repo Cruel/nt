@@ -2,6 +2,7 @@ import { admitNativeRendererCommandFixture } from '../test-support/native-acknow
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useEffect } from 'react';
 import { DialogueEditor } from '@/editors/dialogues/DialogueEditor';
 import { projectEdits } from '@/commands/project-editing';
 import { saveActiveSaveUnit } from '@/project/project-save-coordinator';
@@ -22,6 +23,13 @@ import { defaultLayoutData } from '../../shared/project-schema/authoring-layouts
 import { defaultDialogueData } from '../../shared/project-schema/authoring-dialogues';
 import { defaultStageData } from '../../shared/project-schema/authoring-spatial';
 import { holdFirstNativeProjectPatch } from '../test-support/native-acknowledged-command-fixture';
+import type {
+  AppliedPreviewDocumentResult,
+  PreviewRootKey,
+} from '../../shared/focused-preview-contracts';
+import type { PreviewHostLease } from '@/preview/preview-host-pool';
+
+const speechHost = vi.hoisted(() => ({ sample: vi.fn(), release: vi.fn() }));
 
 vi.mock('@xyflow/react', () => ({
   Background: () => <div data-testid="xyflow-background" />,
@@ -59,15 +67,49 @@ vi.mock('@xyflow/react', () => ({
 vi.mock('@/preview/DerivedPreviewPane', () => ({
   DerivedPreviewPane: ({
     previewDocument,
+    root,
+    hostPolicy,
+    onLease,
+    onFocusedDocumentApplied,
   }: {
-    previewDocument: { kind: string; data: { selectedBlockId?: string | null } };
-  }) => (
-    <div
-      data-kind={previewDocument.kind}
-      data-selected-block={previewDocument.data.selectedBlockId ?? ''}
-      data-testid="dialogue-derived-preview"
-    />
-  ),
+    previewDocument?: { kind: string; data: { selectedBlockId?: string | null } };
+    root?: PreviewRootKey;
+    hostPolicy?: string;
+    onLease?: (lease: PreviewHostLease | null) => void;
+    onFocusedDocumentApplied?: (result: AppliedPreviewDocumentResult) => void;
+  }) => {
+    useEffect(() => {
+      if (!root) return;
+      const lease = {
+        send: (
+          command: (controller: { setFocusedPreviewSampleTime: typeof speechHost.sample }) => void,
+        ) => Promise.resolve(command({ setFocusedPreviewSampleTime: speechHost.sample })),
+      } as unknown as PreviewHostLease;
+      onLease?.(lease);
+      onFocusedDocumentApplied?.({
+        disposition: 'applied',
+        projectInstanceId: 'fixture',
+        kind: root.kind,
+        recordId: root.recordId,
+        revision: `sha256:${'0'.repeat(64)}`,
+        resourceStageGeneration: 1,
+        sampleGeneration: 9,
+      });
+      return () => {
+        onLease?.(null);
+        speechHost.release();
+      };
+    }, [onFocusedDocumentApplied, onLease, root]);
+    return root ? (
+      <div data-testid="dialogue-speech-preview" data-policy={hostPolicy} />
+    ) : (
+      <div
+        data-kind={previewDocument?.kind}
+        data-selected-block={previewDocument?.data.selectedBlockId ?? ''}
+        data-testid="dialogue-derived-preview"
+      />
+    );
+  },
 }));
 
 vi.mock('@/components/source/SourceEditor', () => ({
@@ -168,6 +210,82 @@ describe('DialogueEditor', () => {
       expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
     });
     expect(read()).toMatchObject({ camera: { terminal: ['close'] } });
+  });
+
+  it('pairs a voiced Line waveform with a resident speech preview and releases it on close', async () => {
+    speechHost.sample.mockClear();
+    speechHost.release.mockClear();
+    const project = createAuthoringProject();
+    const data = defaultDialogueData('Intro');
+    const block = data.blocks[0]!;
+    if (block.type !== 'sequence' || block.segments[0]?.type !== 'line')
+      throw new Error('Expected default Dialogue line.');
+    block.segments[0].cues.push({
+      id: 'read',
+      kind: 'voice',
+      position: { start: 0, order: 0 },
+      asset: { $ref: { collection: 'assets', id: 'read' } },
+      pausePolicy: 'gameplay',
+      gain: 1,
+      pan: 0,
+      waitForCompletion: false,
+      skipBehavior: 'stop',
+    });
+    project.assets.read = {
+      id: 'read',
+      label: 'Reading',
+      data: {
+        kind: 'audio',
+        source: { type: 'project-file', path: 'audio/read.wav' },
+        imageMetadata: null,
+        aliases: [],
+      },
+    };
+    project.dialogues.intro = { id: 'intro', label: 'Intro', data };
+    admitNativeRendererCommandFixture(project);
+    const view = render(<DialogueEditor tab={tab} />);
+    expect(screen.getByTestId('dialogue-derived-preview')).toHaveAttribute(
+      'data-kind',
+      'dialogue-preview',
+    );
+    expect(screen.getByTestId('dialogue-speech-preview')).toHaveAttribute(
+      'data-policy',
+      'dedicated-while-active',
+    );
+    await waitFor(() =>
+      expect(speechHost.sample).toHaveBeenLastCalledWith(
+        9,
+        expect.any(Number),
+        0,
+        undefined,
+        undefined,
+        'ordinary',
+        undefined,
+        { voice: null, expressions: [] },
+      ),
+    );
+    const waveform = within(screen.getByTestId('speech-waveform-editor'));
+    const user = userEvent.setup();
+    await user.click(waveform.getByRole('combobox', { name: 'Reveal mode' }));
+    await user.click(screen.getByRole('option', { name: 'Click-ahead' }));
+    const lane = waveform.getByRole('slider', { name: 'Scrub speech playhead' });
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 80));
+    fireEvent.pointerDown(lane, { button: 0, clientX: 40 });
+    fireEvent.pointerUp(lane, { button: 0, clientX: 40 });
+    await waitFor(() =>
+      expect(speechHost.sample).toHaveBeenLastCalledWith(
+        9,
+        expect.any(Number),
+        400,
+        undefined,
+        undefined,
+        'click-ahead',
+        undefined,
+        { voice: null, expressions: [] },
+      ),
+    );
+    view.unmount();
+    expect(speechHost.release).toHaveBeenCalledTimes(1);
   });
 
   it('adds and edits a Model Clip cue without losing the cue identity or scheduling', async () => {

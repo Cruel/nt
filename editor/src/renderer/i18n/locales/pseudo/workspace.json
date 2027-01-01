@@ -4395,6 +4395,8 @@
     }
   },
   "speechWaveform": {
+    "revealMode": "[Řéṽéáļ ɱóðé]",
+    "dialoguePreviewFailed": "[Çóúļð ñóţ řéñðéř ţĥé Ďíáļóğúé šþééçĥ þřéṽíéŵ.]",
     "visemes": {
       "previous": "⟦Previous keyframe⟧",
       "next": "⟦Next keyframe⟧",

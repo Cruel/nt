@@ -17,7 +17,8 @@ bool is_argument_name(std::string_view name)
 }
 
 // Replaces placeholders with one noncharacter each and resolves brace escapes.
-std::string atomize_arguments(std::string_view source, bool& found)
+std::string atomize_arguments(std::string_view source, bool& found,
+                              std::string_view atom = kMessageArgumentAtom)
 {
     std::string output;
     found = false;
@@ -32,7 +33,7 @@ std::string atomize_arguments(std::string_view source, bool& found)
             const auto close = source.find('}', index + 1);
             if (close != std::string_view::npos &&
                 is_argument_name(source.substr(index + 1, close - index - 1))) {
-                output += kMessageArgumentAtom;
+                output += atom;
                 found = true;
                 index = close + 1;
                 continue;
@@ -70,6 +71,12 @@ bool message_has_arguments(std::string_view source)
     bool found = false;
     (void)atomize_arguments(source, found);
     return found;
+}
+
+std::string authored_message_preview_text(std::string_view source)
+{
+    bool found = false;
+    return atomize_arguments(source, found, "…");
 }
 
 RichTextDocument authored_message_document(std::string_view source, bool has_arguments,

@@ -1059,7 +1059,8 @@ Result<PresentationActorModel, Diagnostics> resolve_focused_character_model(
 Result<std::vector<StageCastVisual>, Diagnostics>
 build_stage_cast_visuals(const CompiledProject& project, const runtime::RuntimeWorld& world,
                          const SessionState& state, const PresentationOwner& owner,
-                         std::span<const RoomStageResolveDraft> resolved_stages)
+                         std::span<const RoomStageResolveDraft> resolved_stages,
+                         const StageCastExpressionSample* expression_sample)
 {
     std::vector<StageCastVisual> result;
     Diagnostics diagnostics;
@@ -1080,28 +1081,33 @@ build_stage_cast_visuals(const CompiledProject& project, const runtime::RuntimeW
                     &compiled::CharacterPresentationProfile::id);
                 if (profile == character->profiles.end())
                     continue;
+                const auto* sample =
+                    expression_sample && expression_sample->character == cast.character
+                        ? expression_sample
+                        : nullptr;
                 PresentationLoweringDraft cast_draft;
                 append_actor(
                     project, world,
-                    ActorSource{stage_cast_actor_key(mount.stage, cast.id),
-                                cast.character,
-                                profile->id,
-                                cast.pose_id.value_or(profile->default_pose_id),
-                                cast.expression_id.value_or(character->defaults.expression_id),
-                                cast.appearance_id ? cast.appearance_id
-                                                   : character->defaults.appearance_id,
-                                cast.idle_id ? cast.idle_id : character->defaults.idle_id,
-                                {},
-                                std::nullopt,
-                                std::nullopt,
-                                0,
-                                character_state->enabled,
-                                character_state->visible,
-                                true,
-                                false,
-                                false,
-                                normalize_room_stage_mount(*spatial, owner, mount.slot).owner,
-                                cast.expression_weight},
+                    ActorSource{
+                        stage_cast_actor_key(mount.stage, cast.id),
+                        cast.character,
+                        profile->id,
+                        cast.pose_id.value_or(profile->default_pose_id),
+                        sample ? sample->expression
+                               : cast.expression_id.value_or(character->defaults.expression_id),
+                        cast.appearance_id ? cast.appearance_id : character->defaults.appearance_id,
+                        cast.idle_id ? cast.idle_id : character->defaults.idle_id,
+                        {},
+                        std::nullopt,
+                        std::nullopt,
+                        0,
+                        character_state->enabled,
+                        character_state->visible,
+                        true,
+                        false,
+                        false,
+                        normalize_room_stage_mount(*spatial, owner, mount.slot).owner,
+                        sample ? sample->weight : cast.expression_weight},
                     cast_draft, diagnostics);
                 if (!cast_draft.actors.empty())
                     result.push_back({mount.slot, cast.node, std::move(cast_draft.actors.front())});

@@ -4800,6 +4800,7 @@ std::string ProjectSession::speech_text(std::uint64_t expected_revision,
     for (const auto& unit : text->units)
         value["units"].push_back(unit);
     value["spanStart"] = text->start;
+    value["lineLength"] = text->line_length;
     value["displayFingerprint"] = text->display_fingerprint;
     value["spokenFingerprint"] = text->spoken_fingerprint;
     value["recordingFingerprint"] = recording;

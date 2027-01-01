@@ -1,3 +1,4 @@
+#include <noveltea/core/dialogue_cues.hpp>
 #include <noveltea/core/prepared_speech.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -39,6 +40,65 @@ void put(std::vector<std::byte>& bytes, std::size_t offset, std::uint32_t value)
 }
 
 } // namespace
+
+TEST_CASE("Dialogue speech scrubs sample displayed text and Expressions without a session")
+{
+    const auto map =
+        DisplayedTextMap::identity("ab[say=\"telephone\"]cd[/say]efghij", TextMarkup::ActiveText);
+    REQUIRE(map.realized_length() == 10);
+    const compiled::DialogueSpeakerExpressionCue calm{
+        DialogueCueId::create("calm-cue").value(),
+        {},
+        CharacterExpressionId::create("neutral").value()};
+    const compiled::DialogueSpeakerExpressionCue smile{
+        DialogueCueId::create("smile-cue").value(),
+        {},
+        CharacterExpressionId::create("smile").value(),
+        0.6};
+    const compiled::DialogueSpeakerExpressionCue angry{
+        DialogueCueId::create("angry-cue").value(),
+        {},
+        CharacterExpressionId::create("angry").value()};
+    const compiled::DialogueSpeakerExpressionCue tail{DialogueCueId::create("tail-cue").value(),
+                                                      {},
+                                                      CharacterExpressionId::create("tail").value(),
+                                                      0.4};
+    const std::array cues{
+        PlacedDialogueExpression{&calm, {DialogueCuePlacementKind::SpeakerExpression, 0}},
+        PlacedDialogueExpression{&smile, {DialogueCuePlacementKind::SpeakerExpression, 3, 7}},
+        PlacedDialogueExpression{&angry, {DialogueCuePlacementKind::SpeakerExpression, 8}}};
+    const std::array markers{RevealTimingMarker{2000, 0}, RevealTimingMarker{3000, 5}};
+    const std::array next_markers{RevealTimingMarker{250, 0}, RevealTimingMarker{550, 1}};
+    const std::array next_cues{
+        cues[0], cues[1], cues[2],
+        PlacedDialogueExpression{&tail, {DialogueCuePlacementKind::SpeakerExpression, 9, 10}}};
+    const DialogueSpeechVoice voice{4, 9, 5, markers};
+    const auto sample = [&](double time_ms, DialogueSpeechRevealMode mode) {
+        return evaluate_dialogue_speech(map, voice, cues, time_ms, mode);
+    };
+    using Mode = DialogueSpeechRevealMode;
+    for (const auto mode : {Mode::Ordinary, Mode::Instant, Mode::ClickAhead}) {
+        const auto first = sample(2400, mode);
+        CHECK(first.revealed_graphemes == (mode == Mode::Ordinary ? 6 : 10));
+        CHECK(first.baseline == (mode == Mode::Ordinary ? &calm : &angry));
+        CHECK(first.span == &smile);
+        REQUIRE(first.expression());
+        CHECK(first.expression()->expression_weight == 0.6);
+        const auto later = sample(3000, mode);
+        CHECK(later.span == nullptr);
+        CHECK(later.expression() == &angry);
+        CHECK(sample(2000, mode).span == &smile);
+        CHECK(sample(2400, mode).expression() == first.expression());
+        const auto next =
+            evaluate_dialogue_speech(map, {9, 10, 1, next_markers}, next_cues, 250, mode);
+        CHECK(next.revealed_graphemes == (mode == Mode::Ordinary ? 9 : 10));
+        CHECK(next.baseline == &angry);
+        CHECK(next.expression() == &tail);
+        const auto stale = evaluate_dialogue_speech(map, {4, 9, 4, markers}, cues, 2400, mode);
+        CHECK(stale.revealed_graphemes == 0);
+        CHECK(stale.expression() == nullptr);
+    }
+}
 
 TEST_CASE("prepared speech survives a round trip and finds tracks by exact identity")
 {

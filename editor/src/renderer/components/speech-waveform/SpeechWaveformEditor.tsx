@@ -21,7 +21,13 @@ import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
-import { Select, SelectItem } from '@/components/ui/select';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import { buildJsonPointer, getJsonAtPointer, hasJsonAtPointer } from '@/project/json-pointer';
@@ -42,6 +48,7 @@ import type {
 } from '../../../shared/project-schema/authoring-speech';
 import type { NativeSpeechText } from '../../../main/services/native-authoring-worker-contract';
 import type { CuePosition } from '../../../shared/project-schema/displayed-text';
+import type { FocusedDialogueSpeechScrub } from '../../../shared/preview-protocol';
 import {
   audioWaveformResources,
   calculateAudioPeaks,
@@ -129,7 +136,7 @@ export interface SpeechWaveformEditorProps {
   /** Optional stale-track discard handler. */
   onDiscardTrack?: () => Promise<boolean> | boolean;
   /** Deterministic scrub callback for focused preview hosts (no side effects). */
-  onScrub?: (evaluation: SpeechScrubEvaluation) => void;
+  onScrub?: (evaluation: SpeechScrubEvaluation, working: FocusedDialogueSpeechScrub) => void;
   ownerTabId?: string;
   renderVisemes?: (position: SpeechWaveformPosition) => ReactNode;
   headerExtra?: ReactNode;
@@ -321,6 +328,38 @@ export function SpeechWaveformEditor({
         : cues,
     [cues, dragCuePosition],
   );
+  const movingVoiceBoundary =
+    dragCuePosition?.cueId === trackKey.voiceCue &&
+    (dragCuePosition.position.start !== spanStart ||
+      (dragCuePosition.position.end ?? speechText?.lineLength) !== spanStart + totalGraphemes);
+  const workingMarkers =
+    track && speechText && !stale && !movingVoiceBoundary ? visibleMarkers : EMPTY_MARKERS;
+  const lineGraphemes = speechText?.lineLength ?? 0;
+  const workingScrub = useMemo<FocusedDialogueSpeechScrub>(
+    () => ({
+      voice: workingMarkers.length
+        ? {
+            start: spanStart,
+            length: totalGraphemes,
+            markers: workingMarkers.map(({ timeMs, grapheme }) => ({ timeMs, grapheme })),
+          }
+        : null,
+      expressions: effectiveCues.flatMap((cue) =>
+        cue.kind === 'speaker-expression'
+          ? [
+              {
+                id: cue.id,
+                ...cue.position,
+                order: cue.position.order ?? 0,
+                expressionId: cue.expressionId,
+                weight: cue.weight ?? 1,
+              },
+            ]
+          : [],
+      ),
+    }),
+    [effectiveCues, spanStart, totalGraphemes, workingMarkers],
+  );
   const projectedCues = useMemo(
     () => projectCueRanges(effectiveCues, visibleMarkers, spanStart, durationMs),
     [durationMs, effectiveCues, spanStart, visibleMarkers],
@@ -330,18 +369,27 @@ export function SpeechWaveformEditor({
     () =>
       evaluateSpeechScrub({
         cues: effectiveCues,
-        markers: visibleMarkers,
-        timeMs: playheadMs,
+        markers: workingMarkers,
+        timeMs: Math.round(playheadMs),
         revealMode,
         totalGraphemes,
         spanStart,
+        lineGraphemes,
       }),
-    [effectiveCues, playheadMs, revealMode, spanStart, totalGraphemes, visibleMarkers],
+    [
+      effectiveCues,
+      lineGraphemes,
+      playheadMs,
+      revealMode,
+      spanStart,
+      totalGraphemes,
+      workingMarkers,
+    ],
   );
 
   useEffect(() => {
-    onScrub?.(scrubEvaluation);
-  }, [onScrub, scrubEvaluation]);
+    if (active) onScrub?.(scrubEvaluation, workingScrub);
+  }, [active, onScrub, scrubEvaluation, workingScrub]);
 
   function stopAudition() {
     const active = auditionRef.current;
@@ -779,8 +827,12 @@ export function SpeechWaveformEditor({
     }
   }
 
-  const revealedText = units.slice(0, scrubEvaluation.revealedGrapheme - spanStart).join('');
-  const unrevealedText = units.slice(scrubEvaluation.revealedGrapheme - spanStart).join('');
+  const revealedInSpan = Math.max(
+    0,
+    Math.min(totalGraphemes, scrubEvaluation.revealedGrapheme - spanStart),
+  );
+  const revealedText = units.slice(0, revealedInSpan).join('');
+  const unrevealedText = units.slice(revealedInSpan).join('');
 
   return (
     <section
@@ -1044,11 +1096,20 @@ export function SpeechWaveformEditor({
             value={revealMode}
             onValueChange={(value) => setRevealMode(value as SpeechRevealMode)}
           >
-            <SelectItem value="ordinary">{t('speechWaveform.revealModes.ordinary')}</SelectItem>
-            <SelectItem value="instant">{t('speechWaveform.revealModes.instant')}</SelectItem>
-            <SelectItem value="click-ahead">
-              {t('speechWaveform.revealModes.clickAhead')}
-            </SelectItem>
+            <SelectTrigger aria-label={t('speechWaveform.revealMode')}>
+              <SelectValue>
+                {t(
+                  `speechWaveform.revealModes.${revealMode === 'click-ahead' ? 'clickAhead' : revealMode}`,
+                )}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="ordinary">{t('speechWaveform.revealModes.ordinary')}</SelectItem>
+              <SelectItem value="instant">{t('speechWaveform.revealModes.instant')}</SelectItem>
+              <SelectItem value="click-ahead">
+                {t('speechWaveform.revealModes.clickAhead')}
+              </SelectItem>
+            </SelectContent>
           </Select>
         </div>
       </div>
@@ -1286,7 +1347,7 @@ export function SpeechWaveformEditor({
         </div>
         <div className="flex flex-wrap items-center gap-2 text-[11px]">
           <Badge variant="outline" className="font-mono text-[10px]">
-            {scrubEvaluation.revealedGrapheme - spanStart}/{totalGraphemes}
+            {revealedInSpan}/{totalGraphemes}
           </Badge>
           {scrubEvaluation.activeExpressionId && (
             <Badge

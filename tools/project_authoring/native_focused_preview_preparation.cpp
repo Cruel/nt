@@ -4,6 +4,7 @@
 #include "pseudo_localization.hpp"
 
 #include "material_semantics.hpp"
+#include "localization_semantics.hpp"
 #include "native_authoring_resources.hpp"
 #include "native_authoring_messages.hpp"
 #include "native_compiled_project.hpp"
@@ -15,6 +16,7 @@
 #include "source_authority.hpp"
 
 #include <noveltea/core/editor_runtime_protocol.hpp>
+#include <noveltea/core/displayed_text.hpp>
 #include <noveltea/core/feature_contract_graph.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/core/rich_text.hpp>
@@ -704,7 +706,26 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             throw Failure(6, "Cannot establish private focused resource directories.");
         auto project = json_access::parse(snapshot.project_json).value();
         const bool standalone_model = options.subject == "model";
-        const bool character = options.subject == "character";
+        const bool dialogue_speech = options.subject == "dialogue-speech";
+        Json dialogue_text = Json::null();
+        std::string dialogue_text_path;
+        std::string speaker_id;
+        if (dialogue_speech) {
+            const auto& block =
+                project.at("dialogues").at(options.id).at("data").at("blocks").at(0);
+            const auto& line = block.at("segments").at(0);
+            if (!interactive || line.at("id") != options.dialogue_line)
+                throw Failure(4, "Focused Dialogue speech does not match its admitted Line.");
+            dialogue_text = line.at("text");
+            dialogue_text_path = "/dialogues/" + options.id + "/data/blocks/@" +
+                                 block.at("id").as<std::string>() + "/segments/@" +
+                                 options.dialogue_line + "/text";
+            if (!line.at("speaker").is_null())
+                speaker_id = line.at("speaker").at("$ref").at("id").as<std::string>();
+            project.erase("dialogues");
+        }
+        const auto character_id = dialogue_speech ? speaker_id : options.id;
+        const bool character = options.subject == "character" || !speaker_id.empty();
         const bool animation = options.subject == "animation";
         const bool composition = options.subject == "composition";
         const bool standalone_layout = options.subject == "layout";
@@ -816,19 +837,20 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                  : standalone_layout ? "layouts"
                                  : room              ? "rooms"
                                                      : "stages";
-        if (text_style ? (!project.contains("typography") ||
-                          !project.at("typography").at("styles").contains(options.id) ||
-                          options.camera || options.motion)
-                       : ((!animation && !composition && !standalone_layout && !room &&
-                           !standalone_model && !material_preview && options.subject != "stage") ||
-                          !project.contains(collection) ||
-                          // A Controller's admitted script references can
-                          // bring other Stages into the pinned closure.
-                          // Mount only the exact requested Stage below.
-                          (animation && project.at(collection).size() != 1) ||
-                          !project.at(collection).contains(local_id) ||
-                          (options.subject != "stage" && options.camera) ||
-                          (!animation && options.motion)))
+        if (!dialogue_speech &&
+            (text_style ? (!project.contains("typography") ||
+                           !project.at("typography").at("styles").contains(options.id) ||
+                           options.camera || options.motion)
+                        : ((!animation && !composition && !standalone_layout && !room &&
+                            !standalone_model && !material_preview && options.subject != "stage") ||
+                           !project.contains(collection) ||
+                           // A Controller's admitted script references can
+                           // bring other Stages into the pinned closure.
+                           // Mount only the exact requested Stage below.
+                           (animation && project.at(collection).size() != 1) ||
+                           !project.at(collection).contains(local_id) ||
+                           (options.subject != "stage" && options.camera) ||
+                           (!animation && options.motion))))
             throw Failure(4, "Focused source snapshot does not match the requested subject.");
         // This is a private projection of the admitted working snapshot. Never
         // apply the Focus draft to the ProjectSession or its source files.
@@ -1156,7 +1178,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             project["bootstrapModule"] = Json::object(
                 {{"$ref", Json::object({{"collection", "scripts"}, {"id", bootstrap}})}});
             const auto effective =
-                effective_focused_authoring_record(project, "characters", options.id);
+                effective_focused_authoring_record(project, "characters", character_id);
             const auto& data = effective.at("data");
             const auto& defaults = data.at("defaults");
             const auto profile_id =
@@ -1187,7 +1209,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             if (!gaze_override.is_null() || !vrma_override.is_null() ||
                 !options.expression_weights.is_null())
                 override_character(options.id, profile_id, pose_id, expression_id);
-            if (interactive && !world)
+            if (interactive && !world && !dialogue_speech)
                 throw Failure(4, "Native Character audition requires a model-3d Profile.");
             if (options.character_idle &&
                 !contains_id((data.contains("idles") ? data.at("idles") : Json(Json::array())),
@@ -1261,7 +1283,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 {{"id", "preview-actor"},
                  {"node", Json::array({"actor-anchor"})},
                  {"character", Json::object({{"$ref", Json::object({{"collection", "characters"},
-                                                                    {"id", options.id}})}})},
+                                                                    {"id", character_id}})}})},
                  {"condition", Json::object({{"kind", "always"}})},
                  {"profileId", profile_id},
                  {"poseId", pose_id},
@@ -2101,6 +2123,63 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                                            {"height", h * 0.5}})},
                                   {"alignment", "center"}})}})})}})});
         }
+        const auto dialogue_text_stage =
+            room && dialogue_speech
+                ? (options.id == "speech-text" ? "speech-text-overlay" : "speech-text")
+                : options.id;
+        if (dialogue_speech) {
+            const auto& source = dialogue_text.at("source");
+            const auto& ids = presentation_project.at("localization").at("structuredMessageIds");
+            const auto stable = json_access::value_or(
+                ids, dialogue_text_path,
+                authoring::native_localization_structured_message_id(dialogue_text_path));
+            if (source.at("kind") == "lua-expression") {
+                dialogue_text["source"] = Json::object({{"kind", "inline"}, {"text", ""}});
+            } else if (source.at("kind") != "inline" || messages.ids.contains(stable)) {
+                dialogue_text = lower_authoring_text(presentation_project, messages, dialogue_text,
+                                                     dialogue_text_path);
+                const auto message = dialogue_text.at("source").at("id");
+                for (auto& catalog : compiled_localization.at("catalogs").array_range())
+                    for (auto& entry : catalog.at("entries").array_range()) {
+                        if (entry.at("messageId") != message || !entry.contains("arguments"))
+                            continue;
+                        entry["value"] = entry.contains("pattern")
+                                             ? std::string{}
+                                             : core::authored_message_preview_text(
+                                                   entry.at("value").as<std::string>());
+                        entry.erase("arguments");
+                        entry.erase("pattern");
+                    }
+            } else {
+                const auto literal = source.at("text").as<std::string>();
+                if (core::message_has_arguments(literal))
+                    dialogue_text["source"]["text"] = core::authored_message_preview_text(literal);
+            }
+            const double w = reference.at("width").as<double>();
+            const double h = reference.at("height").as<double>();
+            if (!spatial.contains("stages"))
+                spatial["stages"] = Json::array();
+            spatial["stages"].push_back(Json::object(
+                {{"id", dialogue_text_stage},
+                 {"space", "canvas-2d"},
+                 {"nodes",
+                  Json::array(
+                      {Json::object(
+                           {{"id", "preview-camera"},
+                            {"camera", Json::object({{"projection", "canvas-2d"},
+                                                     {"referenceSize", Json::array({w, h})}})}}),
+                       Json::object(
+                           {{"id", "preview-text"},
+                            {"text",
+                             Json::object(
+                                 {{"content", dialogue_text},
+                                  {"bounds",
+                                   Json::object({{"x", w * 0.1},
+                                                 {"y", h * (character ? 0.75 : 0.25)},
+                                                 {"width", w * 0.8},
+                                                 {"height", h * (character ? 0.25 : 0.5)}})},
+                                  {"alignment", "center"}})}})})}}));
+        }
         Json effective_materials = Json::object();
         const authoring::AuthoringRecordResolver resolve =
             [&](std::string_view family, std::string_view id) -> std::optional<std::string> {
@@ -2537,7 +2616,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             data["previewInputs"]["springBonePreview"] = *options.spring_bone_preview;
         if (project.contains("typography"))
             data["typography"] = lower_typography(project.at("typography"));
-        if (text_style && interactive && options.text_playback)
+        if ((text_style && interactive && options.text_playback) || dialogue_speech)
             data["textStylePlayback"] = true;
         if (!options.hotspot_focus.is_null() &&
             !options.hotspot_focus.at("selectedRegion").is_null())
@@ -2639,14 +2718,19 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             data["mounts"] = Json::array();
         if (room && spatial.contains("roomStageMounts") &&
             spatial.at("roomStageMounts").contains(focused_room_id)) {
-            data["roomStageMounts"] = spatial.at("roomStageMounts");
+            if (!dialogue_speech)
+                data["roomStageMounts"] = spatial.at("roomStageMounts");
             for (const auto& mount :
                  spatial.at("roomStageMounts").at(focused_room_id).array_range())
                 data["mounts"].push_back(Json::object(
                     {{"slotId", mount.at("slotId")}, {"stageId", mount.at("stage").at("id")}}));
         }
+        if (room && dialogue_speech)
+            data["mounts"].push_back(
+                Json::object({{"slotId", "speech-text"}, {"stageId", dialogue_text_stage}}));
+        const bool room_stack = standalone_layout || (room && !dialogue_speech);
         auto typed = core::editor::decode_editor_stage_preview_document_text(
-            json_access::dump(data), {}, composition, standalone_layout || room);
+            json_access::dump(data), {}, composition, room_stack);
         if (!typed)
             throw Failure(4, diagnostic_message(typed.error()));
         const auto* focused_stage =
@@ -2917,6 +3001,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             } else {
                 roots = room_visual_roots(initial_room_project, focused_room_id);
             }
+            if (dialogue_speech)
+                roots.emplace_back(checked_id<core::StageId>(dialogue_text_stage));
             const auto closure = graph.value().runtime_demand(roots);
             if (!closure)
                 throw Failure(4, diagnostic_message(closure.error()));
@@ -3220,7 +3306,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         if (!prepared_videos.empty())
             data["preparedVideos"] = std::move(prepared_videos);
         auto projected = core::editor::decode_editor_stage_preview_document_text(
-            json_access::dump(data), {}, composition, standalone_layout || room);
+            json_access::dump(data), {}, composition, room_stack);
         if (!projected)
             throw Failure(4, diagnostic_message(projected.error()));
 
@@ -3251,7 +3337,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             data["previewInputs"] = Json::object(
                 {{"character",
                   Json::object(
-                      {{"characterId", options.id},
+                      {{"characterId", character_id},
                        {"project", std::move(initial_room_project)},
                        {"gestureId", options.character_gesture ? Json(*options.character_gesture)
                                                                : Json(nullptr)},
@@ -3342,7 +3428,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                           {"applySequence", 1},
                           {"projectInstanceId", source_revision},
                           {"resourceStageGeneration", 1},
-                          {"kind", character && interactive          ? "character-preview"
+                          {"kind", dialogue_speech                   ? "dialogue-speech-preview"
+                                   : character && interactive        ? "character-preview"
                                    : room                            ? "room-preview"
                                    : standalone_layout               ? "layout-preview"
                                    : composition                     ? "composition-preview"
@@ -3475,14 +3562,15 @@ jsoncons::json prepare_editor_focused_working(std::string_view request_text,
         if (options.shader_variant != "glsl-330" && options.shader_variant != "essl-300" &&
             options.shader_variant != "metal")
             throw Failure(4, "Unsupported focused Shader variant.");
-        const auto family = options.subject == "stage"         ? "stages/"
-                            : options.subject == "composition" ? "compositions/"
-                            : options.subject == "layout"      ? "layouts/"
-                            : options.subject == "room"        ? "rooms/"
-                            : options.subject == "model"       ? "assets/"
-                            : options.subject == "material"    ? "materials/"
-                            : options.subject == "character"   ? "characters/"
-                                                               : "";
+        const auto family = options.subject == "stage"             ? "stages/"
+                            : options.subject == "composition"     ? "compositions/"
+                            : options.subject == "layout"          ? "layouts/"
+                            : options.subject == "room"            ? "rooms/"
+                            : options.subject == "model"           ? "assets/"
+                            : options.subject == "material"        ? "materials/"
+                            : options.subject == "character"       ? "characters/"
+                            : options.subject == "dialogue-speech" ? "dialogues/"
+                                                                   : "";
         const auto owns_subject =
             snapshot.inline_stage_origin
                 ? options.subject == "stage" &&
@@ -3493,6 +3581,10 @@ jsoncons::json prepare_editor_focused_working(std::string_view request_text,
         if (!owns_subject)
             throw Failure(4, "Focused request does not match its admitted graph root.");
         const auto& inputs = object(preview, "previewInputs");
+        if (options.subject == "dialogue-speech") {
+            options.dialogue_line = string(inputs, "lineId");
+            options.editor_sample_time_ms = 0;
+        }
         if (options.subject == "character") {
             if (string(inputs, "characterId") != options.id)
                 throw Failure(4, "Character preview must match its owning record.");
@@ -3599,7 +3691,8 @@ jsoncons::json prepare_editor_focused_working(std::string_view request_text,
                 !options.model_audition.contains("sourceRevision"))
                 throw Failure(4, "Invalid Model audition request.");
         }
-        if (options.subject != "layout" && options.subject != "room") {
+        if (options.subject != "layout" && options.subject != "room" &&
+            options.subject != "dialogue-speech") {
             if (!inputs.contains("sampleTimeMs"))
                 throw Failure(4, "Focused sample time is missing.");
             if (!inputs.at("sampleTimeMs").is_null())

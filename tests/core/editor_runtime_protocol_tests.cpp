@@ -182,6 +182,52 @@ TEST_CASE("Focused speech audition admits only bounded working keyframes",
     CHECK_FALSE(decode());
 }
 
+TEST_CASE("Focused Dialogue scrubs admit working markers and Expression placements",
+          "[editor-protocol][dialogue-speech]")
+{
+    auto request = noveltea::core::json_access::parse(R"({
+        "protocol":"noveltea.focused-preview-sample-time",
+        "protocolVersion":1,"generation":4,"requestSeq":1,"sampleTimeMs":300,
+        "revealMode":"click-ahead",
+        "dialogueSpeechScrub":{
+            "voice":{"start":4,"length":5,"markers":[
+                {"timeMs":200,"grapheme":0},{"timeMs":500,"grapheme":5}
+            ]},
+            "expressions":[{"id":"cue","start":3,"end":7,"order":0,
+                            "expressionId":"smile","weight":0.6}]
+        }
+    })")
+                       .value();
+    const auto decode = [&] {
+        return decode_focused_preview_sample_time_request_text(
+            noveltea::core::json_access::dump(request));
+    };
+    const auto decoded = decode();
+    REQUIRE(decoded);
+    REQUIRE(decoded.value().dialogue_speech_scrub);
+    const auto& scrub = *decoded.value().dialogue_speech_scrub;
+    REQUIRE(scrub.voice);
+    REQUIRE(scrub.expressions.size() == 1);
+    CHECK(scrub.voice->start == 4);
+    CHECK(scrub.voice->markers.size() == 2);
+    CHECK(scrub.expressions.front().position.end == 7);
+    CHECK(scrub.expressions.front().expression_weight == 0.6);
+    auto stale = request;
+    stale["dialogueSpeechScrub"]["voice"] = jsoncons::json::null();
+    REQUIRE(
+        decode_focused_preview_sample_time_request_text(noveltea::core::json_access::dump(stale)));
+    SECTION("Requires a reveal mode") { request.erase("revealMode"); }
+    SECTION("Cannot target a video")
+    {
+        request["videoTargetNodePath"] = jsoncons::json::array({"clip"});
+    }
+    SECTION("Rejects invalid expression intensity")
+    {
+        request["dialogueSpeechScrub"]["expressions"][0]["weight"] = 1.1;
+    }
+    CHECK_FALSE(decode());
+}
+
 TEST_CASE("Focused Controller commands admit typed inputs only for Play",
           "[editor-protocol][stage][controller]")
 {

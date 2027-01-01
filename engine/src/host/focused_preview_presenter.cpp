@@ -4,6 +4,7 @@
 
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/core/data_asset.hpp"
+#include "noveltea/core/dialogue_cues.hpp"
 #include "noveltea/core/editor_runtime_protocol.hpp"
 #include "noveltea/presentation/room_presentation.hpp"
 #include "noveltea/presentation/room_stage_projection.hpp"
@@ -3990,6 +3991,210 @@ bool FocusedPreviewPresenter::control_simulation(
     return true;
 }
 
+namespace {
+
+core::Result<core::StageOccurrences, core::Diagnostics> project_dialogue_speaker(
+    const core::CompiledProject& project, const core::SpatialDefinitions& definitions,
+    const std::vector<core::RoomStageMount>& mounts, const core::StageOccurrences& previous,
+    const core::RoomId& room_id, const core::StageCastExpressionSample* expression)
+{
+    using Result = core::Result<core::StageOccurrences, core::Diagnostics>;
+    auto session = core::SessionState::create(project);
+    if (!session)
+        return Result::failure(std::move(session).error());
+    runtime::RuntimeWorld world(project, session.value());
+    const core::PresentationOwner owner =
+        core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)};
+    const auto& stage = project.spatial()->stages.begin()->second;
+    const core::RoomStageResolveDraft draft{
+        stage.id, mounts.front().slot, {}, {stage.cast.front().id}};
+    auto cast = core::build_stage_cast_visuals(project, world, session.value(), owner,
+                                               std::span{&draft, 1}, expression);
+    if (!cast)
+        return Result::failure(std::move(cast).error());
+    const core::PresentationLoweringDraft presentation;
+    const core::RoomStageSource source{.owner = owner,
+                                       .room = room_id,
+                                       .definition = project.find_room(room_id),
+                                       .presentation = presentation,
+                                       .overlays = {},
+                                       .mounts = mounts,
+                                       .stage_drafts = std::span{&draft, 1},
+                                       .stage_cast = cast.value()};
+    return core::RoomStageProjection::prepare(previous, project, world, session.value(), {source},
+                                              definitions);
+}
+
+} // namespace
+
+core::Result<std::unique_ptr<FocusedPreviewPresenter::FocusedState>, core::Diagnostics>
+FocusedPreviewPresenter::prepare_dialogue_speech_state(
+    const core::editor::FocusedEditorDocumentRequest& request,
+    const core::editor::TypedEditorStagePreviewDocument& document,
+    std::vector<core::editor::TypedFocusedRoomLayoutDefinition>& mounted_layouts)
+{
+    using Result = core::Result<std::unique_ptr<FocusedState>, core::Diagnostics>;
+    const auto invalid = [] {
+        return Result::failure({error("editor_preview.dialogue_speech_invalid",
+                                      "Invalid focused Dialogue speech document.")});
+    };
+    const auto& speaker = document.character_preview;
+    const auto count = speaker ? 2u : 1u;
+    if (request.static_only || request.room_adapter || request.composition_adapter ||
+        !document.text_style_playback || document.sample_time_ms != 0 || document.controllers ||
+        !document.layouts.empty() || !document.definitions->compositions.empty() ||
+        document.definitions->stages.size() != count || document.mounts.size() != count ||
+        document.model_preview_fades ||
+        document.spring_bone_preview != core::editor::FocusedSpringBonePreview::Neutral)
+        return invalid();
+    const auto unadmitted_node = [](const core::StageNode& node) {
+        return !node.children.empty() || node.composition || !node.motion.empty() ||
+               node.attachments.size() > 1;
+    };
+    const auto text = document.definitions->stages.find(document.mounts.back().stage);
+    if (text == document.definitions->stages.end() ||
+        text->second.space != core::StageSpace::Canvas2D || !text->second.cast.empty() ||
+        text->second.nodes.size() != 2 ||
+        std::ranges::any_of(text->second.nodes, unadmitted_node) ||
+        text->second.nodes.front().attachments.size() != 1 ||
+        text->second.nodes.back().attachments.size() != 1 ||
+        !std::holds_alternative<core::Camera>(text->second.nodes.front().attachments.front()))
+        return invalid();
+    const auto* attachment =
+        std::get_if<core::StageText>(&text->second.nodes.back().attachments.front());
+    if (!attachment)
+        return invalid();
+    const auto& content = attachment->content;
+    std::optional<core::DisplayedTextMap> map;
+    if (const auto* literal = std::get_if<core::InlineText>(&content.source))
+        map = core::DisplayedTextMap::identity(literal->value, content.markup);
+    else if (const auto* message = std::get_if<core::MessageRef>(&content.source);
+             message && document.localization) {
+        const core::MessageRealizer realizer(*document.localization);
+        map = core::DisplayedTextMap::message(
+            realizer, {message->id, document.localization->default_locale, {}, content.markup});
+    }
+    if (!map)
+        return invalid();
+
+    FocusedDialogueSpeech dialogue{.text = std::move(*map),
+                                   .speaker_project = speaker ? speaker->project : nullptr,
+                                   .definitions = document.definitions};
+    std::optional<core::StageOccurrences> projected;
+    if (speaker) {
+        const auto room = core::RoomId::create(request.record_id);
+        const auto* spatial = speaker->project->spatial();
+        if (!room || !speaker->project->find_room(room.value()) || !spatial ||
+            spatial->stages.size() != 1 || !spatial->compositions.empty() || speaker->gesture ||
+            speaker->speech_level)
+            return invalid();
+        const auto stage = spatial->stages.find(document.mounts.front().stage);
+        const auto actor_stage = document.definitions->stages.find(document.mounts.front().stage);
+        if (stage == spatial->stages.end() || stage->second.cast.size() != 1 ||
+            stage->second.cast.front().character != speaker->character ||
+            stage->first == text->first || actor_stage == document.definitions->stages.end())
+            return invalid();
+        const auto& actor_nodes = actor_stage->second.nodes;
+        if (actor_nodes.size() < 2 || actor_nodes.size() > 4 ||
+            std::ranges::any_of(actor_nodes, [&](const auto& node) {
+                return unadmitted_node(node) ||
+                       (!node.attachments.empty() &&
+                        !std::holds_alternative<core::Camera>(node.attachments.front()) &&
+                        !std::holds_alternative<core::Light>(node.attachments.front()));
+            }))
+            return invalid();
+        for (const auto& mount : document.mounts)
+            dialogue.mounts.push_back({mount.slot, mount.stage});
+        auto result = project_dialogue_speaker(*dialogue.speaker_project, *dialogue.definitions,
+                                               dialogue.mounts, m_committed.occurrences,
+                                               room.value(), nullptr);
+        if (!result)
+            return Result::failure(std::move(result).error());
+        projected = std::move(result).value();
+    }
+    auto prepared =
+        prepare_stage_state(request, document, mounted_layouts, std::nullopt, std::move(projected));
+    if (prepared)
+        prepared.value()->dialogue_speech = std::move(dialogue);
+    return prepared;
+}
+
+bool FocusedPreviewPresenter::sample_dialogue_speech(
+    const core::editor::FocusedPreviewSampleTimeRequest& request)
+{
+    using Request = core::editor::FocusedPreviewSampleTimeRequest;
+    auto& state = m_committed;
+    auto& dialogue = *state.dialogue_speech;
+    if (!request.dialogue_speech_scrub || !request.sample_time_ms ||
+        *request.sample_time_ms > core::prepared_speech_max_duration_ms || !request.reveal_mode ||
+        request.text_playback_action != Request::TextPlaybackAction::Sample ||
+        request.video_target_node_path || request.speech_audition)
+        return false;
+
+    const auto& scrub = *request.dialogue_speech_scrub;
+    const core::compiled::CharacterDefinition* character = nullptr;
+    if (dialogue.speaker_project) {
+        const auto& stage = dialogue.speaker_project->spatial()->stages.begin()->second;
+        character = dialogue.speaker_project->find_character(stage.cast.front().character);
+    }
+    core::DialogueSpeechSample sample;
+    if (scrub.voice) {
+        std::vector<core::PlacedDialogueExpression> expressions;
+        if (character)
+            for (const auto& cue : scrub.expressions) {
+                if (std::ranges::find(character->expressions, cue.expression_id,
+                                      &core::compiled::CharacterExpression::id) ==
+                    character->expressions.end())
+                    continue;
+                expressions.push_back({&cue,
+                                       {core::DialogueCuePlacementKind::SpeakerExpression,
+                                        cue.position.start, cue.position.end, cue.position.order}});
+            }
+        const auto& voice = *scrub.voice;
+        const auto mode = *request.reveal_mode == Request::RevealMode::Ordinary
+                              ? core::DialogueSpeechRevealMode::Ordinary
+                          : *request.reveal_mode == Request::RevealMode::Instant
+                              ? core::DialogueSpeechRevealMode::Instant
+                              : core::DialogueSpeechRevealMode::ClickAhead;
+        sample = core::evaluate_dialogue_speech(
+            dialogue.text,
+            {voice.start, std::uint64_t{voice.start} + voice.length, voice.length, voice.markers},
+            expressions, *request.sample_time_ms, mode);
+    }
+    const auto* cue = sample.expression();
+    const auto expression =
+        cue ? std::optional(std::pair{cue->expression_id, cue->expression_weight}) : std::nullopt;
+    if (character && expression != dialogue.expression) {
+        const auto* frame = m_dependencies.stage.frame();
+        if (!frame || !state.snapshot)
+            return false;
+        const auto choice =
+            expression ? std::optional(core::StageCastExpressionSample{
+                             character->identity.id, expression->first, expression->second})
+                       : std::nullopt;
+        auto projected = project_dialogue_speaker(
+            *dialogue.speaker_project, *dialogue.definitions, dialogue.mounts, state.occurrences,
+            decoded_id<core::RoomId>(state.owner.record_id), choice ? &*choice : nullptr);
+        if (!projected)
+            return false;
+        auto publication = *state.snapshot;
+        publication.revision =
+            core::PresentationSnapshotRevision::from_number(++m_dialogue_sample_revision);
+        publication.stages =
+            std::make_shared<const core::StageSnapshot>(projected.value().snapshot());
+        if (!m_dependencies.stage.reconcile_focused_in_place(publication, frame->viewport,
+                                                             m_dependencies.admit_live_stage))
+            return false;
+        state.occurrences = std::move(projected).value();
+        state.snapshot = std::move(publication);
+        dialogue.expression = expression;
+        if (m_dependencies.world_presentation_changed)
+            m_dependencies.world_presentation_changed();
+    }
+    return m_dependencies.stage.set_focused_preview_sample_time(request.sample_time_ms) &&
+           m_dependencies.stage.set_focused_text_graphemes(sample.revealed_graphemes);
+}
+
 bool FocusedPreviewPresenter::set_sample_time(
     const core::editor::FocusedPreviewSampleTimeRequest& request)
 {
@@ -4004,6 +4209,15 @@ bool FocusedPreviewPresenter::set_sample_time(
         request.generation != state.sample_generation ||
         request.generation != m_latest_apply_sequence ||
         request.request_seq <= state.sample_request_seq)
+        return false;
+    if (state.dialogue_speech) {
+        if (!sample_dialogue_speech(request))
+            return false;
+        state.sample_request_seq = request.request_seq;
+        state.sample_time_ms = request.sample_time_ms;
+        return true;
+    }
+    if (request.dialogue_speech_scrub)
         return false;
     std::optional<core::SpeechVoiceSample> speech;
     if (request.speech_audition) {
@@ -4142,9 +4356,10 @@ bool FocusedPreviewPresenter::set_audio_audition(std::uint64_t generation,
     }
     const auto* frame = m_dependencies.stage.frame();
     auto& state = m_committed;
-    if (!frame || !frame->snapshot || state.static_only || state.hotspot_focus || !generation ||
-        generation != state.sample_generation || generation != m_latest_apply_sequence ||
-        !m_dependencies.controller_audio || !m_dependencies.enable_controller_audio)
+    if (!frame || !frame->snapshot || state.static_only || state.hotspot_focus ||
+        state.dialogue_speech || !generation || generation != state.sample_generation ||
+        generation != m_latest_apply_sequence || !m_dependencies.controller_audio ||
+        !m_dependencies.enable_controller_audio)
         return false;
     const core::MountedStageNode* selected = nullptr;
     if (occurrence)
@@ -4639,9 +4854,9 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
         request.resource_stage_generation == m_resource_generation && m_committed.snapshot &&
         !m_candidate && !m_non_room_candidate &&
         m_committed.owner.composition_adapter == request.composition_adapter &&
-        m_committed.adapter_flags == std::array{request.model_adapter, request.character_adapter,
-                                                request.text_style_adapter,
-                                                request.material_adapter};
+        m_committed.adapter_flags ==
+            std::array{request.model_adapter, request.character_adapter, request.text_style_adapter,
+                       request.material_adapter, request.dialogue_speech_adapter};
     const auto resource_signature =
         eligible_stage ? core::editor::focused_stage_resource_signature(request.data_json)
                        : std::string{};
@@ -4737,10 +4952,13 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                                "Focused inline Stage does not match its Room-owned identity.")});
             }
             if (decoded.value().text_style_playback &&
-                (!request.text_style_adapter || request.static_only))
+                ((!request.text_style_adapter && !request.dialogue_speech_adapter) ||
+                 request.static_only))
                 return PreparedResult::failure(
                     {error("editor_preview.invalid_text_playback",
                            "Interactive text playback is restricted to Text Style previews.")});
+            if (request.dialogue_speech_adapter)
+                return prepare_dialogue_speech_state(request, decoded.value(), mounted_layouts);
             if (request.character_adapter || decoded.value().character_preview) {
                 using Result = PreparedResult;
                 const auto invalid = [] {
@@ -5071,7 +5289,8 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
     prepared_state.manifest_resources = request.resources;
     prepared_state.manifest_resource_revision = request.resource_revision;
     prepared_state.adapter_flags = {request.model_adapter, request.character_adapter,
-                                    request.text_style_adapter, request.material_adapter};
+                                    request.text_style_adapter, request.material_adapter,
+                                    request.dialogue_speech_adapter};
     if (prepared_state.snapshot && prepared_state.snapshot->stages)
         prepared_state.controller_attachments =
             focused_controller_attachments(*prepared_state.snapshot->stages);
@@ -5577,6 +5796,10 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
         candidate.state.character_audition,
         candidate.state.spring_bone_preview == core::editor::FocusedSpringBonePreview::Live,
         workspace_viewport.has_value(), continue_playback);
+    if (world_result && candidate.state.dialogue_speech &&
+        !world_result.value()->set_focused_text_graphemes(0))
+        world_result = decltype(world_result)::failure({error(
+            "editor_preview.dialogue_speech_invalid", "Focused Dialogue text is unavailable.")});
     if (m_dependencies.bind_candidate_environment)
         m_dependencies.bind_candidate_environment(nullptr);
     if (world_result && m_dependencies.admit_stage) {

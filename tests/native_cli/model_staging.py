@@ -233,6 +233,16 @@ with tempfile.TemporaryDirectory(prefix="noveltea-model-staging-") as folder:
             "name": "Slide", "samplers": [{"input": 1, "output": 2}],
             "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}],
         }]
+        morph = struct.pack("<9f", 0, 0, 0, .5, 0, 0, 0, .25, 0)
+        (root / "mesh.bin").write_bytes(positions + times + values + morph)
+        animated["bufferViews"].append({"buffer": 0, "byteOffset": len(positions + times + values),
+                                        "byteLength": len(morph)})
+        animated["accessors"].append({"bufferView": 3, "componentType": 5126, "count": 3,
+                                       "type": "VEC3"})
+        animated["buffers"][0]["byteLength"] += len(morph)
+        animated["meshes"][0]["extras"] = {"targetNames": ["stretch"]}
+        animated["meshes"][0]["weights"] = [0]
+        animated["meshes"][0]["primitives"][0]["targets"] = [{"POSITION": 3}]
         source.write_text(json.dumps(animated), encoding="utf-8")
     base = [cli, "--json", "--project", project]
     imported = invoke([*base, "asset", "import", source])
@@ -348,6 +358,10 @@ data:
         - {{id: slide, label: Slide, clip: Slide, loopMode: once}}
   expressions:
     - {{id: neutral, label: Neutral, profiles: []}}
+    - id: stretch
+      label: Stretch
+      profiles:
+        - {{profileId: world, morphWeights: {{stretch: 1}}}}
   appearances:
     - id: hidden
       label: Hidden
@@ -400,6 +414,81 @@ data:
             env["NOVELTEA_CHARACTER_FOCUSED"] = str(witness)
             invoke(["xvfb-run", "-a", native_host, "[character-audition]"], json_output=False)
             env.pop("NOVELTEA_CHARACTER_FOCUSED")
+        (character_dir / "paper-hero.yaml").write_text("""id: paper-hero
+label: Paper Hero
+data:
+  displayName: Paper Hero
+  defaults: {profileId: paper, expressionId: neutral}
+  profiles:
+    - id: paper
+      label: Paper
+      kind: layered-2d
+      layers: [{id: body, label: Body, role: body}]
+      defaultPoseId: rest
+      poses:
+        - id: rest
+          label: Rest
+          layers:
+            - layerId: body
+              visual: {kind: image, image: red}
+              offset: {x: 0, "y": -6}
+              scale: 24
+  expressions:
+    - {id: neutral, label: Neutral, profiles: []}
+    - id: stretch
+      label: Stretch
+      profiles:
+        - profileId: paper
+          layers: [{layerId: body, visual: {kind: image, image: green}}]
+""", encoding="utf-8")
+        dialogue_dir = project / "records/dialogues"
+        dialogue_dir.mkdir(exist_ok=True)
+        dialogue = dialogue_dir / "speech.yaml"
+        dialogue.write_text("""id: speech
+label: Speech
+data:
+  displayName: Speech
+  entryBlockId: intro
+  blocks:
+    - id: intro
+      type: sequence
+      label: Intro
+      segments:
+        - id: model
+          type: line
+          speaker: audition-hero
+          text: {markup: active-text, text: 'ab[say="telephone"]cd[/say]efghij'}
+        - id: layered
+          type: line
+          speaker: paper-hero
+          text: {markup: active-text, text: 'ab[say="telephone"]cd[/say]efghij'}
+        - id: narration
+          type: line
+          text: {markup: active-text, text: 'ab[say="telephone"]cd[/say]efghij'}
+""", encoding="utf-8")
+        speech_args = [focused, "--dialogue-speech-witness", project, "dialogue-speech", "speech", "en"]
+        for line, character_id in (("model", "audition-hero"), ("layered", "paper-hero"), ("narration", None)):
+            witness = root / line
+            witness.mkdir()
+            result = invoke([*speech_args, witness], request={"lineId": line})
+            assert result["ok"], result
+            document = result["document"]
+            assert document["kind"] == "dialogue-speech-preview"
+            assert document["data"]["textStylePlayback"] and document["data"]["sampleTimeMs"] == 0
+            assert len(document["data"]["mounts"]) == (2 if character_id else 1)
+            if character_id:
+                assert document["data"]["previewInputs"]["character"]["characterId"] == character_id
+            else:
+                assert "previewInputs" not in document["data"]
+            assert not any(entry["kind"] in ("audio", "lua") for entry in document["resources"])
+            if native_host:
+                for index, entry in enumerate(document["resources"]):
+                    destination = witness / entry["logicalPath"].removeprefix("project:/")
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(witness / "__focused-prepared" / ("a" * 32) / str(index), destination)
+                env["NOVELTEA_DIALOGUE_SPEECH_FOCUSED"] = str(witness)
+                invoke(["xvfb-run", "-a", native_host, "[dialogue-speech-preview]"], json_output=False)
+                env.pop("NOVELTEA_DIALOGUE_SPEECH_FOCUSED")
         web = os.environ.get("NOVELTEA_MODEL_WASM_ROOT")
         if web:
             witness = root / "character-wasm"

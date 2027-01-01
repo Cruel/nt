@@ -58,10 +58,17 @@ struct StageCastVisual {
     PresentationActor actor;
 };
 
+struct StageCastExpressionSample {
+    CharacterId character;
+    CharacterExpressionId expression;
+    double weight;
+};
+
 [[nodiscard]] Result<std::vector<StageCastVisual>, Diagnostics>
 build_stage_cast_visuals(const CompiledProject& project, const runtime::RuntimeWorld& world,
                          const SessionState& state, const PresentationOwner& owner,
-                         std::span<const RoomStageResolveDraft> resolved_stages);
+                         std::span<const RoomStageResolveDraft> resolved_stages,
+                         const StageCastExpressionSample* expression_sample = nullptr);
 
 // Borrowed, already-resolved Room presentation. Explicit mounts replace the legacy Canvas.
 struct RoomStageSource {

@@ -2549,7 +2549,8 @@ decode_focused_editor_document_request_text(std::string_view request_text,
             result.kind = FocusedEditorDocumentKind::Stage;
         else if (*kind == "stage-preview" || *kind == "composition-preview" ||
                  *kind == "text-style-preview" || *kind == "model-preview" ||
-                 *kind == "material-preview" || *kind == "character-preview") {
+                 *kind == "material-preview" || *kind == "character-preview" ||
+                 *kind == "dialogue-speech-preview") {
             result.kind = FocusedEditorDocumentKind::Stage;
             result.room_adapter = false;
             result.composition_adapter = *kind == "composition-preview";
@@ -2557,6 +2558,7 @@ decode_focused_editor_document_request_text(std::string_view request_text,
             result.material_adapter = *kind == "material-preview";
             result.model_adapter = *kind == "model-preview";
             result.character_adapter = *kind == "character-preview";
+            result.dialogue_speech_adapter = *kind == "dialogue-speech-preview";
         } else
             diagnostics.push_back(error("editor_preview.invalid_kind",
                                         "Focused preview document kind is unsupported.", "/kind"));
@@ -3031,7 +3033,7 @@ decode_focused_preview_sample_time_request_text(std::string_view request_text,
     if (!decoder.object(document, "/",
                         {"protocol", "protocolVersion", "generation", "requestSeq", "sampleTimeMs",
                          "textPlaybackAction", "revealMode", "videoTargetNodePath",
-                         "speechAudition"}))
+                         "speechAudition", "dialogueSpeechScrub"}))
         return ResultType::failure(decoder.take_diagnostics());
     if (json_access::member_as<std::string>(document, "protocol") !=
             "noveltea.focused-preview-sample-time" ||
@@ -3130,6 +3132,81 @@ decode_focused_preview_sample_time_request_text(std::string_view request_text,
                     invalid();
                 request.speech_audition = std::move(result);
             }
+        }
+    }
+    if (const auto* scrub = json_access::member(document, "dialogueSpeechScrub")) {
+        const std::string path = "/dialogueSpeechScrub";
+        const auto invalid = [&] {
+            decoder.error(wire::k_code_type, "Invalid focused Dialogue speech scrub.", path);
+        };
+        const auto coordinate = [](const jsoncons::json& object, std::string_view name,
+                                   std::uint32_t maximum =
+                                       UINT32_MAX) -> std::optional<std::uint32_t> {
+            const auto* field = json_access::member(object, name);
+            const auto value = field ? nonnegative_integer(*field) : std::nullopt;
+            return value && *value <= maximum ? std::optional(static_cast<std::uint32_t>(*value))
+                                              : std::nullopt;
+        };
+        const auto* voice = json_access::member(*scrub, "voice");
+        const auto* expressions = json_access::member(*scrub, "expressions");
+        FocusedPreviewSampleTimeRequest::DialogueSpeechScrub result;
+        if (!request.sample_time_ms || !request.reveal_mode || action || request.speech_audition ||
+            json_access::member(document, "videoTargetNodePath") ||
+            !decoder.object(*scrub, path, {"voice", "expressions"}) || !voice || !expressions ||
+            !expressions->is_array() || expressions->size() > 65'536) {
+            invalid();
+        } else {
+            if (!voice->is_null()) {
+                const auto start = coordinate(*voice, "start");
+                const auto length = coordinate(*voice, "length");
+                const auto* markers = json_access::member(*voice, "markers");
+                if (!decoder.object(*voice, path, {"start", "length", "markers"}) || !start ||
+                    !length || !markers || !markers->is_array() || markers->size() < 2 ||
+                    markers->size() > prepared_speech_max_markers) {
+                    invalid();
+                } else {
+                    auto& track = result.voice.emplace();
+                    track.start = *start;
+                    track.length = *length;
+                    track.markers.reserve(markers->size());
+                    for (const auto& marker : markers->array_range()) {
+                        const auto time =
+                            coordinate(marker, "timeMs", prepared_speech_max_duration_ms);
+                        const auto grapheme = coordinate(marker, "grapheme", 1'000'000);
+                        if (!decoder.object(marker, path, {"timeMs", "grapheme"}) || !time ||
+                            !grapheme) {
+                            invalid();
+                            break;
+                        }
+                        track.markers.push_back({*time, *grapheme});
+                    }
+                }
+            }
+            result.expressions.reserve(expressions->size());
+            for (const auto& cue : expressions->array_range()) {
+                const auto id = DialogueCueId::create(
+                    json_access::member_as<std::string>(cue, "id").value_or(""));
+                const auto expression = CharacterExpressionId::create(
+                    json_access::member_as<std::string>(cue, "expressionId").value_or(""));
+                const auto start = coordinate(cue, "start");
+                const auto end = coordinate(cue, "end");
+                const auto* order_field = json_access::member(cue, "order");
+                const auto order = order_field ? nonnegative_integer(*order_field) : std::nullopt;
+                const auto* weight = json_access::member(cue, "weight");
+                const auto weight_value =
+                    weight && weight->is_number() ? weight->as<double>() : -1.0;
+                if (!decoder.object(cue, path,
+                                    {"id", "start", "end", "order", "expressionId", "weight"}) ||
+                    !id || !expression || !start || !order || *order > max_safe_integer ||
+                    (!end && json_access::member(cue, "end")) || !std::isfinite(weight_value) ||
+                    weight_value < 0 || weight_value > 1) {
+                    invalid();
+                    break;
+                }
+                result.expressions.push_back(
+                    {id.value(), {*start, *order, end}, expression.value(), weight_value});
+            }
+            request.dialogue_speech_scrub = std::move(result);
         }
     }
     if (const auto* target = json_access::member(document, "videoTargetNodePath")) {

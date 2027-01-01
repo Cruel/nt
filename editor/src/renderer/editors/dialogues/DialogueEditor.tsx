@@ -15,10 +15,13 @@ import {
 } from './DialogueInterruptsEditor';
 import { projectEdits } from '@/commands/project-editing';
 import { buildJsonPointer } from '@/project/json-pointer';
-import { recordSaveUnitId, speechSaveUnitId } from '@/project/save-unit-registry';
+import { recordSaveUnitId, SAVE_UNIT_IDS, speechSaveUnitId } from '@/project/save-unit-registry';
 import { useCommandStore } from '@/commands/command-store';
 import type { JsonValue } from '@/project/json-value';
-import { SpeechWaveformEditor } from '@/components/speech-waveform/SpeechWaveformEditor';
+import {
+  SpeechWaveformEditor,
+  type SpeechWaveformEditorProps,
+} from '@/components/speech-waveform/SpeechWaveformEditor';
 import {
   buildDiscardSpeechTrackPatches,
   buildReplaceSpeechSidecarPatches,
@@ -41,6 +44,10 @@ import { Switch } from '@/components/ui/switch';
 import { useTranslation } from 'react-i18next';
 import type { AuthoringEditorProject } from '@/editors/interactions/InteractionProgramEditor';
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
+import type { PreviewHostLease } from '@/preview/preview-host-pool';
+import { nextFocusedPreviewSampleSeq } from '@/preview/use-focused-preview-sample-time';
+import type { AppliedPreviewDocumentResult } from '../../../shared/focused-preview-contracts';
+import { effectiveLocalizationTarget } from '../../../shared/authoring-localization-workflow';
 import { useProjectStore } from '@/project/project-store';
 import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
 import { registerWorkbenchTargetHandler } from '@/workbench/workbench-navigation';
@@ -59,7 +66,7 @@ import {
   type SourceEditorViewStates,
   type WorkbenchTabStatePayload,
 } from '@/workbench/workbench-tab-state';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { parseCharacterData } from '../../../shared/project-schema/authoring-characters';
 import { isValidEntityId } from '../../../shared/project-schema/authoring-common';
 import {
@@ -425,6 +432,11 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
     { segmentId: null, anchor: 0, focus: 0 },
   );
   const [selectedCueId, setSelectedCueId] = useState<string | null>(null);
+  const [selectedVoice, setSelectedVoice] = useState<{
+    dialogueId: string;
+    lineId: string;
+    cueId: string;
+  } | null>(null);
   const [graphPositions, setGraphPositions] = useState<Record<string, { x: number; y: number }>>(
     () => defaultPositions(data.blocks),
   );
@@ -857,6 +869,12 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
     return cueSelection.segmentId === segment.id ? cueSelection : { anchor: 0, focus: 0 };
   }
 
+  function selectLineCue(line: DialogueLineSegment, cueId: string | null) {
+    setSelectedCueId(cueId);
+    if (cueId && line.cues.some((cue) => cue.kind === 'voice' && cue.id === cueId))
+      setSelectedVoice({ dialogueId: activeDialogueId, lineId: line.id, cueId });
+  }
+
   /** New cues land at the caret. Selected words become the span of a cue that supports one. */
   function newCuePosition(segment: DialogueLineSegment, kind: DialogueLineCue['kind']) {
     const { start, end } = selectionRange(lineCueSelection(segment));
@@ -931,7 +949,16 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
   async function renameCue(segmentId: string, oldId: string, newId: string): Promise<boolean> {
     if (newId === oldId) return true;
     const accepted = await renameIdentity(segmentId, newId, oldId);
-    if (accepted) setSelectedCueId(newId);
+    if (accepted) {
+      setSelectedCueId(newId);
+      setSelectedVoice((voice) =>
+        voice?.dialogueId === activeDialogueId &&
+        voice.lineId === segmentId &&
+        voice.cueId === oldId
+          ? { ...voice, cueId: newId }
+          : voice,
+      );
+    }
     return accepted;
   }
 
@@ -2545,7 +2572,7 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                         onSelectionChange={(selection) =>
                           setCueSelection({ ...selection, segmentId: activeSegment.id })
                         }
-                        onSelectCue={setSelectedCueId}
+                        onSelectCue={(id) => selectLineCue(activeSegment, id)}
                         onPlace={(cueId, position) =>
                           commitLineCues(
                             activeBlock,
@@ -2615,8 +2642,13 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                           cue.kind === 'voice' && Boolean(cue.asset?.$ref?.id),
                       );
                       if (voiceCues.length === 0) return null;
+                      const activeVoiceId =
+                        selectedVoice?.dialogueId === activeDialogueId &&
+                        selectedVoice.lineId === activeSegment.id
+                          ? selectedVoice.cueId
+                          : null;
                       const activeVoiceCue =
-                        voiceCues.find((cue) => cue.id === selectedCueId) ?? voiceCues[0]!;
+                        voiceCues.find((cue) => cue.id === activeVoiceId) ?? voiceCues[0]!;
                       const voiceAssetId = activeVoiceCue.asset.$ref.id;
                       const voiceAsset = project.assets[voiceAssetId];
                       const voiceAssetData = voiceAsset?.data as
@@ -2626,11 +2658,39 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                         projectDocument as { speech?: Record<string, SpeechSidecar> } | null
                       )?.speech;
                       const sidecar = speechMap?.[voiceAssetId];
+                      const localization = project.localization;
+                      const locale = localization.defaultLocale;
+                      const { source } = activeSegment.text;
+                      const messageId =
+                        source.kind === 'inline'
+                          ? localization.structuredMessageIds[
+                              buildJsonPointer([
+                                'dialogues',
+                                activeDialogueId,
+                                'data',
+                                'blocks',
+                                `@${activeBlock.id}`,
+                                'segments',
+                                `@${activeSegment.id}`,
+                                'text',
+                              ])
+                            ]
+                          : source.kind === 'localized'
+                            ? Object.entries(localization.messages).find(
+                                ([, message]) =>
+                                  message.kind === 'named' && message.key === source.key,
+                              )?.[0]
+                            : undefined;
+                      const translation = messageId
+                        ? effectiveLocalizationTarget(project, locale, messageId)
+                        : undefined;
+                      const target = translation?.target?.useSource ? null : translation?.target;
+                      const placements = target?.dialogueCues;
                       const trackKey = {
                         dialogue: activeDialogueId,
                         line: activeSegment.id,
                         voiceCue: activeVoiceCue.id,
-                        textLocale: project.localization.defaultLocale,
+                        textLocale: (target && translation?.locale) || localization.sourceLocale,
                       };
                       const track = sidecar?.revealTimingTracks.find((candidate) =>
                         sameSpeechTrackKey(candidate, trackKey),
@@ -2639,19 +2699,55 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                       const authoredDurationSeconds = voiceAssetData?.preview?.durationSeconds;
                       const saveUnitId = speechSaveUnitId(voiceAssetId);
                       return (
-                        <SpeechWaveformEditor
+                        <DialogueSpeechWaveform
+                          key={JSON.stringify([activeDialogueId, activeSegment.id, locale])}
+                          ownerTabId={tab.id}
+                          locale={locale}
                           sessionId={projectSessionId}
                           assetId={voiceAssetId}
                           assetLabel={voiceAsset?.label ?? voiceAssetId}
                           sidecar={sidecar}
                           trackKey={trackKey}
                           track={track}
-                          cues={activeSegment.cues}
+                          cues={
+                            placements
+                              ? activeSegment.cues.map((cue) => {
+                                  const placement = placements.find(({ id }) => id === cue.id);
+                                  return placement ? withCuePosition(cue, placement.position) : cue;
+                                })
+                              : activeSegment.cues
+                          }
                           cueStartMs={activeVoiceCue.startMs ?? 0}
                           authoredDurationSeconds={authoredDurationSeconds}
                           selectedCueId={selectedCueId}
-                          onSelectCue={setSelectedCueId}
-                          onCuePositionChange={(cueId, position) =>
+                          onSelectCue={(id) => selectLineCue(activeSegment, id)}
+                          onCuePositionChange={(cueId, position) => {
+                            if (placements && messageId && translation?.locale) {
+                              void executeCommand({
+                                type: 'project.applyPatch',
+                                label: t('cueText.commands.move'),
+                                payload: [
+                                  {
+                                    op: 'replace',
+                                    path: buildJsonPointer([
+                                      'localization',
+                                      'translations',
+                                      translation.locale,
+                                      messageId,
+                                      'dialogueCues',
+                                    ]),
+                                    value: placements.map((placement) =>
+                                      placement.id === cueId
+                                        ? { ...placement, position }
+                                        : placement,
+                                    ),
+                                  },
+                                ] as unknown as JsonValue,
+                                originSaveUnitId: SAVE_UNIT_IDS.localization,
+                                persistencePolicy: 'manual-save',
+                              });
+                              return;
+                            }
                             commitLineCues(
                               activeBlock,
                               activeSegment.id,
@@ -2659,8 +2755,8 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                                 cue.id === cueId ? withCuePosition(cue, position) : cue,
                               ),
                               t('cueText.commands.move'),
-                            )
-                          }
+                            );
+                          }}
                           onCommitTrack={async (nextTrack, label, recording) => {
                             const patches = buildUpsertSpeechTrackPatches({
                               assetId: voiceAssetId,
@@ -2717,7 +2813,9 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                             voiceCues.length > 1 ? (
                               <Select
                                 value={activeVoiceCue.id}
-                                onValueChange={(value) => setSelectedCueId(String(value))}
+                                onValueChange={(value) =>
+                                  selectLineCue(activeSegment, String(value))
+                                }
                               >
                                 {voiceCues.map((cue) => (
                                   <SelectItem key={cue.id} value={cue.id}>
@@ -2740,7 +2838,7 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                           'space-y-2 rounded border p-2',
                           selectedCueId === cue.id && 'border-ring',
                         )}
-                        onFocus={() => setSelectedCueId(cue.id)}
+                        onFocus={() => selectLineCue(activeSegment, cue.id)}
                       >
                         <div className="grid gap-2 @3xl:grid-cols-[1fr_7rem_7rem_7rem_auto]">
                           <Label>
@@ -4732,5 +4830,113 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
         </aside>
       </div>
     </div>
+  );
+}
+
+function DialogueSpeechWaveform({
+  locale,
+  ...props
+}: SpeechWaveformEditorProps & { ownerTabId: string; locale: string }) {
+  const { t } = useTranslation('workspace');
+  const { dialogue, line, voiceCue } = props.trackKey;
+  const [lease, setLease] = useState<PreviewHostLease | null>(null);
+  const [generation, setGeneration] = useState<number>();
+  const [failed, setFailed] = useState(false);
+  const root = useMemo(
+    () => ({ kind: 'dialogue-speech-preview', recordId: dialogue }) as const,
+    [dialogue],
+  );
+  const inputs = useMemo(() => ({ lineId: line, locale }), [line, locale]);
+  const sample = useRef<Parameters<NonNullable<SpeechWaveformEditorProps['onScrub']>> | undefined>(
+    undefined,
+  );
+  const schedule = useRef<(() => void) | null>(null);
+  const onScrub: NonNullable<SpeechWaveformEditorProps['onScrub']> = useCallback(
+    (evaluation, working) => {
+      sample.current = [evaluation, working];
+      schedule.current?.();
+    },
+    [],
+  );
+  const onLease = useCallback((next: PreviewHostLease | null) => {
+    setLease(next);
+    setGeneration(undefined);
+  }, []);
+  const onApplied = useCallback((result: AppliedPreviewDocumentResult) => {
+    if (result.disposition !== 'superseded') {
+      setGeneration(result.sampleGeneration);
+      setFailed(false);
+    }
+  }, []);
+  const onFailure = useCallback(() => setFailed(true), []);
+
+  useEffect(() => {
+    if (!lease || !generation) return;
+    let live = true;
+    let pending = false;
+    let lastSample: typeof sample.current;
+    const sendLatest = () => {
+      const current = sample.current;
+      if (!live || pending || !current || lastSample === current) return;
+      lastSample = current;
+      const [{ timeMs, revealMode }, working] = current;
+      pending = true;
+      void lease
+        .send((controller) =>
+          controller.setFocusedPreviewSampleTime(
+            generation,
+            nextFocusedPreviewSampleSeq(),
+            timeMs,
+            undefined,
+            undefined,
+            revealMode,
+            undefined,
+            working,
+          ),
+        )
+        .then(
+          () => {
+            if (live) setFailed(false);
+          },
+          () => {
+            if (live) setFailed(true);
+          },
+        )
+        .finally(() => {
+          pending = false;
+          sendLatest();
+        });
+    };
+    schedule.current = sendLatest;
+    sendLatest();
+    return () => {
+      live = false;
+      schedule.current = null;
+    };
+  }, [lease, generation]);
+
+  return (
+    <>
+      <SpeechWaveformEditor key={voiceCue} {...props} onScrub={onScrub} />
+      <div className="flex h-64 overflow-hidden rounded border bg-background">
+        <DerivedPreviewPane
+          ownerTabId={props.ownerTabId}
+          paneId="dialogue-speech-preview"
+          previewMode="stage"
+          hostPolicy="dedicated-while-active"
+          shortcutFrameMode="passive-preview"
+          root={root}
+          inputs={inputs}
+          onLease={onLease}
+          onFocusedDocumentApplied={onApplied}
+          onFocusedDocumentFailure={onFailure}
+        />
+      </div>
+      {failed && (
+        <p className="text-xs text-destructive" role="alert">
+          {t('speechWaveform.dialoguePreviewFailed')}
+        </p>
+      )}
+    </>
   );
 }

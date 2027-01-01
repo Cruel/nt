@@ -1,4 +1,7 @@
-import type { FocusedSpeechAudition } from '../../shared/preview-protocol';
+import type {
+  FocusedDialogueSpeechScrub,
+  FocusedSpeechAudition,
+} from '../../shared/preview-protocol';
 import type {
   FocusedSimulationCommand,
   FocusedSimulationState,
@@ -880,6 +883,7 @@ export function usePreviewTransport({
         videoTargetNodePath?: string[],
         revealMode?: 'ordinary' | 'instant' | 'click-ahead',
         speechAudition?: FocusedSpeechAudition,
+        dialogueSpeechScrub?: FocusedDialogueSpeechScrub,
       ) =>
         send({
           type: 'set-focused-preview-sample-time',
@@ -889,6 +893,7 @@ export function usePreviewTransport({
           ...(textPlaybackAction ? { textPlaybackAction } : {}),
           ...(revealMode ? { revealMode } : {}),
           ...(speechAudition ? { speechAudition } : {}),
+          ...(dialogueSpeechScrub ? { dialogueSpeechScrub } : {}),
           ...(videoTargetNodePath && videoTargetNodePath.length > 0 ? { videoTargetNodePath } : {}),
         }),
       applyStageTransformDelta: (delta: StageTransformDelta, applySequence: number) =>

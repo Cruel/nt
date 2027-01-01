@@ -4395,6 +4395,8 @@
     }
   },
   "speechWaveform": {
+    "revealMode": "Reveal mode",
+    "dialoguePreviewFailed": "Could not render the Dialogue speech preview.",
     "visemes": {
       "previous": "Previous keyframe",
       "next": "Next keyframe",

@@ -3093,11 +3093,10 @@ ProjectSession::GraphProof ProjectSession::semantic_graph_proof(std::uint64_t ex
     }
 }
 
-ProjectSession::FocusedWorkingPreparation
-ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::string_view subject,
-                                        std::string_view id, std::string_view locale,
-                                        const std::set<std::string>& input_owners,
-                                        bool interactive_editor, std::string_view sample_text)
+ProjectSession::FocusedWorkingPreparation ProjectSession::prepare_focused_working(
+    std::uint64_t expected_revision, std::string_view subject, std::string_view id,
+    std::string_view locale, const std::set<std::string>& input_owners, bool interactive_editor,
+    std::string_view sample_text, std::string_view dialogue_line)
 {
     FocusedWorkingPreparation result;
     result.working_revision = working_revision_;
@@ -3111,6 +3110,7 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
     };
     try {
         const bool text_style = subject == "text-style";
+        const bool dialogue_speech = subject == "dialogue-speech";
         const bool inline_stage = subject == "stage" && id.starts_with("room:");
         std::string source_id(id);
         std::string inline_local;
@@ -3126,6 +3126,7 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                                        : inline_stage             ? "rooms"
                                        : subject == "model"       ? "assets"
                                        : subject == "character"   ? "characters"
+                                       : dialogue_speech          ? "dialogues"
                                        : subject == "material"    ? "materials"
                                        : subject == "stage"       ? "stages"
                                        : subject == "animation"   ? "animations"
@@ -3273,6 +3274,54 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
         // Project text settings are an explicit static presentation root;
         // entrypoint, gameplay bootstrap and unrelated shell Layouts are not.
         result.owners.insert(text_style ? "typography" : collection + "/" + source_id);
+        const auto dialogue_owner = dialogue_speech ? "dialogues/" + source_id : std::string{};
+        std::optional<Json> dialogue_record;
+        std::string dialogue_text_path;
+        if (dialogue_speech) {
+            const auto record = normalized_record(dialogue_owner, admission_error);
+            if (!record)
+                return reject(admission_error);
+            for (const auto& block : record->at("data").at("blocks").array_range()) {
+                if (member_string(block, "type") != "sequence")
+                    continue;
+                for (const auto& line : block.at("segments").array_range()) {
+                    if (member_string(line, "type") != "line" ||
+                        member_string(line, "id") != dialogue_line)
+                        continue;
+                    if (dialogue_record)
+                        return reject("Focused Dialogue Line identity is ambiguous.");
+                    const auto speaker_field = [](const Json& value, const char* key) {
+                        return value.contains(key) && !value.at(key).is_null() ? &value.at(key)
+                                                                               : nullptr;
+                    };
+                    const auto* speaker_ref = speaker_field(line, "speaker");
+                    if (!speaker_ref)
+                        speaker_ref = speaker_field(block, "defaultSpeaker");
+                    if (!speaker_ref)
+                        speaker_ref = speaker_field(record->at("data"), "defaultSpeaker");
+                    const auto speaker = speaker_ref ? ref_id(*speaker_ref) : std::string{};
+                    if (!speaker.empty())
+                        result.owners.insert("characters/" + speaker);
+                    dialogue_text_path = record_pointer(dialogue_owner) + "/data/blocks/@" +
+                                         escape_pointer(member_string(block, "id")) +
+                                         "/segments/@" + escape_pointer(dialogue_line) + "/text";
+                    dialogue_record = *record;
+                    auto& data = dialogue_record->at("data");
+                    const auto selected =
+                        Json::object({{"id", dialogue_line},
+                                      {"type", "line"},
+                                      {"text", line.at("text")},
+                                      {"speaker", speaker_ref ? *speaker_ref : Json::null()}});
+                    data = Json::object(
+                        {{"blocks",
+                          Json::array({Json::object({{"id", block.at("id")},
+                                                     {"type", "sequence"},
+                                                     {"segments", Json::array({selected})}})})}});
+                }
+            }
+            if (!dialogue_record)
+                return reject("Focused Dialogue Line does not exist.");
+        }
         if (!deleted_records_.contains("typography") &&
             (records_.contains("typography") || validation_records_.contains("typography")))
             result.owners.insert("typography");
@@ -3496,6 +3545,8 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                 return reject(admission_error);
         for (std::size_t i = 0; i < pending.size(); ++i) {
             const auto owner = pending[i];
+            if (owner == dialogue_owner)
+                continue;
             // Only the Stage mounts of a chosen Room context are presented.
             const bool room_context =
                 subject == "stage" && owner.starts_with("rooms/") && input_owners.contains(owner);
@@ -3727,7 +3778,7 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
         const auto scan = [&](const auto& self, const Json& value,
                               const std::string& path) -> void {
             if (value.is_object()) {
-                if (path.ends_with("/text/content") &&
+                if ((path.ends_with("/text/content") || path == dialogue_text_path) &&
                     member_string(value, "markup") == "active-text" && value.contains("source")) {
                     const auto& source = value.at("source");
                     const auto kind = member_string(source, "kind");
@@ -3781,6 +3832,10 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
         }
         if (text_style)
             add_text_resources(sample_text);
+        if (dialogue_record)
+            scan(scan,
+                 dialogue_record->at("data").at("blocks").at(0).at("segments").at(0).at("text"),
+                 dialogue_text_path);
         if (!admission_error.empty())
             return reject(admission_error);
         for (auto i = first_new_owner; i < pending.size(); ++i)
@@ -3862,6 +3917,8 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
             const auto record_id = owner.substr(split + 1);
             auto record = query_records.contains(owner) ? query_records.at(owner)
                                                         : Json::parse(state->normalized_json);
+            if (owner == dialogue_owner)
+                record = *dialogue_record;
             if (inline_record && owner == inline_owner) {
                 paths.insert("records/" + owner + ".yaml");
                 if (!project.contains("stages"))
@@ -4044,6 +4101,10 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                         return reject("Incomplete focused text source: " + incomplete);
         }
         const auto in_scope = [&](const Diagnostic& diagnostic) {
+            if (dialogue_speech &&
+                (within(diagnostic.path, record_pointer(dialogue_owner)) ||
+                 diagnostic.source_path == "records/" + dialogue_owner + ".yaml"))
+                return within(diagnostic.path, dialogue_text_path);
             for (const auto& [owner, _] : query_records) {
                 const auto prefix = record_pointer(owner);
                 if (within(diagnostic.path, prefix))

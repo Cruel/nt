@@ -2609,7 +2609,9 @@ int main(int argc, char** argv)
             std::cout << noveltea::core::json_access::dump(reply);
             return 0;
         }
-        if ((argc == 6 || argc == 7) && std::string_view(argv[1]) == "--model-audition-witness") {
+        if ((argc == 6 || argc == 7) &&
+            (std::string_view(argv[1]) == "--model-audition-witness" ||
+             std::string_view(argv[1]) == "--dialogue-speech-witness")) {
             Fixture fixture(fs::canonical(argv[2]));
             const auto root = fixture.directory / "project";
             const std::string input{std::istreambuf_iterator<char>(std::cin),
@@ -2618,13 +2620,15 @@ int main(int argc, char** argv)
             std::string error;
             auto session = authoring::ProjectSession::open_editor(root, error);
             require(session != nullptr, error);
+            const bool speech = std::string_view(argv[3]) == "dialogue-speech";
+            const auto line = speech ? request.at("lineId").as<std::string>() : std::string{};
             const auto snapshot =
-                session->prepare_focused_working(0, argv[3], argv[4], argv[5], {}, true);
+                session->prepare_focused_working(0, argv[3], argv[4], argv[5], {}, true, {}, line);
             require(snapshot.accepted, snapshot.error);
             cli::FocusedStageOptions options{.id = argv[4], .request_id = "model-audition-witness"};
             options.subject = argv[3];
             options.locale = snapshot.locale;
-            options.shader_variant = argc == 7 ? "essl-300" : "glsl-330";
+            options.shader_variant = argc == 7 && !speech ? "essl-300" : "glsl-330";
             options.context = cli::FocusedPreparationContext::InteractiveEditor;
             if (options.subject == "composition")
                 options.space = "world-3d";
@@ -2654,6 +2658,9 @@ int main(int argc, char** argv)
                 if (request.contains("speechPreviewLevel"))
                     options.character_speech_preview =
                         request.at("speechPreviewLevel").as<double>();
+            } else if (speech) {
+                options.dialogue_line = line;
+                options.editor_sample_time_ms = 0;
             } else {
                 options.model_audition = request;
             }
@@ -2685,7 +2692,7 @@ int main(int argc, char** argv)
                 }
             }
             const auto after =
-                session->prepare_focused_working(0, argv[3], argv[4], argv[5], {}, true);
+                session->prepare_focused_working(0, argv[3], argv[4], argv[5], {}, true, {}, line);
             require(after.accepted && snapshot.project_json == after.project_json,
                     "Model audition must not mutate the working source.");
             std::cout << noveltea::core::json_access::dump(result);

@@ -390,6 +390,33 @@ describe('preview protocol validation', () => {
       ],
     };
     expect(isEditorToPreviewMessage({ ...command, speechAudition })).toBe(true);
+    const scrub = {
+      ...command,
+      revealMode: 'click-ahead',
+      dialogueSpeechScrub: {
+        voice: {
+          start: 4,
+          length: 5,
+          markers: [
+            { timeMs: 200, grapheme: 0 },
+            { timeMs: 500, grapheme: 5 },
+          ],
+        },
+        expressions: [
+          { id: 'smile-cue', start: 3, end: 7, order: 0, expressionId: 'smile', weight: 0.6 },
+        ],
+      },
+    };
+    expect(isEditorToPreviewMessage(scrub)).toBe(true);
+    for (const invalid of [
+      { speechAudition },
+      { textPlaybackAction: 'advance' },
+      { videoTargetNodePath: ['clip'] },
+      { revealMode: undefined },
+      { sampleTimeMs: null },
+    ]) {
+      expect(isEditorToPreviewMessage({ ...scrub, ...invalid })).toBe(false);
+    }
     for (const invalid of [
       { sampleTimeMs: null },
       { videoTargetNodePath: ['clip'] },

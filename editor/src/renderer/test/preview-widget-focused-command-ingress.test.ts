@@ -61,7 +61,7 @@ queuedCommands = () => [...commandQueue];`,
 }
 
 describe('preview widget focused command ingress', () => {
-  it('forwards an audition sample only to the matching native generation', () => {
+  it('forwards speech samples only to the matching native generation', () => {
     const widget = fs.readFileSync(path.resolve('../web/widget.html'), 'utf8');
     const implementation = widget.slice(
       widget.indexOf('function setFocusedPreviewSampleTime('),
@@ -100,6 +100,35 @@ setFocusedPreviewSampleTime`,
           protocol: 'noveltea.focused-preview-sample-time',
           protocolVersion: 1,
           ...payload,
+        }),
+      ],
+    );
+    const scrub = {
+      generation: 4,
+      requestSeq: 2,
+      sampleTimeMs: 120,
+      requestId: 'scrub',
+      revealMode: 'click-ahead',
+      dialogueSpeechScrub: {
+        voice: null,
+        expressions: [
+          { id: 'cue', start: 1, end: 2, order: 0, expressionId: 'smile', weight: 0.5 },
+        ],
+      },
+    };
+    expect(() => command({ ...scrub, generation: 3 })).toThrow('stale');
+    expect(() => command({ ...scrub, speechAudition })).toThrow('invalid');
+    command(scrub);
+    const { requestId: _scrubRequestId, ...scrubPayload } = scrub;
+    expect(ccall).toHaveBeenLastCalledWith(
+      'noveltea_preview_set_focused_sample_time',
+      'number',
+      ['string'],
+      [
+        JSON.stringify({
+          protocol: 'noveltea.focused-preview-sample-time',
+          protocolVersion: 1,
+          ...scrubPayload,
         }),
       ],
     );

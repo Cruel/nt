@@ -9,7 +9,7 @@ editing is in [Stage viewport](STAGE_VIEWPORT.md).
 
 | Route | Records |
 | --- | --- |
-| Focused document: `DerivedPreviewPane` with `root` | Room, Stage, Composition, Layout, Text Style, model Asset, model Character, 3D Material |
+| Focused document: `DerivedPreviewPane` with `root` | Room, Stage, Composition, Layout, Text Style, Dialogue speech, model Asset, model Character, 3D Material |
 | Standalone document: `DerivedPreviewPane` with `previewDocument` | Scene, Dialogue, layered 2D Character |
 | Browser renderer | [2D Materials and shader source](MATERIAL_PREVIEW_RENDERER.md) |
 
@@ -120,6 +120,20 @@ bounds, or a reference-sized area around each emitter. The 3D camera keeps its d
 - `set-focused-preview-sample-time` moves the playhead of a document that is already shown. It does not reload
   anything or enter Undo. It is ignored if the document was replaced or a newer request arrived.
 - Text Style previews add `textPlaybackAction` to the same command to sample, advance, click or replay text.
+- The Dialogue waveform uses a dedicated `dialogue-speech-preview` for the selected Line in the Project's
+  default locale. The resident document holds the Line's text and the speaker's default Profile and Pose.
+  Each `dialogueSpeechScrub` sample sends working timing markers, speaker Expression placements and
+  `revealMode` through `set-focused-preview-sample-time`. Dragging updates the visible sample before a
+  gesture commits an Undo step.
+- Ordinary mode reveals text at the Voice playhead. Instant and click-ahead complete reveal and advance
+  point Expressions while an overlapping temporary span continues to follow the Voice. Samples start
+  from the Character's default Expression. A missing or stale track shows zero revealed graphemes
+  and that default presentation. Narration uses the same reveal path with no speaker.
+  Detached Messages use one visible placeholder per argument. Text that needs Lua or a pattern
+  choice starts at zero revealed graphemes.
+- Dialogue speech samples use the gameplay timing and Expression rules. Model weights are continuous
+  and layered art switches at half weight. Sampling dispatches no cues and starts no audio or scripts.
+  Switching Lines or leaving the tab releases the dedicated preview lease.
 - Fixed samples must give the same picture whatever was shown before. So they ignore transition history, spring
   bones, automatic speech and blinking.
 - The Audio Asset Character audition opts in through `speechAudition` on a fixed sample request. The request

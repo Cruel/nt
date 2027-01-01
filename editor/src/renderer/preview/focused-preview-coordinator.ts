@@ -191,7 +191,9 @@ export class FocusedPreviewFreshnessCoordinator {
                 ? 'stages'
                 : state.root.kind === 'composition-preview'
                   ? 'compositions'
-                  : 'rooms';
+                  : state.root.kind === 'dialogue-speech-preview'
+                    ? 'dialogues'
+                    : 'rooms';
     return serializeAuthoringDependencyNodeKey(recordNodeKey(collection, state.root.recordId));
   }
 
@@ -240,7 +242,8 @@ export class FocusedPreviewFreshnessCoordinator {
       const changed = nativeGraphChangedSourceOwnerPaths(previous, current);
       if (!changed) return true;
       if (
-        state.root.kind === 'text-style-preview' &&
+        (state.root.kind === 'text-style-preview' ||
+          state.root.kind === 'dialogue-speech-preview') &&
         changed.some((path) =>
           ['/typography', '/localization', '/assets', '/materials', '/shaders'].some(
             (prefix) => path === prefix || path.startsWith(prefix + '/'),
@@ -272,7 +275,7 @@ export class FocusedPreviewFreshnessCoordinator {
     );
     if (direct) return true;
     if (
-      state.root.kind === 'text-style-preview' &&
+      (state.root.kind === 'text-style-preview' || state.root.kind === 'dialogue-speech-preview') &&
       state.affectedPaths.some((path) =>
         ['/typography', '/localization', '/assets', '/materials', '/shaders'].some(
           (prefix) => path === prefix || path.startsWith(prefix + '/'),
@@ -520,6 +523,8 @@ export class FocusedPreviewFreshnessCoordinator {
         state.root.kind === 'stage-preview' ||
         state.root.kind === 'composition-preview' ||
         state.root.kind === 'room-preview';
+      const usesTextSamples =
+        state.root.kind === 'text-style-preview' || state.root.kind === 'dialogue-speech-preview';
       const retirement =
         graph && isSpatialPreview
           ? state.prepareOverlayRetirement?.(graph.workingRevision)
@@ -536,7 +541,7 @@ export class FocusedPreviewFreshnessCoordinator {
         !replay &&
         !this.impacted(state, inputRevision, activeShaderVariant)
       ) {
-        if ((isSpatialPreview || state.root.kind === 'text-style-preview') && this.lastApplied)
+        if ((isSpatialPreview || usesTextSamples) && this.lastApplied)
           state.onApplied?.(this.lastApplied.result);
         reconcileVisibility();
         state.onLoadingChange?.(false);
@@ -700,7 +705,7 @@ export class FocusedPreviewFreshnessCoordinator {
         replay ||
         this.impacted(state, inputRevision, activeShaderVariant);
       if (!impactedResult) {
-        if ((isSpatialPreview || state.root.kind === 'text-style-preview') && this.lastApplied)
+        if ((isSpatialPreview || usesTextSamples) && this.lastApplied)
           state.onApplied?.(this.lastApplied.result);
         reconcileVisibility();
         state.onLoadingChange?.(false);
@@ -712,8 +717,7 @@ export class FocusedPreviewFreshnessCoordinator {
         this.lastApplied?.leaseId === state.lease.leaseId &&
         this.lastApplied.revision === document.revision
       ) {
-        if (isSpatialPreview || state.root.kind === 'text-style-preview')
-          state.onApplied?.(this.lastApplied.result);
+        if (isSpatialPreview || usesTextSamples) state.onApplied?.(this.lastApplied.result);
         reconcileVisibility();
         state.onLoadingChange?.(false);
         return;
@@ -739,7 +743,7 @@ export class FocusedPreviewFreshnessCoordinator {
           });
         if (sequence !== this.currentApplySequence) return;
         if (
-          state.root.kind === 'text-style-preview' &&
+          usesTextSamples &&
           current() &&
           (result.disposition === 'superseded' ||
             result.kind !== document.kind ||
@@ -750,9 +754,7 @@ export class FocusedPreviewFreshnessCoordinator {
           this.lastApplied = null;
           state.lease.commitContent(null);
           state.lease.commitFocusedResult(null);
-          throw new Error(
-            'Text Style preview acknowledgment did not match the dispatched document.',
-          );
+          throw new Error('Text preview acknowledgment did not match the dispatched document.');
         }
         if (isSpatialPreview) {
           if (!sameStageTarget()) return;

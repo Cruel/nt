@@ -6,6 +6,7 @@
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/focused_model_preview.hpp"
 #include "noveltea/core/layout_scale_policy.hpp"
+#include "noveltea/core/prepared_speech.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/stage_controller_resources.hpp"
 #include "noveltea/core/viseme_track.hpp"
@@ -86,6 +87,7 @@ struct FocusedEditorDocumentRequest {
     bool material_adapter = false;
     bool model_adapter = false;
     bool character_adapter = false;
+    bool dialogue_speech_adapter = false;
 };
 
 enum class FocusedApplyState : std::uint8_t {
@@ -189,6 +191,16 @@ struct FocusedPreviewSampleTimeRequest {
         VisemeTrack window;
     };
     std::optional<SpeechAudition> speech_audition;
+    struct DialogueSpeechScrub {
+        struct Voice {
+            std::uint32_t start = 0;
+            std::uint32_t length = 0;
+            std::vector<RevealTimingMarker> markers;
+        };
+        std::optional<Voice> voice;
+        std::vector<compiled::DialogueSpeakerExpressionCue> expressions;
+    };
+    std::optional<DialogueSpeechScrub> dialogue_speech_scrub;
 };
 
 struct TypedFocusedRoomPreviewEnvironment {

@@ -18,6 +18,7 @@ import {
 } from '@/components/speech-waveform/speech-waveform-model';
 import { SpeechWaveformEditor } from '@/components/speech-waveform/SpeechWaveformEditor';
 import type { DialogueLineCue } from '../../shared/project-schema/authoring-dialogues';
+import { displayedTextLabels } from '../../shared/project-schema/displayed-text';
 import type {
   RevealTimingTrack,
   SpeechSidecar,
@@ -61,6 +62,7 @@ const expressionCues: DialogueLineCue[] = [
     kind: 'speaker-expression',
     position: { start: 3, end: 7, order: 0 },
     expressionId: 'smile',
+    weight: 0.6,
   },
   {
     id: 'later-angry',
@@ -214,26 +216,82 @@ describe('speech waveform model', () => {
     }
   });
 
-  it('samples a trimmed mid-Line Voice span in Line positions, the same way on every seek', () => {
-    // The recording starts at 2 s and speaks displayed units 4 to 9.
+  it('agrees with the native scrub for a mid-Line Voice and pronunciation overrides', () => {
+    const lineGraphemes = displayedTextLabels(
+      'ab[say="telephone"]cd[/say]efghij',
+      'active-text',
+    ).length;
+    expect(lineGraphemes).toBe(10);
     const markers = [
       { timeMs: 2000, grapheme: 0 },
       { timeMs: 3000, grapheme: 5 },
     ];
-    const sample = (timeMs: number) =>
+    const sample = (timeMs: number, revealMode: 'ordinary' | 'instant' | 'click-ahead') =>
       evaluateSpeechScrub({
         cues: expressionCues,
         markers,
         timeMs,
-        revealMode: 'ordinary',
+        revealMode,
         totalGraphemes: 5,
         spanStart: 4,
+        lineGraphemes,
       });
-    const first = sample(2400);
-    expect(first).toMatchObject({ revealedGrapheme: 6, activeExpressionId: 'smile' });
-    expect(sample(3000)).toMatchObject({ revealedGrapheme: 9, activeExpressionId: 'angry' });
-    expect(sample(0)).toMatchObject({ revealedGrapheme: 4 });
-    expect(sample(2400)).toEqual(first);
+    for (const mode of ['ordinary', 'instant', 'click-ahead'] as const) {
+      const first = sample(2400, mode);
+      expect(first).toMatchObject({
+        revealedGrapheme: mode === 'ordinary' ? 6 : 10,
+        baselineExpression: { expressionId: mode === 'ordinary' ? 'neutral' : 'angry' },
+        activeExpressionSpan: { expressionId: 'smile' },
+        weight: 0.6,
+      });
+      expect(sample(3000, mode)).toMatchObject({
+        revealedGrapheme: mode === 'ordinary' ? 9 : 10,
+        activeExpressionId: 'angry',
+        activeExpressionSpan: null,
+        weight: 1,
+      });
+      expect(sample(0, mode).activeExpressionId).toBe('smile');
+      expect(sample(2400, mode)).toEqual(first);
+      expect(
+        evaluateSpeechScrub({
+          cues: [
+            ...expressionCues,
+            {
+              id: 'tail-cue',
+              kind: 'speaker-expression',
+              position: { start: 9, end: 10, order: 0 },
+              expressionId: 'tail',
+              weight: 0.4,
+            },
+          ],
+          markers: [
+            { timeMs: 250, grapheme: 0 },
+            { timeMs: 550, grapheme: 1 },
+          ],
+          timeMs: 250,
+          revealMode: mode,
+          totalGraphemes: 1,
+          spanStart: 9,
+          lineGraphemes,
+        }),
+      ).toMatchObject({
+        revealedGrapheme: mode === 'ordinary' ? 9 : 10,
+        baselineExpression: { expressionId: 'angry' },
+        activeExpressionId: 'tail',
+        weight: 0.4,
+      });
+      expect(
+        evaluateSpeechScrub({
+          cues: expressionCues,
+          markers: [],
+          timeMs: 2400,
+          revealMode: mode,
+          totalGraphemes: 5,
+          spanStart: 4,
+          lineGraphemes,
+        }),
+      ).toMatchObject({ revealedGrapheme: 0, activeExpressionId: null });
+    }
     expect(projectCueRanges(expressionCues, markers, 4, 3000)[1]).toMatchObject({
       startMs: 2000,
       endMs: 2600,
@@ -312,6 +370,7 @@ describe('SpeechWaveformEditor component', () => {
     const text = {
       units: Array.from('Hi Bob!!'),
       spanStart: 0,
+      lineLength: 8,
       displayFingerprint: fp('1'),
       spokenFingerprint: fp('2'),
       recordingFingerprint: fp('0'),

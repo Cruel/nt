@@ -43,6 +43,7 @@ struct FocusedStageOptions {
     std::string material_shape = "cube";
     std::optional<std::uint16_t> material_prewarm;
     bool text_playback = false;
+    std::string dialogue_line;
     jsoncons::json hotspot_focus = nullptr;
     // Mounts a reusable Stage in one Room slot, so its sibling surfaces resolve.
     struct RoomContext {

@@ -14,6 +14,7 @@ import {
   characterPreviewInputsSchema,
   materialPreviewInputsSchema,
   textStylePreviewInputsSchema,
+  dialogueSpeechPreviewInputsSchema,
 } from '../../shared/focused-preview-contracts';
 
 // Certification-only transport. The main process never sends a renderer-selected
@@ -68,6 +69,7 @@ export const nativeSpeechTextSchema = z
   .object({
     units: z.array(z.string()).min(1),
     spanStart: z.number().int().nonnegative(),
+    lineLength: z.number().int().positive(),
     displayFingerprint: speechFingerprintSchema,
     spokenFingerprint: speechFingerprintSchema,
     recordingFingerprint: speechFingerprintSchema,
@@ -284,6 +286,13 @@ const focusedWorkingRequestFields = {
 };
 
 export const nativeFocusedWorkingRequestSchema = z.discriminatedUnion('subject', [
+  z
+    .object({
+      ...focusedWorkingRequestFields,
+      subject: z.literal('dialogue-speech'),
+      previewInputs: dialogueSpeechPreviewInputsSchema.pick({ lineId: true }),
+    })
+    .strict(),
   z
     .object({
       ...focusedWorkingRequestFields,

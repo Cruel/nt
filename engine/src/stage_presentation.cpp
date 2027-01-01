@@ -3617,6 +3617,49 @@ bool StagePresentationBackend::sample_focused_text_playback(std::uint64_t time_m
     return sampled && set_focused_preview_sample_time(time_ms);
 }
 
+namespace {
+
+bool apply_fixed_text_graphemes(RealizedStageFrame& frame, std::size_t revealed)
+{
+    bool sampled = false;
+    for (auto& [_, text] : frame.texts) {
+        if (!text.preview_pages)
+            continue;
+        const auto& pages = text.preview_pages->layouts;
+        auto remaining = revealed;
+        for (std::size_t page = 0; page < pages.size(); ++page) {
+            const auto count = pages[page]->source_grapheme_count;
+            if (remaining > count && page + 1 < pages.size()) {
+                remaining -= count;
+                continue;
+            }
+            text.layout = pages[page];
+            text.preview_playback = {};
+            text.preview_playback.page = page;
+            text.preview_playback.state.reveal_progress =
+                count ? static_cast<float>(std::min(remaining, count)) / count : 0.0f;
+            sampled = true;
+            break;
+        }
+    }
+    if (sampled)
+        frame.fixed_text_graphemes = revealed;
+    return sampled;
+}
+
+} // namespace
+
+bool StagePresentationBackend::set_focused_text_graphemes(std::size_t revealed)
+{
+    if (!m_focused_replacement || !m_fixed_sample || !m_revision)
+        return false;
+    const auto found = m_frames.find(*m_revision);
+    if (found == m_frames.end() || !apply_fixed_text_graphemes(*found->second, revealed))
+        return false;
+    rebuild_batches(*found->second, false);
+    return true;
+}
+
 void StagePresentationBackend::adopt_replacement(StagePresentationBackend& prepared)
 {
     reset_reactive();
@@ -3787,6 +3830,9 @@ StagePresentationBackend::resize(Size viewport, bool raster_changed, const Admis
             workspace_viewport.value_or(previous->workspace_viewport), kept_panels);
         if (!candidate)
             return Result::failure(std::move(candidate).error());
+        if (previous->fixed_text_graphemes &&
+            apply_fixed_text_graphemes(*candidate.value(), *previous->fixed_text_graphemes))
+            rebuild_batches(*candidate.value(), false);
         if (m_simulation_admitter && !candidate.value()->simulations.empty()) {
             auto sims = m_simulation_admitter(*candidate.value());
             if (!sims)
