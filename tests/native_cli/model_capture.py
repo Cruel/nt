@@ -508,6 +508,64 @@ def review_regressions(cli, project, root):
     assert no_clip.returncode == 0 and not no_clip.stderr, (no_clip.stdout, no_clip.stderr)
     assert json.loads(no_clip.stdout)["success"] is True
 
+    # Standalone MToon previews receive the default neutral lighting rig;
+    # authored stages with no lights remain dark/unlit.
+    def foreground_mean_rgb(png_path):
+        _, _, rgba = decode_png(png_path)
+        background = rgba[:4]
+        pixels = [rgba[4 * i:4 * i + 4] for i in range(len(rgba) // 4)
+                  if rgba[4 * i:4 * i + 4] != background]
+        assert pixels, f"Expected non-empty foreground in {png_path}"
+        return tuple(sum(p[c] for p in pixels) / len(pixels) for c in range(3))
+
+    empty_manifest = json.loads((empty_out / "capture.json").read_text())
+    capture_rgb = foreground_mean_rgb(empty_out / empty_manifest["frames"][0]["file"])
+    # reference.vrm has a pure-red 1x1 base texture with baseColorFactor (0.8, 0.4, 0.2).
+    assert capture_rgb[0] > 150 and capture_rgb[0] > capture_rgb[1] >= capture_rgb[2], capture_rgb
+
+    rendered_model = root / "reg-render-model.png"
+    render_proc = subprocess.run(
+        [str(cli), "--json", "--project", str(project), "render", "model", "avatar",
+         "--output", str(rendered_model), "--width", "128", "--backend", "software"],
+        cwd=local_dir, env={**os.environ, "NOVELTEA_NO_DAEMON": "1"},
+        capture_output=True, text=True, timeout=120)
+    assert render_proc.returncode == 0 and not render_proc.stderr, (
+        render_proc.stdout, render_proc.stderr)
+    render_rgb = foreground_mean_rgb(rendered_model)
+    assert render_rgb[0] > 150 and render_rgb[0] > render_rgb[1] >= render_rgb[2], render_rgb
+    assert abs(render_rgb[0] - capture_rgb[0]) < 10, (render_rgb, capture_rgb)
+
+    unlit_project = root / "reg-unlit-stage"
+    shutil.copytree(project, unlit_project, ignore=shutil.ignore_patterns(".noveltea"))
+    (unlit_project / "records/stages/no-lights.yaml").write_text(
+        """id: no-lights
+label: Unlit stage without lights
+data:
+  space: world-3d
+  nodes:
+    - id: camera
+      transform: {position: [0.5, 1.5, 3.0]}
+      camera: {projection: perspective-3d, fovDeg: 50, near: 0.05, far: 100}
+    - id: avatar
+      model: {asset: avatar}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}
+""",
+        encoding="utf-8",
+    )
+    unlit_stage = root / "reg-unlit-stage.png"
+    stage_proc = subprocess.run(
+        [str(cli), "--json", "--project", str(unlit_project), "render", "stage", "no-lights",
+         "--output", str(unlit_stage), "--width", "128", "--backend", "software"],
+        cwd=local_dir, env={**os.environ, "NOVELTEA_NO_DAEMON": "1"},
+        capture_output=True, text=True, timeout=120)
+    assert stage_proc.returncode == 0 and not stage_proc.stderr, (
+        stage_proc.stdout, stage_proc.stderr)
+    unlit_rgb = foreground_mean_rgb(unlit_stage)
+    # reference.vrm has matcap/rim with rimLightingMixFactor=0.5, so zero lights leaves only ~61 red.
+    assert max(unlit_rgb) < 80 and render_rgb[0] - unlit_rgb[0] > 120, (unlit_rgb, render_rgb)
+
     # Helper to load/save a procedural GLB fixture with targeted mutations.
     def read_glb(path):
         raw = path.read_bytes()

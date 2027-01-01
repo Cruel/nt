@@ -15,7 +15,7 @@ The option list is in `noveltea render --help` (source: `tools/editor_tool/nativ
 | `room` | The declared starting state, with pure Conditions and Room compose hooks. No Room entry, lifecycle programs or gameplay HUD |
 | `animation` | The authored canvas and default motion, or `--motion` |
 | `layout` | A document or fragment at the reference resolution, with Contract defaults |
-| `model`, `character` | See [Models](../rendering/MODELS.md) and [Character](../engine/CHARACTER.md) |
+| `model`, `character` | See [Models](../rendering/MODELS.md) and [Character](../engine/CHARACTER.md). Standalone `model` previews (`render model`, `capture model`, and `review`) include a neutral default lighting rig (front-3/4 directional key light plus soft hemisphere fill) so lit materials such as MToon are readable without authoring a Stage; authored `stage` renders use only the Stage's own lights |
 | `text-style` | A sample of the style, or `--sample` text |
 | `material` | Engine3D on a `cube` or `plane` (`--shape`), or a Simulation Material with `--prewarm <0..240>` |
 

@@ -1511,10 +1511,22 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                         throw Failure(4, "Unexpected Model audition input: " + key);
                 }
             }
+            const Json ambient = Json::object({{"id", "preview-hemisphere"},
+                                               {"light", Json::object({{"kind", "hemisphere"},
+                                                                       {"skyColor", "#ffffff"},
+                                                                       {"groundColor", "#b0b0b0"},
+                                                                       {"intensity", 0.35}})}});
+            const Json key = Json::object(
+                {{"id", "preview-key"},
+                 {"transform", Json::object({{"rotationDeg", Json::array({-20, -30, 0})}})},
+                 {"light",
+                  Json::object(
+                      {{"kind", "directional"}, {"color", "#ffffff"}, {"intensity", 0.65}})}});
             project["stages"][local_id] = Json::object(
                 {{"id", local_id},
-                 {"data", Json::object({{"space", "world-3d"},
-                                        {"nodes", Json::array({camera, object_node})}})}});
+                 {"data",
+                  Json::object({{"space", "world-3d"},
+                                {"nodes", Json::array({camera, object_node, ambient, key})}})}});
             if (options.capture_wind)
                 project["stages"][local_id]["data"]["springWind"] = model_sample.at("wind");
         }
