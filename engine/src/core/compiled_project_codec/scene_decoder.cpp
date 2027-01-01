@@ -1374,7 +1374,8 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
         return std::nullopt;
 #define SCENE_FIELDS(...) decoder.object(value, pointer, {"condition", "id", "kind", __VA_ARGS__})
     if (*kind == "run-stage-activity") {
-        if (!SCENE_FIELDS("stage", "bounds", "inputs", "outcomes", "onCancel", "onFault"))
+        if (!SCENE_FIELDS("stage", "bounds", "inputs", "outcomes", "onCancel", "onFault",
+                          "showHud"))
             return std::nullopt;
         const auto* stage_value = decoder.member(value, "stage", pointer);
         auto stage = stage_value
@@ -1384,6 +1385,12 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
         if (!stage)
             return std::nullopt;
         RunStageActivityInstruction result{*id, std::move(condition), *stage, {}, {}, {}, {}, {}};
+        if (const auto* show_hud = json_access::member(value, "showHud")) {
+            auto decoded = decoder.boolean(*show_hud, pointer_child(pointer, "showHud"));
+            if (!decoded)
+                return std::nullopt;
+            result.show_hud = *decoded;
+        }
         if (const auto* bounds = json_access::member(value, "bounds")) {
             const auto path = pointer_child(pointer, "bounds");
             if (!decoder.object(*bounds, path, {"x", "y", "width", "height"}))
@@ -2563,8 +2570,8 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                    : std::nullopt;
     }
     if (*kind == "set-layout") {
-        SCENE_FIELDS("action", "durationMs", "layout", "owner", "scaleOverrides", "skippable",
-                     "slot", "transition", "waitForCompletion");
+        SCENE_FIELDS("action", "duringModalActivity", "durationMs", "layout", "owner",
+                     "scaleOverrides", "skippable", "slot", "transition", "waitForCompletion");
         const auto* action_value = decoder.member(value, "action", pointer);
         const auto* duration_value = decoder.member(value, "durationMs", pointer);
         const auto* layout_value = decoder.member(value, "layout", pointer);
@@ -2640,12 +2647,18 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
         PresentationInstructionWait wait =
             waits && *waits ? PresentationInstructionWait{PresentationCompletionWait{}}
                             : PresentationInstructionWait{ImmediateWait{}};
-        return action && duration && layout_ok && owner && scale_overrides_ok && skippable &&
-                       slot && transition && waits
-                   ? std::optional<SceneInstruction>(
-                         SetLayoutInstruction{std::move(*id), std::move(condition), *owner, *action,
-                                              std::move(layout), std::move(scale_overrides), *slot,
-                                              *transition, *duration, std::move(wait), *skippable})
+        std::optional<LayoutDuringModalActivity> modal = LayoutDuringModalActivity::Hide;
+        if (const auto* raw = json_access::member(value, "duringModalActivity"))
+            modal = decoder.enumeration<LayoutDuringModalActivity>(
+                *raw, pointer_child(pointer, "duringModalActivity"),
+                {{"hide", LayoutDuringModalActivity::Hide},
+                 {"visible", LayoutDuringModalActivity::Visible}});
+        return action && duration && layout_ok && modal && owner && scale_overrides_ok &&
+                       skippable && slot && transition && waits
+                   ? std::optional<SceneInstruction>(SetLayoutInstruction{
+                         std::move(*id), std::move(condition), *owner, *action, std::move(layout),
+                         std::move(scale_overrides), *slot, *transition, *duration, std::move(wait),
+                         *skippable, *modal})
                    : std::nullopt;
     }
     if (*kind == "material-parameter") {

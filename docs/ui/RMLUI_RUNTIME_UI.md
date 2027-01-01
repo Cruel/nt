@@ -78,7 +78,8 @@ the hash in `tests/cmake/rmlui_html4_baseline_hash.cmake` together.
 ## Layout events and Lua
 
 While RmlUi runs an event, `ScriptRuntime` holds the capability set of that document's owner, either
-`GameplayLayoutEvent` or `ShellLayoutEvent`. It is cleared right after. Shell Layouts can use `Game.shell` for
+`GameplayLayoutEvent` or `ShellLayoutEvent`. While a Stage Activity runs, gameplay Layouts get the read-only
+`ActivityLayoutEvent` instead. It is cleared right after. Shell Layouts can use `Game.shell` for
 menus, saves and settings, but cannot change gameplay. A Layout never gets project JSON, save bytes or
 session pointers. Functions are listed in the [Lua binding reference](../runtime/LUA_BINDING_REFERENCE.md).
 

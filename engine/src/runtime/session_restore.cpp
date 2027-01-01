@@ -857,16 +857,18 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
             if (!placement.presentation.layout || !placement.presentation.layout_order)
                 continue;
             auto mounted = state->upsert_mounted_layout(
-                project, DesiredMountedLayout{
-                             RoomPlacementLayoutMountKey{room, placement.id},
-                             RoomPresentationOwner{room},
-                             *placement.presentation.layout,
-                             room_overlay_policy(*placement.presentation.layout_order, true),
-                             {},
-                             PresentationCompositionGroup::World,
-                             std::nullopt,
-                             {},
-                             {}});
+                project,
+                DesiredMountedLayout{
+                    RoomPlacementLayoutMountKey{room, placement.id},
+                    RoomPresentationOwner{room},
+                    *placement.presentation.layout,
+                    room_overlay_policy(*placement.presentation.layout_order, true,
+                                        placement.presentation.layout_during_modal_activity),
+                    {},
+                    PresentationCompositionGroup::World,
+                    std::nullopt,
+                    {},
+                    {}});
             if (!mounted)
                 return mounted;
         }

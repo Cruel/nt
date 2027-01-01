@@ -3051,8 +3051,9 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     if (value.action == core::compiled::LayoutAction::Hide)
                         changed = m_state.clear_layout(owner, value.slot);
                     else if (value.layout)
-                        changed = m_state.set_layout(m_project, owner, value.slot, *value.layout,
-                                                     value.scale_overrides);
+                        changed =
+                            m_state.set_layout(m_project, owner, value.slot, *value.layout,
+                                               value.scale_overrides, value.during_modal_activity);
                     else
                         changed = core::Result<void, core::Diagnostics>::failure(
                             execution_error("execution.invalid_scene_layout",

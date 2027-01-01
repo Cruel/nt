@@ -1194,6 +1194,7 @@ describe('SceneEditor', () => {
             id: 'controller',
             controller: {
               script: { $ref: { collection: 'scripts', id: 'controller' } },
+              hudLayout: { $ref: { collection: 'layouts', id: 'puzzle-hud' } },
               activityContract: {
                 inputs: { enabled: { type: 'boolean' } },
                 outcomes: { complete: { payload: { type: 'boolean' } } },
@@ -1233,6 +1234,15 @@ describe('SceneEditor', () => {
       expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
     });
     expect(read()).toMatchObject({ bounds: { width: 1, height: 1 } });
+    // The Scene shows the Controller's Layout without storing its ID.
+    expect(screen.getByText(/puzzle-hud/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open Layout' })).toBeInTheDocument();
+    const showHud = screen.getByRole('switch', { name: 'Show HUD' });
+    fireEvent.click(showHud);
+    await waitFor(() => expect(read()).toMatchObject({ showHud: false }));
+    expect(JSON.stringify(read())).not.toContain('puzzle-hud');
+    fireEvent.click(showHud);
+    await waitFor(() => expect(read()).not.toHaveProperty('showHud'));
   });
 
   it('renders strict scene data and keeps selection out of project data', async () => {

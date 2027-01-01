@@ -3833,6 +3833,25 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
         CHECK(has_code(result.error(), "compiled_project.duplicate_room_presentation_order"));
     }
 
+    SECTION("Canvas Layout modal Activity policy is a closed value in both modes")
+    {
+        for (const auto* mode : {"screen", "bounds"}) {
+            for (const auto* policy : {"visible", "sometimes"}) {
+                INFO(mode << " " << policy);
+                auto document = fixture("comprehensive");
+                auto* overlay = room_stage_node(document, "hall", "hall-overlay");
+                REQUIRE(overlay != nullptr);
+                (*overlay)["canvasLayout"]["mode"] = mode;
+                (*overlay)["canvasLayout"]["duringModalActivity"] = policy;
+                const auto result = noveltea::core::decode_compiled_project(
+                    document, "room-overlay-modal-policy.json");
+                CHECK(has_code(result ? noveltea::core::Diagnostics{} : result.error(),
+                               "compiled_project.unknown_value") ==
+                      (std::string_view(policy) == "sometimes"));
+            }
+        }
+    }
+
     SECTION("Room presentation order rejects values outside signed 32-bit range")
     {
         auto document = fixture("comprehensive");

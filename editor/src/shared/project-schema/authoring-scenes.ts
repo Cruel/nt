@@ -551,6 +551,7 @@ const setLayoutStepSchema = strict({
   scaleOverrides: layoutScaleOverridesSchema.optional(),
   action: z.enum(sceneLayoutActionValues),
   slot: z.enum(sceneLayoutSlotValues),
+  duringModalActivity: z.enum(['hide', 'visible']).optional(),
   transition: z.enum(sceneLayoutTransitionValues),
   durationMs: z.number().int().nonnegative(),
   waitForCompletion: z.boolean(),
@@ -592,6 +593,7 @@ const runStageActivityStepSchema = strict({
   ),
   onCancel: entityIdSchema.optional(),
   onFault: entityIdSchema.optional(),
+  showHud: z.boolean().optional(),
 });
 const materialOccurrenceTargetSchema = z.discriminatedUnion('kind', [
   strict({ kind: z.literal('background') }),

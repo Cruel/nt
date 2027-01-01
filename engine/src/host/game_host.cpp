@@ -1833,13 +1833,16 @@ bool GameHost::dispatch_runtime_ui_layout_event(GameSessionGeneration generation
     runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
     const auto profile = owner == core::MountedLayoutOwner::Shell
                              ? runtime::RuntimeCapabilityProfile::ShellLayoutEvent
+                         : m_runtime_layouts.modal_activity().handle
+                             ? runtime::RuntimeCapabilityProfile::ActivityLayoutEvent
                              : runtime::RuntimeCapabilityProfile::GameplayLayoutEvent;
     const auto errors = m_dependencies.runtime_ui.layout_error_serial();
-    auto scope =
-        capture && errors && !m_dispatch_active && owner == core::MountedLayoutOwner::Gameplay &&
-                !m_runtime_presentation.mandatory_assets_pending() && !m_pending_runtime_publication
-            ? session.begin_layout_profile_event()
-            : nullptr;
+    auto scope = capture && errors && !m_dispatch_active &&
+                         profile == runtime::RuntimeCapabilityProfile::GameplayLayoutEvent &&
+                         !m_runtime_presentation.mandatory_assets_pending() &&
+                         !m_pending_runtime_publication
+                     ? session.begin_layout_profile_event()
+                     : nullptr;
     auto capabilities =
         scope ? std::optional{issuer.issue_layout_profile_event(scope)} : issuer.issue(profile);
     if (!capabilities) {
@@ -2250,6 +2253,19 @@ void GameHost::update_expression_voice()
     session.set_line_voice_position(std::move(position));
 }
 
+namespace {
+bool has_controllers(const core::StageSnapshot& snapshot)
+{
+    return std::ranges::any_of(snapshot.stages, [](const auto& stage) {
+        return std::ranges::any_of(stage.nodes, [](const auto& node) {
+            return std::ranges::any_of(node.attachments, [](const auto& attachment) {
+                return std::holds_alternative<core::StageControllerAttachment>(attachment);
+            });
+        });
+    });
+}
+} // namespace
+
 bool GameHost::advance(GameHostAdvanceInput input)
 {
     if (!m_running_game)
@@ -2273,15 +2289,6 @@ bool GameHost::advance(GameHostAdvanceInput input)
 
     // Dispatch may retire the currently realized frame, so retain its logical
     // motion sample before advancing the runtime.
-    const auto has_controllers = [](const core::StageSnapshot& snapshot) {
-        return std::ranges::any_of(snapshot.stages, [](const auto& stage) {
-            return std::ranges::any_of(stage.nodes, [](const auto& node) {
-                return std::ranges::any_of(node.attachments, [](const auto& attachment) {
-                    return std::holds_alternative<core::StageControllerAttachment>(attachment);
-                });
-            });
-        });
-    };
     const bool retain_samples =
         m_stage_controllers || (m_runtime_publication && m_runtime_publication->stages &&
                                 has_controllers(*m_runtime_publication->stages));
@@ -2309,6 +2316,15 @@ bool GameHost::advance(GameHostAdvanceInput input)
     update_expression_voice();
     auto clock_advance = submit_runtime_input(core::RuntimeInputMessage{core::AdvanceTimeInput{
         input.frame_clock.gameplay_delta, input.frame_clock.unscaled_presentation_delta}});
+    advance_stage_controllers(input.frame_clock, stage_samples, motion_samples);
+    m_defer_presentation_flush = previous_defer_presentation_flush;
+    return clock_advance.accepted() && pending_accepted;
+}
+
+void GameHost::advance_stage_controllers(
+    const core::RuntimeClockUpdate& clock, const core::StageEvaluationSamples& stage_samples,
+    const std::optional<core::StageMotionNodeSamples>& motion_samples)
+{
     if (m_lifecycle_state == LoadedGameLifecycleState::Running && m_runtime_publication &&
         m_runtime_publication->stages && !mandatory_assets_pending() &&
         m_running_game->session().controller_snapshot_settled()) {
@@ -2389,8 +2405,7 @@ bool GameHost::advance(GameHostAdvanceInput input)
             auto& gateway = m_running_game->session().gateway();
             runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
             m_stage_controllers->set_motion_sample(motion_samples ? &*motion_samples : nullptr);
-            auto frame =
-                m_stage_controllers->advance(*snapshot, input.frame_clock, issuer, stage_samples);
+            auto frame = m_stage_controllers->advance(*snapshot, clock, issuer, stage_samples);
             m_stage_controllers->set_motion_sample(nullptr);
             report_runtime_diagnostics(HostFrameStage::AdvanceRuntime,
                                        std::move(frame.diagnostics));
@@ -2403,8 +2418,60 @@ bool GameHost::advance(GameHostAdvanceInput input)
         }
     } else if (m_stage_controllers)
         m_stage_controllers->clear_input();
-    m_defer_presentation_flush = previous_defer_presentation_flush;
-    return clock_advance.accepted() && pending_accepted;
+    reveal_stage_activity();
+}
+
+void GameHost::reveal_stage_activity()
+{
+    const auto& modal = m_runtime_layouts.modal_activity();
+    if (!modal.handle || modal.revealed || m_pending_runtime_publication || !m_stage_controllers ||
+        !m_runtime_publication || !m_runtime_publication->stages)
+        return;
+    const auto& stages = *m_runtime_publication->stages;
+    if (!stages.activity || stages.activity->handle != *modal.handle ||
+        !m_stage_controllers->activity_continues(stages))
+        return;
+    // onshow and the first visible frame must already see the values on_mount wrote.
+    publish_layout_huds();
+    const auto activity = *stages.activity;
+    auto revealed = m_runtime_layouts.reveal_modal_activity();
+    if (revealed)
+        return;
+    retain_runtime_diagnostics(HostFrameStage::UpdatePresentation, revealed.error());
+    if (!m_running_game->session().controller_replay_active())
+        enqueue_runtime_input(
+            core::CompleteStageActivityInput{activity.session,
+                                             activity.owner,
+                                             activity.handle,
+                                             core::StageActivitySettlement::Faulted,
+                                             {},
+                                             {},
+                                             {}});
+}
+
+void GameHost::enter_stage_activity()
+{
+    const auto& modal = m_runtime_layouts.modal_activity();
+    if (!modal.handle || modal.revealed || m_dispatch_active || m_defer_presentation_flush ||
+        m_backend_reset_active || m_lifecycle_state != LoadedGameLifecycleState::Running ||
+        m_dependencies.host_values.host_suspended)
+        return;
+    // Assets finished after this frame's Controller update. Run on_mount now, with no elapsed time,
+    // so the Activity can end before it is drawn.
+    auto clock = m_dependencies.host_values.frame_clock;
+    clock.sanitized_host_delta = clock.unscaled_presentation_delta = clock.gameplay_delta = {};
+    m_defer_presentation_flush = true;
+    advance_stage_controllers(clock, {}, std::nullopt);
+    m_defer_presentation_flush = false;
+}
+
+std::optional<core::StageMountKey> GameHost::unrevealed_activity_stage() const
+{
+    const auto& modal = m_runtime_layouts.modal_activity();
+    if (!modal.handle || modal.revealed || !m_runtime_publication ||
+        !m_runtime_publication->stages || !m_runtime_publication->stages->activity)
+        return std::nullopt;
+    return m_runtime_publication->stages->activity->mount;
 }
 
 const std::map<core::StageOccurrenceId, core::StageControllerSample>&
@@ -2777,6 +2844,7 @@ bool GameHost::flush_runtime_presentation(core::Diagnostics* diagnostics)
             retain_runtime_diagnostics(HostFrameStage::AdvanceRuntime, profile_diagnostics);
         refresh_profile_projection();
     }
+    enter_stage_activity();
     return accepted;
 }
 

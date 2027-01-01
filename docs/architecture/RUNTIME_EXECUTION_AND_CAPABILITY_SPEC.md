@@ -144,6 +144,7 @@ exact groups per profile are in `engine/contracts/lua-api.json`, under `profiles
 | `SynchronousExpression` | Conditions and text | Read-only; no random draws or audio |
 | `RoomComposition` | Room and Stage resolve hooks | Read-only, plus a draft that ends with the call |
 | `GameplayLayoutEvent` | Gameplay Layout handlers | Commands allowed; profile writes need a lease for that callback |
+| `ActivityLayoutEvent` | Gameplay Layouts while a Stage Activity runs | All gameplay queries; cursor commands only |
 | `ShellLayoutEvent` | Title, pause, save and settings Layouts | Save, Game and cursor commands only |
 | `StaticLayoutInitialization` | Static Layout setup | Read-only |
 | `StageControllerAmbient`, `StageControllerActivity` | Stage Controllers | See `engine/contracts/stage-controller-api.json` |

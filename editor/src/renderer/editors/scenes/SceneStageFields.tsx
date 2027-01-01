@@ -1,6 +1,9 @@
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Select, SelectItem } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
+import { buildLayoutDetailTabForRecord } from '@/workbench/editor-registry';
+import { useWorkbenchStore } from '@/workbench/workbench-store';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import {
   sceneVariableRef,
@@ -16,7 +19,11 @@ import {
   type InputType,
 } from '../stages/composition-contract-editing';
 import { uniqueSpatialId } from '../stages/spatial-record-editing';
-import { activityStages, stageActivityContracts } from '../stages/stage-activity-contract';
+import {
+  activityStages,
+  stageActivityContracts,
+  stageActivityController,
+} from '../stages/stage-activity-contract';
 import {
   StageBoundsFields,
   StageMountFields,
@@ -293,6 +300,11 @@ export function SceneActivityFields({
   const stages = activityStages(project);
   const contract =
     stages[step.stage.$ref.id] && stageActivityContracts(stages[step.stage.$ref.id]!.data.nodes)[0];
+  const openTab = useWorkbenchStore((state) => state.openTab);
+  const hudLayoutId = stages[step.stage.$ref.id]
+    ? stageActivityController(stages[step.stage.$ref.id]!.data.nodes)?.hudLayout?.$ref.id
+    : undefined;
+  const hudLayout = hudLayoutId ? project.layouts[hudLayoutId] : undefined;
   const reconcile = () => configureActivityStep(step, step.stage.$ref.id, project, scene);
   const updateBranch = (name: string, branch: ActivityStep['outcomes'][string]) =>
     onChange({ ...step, outcomes: { ...step.outcomes, [name]: branch } });
@@ -311,6 +323,31 @@ export function SceneActivityFields({
           return onChange(bounds ? { ...rest, bounds } : rest);
         }}
       />
+      {hudLayoutId && (
+        <div className="space-y-1 rounded border p-2">
+          <label className="flex items-center gap-2">
+            <Switch
+              checked={step.showHud ?? true}
+              onCheckedChange={(showHud) => {
+                const { showHud: _previous, ...rest } = step;
+                void onChange(showHud ? rest : { ...rest, showHud: false });
+              }}
+            />
+            {t('stageMount.showHud')}
+          </label>
+          <div className="flex items-center justify-between gap-2">
+            <span>{t('stageMount.inheritedHud', { name: hudLayout?.label ?? hudLayoutId })}</span>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!hudLayout}
+              onClick={() => openTab(buildLayoutDetailTabForRecord(hudLayoutId, hudLayout?.label))}
+            >
+              {t('stageMount.openHudLayout')}
+            </Button>
+          </div>
+        </div>
+      )}
       {contract ? (
         <>
           <Button size="sm" variant="outline" onClick={() => onChange(reconcile())}>

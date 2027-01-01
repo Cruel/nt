@@ -302,6 +302,10 @@ and, for scalar payloads, an optional `payloadProperty` Global Property referenc
 is required when cancellation is allowed; `onFault` is optional. An optional normalized `bounds`
 rectangle specifies the activity viewport. The activity is not a skippable wait.
 
+When the primary Controller sets `hudLayout`, that Layout opens over the Activity by itself. `showHud: false`
+starts the Activity without it. The Scene editor shows the inherited Layout and a link to it; the Scene never
+repeats its ID. See [Activity overlays](../ui/LAYOUT_MOUNTS.md#activity-overlays).
+
 The Scene editor filters the Activity Stage selector to Stages with exactly one
 Activity contract and exposes compatible literal, Global Property, and Scene-input
 sources. Outcome targets and cancel/fault targets select enabled runtime Events (not

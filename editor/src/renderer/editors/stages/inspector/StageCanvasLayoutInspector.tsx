@@ -79,6 +79,29 @@ export function StageCanvasLayoutInspector({
         </select>
       </label>
 
+      <label className="flex items-center justify-between gap-2">
+        <span className="text-[11px] text-muted-foreground">
+          {t('stageMount.duringModalActivity')}
+        </span>
+        <select
+          aria-label={t('stageMount.duringModalActivity')}
+          value={canvasLayout.duringModalActivity ?? 'hide'}
+          disabled={disabled}
+          onChange={(event) => {
+            const { duringModalActivity: _old, ...rest } = canvasLayout;
+            void onCommit(
+              event.currentTarget.value === 'visible'
+                ? { ...rest, duringModalActivity: 'visible' }
+                : rest,
+            );
+          }}
+          className="h-6 rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
+        >
+          <option value="hide">{t('stageMount.hide')}</option>
+          <option value="visible">{t('stageMount.displayOnly')}</option>
+        </select>
+      </label>
+
       <ScrubNumberField
         label={t('stageInspector.canvasLayout.order')}
         ariaLabel={t('stageInspector.canvasLayout.order')}

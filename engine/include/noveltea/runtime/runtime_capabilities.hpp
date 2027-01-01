@@ -147,6 +147,8 @@ enum class RuntimeCapabilityProfile : std::uint8_t {
     SynchronousExpression,
     RoomComposition,
     GameplayLayoutEvent,
+    // A gameplay Layout during a Stage Activity. Reads gameplay; only the cursor is writable.
+    ActivityLayoutEvent,
     ShellLayoutEvent,
     Tooling,
     StaticLayoutInitialization,
@@ -786,6 +788,8 @@ describe(RuntimeCapabilityProfile profile) noexcept
         // Layout events receive write authority only through a callback admission boundary.
         return {profile, all_gameplay_queries, gameplay_commands & ~capability_bit(G::Profile),
                 false, false};
+    case RuntimeCapabilityProfile::ActivityLayoutEvent:
+        return {profile, all_gameplay_queries, capability_bit(G::Cursor), false, false};
     case RuntimeCapabilityProfile::ShellLayoutEvent:
         return {profile,
                 capability_bit(G::Save) | capability_bit(G::Game) | capability_bit(G::Profile),
@@ -807,6 +811,7 @@ describe(RuntimeCapabilityProfile profile) noexcept
     case RuntimeCapabilityProfile::SynchronousExpression:
     case RuntimeCapabilityProfile::RoomComposition:
     case RuntimeCapabilityProfile::GameplayLayoutEvent:
+    case RuntimeCapabilityProfile::ActivityLayoutEvent:
     case RuntimeCapabilityProfile::ShellLayoutEvent:
     case RuntimeCapabilityProfile::Tooling:
     case RuntimeCapabilityProfile::StaticLayoutInitialization:

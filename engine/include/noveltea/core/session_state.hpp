@@ -714,10 +714,10 @@ public:
     [[nodiscard]] Result<void, Diagnostics> set_layout(const CompiledProject& project,
                                                        compiled::LayoutSlot slot, LayoutId layout,
                                                        LayoutScaleOverrides scale_overrides = {});
-    [[nodiscard]] Result<void, Diagnostics> set_layout(const CompiledProject& project,
-                                                       PresentationOwner owner,
-                                                       compiled::LayoutSlot slot, LayoutId layout,
-                                                       LayoutScaleOverrides scale_overrides = {});
+    [[nodiscard]] Result<void, Diagnostics>
+    set_layout(const CompiledProject& project, PresentationOwner owner, compiled::LayoutSlot slot,
+               LayoutId layout, LayoutScaleOverrides scale_overrides = {},
+               LayoutDuringModalActivity during_modal_activity = {});
     [[nodiscard]] Result<void, Diagnostics> clear_layout(compiled::LayoutSlot slot);
     [[nodiscard]] Result<void, Diagnostics> clear_layout(const PresentationOwner& owner,
                                                          compiled::LayoutSlot slot);

@@ -62,6 +62,7 @@ struct RuntimeUiLayoutMountContext {
     std::optional<core::PresentationLayoutRoomGeometry> room_geometry;
     std::optional<core::PersistableValue> hud_values = std::nullopt;
     bool hud_connected = false;
+    std::optional<core::compiled::NormalizedRect> activity_bounds = std::nullopt;
     bool operator==(const RuntimeUiLayoutMountContext&) const = default;
 };
 

@@ -271,7 +271,8 @@ bool derive_room_slot_views(compiled::CompiledProjectInput& input, Diagnostics& 
                             return false;
                         }
                         room.overlays.push_back({id.value(), layout.layout, layout.condition,
-                                                 node.visible, layout.order});
+                                                 node.visible, layout.order,
+                                                 layout.during_modal_activity});
                     }
                     if (!self(self, node.children, std::move(path)))
                         return false;
@@ -305,7 +306,8 @@ bool derive_room_slot_views(compiled::CompiledProjectInput& input, Diagnostics& 
                     {claim.placement,
                      *bounds,
                      {claim.label, layout ? std::optional{layout->layout} : std::nullopt,
-                      layout ? std::optional{layout->order} : std::nullopt}});
+                      layout ? std::optional{layout->order} : std::nullopt,
+                      layout ? layout->during_modal_activity : LayoutDuringModalActivity::Hide}});
                 for (const auto& occupant : claim.occupants)
                     room.interactables.push_back({occupant.id, occupant.interactable,
                                                   occupant.condition, claim.placement,
@@ -494,6 +496,8 @@ bool valid_scene_instruction(const compiled::SceneInstruction& instruction) noex
                     !valid_scale_overrides(value.scale_overrides) ||
                     !enum_at_most(value.slot, compiled::LayoutSlot::Custom) ||
                     !enum_at_most(value.transition, compiled::LayoutTransition::Fade) ||
+                    !enum_at_most(value.during_modal_activity,
+                                  LayoutDuringModalActivity::Visible) ||
                     ((value.action == compiled::LayoutAction::Hide) != !value.layout.has_value()))
                     return false;
                 return value.transition == compiled::LayoutTransition::None

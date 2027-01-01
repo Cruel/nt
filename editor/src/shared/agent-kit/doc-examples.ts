@@ -10,6 +10,8 @@ const recipes = [
       'records/stages/activity.yaml',
       'records/scripts/activity.yaml',
       'scripts/activity.lua',
+      'records/layouts/puzzle-hud/layout.yaml',
+      'records/layouts/puzzle-hud/layout.rml',
       'records/scenes/start.yaml',
       'records/tests/example.yaml',
     ],

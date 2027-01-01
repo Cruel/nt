@@ -132,6 +132,13 @@ resolve_layout_trigger_context(const TriggerContext& context, double logical_wid
 resolve_contextual_anchor(const LayoutLogicalTriggerContext& context,
                           const ContextualAnchorRequest& request) noexcept;
 
+// What an ambient gameplay Layout does while a Stage Activity runs. Visible is display only: the
+// Layout still gives up input, pause, dismissal and cursor requests.
+enum class LayoutDuringModalActivity : std::uint8_t {
+    Hide,
+    Visible
+};
+
 struct MountedLayoutPolicy {
     PresentationPlane plane;
     std::int32_t local_order = 0;
@@ -142,6 +149,7 @@ struct MountedLayoutPolicy {
     EscapeDismissalPolicy escape_dismissal;
     std::optional<PresentationOperationId> entrance_operation;
     std::optional<PresentationOperationId> exit_operation;
+    LayoutDuringModalActivity during_modal_activity = LayoutDuringModalActivity::Hide;
     auto operator<=>(const MountedLayoutPolicy&) const = default;
 };
 

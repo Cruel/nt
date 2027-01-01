@@ -11,6 +11,17 @@ export function stageActivityContracts(nodes: readonly StageNodeData[]): Activit
   ]);
 }
 
+export function stageActivityController(
+  nodes: readonly StageNodeData[],
+): ControllerAttachment | undefined {
+  for (const node of nodes) {
+    if (node.controller?.activityContract) return node.controller;
+    const nested = stageActivityController(node.children ?? []);
+    if (nested) return nested;
+  }
+  return undefined;
+}
+
 export function activityStages(project: AuthoringProject): AuthoringProject['stages'] {
   return Object.fromEntries(
     Object.entries(project.stages).filter(

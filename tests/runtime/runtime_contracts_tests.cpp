@@ -164,7 +164,7 @@ TEST_CASE("capability profiles are closed engine-selected values")
         RuntimeCapabilityProfile::GameplayScript,   RuntimeCapabilityProfile::SynchronousExpression,
         RuntimeCapabilityProfile::RoomComposition,  RuntimeCapabilityProfile::GameplayLayoutEvent,
         RuntimeCapabilityProfile::ShellLayoutEvent, RuntimeCapabilityProfile::Tooling,
-        RuntimeCapabilityProfile::OnGameReady,
+        RuntimeCapabilityProfile::OnGameReady,      RuntimeCapabilityProfile::ActivityLayoutEvent,
     };
     for (const auto profile : profiles) {
         CHECK(is_valid(profile));
@@ -199,6 +199,11 @@ TEST_CASE("capability profiles are closed engine-selected values")
           0);
     CHECK((gameplay_layout.query_groups & capability_bit(RuntimeCapabilityGroup::Audio)) != 0);
     CHECK_FALSE(gameplay_layout.may_yield);
+
+    const auto activity_layout = describe(RuntimeCapabilityProfile::ActivityLayoutEvent);
+    CHECK(activity_layout.command_groups == capability_bit(RuntimeCapabilityGroup::Cursor));
+    CHECK(activity_layout.query_groups == gameplay_layout.query_groups);
+    CHECK_FALSE(activity_layout.may_yield);
 
     const auto ready = describe(RuntimeCapabilityProfile::OnGameReady);
     CHECK_FALSE(ready.may_yield);

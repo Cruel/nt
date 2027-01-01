@@ -516,7 +516,7 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
     } else if (type == "set-layout") {
         result.merge_or_update(static_cast<const Json&>(
             fields(step, {"owner", "layout", "action", "scaleOverrides", "slot", "transition",
-                          "durationMs", "waitForCompletion", "skippable"})));
+                          "durationMs", "waitForCompletion", "skippable", "duringModalActivity"})));
     } else if (type == "mount-stage") {
         result.merge_or_update(static_cast<const Json&>(
             fields(step, {"owner", "slotId", "stage", "order", "bounds", "visible", "admitsInput",
@@ -524,8 +524,8 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
     } else if (type == "unmount-stage") {
         result.merge_or_update(static_cast<const Json&>(fields(step, {"owner", "slotId"})));
     } else if (type == "run-stage-activity") {
-        result.merge_or_update(static_cast<const Json&>(
-            fields(step, {"stage", "bounds", "inputs", "outcomes", "onCancel", "onFault"})));
+        result.merge_or_update(static_cast<const Json&>(fields(
+            step, {"stage", "bounds", "inputs", "outcomes", "onCancel", "onFault", "showHud"})));
         for (auto& entry : result.at("outcomes").object_range()) {
             auto& branch = entry.value();
             branch["targetInstructionId"] = Json(branch.at("targetStepId"));

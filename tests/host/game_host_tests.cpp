@@ -1,6 +1,7 @@
 #include "../support/json_catch_string_makers.hpp"
 #include "host/game_host.hpp"
 #include "host/layout_realizer.hpp"
+#include "host/presentation_layout_reconciler.hpp"
 #include "host/preview_host.hpp"
 #include "host/stage_controller_host.hpp"
 #include "noveltea/runtime/runtime_command_gateway.hpp"
@@ -5107,6 +5108,247 @@ TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses backgr
         CHECK(transient_count() == 0);
         CHECK(host.running_game()->session().gateway().global_property(count).value() ==
               core::RuntimeValue{std::int64_t{7}});
+    }
+}
+
+TEST_CASE("GameHost shows an Activity overlay only after on_mount leaves the Activity running")
+{
+    struct Case {
+        const char* name;
+        const char* on_mount;
+        bool show_hud;
+        bool reveals;
+    };
+    const auto example =
+        GENERATE(Case{"running", "", true, true}, Case{"without HUD", "", false, true},
+                 Case{"settled in on_mount", "assert(ctx:finish('done'))", true, false},
+                 Case{"faulted in on_mount", "error('entry fault')", true, false});
+    INFO(example.name);
+    auto project = noveltea::core::json_access::parse(minimal_compiled_project_fixture()).value();
+    project["resources"]["layouts"].push_back(noveltea::core::json_access::parse(R"json({
+      "id":"compass-hud","kind":"document",
+      "dependencies":{"data":[],"fonts":[],"images":[],"materials":[],"scripts":[],"stylesheets":[]},
+      "mount":{"defaultParent":"nt-layout-preview-mount","scopedStyles":true},
+      "scalePolicy":{"text":"inherit","ui":"inherit"},
+      "script":{"enabled":false,"namespace":null},"target":"default-ui",
+      "lua":{"kind":"inline","text":""},"rcss":{"kind":"inline","text":""},
+      "rml":{"kind":"inline","text":"<rml><body/></rml>"},
+      "contract":{"inputs":[],"signals":[],"state":null,"hud":{"events":[{"id":"quit","fields":[]}],"fields":[
+          {"id":"label","shape":{"type":"string","nullable":false,"hasDefault":true,
+                                 "defaultValue":"none"}}]}}
+    })json")
+                                                  .value());
+    const std::string source = std::string(R"(
+        return {
+            on_mount = function(ctx)
+                assert(not Game.set_prop('missing', 1))
+                assert(ctx:set_hud_value('label', 'ready'))
+                )") + example.on_mount +
+                               R"(
+            end,
+            on_ui_event = function(ctx, name) assert(name == 'quit' and ctx:cancel()) end,
+        }
+    )";
+    project["resources"]["scripts"].push_back(jsoncons::json::object(
+        {{"id", "controller"},
+         {"source", jsoncons::json::object({{"kind", "inline-lua"}, {"source", source}})}}));
+    auto activity = jsoncons::json(project["stages"][0]);
+    activity["id"] = "activity";
+    activity["nodes"][0]["controller"] =
+        noveltea::core::json_access::parse(R"({"script":{"kind":"script","id":"controller"},
+            "hudLayout":{"kind":"layout","id":"compass-hud"},
+            "activityContract":{"inputs":{},"outcomes":{"done":{}},"allowCancel":true}})")
+            .value();
+    project["stages"].push_back(std::move(activity));
+    auto instructions = noveltea::core::json_access::parse(R"([
+      {"id":"ambient","kind":"set-layout","layout":{"kind":"layout","id":"compass-hud"},
+       "action":"show","owner":"invocation","slot":"custom","transition":"none","durationMs":0,
+       "waitForCompletion":false,"skippable":true},
+      {"id":"activity","kind":"run-stage-activity","stage":{"kind":"stage","id":"activity"},
+       "bounds":{"x":0.25,"y":0.125,"width":0.5,"height":0.75},
+       "inputs":{},"outcomes":{"done":{"targetInstructionId":"finished"}},
+       "onCancel":"finished","onFault":"finished"},
+      {"id":"finished","kind":"wait-input","skippable":false}
+    ])")
+                            .value();
+    if (!example.show_hud)
+        instructions[1]["showHud"] = false;
+    auto events = jsoncons::json::array();
+    for (const auto& instruction : instructions.array_range())
+        events.push_back(jsoncons::json::object(
+            {{"id", instruction.at("id")},
+             {"timeline",
+              jsoncons::json::object({{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}})},
+             {"completionDependencies", jsoncons::json::array()},
+             {"instruction", instruction}}));
+    auto scene = noveltea::core::json_access::parse(R"({
+      "id":"opening","displayName":{"markup":"plain","source":{"kind":"inline","text":"Activity"}},
+      "inputs":[],"outcomes":[],
+      "stage":{"kind":"staged-room","room":{"kind":"room","id":"start"}},
+      "terminal":{"kind":"complete-game"}})")
+                     .value();
+    scene["program"] = jsoncons::json::object({{"events", events}});
+    project["definitions"]["scenes"] = jsoncons::json::array({scene});
+    project["entrypoint"] = noveltea::core::json_access::parse(
+                                R"({"kind":"scene","scene":{"kind":"scene","id":"opening"}})")
+                                .value();
+    project["flowPrediction"] = nullptr;
+    auto decoded = core::decode_compiled_project(project, "overlay.json");
+    if (!decoded)
+        for (const auto& diagnostic : decoded.error())
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message << " "
+                                          << diagnostic.json_pointer);
+    REQUIRE(decoded);
+    const auto bytes = noveltea::core::json_access::dump(project);
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    project_assets->add("overlay.json", assets::AssetBytes(bytes.begin(), bytes.end()),
+                        "activity-overlay-test");
+    assets::AssetManager assets;
+    assets.mount("project", project_assets);
+    FakeScriptInvocationPort scripts;
+    script::ScriptRuntime certifier;
+    REQUIRE(certifier.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    FakeRuntimeUiHost runtime_ui;
+    FakeLayoutRealizer layout_realizer;
+    AudioSystem audio;
+    core::RuntimeClock runtime_clock;
+    GameHostHostValues host_values;
+    FakeSystemLayoutHost system_layouts;
+    class RecordingDocuments final : public presentation::RuntimeLayoutDocumentHost {
+    public:
+        explicit RecordingDocuments(FakeRuntimeUiHost& ui) : runtime_ui(ui) {}
+        core::Result<void, core::Diagnostics>
+        reconcile_layouts(const std::vector<presentation::RuntimeMountedLayout>& layouts,
+                          const presentation::LayoutPublicationAdmission& admit) override
+        {
+            overlay.reset();
+            for (const auto& layout : layouts) {
+                if (!layout.activity_bounds) {
+                    if (layout.mounted.layout.text() == "compass-hud")
+                        ambient = layout.modal_suppression;
+                    continue;
+                }
+                overlay = layout;
+                if (layout.mounted.policy.visibility != core::LayoutVisibility::Visible)
+                    continue;
+                ++shown;
+                for (const auto& [occurrence, value] : runtime_ui.huds)
+                    if (occurrence == layout.occurrence)
+                        values_when_shown = value;
+            }
+            return admit ? admit() : core::Result<void, core::Diagnostics>::success();
+        }
+        FakeRuntimeUiHost& runtime_ui;
+        std::optional<presentation::RuntimeMountedLayout> overlay;
+        std::optional<presentation::LayoutModalSuppression> ambient;
+        std::optional<core::PersistableValue> values_when_shown;
+        int shown = 0;
+    } documents(runtime_ui);
+    RuntimeUI unused_ui;
+    LayoutRealizer realizer(assets, unused_ui);
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = runtime_ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = runtime_clock,
+                   .host_values = host_values,
+                   .system_layout_host = system_layouts,
+                   .script_certifier = certifier});
+    host.runtime_layouts().bind_document_host(&documents);
+    PresentationLayoutReconciler reconciler(host.runtime_layouts(), realizer);
+    reconciler.bind_project(decoded.value());
+    GameHostLoadHooks hooks;
+    hooks.prepare_candidate = [](const runtime::RunningGame&, const runtime::RuntimePublication&,
+                                 const assets::AssetManager&) {
+        return core::Result<void, core::Diagnostics>::success();
+    };
+    REQUIRE(host.runtime_presentation().bind_snapshot_backend(
+        [&](const core::RuntimePresentationSnapshot& snapshot,
+            const RuntimePresentationBridge::SnapshotAdmission& admit,
+            const core::CoordinatedOperationDelivery*) {
+            return reconciler.reconcile(snapshot, admit);
+        }));
+    REQUIRE(host.load_compiled_project({.logical_path = "project:/overlay.json",
+                                        .runtime_locale = "en",
+                                        .load_title_screen = false,
+                                        .stop_runtime_after_load = false},
+                                       hooks));
+    bool entered = false;
+    const auto frame = [&] {
+        auto clock = runtime_clock.advance(0.016, false, false);
+        REQUIRE(clock);
+        (void)host.advance({.frame_clock = clock.value()});
+        const auto& stages = host.runtime_publication()->stages;
+        if (stages && stages->activity) {
+            entered = true;
+            // A drawn frame never contains an Activity that has not been revealed.
+            CHECK(host.unrevealed_activity_stage().has_value() ==
+                  !host.runtime_layouts().modal_activity().revealed);
+        }
+        host.publish_layout_huds();
+    };
+    for (int i = 0; i < 4; ++i)
+        frame();
+    for (const auto& diagnostic : host.runtime_diagnostics())
+        UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+    REQUIRE(documents.ambient);
+    if (!example.reveals) {
+        CHECK(documents.shown == 0);
+        CHECK_FALSE(host.runtime_publication()->stages->activity);
+    } else {
+        REQUIRE(entered);
+        CHECK(host.runtime_layouts().modal_activity().revealed);
+        CHECK(documents.ambient == presentation::LayoutModalSuppression::Hidden);
+        REQUIRE(documents.overlay.has_value() == example.show_hud);
+        if (example.show_hud) {
+            CHECK(documents.overlay->activity_bounds ==
+                  core::compiled::NormalizedRect{0.25, 0.125, 0.5, 0.75});
+            CHECK(documents.overlay->mounted.policy.escape_dismissal ==
+                  core::EscapeDismissalPolicy::Ignore);
+            CHECK(documents.values_when_shown ==
+                  core::PersistableValue{core::PersistableValue::Object{
+                      {"label", core::PersistableValue{std::string("ready")}}}});
+        }
+        SECTION("completion removes the overlay and restores ambient Layouts")
+        {
+            const auto running = *host.runtime_publication()->stages->activity;
+            const auto settlement = GENERATE(core::StageActivitySettlement::Cancelled,
+                                             core::StageActivitySettlement::Faulted);
+            (void)host.submit_runtime_input(core::CompleteStageActivityInput{
+                running.session, running.owner, running.handle, settlement, {}, {}, {}});
+            CHECK_FALSE(host.runtime_publication()->stages->activity);
+        }
+        SECTION("only the overlay can send HUD events, and only while its Activity runs")
+        {
+            const core::PersistableValue empty{core::PersistableValue::Object{}};
+            for (const auto& layout : host.runtime_publication()->presentation.layouts)
+                if (!layout.activity_bounds && layout.occurrence)
+                    CHECK_FALSE(runtime_ui.input_sink->submit_stage_event(*layout.occurrence,
+                                                                          "quit", empty));
+            if (example.show_hud) {
+                const auto overlay = *documents.overlay->occurrence;
+                REQUIRE(runtime_ui.input_sink->submit_stage_event(overlay, "quit", empty));
+                for (int i = 0; i < 3; ++i)
+                    frame();
+                CHECK_FALSE(host.runtime_publication()->stages->activity);
+                CHECK_FALSE(runtime_ui.input_sink->submit_stage_event(overlay, "quit", empty));
+            }
+        }
+        SECTION("Stop removes the overlay")
+        {
+            (void)host.submit_runtime_input(core::StopRuntimeInput{});
+        }
+    }
+    if (!example.reveals || !host.runtime_publication() || !host.runtime_publication()->stages ||
+        !host.runtime_publication()->stages->activity) {
+        // A retired overlay may stay as a hidden predecessor until the next drawn frame.
+        CHECK((!documents.overlay ||
+               documents.overlay->mounted.policy.visibility == core::LayoutVisibility::Hidden));
+        CHECK_FALSE(host.runtime_layouts().modal_activity().handle);
+        CHECK(documents.ambient != presentation::LayoutModalSuppression::Hidden);
     }
 }
 

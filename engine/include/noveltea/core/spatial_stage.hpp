@@ -1089,6 +1089,7 @@ struct StageNode {
         bool screen = false;
         Condition condition;
         std::int32_t order = 0;
+        LayoutDuringModalActivity during_modal_activity{};
     };
     std::optional<CanvasLayout> canvas_layout = std::nullopt;
 };
@@ -1242,7 +1243,8 @@ struct Stage {
 }
 
 // The primary must belong to the Stage itself, never an instantiated Composition.
-[[nodiscard]] const StageControllerAttachment* find_stage_activity_controller(const Stage& stage);
+[[nodiscard]] const StageControllerAttachment*
+find_stage_activity_controller(const Stage& stage, StageNodePath* path = nullptr);
 
 struct Composition {
     CompositionId id;

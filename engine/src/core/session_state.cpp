@@ -673,6 +673,7 @@ bool valid_layout_policy(const MountedLayoutPolicy& policy) noexcept
            policy.gameplay_pause <= GameplayPausePolicy::PauseWhileVisible &&
            policy.visibility <= LayoutVisibility::Visible &&
            policy.escape_dismissal <= EscapeDismissalPolicy::Dismiss &&
+           policy.during_modal_activity <= LayoutDuringModalActivity::Visible &&
            !policy.entrance_operation && !policy.exit_operation;
 }
 
@@ -3717,7 +3718,8 @@ SessionState::commit_room_entry(const CompiledProject& project, const RoomId& ro
             project, DesiredMountedLayout{RoomOverlayLayoutMountKey{room, overlay.id},
                                           RoomPresentationOwner{room},
                                           overlay.layout,
-                                          room_overlay_policy(overlay.order, overlay.visible),
+                                          room_overlay_policy(overlay.order, overlay.visible,
+                                                              overlay.during_modal_activity),
                                           {},
                                           PresentationCompositionGroup::World,
                                           std::nullopt,
@@ -3730,16 +3732,17 @@ SessionState::commit_room_entry(const CompiledProject& project, const RoomId& ro
         if (!placement.presentation.layout || !placement.presentation.layout_order)
             continue;
         auto mounted = candidate.upsert_mounted_layout(
-            project,
-            DesiredMountedLayout{RoomPlacementLayoutMountKey{room, placement.id},
-                                 RoomPresentationOwner{room},
-                                 *placement.presentation.layout,
-                                 room_overlay_policy(*placement.presentation.layout_order, true),
-                                 {},
-                                 PresentationCompositionGroup::World,
-                                 std::nullopt,
-                                 {},
-                                 {}});
+            project, DesiredMountedLayout{
+                         RoomPlacementLayoutMountKey{room, placement.id},
+                         RoomPresentationOwner{room},
+                         *placement.presentation.layout,
+                         room_overlay_policy(*placement.presentation.layout_order, true,
+                                             placement.presentation.layout_during_modal_activity),
+                         {},
+                         PresentationCompositionGroup::World,
+                         std::nullopt,
+                         {},
+                         {}});
         if (!mounted)
             return mounted;
     }
@@ -3857,7 +3860,8 @@ Result<void, Diagnostics> SessionState::commit_room_navigation(
             DesiredMountedLayout{RoomOverlayLayoutMountKey{target_visit.room, overlay.overlay},
                                  RoomPresentationOwner{target_visit.room},
                                  overlay.layout,
-                                 room_overlay_policy(authored->order, overlay.visible),
+                                 room_overlay_policy(authored->order, overlay.visible,
+                                                     authored->during_modal_activity),
                                  {},
                                  PresentationCompositionGroup::World,
                                  std::nullopt,
@@ -3870,16 +3874,17 @@ Result<void, Diagnostics> SessionState::commit_room_navigation(
         if (!placement.presentation.layout || !placement.presentation.layout_order)
             continue;
         auto mounted = candidate.upsert_mounted_layout(
-            project,
-            DesiredMountedLayout{RoomPlacementLayoutMountKey{target_visit.room, placement.id},
-                                 RoomPresentationOwner{target_visit.room},
-                                 *placement.presentation.layout,
-                                 room_overlay_policy(*placement.presentation.layout_order, true),
-                                 {},
-                                 PresentationCompositionGroup::World,
-                                 std::nullopt,
-                                 {},
-                                 {}});
+            project, DesiredMountedLayout{
+                         RoomPlacementLayoutMountKey{target_visit.room, placement.id},
+                         RoomPresentationOwner{target_visit.room},
+                         *placement.presentation.layout,
+                         room_overlay_policy(*placement.presentation.layout_order, true,
+                                             placement.presentation.layout_during_modal_activity),
+                         {},
+                         PresentationCompositionGroup::World,
+                         std::nullopt,
+                         {},
+                         {}});
         if (!mounted)
             return mounted;
     }
@@ -4519,9 +4524,11 @@ Result<void, Diagnostics> SessionState::set_layout(const CompiledProject& projec
 Result<void, Diagnostics> SessionState::set_layout(const CompiledProject& project,
                                                    PresentationOwner owner,
                                                    compiled::LayoutSlot slot, LayoutId layout,
-                                                   LayoutScaleOverrides scale_overrides)
+                                                   LayoutScaleOverrides scale_overrides,
+                                                   LayoutDuringModalActivity during_modal_activity)
 {
     auto policy = reserved_layout_policy(slot);
+    policy.during_modal_activity = during_modal_activity;
     return upsert_mounted_layout(project,
                                  DesiredMountedLayout{ReservedLayoutMountKey{slot},
                                                       std::move(owner),
@@ -4616,16 +4623,17 @@ Result<void, Diagnostics> SessionState::set_overlay(const CompiledProject& proje
     if (found == nullptr)
         return Result<void, Diagnostics>::failure(feature_error(
             "runtime.invalid_room_overlay", "Room overlay state references a missing overlay"));
-    return upsert_mounted_layout(project,
-                                 DesiredMountedLayout{RoomOverlayLayoutMountKey{room, overlay},
-                                                      RoomPresentationOwner{room},
-                                                      found->layout,
-                                                      room_overlay_policy(found->order, visible),
-                                                      {},
-                                                      PresentationCompositionGroup::World,
-                                                      std::nullopt,
-                                                      {},
-                                                      {}});
+    return upsert_mounted_layout(
+        project, DesiredMountedLayout{
+                     RoomOverlayLayoutMountKey{room, overlay},
+                     RoomPresentationOwner{room},
+                     found->layout,
+                     room_overlay_policy(found->order, visible, found->during_modal_activity),
+                     {},
+                     PresentationCompositionGroup::World,
+                     std::nullopt,
+                     {},
+                     {}});
 }
 
 Result<void, Diagnostics> SessionState::present_text(const CompiledProject& project,

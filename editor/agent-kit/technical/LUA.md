@@ -88,7 +88,7 @@ Runtime scalar values accepted by Property setters are exactly `nil`, boolean, f
 
 NovelTea selects capabilities from the invocation site. Code must not assume that every globally visible function is authorized in every context.
 
-The eight non-controller `RuntimeCapabilityProfile` values (`GameplayScript`, `OnGameReady`, `SynchronousExpression`, `RoomComposition`, `GameplayLayoutEvent`, `ShellLayoutEvent`, `StaticLayoutInitialization`, and internal `Tooling`) and their exact query/command groups are enumerated in [`reference/lua-api.md#invocation-capability-profiles`](../reference/lua-api.md#invocation-capability-profiles).
+The nine non-controller `RuntimeCapabilityProfile` values (`GameplayScript`, `OnGameReady`, `SynchronousExpression`, `RoomComposition`, `GameplayLayoutEvent`, `ActivityLayoutEvent`, `ShellLayoutEvent`, `StaticLayoutInitialization`, and internal `Tooling`) and their exact query/command groups are enumerated in [`reference/lua-api.md#invocation-capability-profiles`](../reference/lua-api.md#invocation-capability-profiles).
 
 A function can therefore exist in the Lua table but fail because the current invocation does not possess that capability, because its capability generation is stale, or because the target is not currently valid. Handle returned errors instead of using API presence as an authority check.
 

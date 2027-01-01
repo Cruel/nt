@@ -595,6 +595,23 @@ StageControllerHost::inspect(core::StageOccurrenceId owner) const noexcept
                       occurrence.fault_message};
 }
 
+bool StageControllerHost::activity_continues(const core::StageSnapshot& snapshot) const noexcept
+{
+    if (!snapshot.activity)
+        return false;
+    return std::ranges::any_of(snapshot.stages, [&](const auto& stage) {
+        return std::ranges::any_of(stage.nodes, [&](const auto& node) {
+            if (node.key.mount != snapshot.activity->mount ||
+                !node.key.address.composition_instances.empty())
+                return false;
+            const auto found = m_occurrences.find(node.occurrence);
+            return found != m_occurrences.end() && found->second.attachment.activity_contract &&
+                   found->second.mounted && !found->second.faulted &&
+                   !found->second.activity_settled;
+        });
+    });
+}
+
 const core::PersistableValue*
 StageControllerHost::hud_values(core::StageOccurrenceId owner) const noexcept
 {

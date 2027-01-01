@@ -75,6 +75,8 @@ struct PresentationMountedLayout {
     // Contract defaults, shown while no Controller supplies the HUD Channel. Live values never
     // enter a publication.
     std::optional<PersistableValue> hud_defaults = std::nullopt;
+    // Set only on a Stage Activity's overlay: the Activity rectangle in the game viewport.
+    std::optional<compiled::NormalizedRect> activity_bounds = std::nullopt;
     bool operator==(const PresentationMountedLayout&) const = default;
 };
 

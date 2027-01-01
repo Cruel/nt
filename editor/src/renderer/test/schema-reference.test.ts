@@ -67,6 +67,7 @@ describe('compact schema reference', () => {
       website.contracts['stage-attachments'].attachments.find(({ id }) => id === 'text')?.group,
     ).toBe('primary');
     expect(Object.keys(website.contracts['rmlui-data-model'].roots).sort()).toEqual([
+      'activity_bounds',
       'gameplay',
       'hud',
       'hud_connected',
@@ -77,7 +78,7 @@ describe('compact schema reference', () => {
     expect(files['rmlui-data-model.md']).toContain('shell_set_subtitle_scale');
     expect(files['rmlui-data-model.md']).toContain('gameplay.dialogue.previous_line.body_rml');
     expect(files['rmlui-data-model.md']).toContain('`<nt-active-text>`');
-    expect(Object.keys(website.contracts['lua-api'].profiles)).toHaveLength(8);
+    expect(Object.keys(website.contracts['lua-api'].profiles)).toHaveLength(9);
     expect(files['lua-api.md']).toContain('noveltea.presentation.play_video');
     expect(files['lua-api.md']).toContain('### Audio Playback, Desired Loops & Filters');
     expect(files['lua-api.md']).toContain('`audio._play`');

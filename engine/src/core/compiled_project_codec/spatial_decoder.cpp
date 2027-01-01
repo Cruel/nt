@@ -3191,7 +3191,8 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
             result.attachments.emplace_back(std::move(*surface));
     if (const auto* item = field(value, "canvasLayout")) {
         const auto p = pointer_child(path, "canvasLayout");
-        if (decoder.object(*item, p, {"layout", "mode", "condition", "order"})) {
+        if (decoder.object(*item, p,
+                           {"layout", "mode", "condition", "order", "duringModalActivity"})) {
             auto layout = reference_field<LayoutId>(decoder, *item, p, "layout", "layout", true);
             const auto* mode = decoder.member(*item, "mode", p);
             auto screen = mode ? decoder.enumeration<bool>(*mode, pointer_child(p, "mode"),
@@ -3204,8 +3205,16 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                 if (const auto* raw = field(*item, "order"))
                     order = decoder.integer<std::int32_t>(*raw, pointer_child(p, "order"))
                                 .value_or(order);
+                auto modal = LayoutDuringModalActivity::Hide;
+                if (const auto* raw = field(*item, "duringModalActivity"))
+                    modal = decoder
+                                .enumeration<LayoutDuringModalActivity>(
+                                    *raw, pointer_child(p, "duringModalActivity"),
+                                    {{"hide", LayoutDuringModalActivity::Hide},
+                                     {"visible", LayoutDuringModalActivity::Visible}})
+                                .value_or(modal);
                 result.canvas_layout = StageNode::CanvasLayout{
-                    *layout, *screen, condition.value_or(Condition{}), order};
+                    *layout, *screen, condition.value_or(Condition{}), order, modal};
             }
         }
     }

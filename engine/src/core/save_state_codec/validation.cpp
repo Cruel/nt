@@ -1493,6 +1493,7 @@ bool valid_policy(const MountedLayoutPolicy& policy) noexcept
            policy.gameplay_pause <= GameplayPausePolicy::PauseWhileVisible &&
            policy.visibility <= LayoutVisibility::Visible &&
            policy.escape_dismissal <= EscapeDismissalPolicy::Dismiss &&
+           policy.during_modal_activity <= LayoutDuringModalActivity::Visible &&
            !policy.entrance_operation && !policy.exit_operation;
 }
 

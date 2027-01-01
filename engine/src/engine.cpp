@@ -2617,6 +2617,8 @@ bool Engine::Impl::initialize(const PlatformConfig& config, const EngineConfig& 
             return m_game_host.runtime_layouts().evaluate_input_policy().gameplay ==
                    presentation::GameplayInputDisposition::Eligible;
         });
+        m_runtime_ui.bind_stage_activity_state(
+            [this]() { return m_game_host.runtime_layouts().modal_activity().handle.has_value(); });
         ui::rmlui::RuntimeUiFacadeAccess::bind_game_started_handler(m_runtime_ui, {});
         ui::rmlui::RuntimeUiFacadeAccess::set_base_direct_compatibility(
             m_runtime_ui, tooling_config.rmlui_base_direct_compat);
@@ -3598,7 +3600,8 @@ host::HostActionRoutingContext Engine::Impl::input_action_context()
     auto mode = Mode::Inactive;
     if (m_game_host.system_layouts().current_screen() != core::RuntimeShellScreen::None)
         mode = Mode::Shell;
-    else if (m_runtime_ui.gameplay_ui_hidden())
+    else if (m_runtime_ui.gameplay_ui_hidden() &&
+             !(publication && publication->stages && publication->stages->activity))
         mode = Mode::HiddenUi;
     else if (m_game_host.lifecycle_state() == host::LoadedGameLifecycleState::Running &&
              publication && !m_game_host.mandatory_assets_pending()) {
@@ -4546,8 +4549,10 @@ core::EffectiveGameplayPause Engine::Impl::current_effective_gameplay_pause() co
     const auto& runtime_layouts = m_game_host.runtime_layouts();
     std::vector<core::MountedLayoutInstance> mounted_layouts;
     mounted_layouts.reserve(runtime_layouts.mounted_layouts().size());
-    for (const auto& mounted : runtime_layouts.mounted_layouts())
+    for (const auto& mounted : runtime_layouts.mounted_layouts()) {
         mounted_layouts.push_back(mounted.mounted);
+        mounted_layouts.back().policy = runtime_layouts.effective_policy(mounted);
+    }
     const auto* running_game = m_game_host.running_game();
     const bool explicit_pause = running_game && running_game->session().explicit_gameplay_paused();
     return core::derive_effective_gameplay_pause(
@@ -5756,16 +5761,18 @@ void Engine::Impl::render()
                                 selected = StageHotspotSelection{node.occurrence, focus->region};
             }
         }
-        return make_stage_draw_plan(outputs,
-                                    {static_cast<float>(m_renderer.reference_width()),
-                                     static_cast<float>(m_renderer.reference_height())},
-                                    [&](const auto& output) -> std::optional<CanvasHighlight> {
-                                        return selected ? stage_backend.highlight(
-                                                              revision, output, *selected,
-                                                              !focus_highlight &&
-                                                                  stage_input.highlight_pressed())
-                                                        : std::nullopt;
-                                    });
+        return make_stage_draw_plan(
+            outputs,
+            {static_cast<float>(m_renderer.reference_width()),
+             static_cast<float>(m_renderer.reference_height())},
+            [&](const auto& output) -> std::optional<CanvasHighlight> {
+                return selected ? stage_backend.highlight(revision, output, *selected,
+                                                          !focus_highlight &&
+                                                              stage_input.highlight_pressed())
+                                : std::nullopt;
+            },
+            &stage_backend == &m_stage_presentation ? m_game_host.unrevealed_activity_stage()
+                                                    : std::nullopt);
     };
     std::vector<RealizedStageOutput> input_sample;
     const auto prepare_stage_revision =

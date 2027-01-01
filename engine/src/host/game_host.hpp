@@ -309,6 +309,9 @@ public:
 
     // Call once per frame before RuntimeUI updates, so a frame's writes reach it as one snapshot.
     void publish_layout_huds();
+    // The published Activity Stage while it must stay off screen: its Controller has not run
+    // on_mount yet, or ended the Activity there.
+    [[nodiscard]] std::optional<core::StageMountKey> unrevealed_activity_stage() const;
 
     void bind_layout_realizer(LayoutRealizationSink* layout_realizer) noexcept
     {
@@ -455,6 +458,12 @@ private:
         GameSessionGeneration generation, core::MountedLayoutOwner owner,
         const std::function<bool()>& dispatch, RuntimeUiLayoutEventCapture* capture = nullptr);
     void refresh_hud_mounts();
+    void
+    advance_stage_controllers(const core::RuntimeClockUpdate& clock,
+                              const core::StageEvaluationSamples& stage_samples,
+                              const std::optional<core::StageMotionNodeSamples>& motion_samples);
+    void enter_stage_activity();
+    void reveal_stage_activity();
     [[nodiscard]] bool admits_stage_event(core::LayoutMountOccurrenceId sender,
                                           core::StageOccurrenceId receiver);
     [[nodiscard]] core::Result<void, core::Diagnostics>

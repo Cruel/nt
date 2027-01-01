@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <string>
 #include <vector>
 
@@ -399,4 +400,91 @@ TEST_CASE("Escape dismissal respects topmost ordering and modal shielding")
     REQUIRE(manager.mount(std::move(shield)));
     CHECK_FALSE(manager.escape_dismissal_target());
     CHECK(manager.find(lower_id.value()) != nullptr);
+}
+
+TEST_CASE("A modal Activity suppresses ambient Layouts without changing their mounted policy")
+{
+    using namespace noveltea;
+    using Suppression = presentation::LayoutModalSuppression;
+    FakeDocumentHost host;
+    presentation::RuntimeLayoutManager manager;
+    manager.bind_document_host(&host);
+    const auto request = [](const char* id, std::int32_t order) {
+        auto value = custom_request(id, order);
+        value.owner = core::MountedLayoutOwner::Gameplay;
+        return value;
+    };
+    std::vector<presentation::RuntimeLayoutMountRequest> ambient{request("hidden", 0),
+                                                                 request("visible", 1)};
+    ambient[0].policy.input = core::LayoutInputMode::Modal;
+    ambient[0].policy.gameplay_pause = core::GameplayPausePolicy::PauseWhileVisible;
+    ambient[1].policy.escape_dismissal = core::EscapeDismissalPolicy::Dismiss;
+    ambient[1].policy.during_modal_activity = core::LayoutDuringModalActivity::Visible;
+    auto shell = request("shell", 0);
+    shell.owner = core::MountedLayoutOwner::Shell;
+    shell.policy.plane = core::PresentationPlane::MenuOverlay;
+    const auto state = [&](const char* id) -> const presentation::RuntimeMountedLayout& {
+        return *std::ranges::find_if(host.last_state, [&](const auto& layout) {
+            return layout.mounted.layout.text() == id;
+        });
+    };
+    const auto publish = [&](std::optional<std::uint64_t> handle) {
+        REQUIRE(manager.publish([&](auto& draft) {
+            draft.clear();
+            for (const auto& layout : ambient)
+                REQUIRE(draft.mount(layout));
+            REQUIRE(draft.mount(shell));
+            if (handle) {
+                auto overlay = request("overlay", 50);
+                overlay.activity_bounds = core::compiled::NormalizedRect{0.25, 0.25, 0.5, 0.5};
+                REQUIRE(draft.mount(overlay));
+                draft.set_modal_activity(
+                    std::bit_cast<core::StageActivityFlowBlockerHandle>(*handle));
+            } else {
+                draft.set_modal_activity(std::nullopt);
+            }
+            return core::Result<void, core::Diagnostics>::success();
+        }));
+    };
+    publish(std::nullopt);
+    const auto input = [&](const char* id) { return manager.effective_policy(state(id)).input; };
+    CHECK(input("hidden") == core::LayoutInputMode::Modal);
+
+    publish(4);
+    const auto check_unrevealed = [&] {
+        CHECK_FALSE(manager.modal_activity().revealed);
+        CHECK(state("hidden").modal_suppression == Suppression::DisplayOnly);
+        CHECK(state("visible").modal_suppression == Suppression::DisplayOnly);
+        CHECK(state("overlay").mounted.policy.visibility == core::LayoutVisibility::Hidden);
+    };
+    check_unrevealed();
+    CHECK(input("hidden") == core::LayoutInputMode::None);
+    REQUIRE(manager.reveal_modal_activity());
+    CHECK(state("hidden").modal_suppression == Suppression::Hidden);
+    CHECK(state("visible").modal_suppression == Suppression::DisplayOnly);
+    CHECK(state("overlay").mounted.policy.visibility == core::LayoutVisibility::Visible);
+    CHECK(state("shell").modal_suppression == Suppression::None);
+    CHECK(manager.effective_policy(state("hidden")).gameplay_pause ==
+          core::GameplayPausePolicy::Continue);
+    CHECK(state("hidden").mounted.policy == ambient[0].policy);
+    CHECK_FALSE(manager.escape_dismissal_target());
+
+    // The same Activity stays revealed; the next one must earn its own first frame.
+    REQUIRE(manager.publish([](auto& draft) {
+        draft.set_modal_activity(
+            std::bit_cast<core::StageActivityFlowBlockerHandle>(std::uint64_t{4}));
+        return core::Result<void, core::Diagnostics>::success();
+    }));
+    CHECK(manager.modal_activity().revealed);
+    publish(5);
+    check_unrevealed();
+    host.realization_succeeds = false;
+    CHECK_FALSE(manager.reveal_modal_activity());
+    CHECK_FALSE(manager.modal_activity().revealed);
+    host.realization_succeeds = true;
+
+    publish(std::nullopt);
+    CHECK_FALSE(manager.modal_activity().handle);
+    CHECK(state("hidden").modal_suppression == Suppression::None);
+    CHECK(input("hidden") == core::LayoutInputMode::Modal);
 }

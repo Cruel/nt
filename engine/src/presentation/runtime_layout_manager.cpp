@@ -292,6 +292,22 @@ bool ordered_before(const RuntimeMountedLayout& lhs, const RuntimeMountedLayout&
 
 int input_strength(core::LayoutInputMode mode) { return static_cast<int>(mode); }
 
+// Stage-attached Layout Surfaces keep their own policies, and Shell and DevTools stay above an
+// Activity. Everything else a Session shows is ambient.
+LayoutModalSuppression modal_suppression(const RuntimeMountedLayout& layout,
+                                         const RuntimeLayoutManager::ModalActivity& modal) noexcept
+{
+    if (!modal.handle || layout.activity_bounds ||
+        layout.mounted.owner != core::MountedLayoutOwner::Gameplay ||
+        layout.mounted.policy.plane == core::PresentationPlane::Debug ||
+        layout.composition_group == core::PresentationCompositionGroup::LayoutSurface)
+        return LayoutModalSuppression::None;
+    return modal.revealed && layout.mounted.policy.during_modal_activity ==
+                                 core::LayoutDuringModalActivity::Hide
+               ? LayoutModalSuppression::Hidden
+               : LayoutModalSuppression::DisplayOnly;
+}
+
 } // namespace
 
 RuntimeLayoutManager::RuntimeLayoutManager(std::uint64_t maximum_instance_id) noexcept
@@ -351,6 +367,7 @@ RuntimeLayoutManager::PublicationDraft::mount(RuntimeLayoutMountRequest request)
         .publication_revision = request.publication_revision,
         .room_geometry = std::move(request.room_geometry),
         .hud_values = std::move(request.hud_values),
+        .activity_bounds = request.activity_bounds,
     });
     m_next_instance_id = m_next_instance_id == std::numeric_limits<std::uint64_t>::max()
                              ? 0
@@ -407,6 +424,7 @@ RuntimeLayoutManager::PublicationDraft::update(core::MountedLayoutInstanceId id,
         .publication_revision = request.publication_revision,
         .room_geometry = std::move(request.room_geometry),
         .hud_values = std::move(request.hud_values),
+        .activity_bounds = request.activity_bounds,
     };
     m_changed = true;
     return UpdateResult::success();
@@ -421,12 +439,23 @@ void RuntimeLayoutManager::PublicationDraft::set_dialogue_document_state(bool vi
     m_dialogue_foreground = foreground;
 }
 
+void RuntimeLayoutManager::PublicationDraft::set_modal_activity(
+    std::optional<core::StageActivityFlowBlockerHandle> activity) noexcept
+{
+    if (m_modal.handle == activity)
+        return;
+    m_modal = {std::move(activity), false};
+    m_changed = true;
+}
+
 void RuntimeLayoutManager::PublicationDraft::clear() noexcept
 {
-    m_changed |= !m_candidate.empty() || m_dialogue_visible || m_dialogue_foreground;
+    m_changed |= !m_candidate.empty() || m_dialogue_visible || m_dialogue_foreground ||
+                 m_modal.handle.has_value();
     m_candidate.clear();
     m_dialogue_visible = false;
     m_dialogue_foreground = false;
+    m_modal = {};
 }
 
 RuntimeLayoutManager::UpdateResult
@@ -444,13 +473,14 @@ RuntimeLayoutManager::publish(const std::function<UpdateResult(PublicationDraft&
     if (!draft.m_changed)
         return admit ? admit() : UpdateResult::success();
     auto reconciled = reconcile_candidate(draft.m_candidate, admit, draft.m_dialogue_visible,
-                                          draft.m_dialogue_foreground);
+                                          draft.m_dialogue_foreground, draft.m_modal);
     if (!reconciled)
         return reconciled;
     m_mounted_layouts = std::move(draft.m_candidate);
     m_next_instance_id = draft.m_next_instance_id;
     m_dialogue_visible = draft.m_dialogue_visible;
     m_dialogue_foreground = draft.m_dialogue_foreground;
+    m_modal = draft.m_modal;
     return UpdateResult::success();
 }
 
@@ -539,6 +569,17 @@ bool RuntimeLayoutManager::replace_policy(core::MountedLayoutInstanceId id,
     }));
 }
 
+RuntimeLayoutManager::UpdateResult RuntimeLayoutManager::reveal_modal_activity()
+{
+    if (!m_modal.handle || m_modal.revealed)
+        return UpdateResult::success();
+    return publish([](PublicationDraft& draft) {
+        draft.m_modal.revealed = true;
+        draft.m_changed = true;
+        return UpdateResult::success();
+    });
+}
+
 bool RuntimeLayoutManager::show(core::MountedLayoutInstanceId id)
 {
     const auto* existing = find(id);
@@ -569,7 +610,7 @@ bool RuntimeLayoutManager::unmount(core::MountedLayoutInstanceId id)
     if (it == candidate.end())
         return false;
     candidate.erase(it);
-    if (!reconcile_candidate(candidate, {}, m_dialogue_visible, m_dialogue_foreground))
+    if (!reconcile_candidate(candidate, {}, m_dialogue_visible, m_dialogue_foreground, m_modal))
         return false;
     m_mounted_layouts = std::move(candidate);
     return true;
@@ -584,6 +625,7 @@ void RuntimeLayoutManager::reset()
     m_mounted_layouts.clear();
     m_dialogue_visible = false;
     m_dialogue_foreground = false;
+    m_modal = {};
 }
 
 const RuntimeMountedLayout* RuntimeLayoutManager::find(core::MountedLayoutInstanceId id) const
@@ -593,11 +635,34 @@ const RuntimeMountedLayout* RuntimeLayoutManager::find(core::MountedLayoutInstan
     return it == m_mounted_layouts.end() ? nullptr : &*it;
 }
 
+core::MountedLayoutPolicy
+RuntimeLayoutManager::effective_policy(const RuntimeMountedLayout& layout) const noexcept
+{
+    auto policy = layout.mounted.policy;
+    if (!m_modal.handle)
+        return policy;
+    if (layout.activity_bounds) {
+        if (!m_modal.revealed)
+            policy.visibility = core::LayoutVisibility::Hidden;
+        return policy;
+    }
+    const auto suppression = modal_suppression(layout, m_modal);
+    if (suppression == LayoutModalSuppression::None)
+        return policy;
+    policy.input = core::LayoutInputMode::None;
+    policy.gameplay_pause = core::GameplayPausePolicy::Continue;
+    policy.escape_dismissal = core::EscapeDismissalPolicy::Ignore;
+    if (suppression == LayoutModalSuppression::Hidden)
+        policy.visibility = core::LayoutVisibility::Hidden;
+    return policy;
+}
+
 RuntimeLayoutInputPolicyEvaluation RuntimeLayoutManager::evaluate_input_policy() const noexcept
 {
     const RuntimeMountedLayout* governing = nullptr;
+    auto mode = core::LayoutInputMode::None;
     for (const auto& layout : m_mounted_layouts) {
-        const auto& policy = layout.mounted.policy;
+        const auto policy = effective_policy(layout);
         if (layout.system_role == core::compiled::SystemLayoutRole::Dialogue &&
             !layout.semantic_owner && !m_dialogue_foreground)
             continue;
@@ -605,14 +670,14 @@ RuntimeLayoutInputPolicyEvaluation RuntimeLayoutManager::evaluate_input_policy()
             policy.visibility != core::LayoutVisibility::Visible ||
             policy.input == core::LayoutInputMode::None)
             continue;
-        if (!governing ||
-            input_strength(policy.input) > input_strength(governing->mounted.policy.input) ||
-            (policy.input == governing->mounted.policy.input && ordered_before(*governing, layout)))
+        if (!governing || input_strength(policy.input) > input_strength(mode) ||
+            (policy.input == mode && ordered_before(*governing, layout))) {
             governing = &layout;
+            mode = policy.input;
+        }
     }
     if (!governing)
         return {};
-    const auto mode = governing->mounted.policy.input;
     return {.gameplay = mode == core::LayoutInputMode::Normal
                             ? GameplayInputDisposition::Eligible
                             : GameplayInputDisposition::BlockedByLayout,
@@ -625,9 +690,11 @@ bool RuntimeLayoutManager::has_input_authority(
 {
     const auto layout =
         std::ranges::find(m_mounted_layouts, occurrence, &RuntimeMountedLayout::occurrence);
-    if (layout == m_mounted_layouts.end() ||
-        layout->mounted.policy.visibility != core::LayoutVisibility::Visible ||
-        layout->mounted.policy.input == core::LayoutInputMode::None)
+    if (layout == m_mounted_layouts.end())
+        return false;
+    const auto requested = effective_policy(*layout);
+    if (requested.visibility != core::LayoutVisibility::Visible ||
+        requested.input == core::LayoutInputMode::None)
         return false;
     const auto policy = evaluate_input_policy();
     if (policy.gameplay == GameplayInputDisposition::Eligible)
@@ -640,11 +707,12 @@ std::optional<RuntimeLayoutDismissal> RuntimeLayoutManager::escape_dismissal_tar
 {
     for (auto it = m_mounted_layouts.rbegin(); it != m_mounted_layouts.rend(); ++it) {
         const auto& mounted = it->mounted;
-        if (mounted.policy.visibility != core::LayoutVisibility::Visible)
+        const auto policy = effective_policy(*it);
+        if (policy.visibility != core::LayoutVisibility::Visible)
             continue;
-        if (mounted.policy.escape_dismissal == core::EscapeDismissalPolicy::Dismiss)
+        if (policy.escape_dismissal == core::EscapeDismissalPolicy::Dismiss)
             return RuntimeLayoutDismissal{.instance = mounted.instance, .owner = mounted.owner};
-        if (mounted.policy.input == core::LayoutInputMode::Modal)
+        if (policy.input == core::LayoutInputMode::Modal)
             return std::nullopt;
     }
     return std::nullopt;
@@ -656,10 +724,9 @@ bool RuntimeLayoutManager::dismiss_escape_target(const RuntimeLayoutDismissal& d
     return layout && layout->mounted.owner == dismissal.owner && unmount(dismissal.instance);
 }
 
-core::Result<void, core::Diagnostics>
-RuntimeLayoutManager::reconcile_candidate(std::vector<RuntimeMountedLayout>& candidate,
-                                          const LayoutPublicationAdmission& admit,
-                                          bool dialogue_visible, bool dialogue_foreground)
+core::Result<void, core::Diagnostics> RuntimeLayoutManager::reconcile_candidate(
+    std::vector<RuntimeMountedLayout>& candidate, const LayoutPublicationAdmission& admit,
+    bool dialogue_visible, bool dialogue_foreground, const ModalActivity& modal)
 {
     if (!m_host)
         return core::Result<void, core::Diagnostics>::failure(
@@ -667,6 +734,9 @@ RuntimeLayoutManager::reconcile_candidate(std::vector<RuntimeMountedLayout>& can
     std::sort(candidate.begin(), candidate.end(), ordered_before);
     auto effective = candidate;
     for (auto& layout : effective) {
+        layout.modal_suppression = modal_suppression(layout, modal);
+        if (layout.activity_bounds && !modal.revealed)
+            layout.mounted.policy.visibility = core::LayoutVisibility::Hidden;
         if (layout.system_role != core::compiled::SystemLayoutRole::Dialogue ||
             layout.semantic_owner)
             continue;

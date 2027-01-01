@@ -122,6 +122,7 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
         std::optional<core::StageOccurrenceId> surface_node = std::nullopt;
         bool dialogue_document = false;
         std::optional<core::PersistableValue> hud_defaults = std::nullopt;
+        std::optional<core::compiled::NormalizedRect> activity_bounds = std::nullopt;
     };
 
     double camera_zoom = 1.0;
@@ -168,7 +169,8 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
              mount.room_geometry,
              std::nullopt,
              mount.dialogue_document,
-             mount.hud_defaults});
+             mount.hud_defaults,
+             mount.activity_bounds});
     }
     if (stage) {
         for (const auto& [node, pass] : stage->layout_surfaces) {
@@ -225,6 +227,9 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
     auto retained = m_retained;
     const auto prepare = [&](presentation::RuntimeLayoutManager::PublicationDraft& draft) {
         draft.set_dialogue_document_state(snapshot.dialogue_visible, snapshot.dialogue_foreground);
+        draft.set_modal_activity(snapshot.stages && snapshot.stages->activity
+                                     ? std::optional{snapshot.stages->activity->handle}
+                                     : std::nullopt);
         const auto retain_layout = [&](const MountedPresentationLayout& layout) {
             auto source_policy = layout.policy;
             // Only the current Stage routes panel rays. Keep the predecessor producer's
@@ -283,7 +288,8 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
                 existing->second.trigger_context == item.trigger_context &&
                 existing->second.composition_group == item.composition_group &&
                 existing->second.room_geometry == item.room_geometry &&
-                existing->second.hud_defaults == item.hud_defaults) {
+                existing->second.hud_defaults == item.hud_defaults &&
+                existing->second.activity_bounds == item.activity_bounds) {
                 auto reused = existing->second;
                 reused.key = item.key;
                 if (item.surface_node) {
@@ -318,6 +324,7 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
             request.trigger_context = item.trigger_context;
             request.room_geometry = item.room_geometry;
             request.hud_values = item.hud_defaults;
+            request.activity_bounds = item.activity_bounds;
             request.source =
                 builtin_inventory
                     ? presentation::RuntimeLayoutSource{presentation::RuntimeLayoutBuiltinSource{
@@ -358,7 +365,8 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
                                                                 item.room_geometry,
                                                                 item.surface_node,
                                                                 std::nullopt,
-                                                                item.hud_defaults});
+                                                                item.hud_defaults,
+                                                                item.activity_bounds});
                 continue;
             }
             if (retained_match && retained_revision != retained.end() &&
@@ -395,7 +403,8 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
                                                                 item.room_geometry,
                                                                 item.surface_node,
                                                                 std::nullopt,
-                                                                item.hud_defaults});
+                                                                item.hud_defaults,
+                                                                item.activity_bounds});
                 continue;
             }
 
@@ -425,7 +434,8 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
                                                             item.room_geometry,
                                                             item.surface_node,
                                                             std::nullopt,
-                                                            item.hud_defaults});
+                                                            item.hud_defaults,
+                                                            item.activity_bounds});
         }
 
         for (const auto& [identity, previous] : m_current) {
@@ -519,8 +529,11 @@ void PresentationLayoutReconciler::apply_transition_state(
 {
     const auto apply = [&](const MountedPresentationLayout& layout, bool transition_visible,
                            float opacity) {
-        const bool visible =
-            transition_visible && layout.policy.visibility == core::LayoutVisibility::Visible;
+        const auto* mounted = m_layouts.find(layout.instance);
+        const bool unrevealed =
+            mounted && mounted->activity_bounds && !m_layouts.modal_activity().revealed;
+        const bool visible = transition_visible && !unrevealed &&
+                             layout.policy.visibility == core::LayoutVisibility::Visible;
         (void)m_realizer.set_opacity(layout.instance, std::clamp(opacity, 0.0f, 1.0f));
         (void)m_realizer.set_visible(layout.instance, visible);
     };

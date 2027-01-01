@@ -221,7 +221,10 @@ TEST_CASE("runtime Lua custom gameplay Layout mounts preserve typed policy owner
         "{owner='session', transition='fade', duration_ms=50}); "
         "assert(not ok and err ~= nil)\n"
         "ok, err = noveltea.layouts.mount('session-hud', 'hud-assets', "
-        "{owner='session', plane='game-ui', input='normal'}); assert(ok and err == nil)\n"
+        "{owner='session', plane='game-ui', input='normal', during_modal_activity='visible'}); "
+        "assert(ok and err == nil)\n"
+        "assert(not noveltea.layouts.mount('bad', 'hud-assets', "
+        "{owner='session', during_modal_activity='sometimes'}))\n"
         "ok, err = noveltea.layouts.mount('room-overlay', 'hud-assets', "
         "{owner='room', room='start', plane='world-overlay', input='none', "
         "composition='world'}); assert(ok and err == nil)\n"
@@ -282,6 +285,7 @@ TEST_CASE("runtime Lua custom gameplay Layout mounts preserve typed policy owner
     CHECK(room_menu->policy.visibility == core::LayoutVisibility::Hidden);
     CHECK(room_menu->policy.escape_dismissal == core::EscapeDismissalPolicy::Dismiss);
     CHECK(room_overlay->composition_group == core::PresentationCompositionGroup::World);
+    CHECK(session_hud->policy.during_modal_activity == core::LayoutDuringModalActivity::Visible);
     REQUIRE(fixture.presentation.presentation_operations.size() == 1);
     const auto* entrance = fixture.presentation.presentation_operations.back()
                                .get_if<core::LayoutFinitePresentationOperation>();
@@ -302,6 +306,7 @@ TEST_CASE("runtime Lua custom gameplay Layout mounts preserve typed policy owner
                             "mounted.clock == 'unscaled-presentation' and "
                             "mounted.input == 'modal' and "
                             "mounted.pause == 'pause-while-visible' and "
+                            "mounted.during_modal_activity == 'hide' and "
                             "mounted.visible == false and mounted.dismiss_on_escape == true and "
                             "mounted.composition == 'interface')\n"
                             "local ok; ok, err = Game.save(23); assert(ok and err == nil)",

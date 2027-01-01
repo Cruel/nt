@@ -8,8 +8,8 @@ Do not copy its tables into this document. For authors, see
 ## Binding Rules
 
 - Every `RuntimeUI` context has a model named `noveltea`, with shared roots `project`, `profile`, `gameplay`
-  and `shell`, plus mount-local sibling roots `hud` and `hud_connected` (isolated per context, defaulting
-  to `{}` and `false`). A document or Fragment opts in with `data-model="noveltea"`. System role does not
+  and `shell`, plus mount-local sibling roots `hud`, `hud_connected` and `activity_bounds` (isolated per
+  context, defaulting to `{}`, `false` and an unavailable full-screen rectangle). A document or Fragment opts in with `data-model="noveltea"`. System role does not
   matter.
 - A connected Stage Controller fills `hud` at most once per frame, without a gameplay publication. Only changed
   fields are replaced, but RmlUi can dirty only a whole root, so expressions on `hud` are evaluated again.

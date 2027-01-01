@@ -68,6 +68,14 @@ using RuntimeLayoutSource =
     std::variant<RuntimeLayoutProjectSource, RuntimeLayoutBuiltinSource, RuntimeLayoutAssetSource,
                  RuntimeLayoutFragmentSource, RuntimeLayoutMemorySource>;
 
+// How a Stage Activity holds an ambient gameplay Layout. The mounted policy stays as requested,
+// because realizing a different one would rebuild the document and lose its local state.
+enum class LayoutModalSuppression : std::uint8_t {
+    None,
+    DisplayOnly,
+    Hidden
+};
+
 struct RuntimeMountedLayout {
     core::MountedLayoutInstance mounted;
     RuntimeLayoutSource source = RuntimeLayoutProjectSource{};
@@ -90,6 +98,8 @@ struct RuntimeMountedLayout {
     std::optional<core::PresentationLayoutRoomGeometry> room_geometry;
     std::optional<core::PersistableValue> hud_values = std::nullopt;
     bool hud_connected = false;
+    std::optional<core::compiled::NormalizedRect> activity_bounds = std::nullopt;
+    LayoutModalSuppression modal_suppression = LayoutModalSuppression::None;
 };
 
 struct RuntimeSystemLayoutDocumentBinding {
@@ -140,6 +150,7 @@ struct RuntimeLayoutMountRequest {
         core::PresentationSnapshotRevision::from_number(0);
     std::optional<core::PresentationLayoutRoomGeometry> room_geometry;
     std::optional<core::PersistableValue> hud_values = std::nullopt;
+    std::optional<core::compiled::NormalizedRect> activity_bounds = std::nullopt;
 };
 
 class RuntimeLayoutManager {
@@ -153,6 +164,15 @@ public:
     using MountResult = core::Result<core::MountedLayoutInstanceId, core::Diagnostics>;
     using UpdateResult = core::Result<void, core::Diagnostics>;
 
+    // Ambient Layouts lose interaction as soon as the Activity is published. Until it is revealed,
+    // they stay on screen and the overlay stays hidden, so an Activity that ends inside on_mount
+    // never shows.
+    struct ModalActivity {
+        std::optional<core::StageActivityFlowBlockerHandle> handle = std::nullopt;
+        bool revealed = false;
+        bool operator==(const ModalActivity&) const = default;
+    };
+
     // A publication edits one detached candidate; the document host sees the
     // complete set only once, after every mount and policy has been validated.
     class PublicationDraft {
@@ -163,6 +183,9 @@ public:
         [[nodiscard]] bool replace_policy(core::MountedLayoutInstanceId id,
                                           core::MountedLayoutPolicy policy);
         void set_dialogue_document_state(bool visible, bool foreground) noexcept;
+        // The running Stage Activity, or nothing. A different one starts unrevealed.
+        void
+        set_modal_activity(std::optional<core::StageActivityFlowBlockerHandle> activity) noexcept;
         // Retire all predecessor documents in this publication, without
         // changing the manager until admission succeeds.
         void clear() noexcept;
@@ -174,7 +197,7 @@ public:
               m_next_instance_id(manager.m_next_instance_id),
               m_maximum_instance_id(manager.m_maximum_instance_id),
               m_dialogue_visible(manager.m_dialogue_visible),
-              m_dialogue_foreground(manager.m_dialogue_foreground)
+              m_dialogue_foreground(manager.m_dialogue_foreground), m_modal(manager.m_modal)
         {
         }
         std::vector<RuntimeMountedLayout> m_candidate;
@@ -182,6 +205,7 @@ public:
         std::uint64_t m_maximum_instance_id;
         bool m_dialogue_visible;
         bool m_dialogue_foreground;
+        ModalActivity m_modal;
         bool m_changed = false;
     };
     [[nodiscard]] UpdateResult
@@ -201,6 +225,9 @@ public:
 
     [[nodiscard]] bool replace_policy(core::MountedLayoutInstanceId instance_id,
                                       core::MountedLayoutPolicy policy);
+    // Shows the overlay and hides ambient Layouts once the Activity has survived on_mount.
+    [[nodiscard]] UpdateResult reveal_modal_activity();
+    [[nodiscard]] const ModalActivity& modal_activity() const noexcept { return m_modal; }
     [[nodiscard]] bool show(core::MountedLayoutInstanceId instance_id);
     [[nodiscard]] bool hide(core::MountedLayoutInstanceId instance_id);
     [[nodiscard]] bool unmount(core::MountedLayoutInstanceId instance_id);
@@ -210,6 +237,10 @@ public:
     {
         return m_mounted_layouts;
     }
+    // The requested policy with a running Stage Activity applied. Use it, not the mounted policy,
+    // to decide input, pause, dismissal and visibility.
+    [[nodiscard]] core::MountedLayoutPolicy
+    effective_policy(const RuntimeMountedLayout& layout) const noexcept;
     [[nodiscard]] const RuntimeMountedLayout* find(core::MountedLayoutInstanceId instance_id) const;
     [[nodiscard]] RuntimeLayoutInputPolicyEvaluation evaluate_input_policy() const noexcept;
     // Whether this Mount is live and may act on player input: visible, interactive and not below
@@ -222,7 +253,7 @@ private:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconcile_candidate(std::vector<RuntimeMountedLayout>& candidate,
                         const LayoutPublicationAdmission& admit, bool dialogue_visible,
-                        bool dialogue_foreground);
+                        bool dialogue_foreground, const ModalActivity& modal);
 
     RuntimeLayoutDocumentHost* m_host = nullptr;
     std::uint64_t m_next_instance_id = 1;
@@ -230,6 +261,7 @@ private:
     std::vector<RuntimeMountedLayout> m_mounted_layouts;
     bool m_dialogue_visible = false;
     bool m_dialogue_foreground = false;
+    ModalActivity m_modal;
 };
 
 } // namespace noveltea::presentation

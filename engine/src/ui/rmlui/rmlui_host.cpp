@@ -752,6 +752,25 @@ void RmlUiHost::set_context_material_parameters(
     found->material_camera_zoom = camera_zoom;
 }
 
+void RmlUiHost::set_context_input_suspended(Rml::Context* context, bool suspended)
+{
+    const auto found = std::find_if(m_contexts.begin(), m_contexts.end(),
+                                    [&](const auto& value) { return value.context == context; });
+    if (!context || found == m_contexts.end() || found->input_suspended == suspended)
+        return;
+    if (suspended) {
+        // Leave before release, so the release cannot click the button under the pointer.
+        context->ProcessMouseLeave();
+        for (const auto button : m_active_mouse_buttons)
+            context->ProcessMouseButtonUp(static_cast<int>(button) - 1, 0);
+        if (m_cursor_authority) {
+            m_cursor_authority->clear(host::CursorRequestSource::RmlUi, found->cursor_source_id);
+            m_cursor_authority->resolve();
+        }
+    }
+    found->input_suspended = suspended;
+}
+
 void RmlUiHost::set_context_presentation_order(Rml::Context* context,
                                                std::optional<std::int32_t> order) noexcept
 {

@@ -5,6 +5,7 @@
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/flow_handles.hpp"
 #include "noveltea/core/message_realization.hpp"
+#include "noveltea/core/presentation_contracts.hpp"
 
 #include <chrono>
 #include <compare>
@@ -350,6 +351,8 @@ struct StageActivityFlowBlocker {
     FlowFrameId owner;
     StageActivityFlowBlockerHandle handle;
     CompositionInputs inputs;
+    // Identity of the overlay Mount this entry may show. Every entry gets a fresh one.
+    LayoutMountOccurrenceId overlay = LayoutMountOccurrenceId::from_number(0);
 };
 using FlowBlocker = std::variant<InputFlowBlocker, DurationFlowBlocker, PresentationFlowBlocker,
                                  AudioFlowBlocker, ScriptFlowBlocker, StageActivityFlowBlocker>;

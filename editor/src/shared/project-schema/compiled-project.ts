@@ -2276,6 +2276,7 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     scaleOverrides: layoutScaleOverridesSchema.optional(),
     skippable: z.boolean(),
     slot: z.enum(['hud', 'dialogue-box', 'overlay', 'custom']),
+    duringModalActivity: z.enum(['hide', 'visible']).optional(),
     transition: z.enum(['none', 'fade']),
     waitForCompletion: z.boolean(),
   }),
@@ -2313,6 +2314,7 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     ),
     onCancel: id.optional(),
     onFault: id.optional(),
+    showHud: z.boolean().optional(),
   }),
   strict({
     ...sceneInstructionCommon,
@@ -4186,6 +4188,7 @@ const stageNodeWireFields = strict({
     mode: z.enum(['bounds', 'screen']),
     condition: compiledConditionSchema.optional(),
     order: z.number().int().min(-2147483648).max(2147483647).optional(),
+    duringModalActivity: z.enum(['hide', 'visible']).optional(),
   }).optional(),
   materialApplication: stageNodeMaterialApplicationSchema.optional(),
   mesh: strict({

@@ -808,6 +808,12 @@ struct RuntimeUI::State {
     bool dispatch_layout_typed_input(const core::RuntimeInputMessage& input);
     void install_mount_context_lua_api();
     void apply_hud(const std::string& id, const RuntimeUiLayoutMountContext& context);
+    [[nodiscard]] bool modal_hidden(const std::string& id) const
+    {
+        const auto found = modal_suppression.find(id);
+        return found != modal_suppression.end() &&
+               found->second == presentation::LayoutModalSuppression::Hidden;
+    }
     void remove_mount_context_lua_api() noexcept;
     void install_shell_lua_api();
     void remove_shell_lua_api() noexcept;
@@ -891,6 +897,8 @@ struct RuntimeUI::State {
     std::unordered_map<std::string, RuntimeUiLayoutMountContext> layout_mount_contexts;
     // Live values by Mount occurrence, kept so a republished Mount does not flash its defaults.
     std::map<std::uint64_t, core::PersistableValue> live_huds;
+    std::unordered_map<std::string, presentation::LayoutModalSuppression> modal_suppression;
+    std::function<bool()> stage_activity_active;
     using CursorOwnerToken = host::CursorAuthority::OwnerToken;
     std::unordered_map<std::string, std::unordered_map<std::uint64_t, CursorOwnerToken>>
         layout_cursor_owners;
@@ -1089,7 +1097,8 @@ void RuntimeUI::State::refresh_cursor_eligibility()
     for (auto it = layout_order.rbegin(); it != layout_order.rend(); ++it) {
         const auto context = layout_mount_contexts.find(*it);
         auto* document = document_registry ? document_registry->document(*it) : nullptr;
-        if (context == layout_mount_contexts.end() || !document || !document->IsVisible())
+        if (context == layout_mount_contexts.end() || !document || !document->IsVisible() ||
+            modal_suppression.contains(*it))
             continue;
         layout_owners.push_back(layout_cursor_owner(*it, context->second.occurrence.number()));
     }
@@ -1252,6 +1261,16 @@ void RuntimeUI::State::install_mount_context_lua_api()
         mount.set_function("hud_connected", [resolve_mount_context](sol::table mount) {
             const auto* context = resolve_mount_context(mount);
             return context && context->hud_connected;
+        });
+        mount.set_function("activity_bounds", [this, resolve_mount_context](sol::table mount) {
+            sol::state_view lua(lua_state);
+            const auto* context = resolve_mount_context(mount);
+            if (!context || !context->activity_bounds)
+                return sol::make_object(lua, sol::lua_nil);
+            const auto& bounds = *context->activity_bounds;
+            return sol::make_object(lua,
+                                    lua.create_table_with("x", bounds.x, "y", bounds.y, "width",
+                                                          bounds.width, "height", bounds.height));
         });
         mount.set_function("dismiss", [this, resolve_mount_context](sol::table mount) {
             const auto* context = resolve_mount_context(mount);
@@ -1771,7 +1790,7 @@ void RuntimeUI::State::refresh_gameplay_ui_suppression()
     using Role = core::compiled::SystemLayoutRole;
     for (const auto role : {Role::GameHud, Role::Dialogue, Role::SceneText, Role::SceneChoice}) {
         if (const auto id = system_document_id(role))
-            document_registry->set_suppressed(*id, gameplay_ui_hidden);
+            document_registry->set_suppressed(*id, gameplay_ui_hidden || modal_hidden(*id));
     }
     document_registry->set_suppressed(kVnFallbackDocumentId, gameplay_ui_hidden);
 }
@@ -1935,13 +1954,25 @@ bool RuntimeUI::initialize(assets::AssetManager* assets, SDL_Window* window,
     m_state->action_gateway->set_lua_state(m_state->lua_state);
     m_state->action_gateway->bind_stage_event_sender(
         [state = m_state]() -> std::optional<core::LayoutMountOccurrenceId> {
-            if (state->gameplay_ui_hidden || !state->active_layout_mount_document)
+            if (!state->active_layout_mount_document)
                 return std::nullopt;
             const auto context =
                 state->layout_mount_contexts.find(*state->active_layout_mount_document);
-            return context != state->layout_mount_contexts.end() && context->second.hud_connected
+            // VN Hide UI does not reach the Activity's own controls.
+            return context != state->layout_mount_contexts.end() && context->second.hud_connected &&
+                           (!state->gameplay_ui_hidden || context->second.activity_bounds)
                        ? std::optional{context->second.occurrence}
                        : std::nullopt;
+        });
+    m_state->action_gateway->bind_activity_gate(
+        [state = m_state](std::optional<core::MountedLayoutOwner> owner) {
+            if (!state->stage_activity_active || !state->stage_activity_active())
+                return false;
+            if (!owner && state->active_layout_mount_document && state->document_registry)
+                owner = state->document_registry
+                            ->context_key_or_default(*state->active_layout_mount_document)
+                            .owner;
+            return owner && *owner != core::MountedLayoutOwner::Shell;
         });
     m_state->action_gateway->bind_vn_control_handler([state = m_state](std::string_view action) {
         const auto* view = state->action_gateway->view();
@@ -3656,6 +3687,7 @@ bool RuntimeUI::unload_document(const std::string& id)
         }
         m_state->layout_cursor_retirements.erase(id);
         m_state->layout_mount_contexts.erase(id);
+        m_state->modal_suppression.erase(id);
         m_state->room_layout_geometry_styles.erase(id);
         m_state->layout_cursor_image_dependencies.erase(id);
         std::erase(m_state->layout_order, id);
@@ -3693,6 +3725,34 @@ bool RuntimeUI::hide_document(const std::string& id)
     if (hidden)
         m_state->refresh_cursor_eligibility();
     return hidden;
+}
+
+void RuntimeUI::set_document_modal_suppression(const std::string& id,
+                                               presentation::LayoutModalSuppression suppression)
+{
+    using Suppression = presentation::LayoutModalSuppression;
+    if (!m_state || !m_state->document_registry)
+        return;
+    // Apply even when unchanged. The document may have moved to another context, or taken one that
+    // a document unloaded during the Activity left suspended.
+    if (m_state->host)
+        m_state->host->set_context_input_suspended(m_state->document_registry->document_context(id),
+                                                   suppression != Suppression::None);
+    const auto current = m_state->modal_suppression.find(id);
+    const bool was_suppressed = current != m_state->modal_suppression.end();
+    if (!was_suppressed && suppression == Suppression::None)
+        return;
+    const bool was_hidden = m_state->modal_hidden(id);
+    if (suppression == Suppression::None)
+        m_state->modal_suppression.erase(current);
+    else
+        m_state->modal_suppression.insert_or_assign(id, suppression);
+    if (suppression == Suppression::Hidden || was_hidden) {
+        m_state->document_registry->set_suppressed(id, suppression == Suppression::Hidden);
+        m_state->refresh_gameplay_ui_suppression();
+    }
+    if (was_suppressed != (suppression != Suppression::None))
+        m_state->refresh_cursor_eligibility();
 }
 
 bool RuntimeUI::set_document_opacity(const std::string& id, float opacity)
@@ -3763,6 +3823,8 @@ void RuntimeUI::set_layout_mount_context(const std::string& id,
                 (previous->second.hud_values.has_value() || previous->second.hud_connected)) {
                 m_state->data_model->clear_hud(*document_context);
             }
+            if (m_state->data_model && document_context)
+                m_state->data_model->set_activity_bounds(*document_context, std::nullopt);
             m_state->host->set_context_material_parameters(document_context, std::nullopt, {}, {},
                                                            1.0);
             m_state->host->set_context_presentation_order(document_context, std::nullopt);
@@ -3791,6 +3853,7 @@ void RuntimeUI::State::apply_hud(const std::string& id, const RuntimeUiLayoutMou
                          : context.hud_values    ? &*context.hud_values
                                                  : nullptr;
     data_model->set_hud(*document_context, values, live != live_huds.end());
+    data_model->set_activity_bounds(*document_context, context.activity_bounds);
 }
 
 void RuntimeUI::publish_layout_huds(std::span<const RuntimeUiHudPublication> huds)
@@ -4284,6 +4347,12 @@ void RuntimeUI::clear_message_localization() noexcept
     m_state->refresh_gameplay_model();
     if (m_state->active_text_presenter)
         m_state->active_text_presenter->refresh_layout(nullptr, std::nullopt);
+}
+
+void RuntimeUI::bind_stage_activity_state(std::function<bool()> active)
+{
+    if (m_state)
+        m_state->stage_activity_active = std::move(active);
 }
 
 void RuntimeUI::bind_layout_gameplay_admission(std::function<bool()> admission)

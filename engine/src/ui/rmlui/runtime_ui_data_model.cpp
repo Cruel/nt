@@ -460,6 +460,20 @@ std::uint64_t event_slot_number_arg(const Rml::VariantList& arguments, std::size
     return static_cast<std::uint64_t>(value);
 }
 
+struct ActivityBoundsProjection {
+    bool available = false;
+    double x = 0;
+    double y = 0;
+    double width = 1;
+    double height = 1;
+    bool get_available() { return available; }
+    double get_x() { return x; }
+    double get_y() { return y; }
+    double get_width() { return width; }
+    double get_height() { return height; }
+    bool operator==(const ActivityBoundsProjection&) const = default;
+};
+
 struct ChoiceProjection {
     std::string id;
     std::string label;
@@ -1321,6 +1335,7 @@ struct RuntimeUiDataModel::Impl {
     struct HudMountState {
         core::PersistableValue values{core::PersistableValue::Object{}};
         bool connected = false;
+        ActivityBoundsProjection activity_bounds;
     };
 
     struct HandleRecord {
@@ -1466,6 +1481,11 @@ struct RuntimeUiDataModel::Impl {
         bool ok = true;
 #define NT_MEMBER(TYPE, NAME)                                                                      \
     std::pair { #NAME, &TYPE::get_##NAME }
+        ok &= register_struct<ActivityBoundsProjection>(
+            c, recorder, "ActivityBoundsProjection", NT_MEMBER(ActivityBoundsProjection, available),
+            NT_MEMBER(ActivityBoundsProjection, x), NT_MEMBER(ActivityBoundsProjection, y),
+            NT_MEMBER(ActivityBoundsProjection, width),
+            NT_MEMBER(ActivityBoundsProjection, height));
         ok &= register_struct<ChoiceProjection>(
             c, recorder, "ChoiceProjection", NT_MEMBER(ChoiceProjection, id),
             NT_MEMBER(ChoiceProjection, label), NT_MEMBER(ChoiceProjection, enabled),
@@ -2183,6 +2203,7 @@ bool RuntimeUiDataModel::attach_context(Rml::Context& context)
         !bind_root(constructor, recorder_ptr, "profile", &m_impl->projection.profile) ||
         !bind_root(constructor, recorder_ptr, "hud", &hud_state->values) ||
         !bind_root(constructor, recorder_ptr, "hud_connected", &hud_state->connected) ||
+        !bind_root(constructor, recorder_ptr, "activity_bounds", &hud_state->activity_bounds) ||
         !m_impl->register_callbacks(constructor, recorder_ptr)) {
         context.RemoveDataModel("noveltea");
         return false;
@@ -2761,6 +2782,22 @@ void RuntimeUiDataModel::set_hud(Rml::Context& context, const core::PersistableV
         found->hud->connected = connected;
         found->handle.DirtyVariable("hud_connected");
     }
+}
+
+void RuntimeUiDataModel::set_activity_bounds(
+    Rml::Context& context, const std::optional<core::compiled::NormalizedRect>& bounds)
+{
+    const auto found = std::find_if(m_impl->handles.begin(), m_impl->handles.end(),
+                                    [&](const auto& record) { return record.context == &context; });
+    if (found == m_impl->handles.end() || !found->hud)
+        return;
+    const auto next =
+        bounds ? ActivityBoundsProjection{true, bounds->x, bounds->y, bounds->width, bounds->height}
+               : ActivityBoundsProjection{};
+    if (found->hud->activity_bounds == next)
+        return;
+    found->hud->activity_bounds = next;
+    found->handle.DirtyVariable("activity_bounds");
 }
 
 void RuntimeUiDataModel::clear_hud(Rml::Context& context) { set_hud(context, nullptr, false); }

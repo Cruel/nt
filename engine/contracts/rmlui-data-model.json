@@ -68,6 +68,12 @@
       "visibility": "public",
       "description": "Mount-local HUD Channel values declared by the Layout's contract.hud.fields. Isolated per Mount and never persisted to saves or published to gameplay."
     },
+    "activity_bounds": {
+      "kind": "object",
+      "ref": "ActivityBoundsProjection",
+      "visibility": "public",
+      "description": "Viewport of the Stage Activity this Mount overlays. Isolated per Mount."
+    },
     "hud_connected": {
       "kind": "scalar",
       "type": "bool",
@@ -141,6 +147,37 @@
           "kind": "scalar",
           "type": "bool",
           "description": "Whether this Unlock is unlocked on the active profile."
+        }
+      }
+    },
+    "ActivityBoundsProjection": {
+      "kind": "object",
+      "description": "Normalized viewport rectangle measured from the top-left corner of the game viewport, independent of UI scale.",
+      "fields": {
+        "available": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "True only for a Stage Activity overlay. Otherwise the rectangle covers the full viewport."
+        },
+        "x": {
+          "kind": "scalar",
+          "type": "number",
+          "description": "Left edge as a fraction of the game viewport width."
+        },
+        "y": {
+          "kind": "scalar",
+          "type": "number",
+          "description": "Top edge as a fraction of the game viewport height."
+        },
+        "width": {
+          "kind": "scalar",
+          "type": "number",
+          "description": "Width as a fraction of the game viewport width."
+        },
+        "height": {
+          "kind": "scalar",
+          "type": "number",
+          "description": "Height as a fraction of the game viewport height."
         }
       }
     },

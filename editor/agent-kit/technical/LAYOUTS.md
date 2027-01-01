@@ -56,6 +56,8 @@ During a Layout event, use `Game.mount_context()` to transform that snapshot int
 
 A Layout with `contract.hud` can be connected to a Stage Controller for live values and events. Pass `hud` to `noveltea.layouts.mount` and see [Stage Controllers](STAGE_CONTROLLERS.md#hud-channel).
 
+While a modal Stage Activity runs, other gameplay Layouts are hidden and inert. Set `duringModalActivity: visible` (Lua: `during_modal_activity = "visible"`) to keep one on screen for display only. No Layout can change gameplay until the Activity ends.
+
 Inventory UI rows represent exact Interactable Instance IDs with their quantity and presentation. Activating a row uses ordinary exact Interactable Primary Activate/Verb resolution. Do not create aggregate Item/Stack identities or infer gameplay identity from a row index.
 
 When customizing a built-in, create or edit a tracked project Layout and assign that Layout to the role. Copy any RML/RCSS you want the project to own into tracked project source and update its URLs/dependencies accordingly. Keeping a documented `system|/...` reference means that resource remains engine-owned and can change when the installed NovelTea version changes.

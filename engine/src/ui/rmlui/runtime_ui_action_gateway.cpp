@@ -224,6 +224,22 @@ void RuntimeUiActionGateway::bind_continue_handler(std::function<std::optional<b
     m_continue_handler = std::move(handler);
 }
 
+void RuntimeUiActionGateway::bind_activity_gate(
+    std::function<bool(std::optional<core::MountedLayoutOwner>)> gate)
+{
+    m_activity_gate = std::move(gate);
+}
+
+bool RuntimeUiActionGateway::deny_during_activity()
+{
+    if (!m_activity_gate || !m_activity_gate(m_event_owner))
+        return false;
+    (void)invalid(
+        "runtime_ui.activity_read_only",
+        "A Stage Activity is running. Layouts may only read gameplay and send HUD events");
+    return true;
+}
+
 void RuntimeUiActionGateway::bind_stage_event_sender(
     std::function<std::optional<core::LayoutMountOccurrenceId>()> sender)
 {
@@ -374,6 +390,8 @@ bool RuntimeUiActionGateway::dispatch_input(const core::RuntimeInputMessage& inp
     if (m_static_initialization_failure)
         return invalid("runtime_ui.static_input_denied",
                        "Static Layout initialization cannot dispatch gameplay input");
+    if (deny_during_activity())
+        return false;
     if (!m_input_sink) {
         m_diagnostics.push_back(
             core::Diagnostic{.code = "runtime_ui.input_sink_unavailable",
@@ -403,6 +421,8 @@ bool RuntimeUiActionGateway::dispatch_shell_command(const core::RuntimeShellComm
     if (m_static_initialization_failure)
         return invalid("runtime_ui.static_shell_denied",
                        "Static Layout initialization cannot dispatch shell commands");
+    if (deny_during_activity())
+        return false;
     if (!m_input_sink) {
         m_diagnostics.push_back(
             core::Diagnostic{.code = "runtime_ui.input_sink_unavailable",
@@ -423,6 +443,7 @@ bool RuntimeUiActionGateway::dispatch_layout_event(core::MountedLayoutOwner owne
         return dispatch && dispatch();
     if (!dispatch)
         return false;
+    const auto outer_owner = std::exchange(m_event_owner, owner);
     const bool outer_capture = m_event_capture_active;
     const auto input_start = m_captured_runtime_inputs.size();
     const auto shell_start = m_captured_shell_commands.size();
@@ -450,6 +471,7 @@ bool RuntimeUiActionGateway::dispatch_layout_event(core::MountedLayoutOwner owne
         (void)dispatch_input(input);
     for (const auto& command : capture.shell_commands)
         (void)dispatch_shell_command(command);
+    m_event_owner = outer_owner;
     return consumed;
 }
 
@@ -506,7 +528,7 @@ bool RuntimeUiActionGateway::action_restart(core::PersistableValue startup_conte
 
 bool RuntimeUiActionGateway::action_continue()
 {
-    if (!require_view())
+    if (!require_view() || deny_during_activity())
         return false;
     if (m_continue_handler && !m_static_initialization_failure &&
         (!m_layout_gameplay_admission || m_layout_gameplay_admission()))
@@ -519,7 +541,7 @@ bool RuntimeUiActionGateway::action_continue()
 
 bool RuntimeUiActionGateway::action_vn_control(std::string_view action)
 {
-    if (!require_view())
+    if (!require_view() || deny_during_activity())
         return false;
     if (!m_input_sink || !m_vn_control_handler)
         return invalid("runtime_ui.vn_control_unavailable", "VN controls require an active host");

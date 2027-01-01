@@ -296,7 +296,8 @@ bool is_authored_room_layout_default(const CompiledProject& project,
                 return found != room->overlays.end() && found->layout == layout.layout &&
                        found->order == layout.policy.local_order &&
                        (found->visible ? LayoutVisibility::Visible : LayoutVisibility::Hidden) ==
-                           layout.policy.visibility;
+                           layout.policy.visibility &&
+                       found->during_modal_activity == layout.policy.during_modal_activity;
             } else if constexpr (std::is_same_v<T, RoomPlacementLayoutMountKey>) {
                 if (owner->room != key.room ||
                     layout.policy.visibility != LayoutVisibility::Visible)
@@ -311,7 +312,9 @@ bool is_authored_room_layout_default(const CompiledProject& project,
                 return found != room->placements.end() && found->presentation.layout &&
                        found->presentation.layout_order &&
                        *found->presentation.layout == layout.layout &&
-                       *found->presentation.layout_order == layout.policy.local_order;
+                       *found->presentation.layout_order == layout.policy.local_order &&
+                       found->presentation.layout_during_modal_activity ==
+                           layout.policy.during_modal_activity;
             } else {
                 return false;
             }

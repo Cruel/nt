@@ -146,6 +146,32 @@
       "profileCommandLease": true,
       "notes": "Gameplay Layout event callback; Profile writes require the callback-local LayoutProfileWriteScope lease."
     },
+    "ActivityLayoutEvent": {
+      "visibility": "public",
+      "mayYield": false,
+      "admitsRoomCompositionDraft": false,
+      "queryGroups": [
+        "Definitions",
+        "Properties",
+        "Flow",
+        "Room",
+        "Character",
+        "Interactable",
+        "Presentation",
+        "Audio",
+        "Map",
+        "Save",
+        "Game",
+        "Random",
+        "TextLog",
+        "Cursor",
+        "Profile"
+      ],
+      "commandGroups": [
+        "Cursor"
+      ],
+      "notes": "Synchronous gameplay Layout event while a Stage Activity runs. Reads gameplay; may command only the cursor and send HUD events."
+    },
     "ShellLayoutEvent": {
       "visibility": "public",
       "mayYield": false,
@@ -804,6 +830,12 @@
           "params": [],
           "returnConvention": "direct",
           "description": "Whether a live Stage Controller currently supplies this Mount's HUD Channel."
+        },
+        {
+          "name": "activity_bounds",
+          "params": [],
+          "returnConvention": "direct",
+          "description": "Returns { x, y, width, height } of the Activity viewport as fractions of the game viewport from its top-left corner, or nil when this Mount is not a Stage Activity overlay."
         },
         {
           "name": "dismiss",
@@ -2578,6 +2610,7 @@
             "SynchronousExpression",
             "RoomComposition",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "StaticLayoutInitialization",
             "Tooling"
           ],
@@ -2614,6 +2647,7 @@
             "SynchronousExpression",
             "RoomComposition",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "StaticLayoutInitialization",
             "Tooling"
           ],
@@ -2650,6 +2684,7 @@
             "SynchronousExpression",
             "RoomComposition",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "StaticLayoutInitialization",
             "Tooling"
           ],
@@ -2731,6 +2766,7 @@
             "SynchronousExpression",
             "RoomComposition",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "StaticLayoutInitialization",
             "Tooling"
           ],
@@ -2767,6 +2803,7 @@
             "SynchronousExpression",
             "RoomComposition",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "StaticLayoutInitialization",
             "Tooling"
           ],
@@ -2803,6 +2840,7 @@
             "SynchronousExpression",
             "RoomComposition",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "StaticLayoutInitialization",
             "Tooling"
           ],
@@ -2839,6 +2877,7 @@
             "SynchronousExpression",
             "RoomComposition",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "StaticLayoutInitialization",
             "Tooling"
           ],
@@ -2875,6 +2914,7 @@
             "SynchronousExpression",
             "RoomComposition",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "StaticLayoutInitialization",
             "Tooling"
           ],
@@ -2931,6 +2971,7 @@
             "SynchronousExpression",
             "RoomComposition",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "StaticLayoutInitialization",
             "Tooling"
           ],
@@ -3067,6 +3108,7 @@
             "SynchronousExpression",
             "RoomComposition",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "StaticLayoutInitialization",
             "Tooling"
           ],
@@ -3203,6 +3245,7 @@
             "SynchronousExpression",
             "RoomComposition",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "ShellLayoutEvent",
             "StaticLayoutInitialization",
             "Tooling"
@@ -3243,6 +3286,7 @@
             "SynchronousExpression",
             "RoomComposition",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "ShellLayoutEvent",
             "StaticLayoutInitialization",
             "Tooling"
@@ -3397,6 +3441,7 @@
             "SynchronousExpression",
             "RoomComposition",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "StaticLayoutInitialization",
             "Tooling"
           ],
@@ -3510,6 +3555,7 @@
             "SynchronousExpression",
             "RoomComposition",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "StaticLayoutInitialization",
             "Tooling"
           ],
@@ -3594,6 +3640,7 @@
             "SynchronousExpression",
             "RoomComposition",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "StaticLayoutInitialization",
             "Tooling"
           ],
@@ -3863,6 +3910,7 @@
             "SynchronousExpression",
             "RoomComposition",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "StaticLayoutInitialization",
             "Tooling"
           ],
@@ -3992,6 +4040,7 @@
             "SynchronousExpression",
             "RoomComposition",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "StaticLayoutInitialization",
             "Tooling"
           ],
@@ -5199,6 +5248,7 @@
             "SynchronousExpression",
             "RoomComposition",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "StaticLayoutInitialization",
             "Tooling"
           ],
@@ -5389,6 +5439,7 @@
             "GameplayScript",
             "OnGameReady",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "Tooling"
           ],
           "description": "Queries the Layout ID assigned to a reserved slot.",
@@ -5500,7 +5551,7 @@
             "GameplayLayoutEvent",
             "Tooling"
           ],
-          "description": "Mounts or replaces a stable owner-scoped custom Layout instance. The option `hud = { mount = { owner, slot_id | stage_id }, node = \"path\" }` connects its HUD Channel to a public Stage Controller.",
+          "description": "Mounts or replaces a stable owner-scoped custom Layout instance. The option `hud = { mount = { owner, slot_id | stage_id }, node = \"path\" }` connects its HUD Channel to a public Stage Controller. The option `during_modal_activity` is \"hide\" (default) or \"visible\"; a visible Layout stays display-only while a Stage Activity runs.",
           "capabilityGroup": "Presentation"
         },
         {
@@ -5573,6 +5624,7 @@
             "GameplayScript",
             "OnGameReady",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "Tooling"
           ],
           "description": "Queries desired state for a mounted custom Layout instance.",
@@ -5697,6 +5749,7 @@
             "GameplayScript",
             "OnGameReady",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "Tooling"
           ],
           "description": "Queries the committed desired Stage mount record.",
@@ -5735,6 +5788,7 @@
             "GameplayScript",
             "OnGameReady",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "Tooling"
           ],
           "description": "Returns the slash-separated path of the Camera that an output shows, after every Camera Selection. Without `output` it reads the first viewport. Reads the latest published Stage, so queued changes, unfinished easing, motion and Controllers do not show.",
@@ -5772,6 +5826,7 @@
             "GameplayScript",
             "OnGameReady",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "Tooling"
           ],
           "description": "Returns a new table with the local transform of a public Node. Reads the latest published Stage, so queued changes, unfinished easing, motion and Controllers do not show.",
@@ -5809,6 +5864,7 @@
             "GameplayScript",
             "OnGameReady",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "Tooling"
           ],
           "description": "Returns a new table with the one lens field of a public Camera Node. Reads the latest published Stage, so queued changes, unfinished easing, motion and Controllers do not show.",
@@ -7073,6 +7129,7 @@
             "GameplayScript",
             "OnGameReady",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "Tooling"
           ],
           "description": "Queries the owner-scoped desired background override.",
@@ -7201,6 +7258,7 @@
             "GameplayScript",
             "OnGameReady",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "Tooling"
           ],
           "description": "Queries an owner-scoped desired actor presentation.",
@@ -7313,6 +7371,7 @@
             "GameplayScript",
             "OnGameReady",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "Tooling"
           ],
           "description": "Queries an owner-scoped desired prop presentation.",
@@ -7466,6 +7525,7 @@
             "GameplayScript",
             "OnGameReady",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "Tooling"
           ],
           "description": "Queries an owner-scoped desired environment effect.",
@@ -7752,6 +7812,7 @@
             "GameplayScript",
             "OnGameReady",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "Tooling"
           ],
           "description": "Queries a runtime Interactable Material selection override.",
@@ -7941,6 +8002,7 @@
             "GameplayScript",
             "OnGameReady",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "Tooling"
           ],
           "description": "Queries a desired Material parameter value or binding.",
@@ -8057,6 +8119,7 @@
             "GameplayScript",
             "OnGameReady",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "Tooling"
           ],
           "description": "Queries an owner-scoped desired postprocess Effect.",
@@ -8254,6 +8317,7 @@
           "profiles": [
             "GameplayScript",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "ShellLayoutEvent",
             "Tooling"
           ],
@@ -8292,6 +8356,7 @@
           "profiles": [
             "GameplayScript",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "ShellLayoutEvent",
             "Tooling"
           ],
@@ -8320,6 +8385,7 @@
           "profiles": [
             "GameplayScript",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "ShellLayoutEvent",
             "Tooling"
           ],
@@ -8348,6 +8414,7 @@
           "profiles": [
             "GameplayScript",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "ShellLayoutEvent",
             "Tooling"
           ],
@@ -8812,6 +8879,7 @@
             "GameplayScript",
             "OnGameReady",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "Tooling"
           ],
           "description": "Queries a desired loop instance record, or nil, nil when absent.",
@@ -8947,6 +9015,7 @@
             "GameplayScript",
             "OnGameReady",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "Tooling"
           ],
           "description": "Queries committed effective or owner-scoped Audio Filter state.",
@@ -9116,6 +9185,7 @@
             "SynchronousExpression",
             "RoomComposition",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "StaticLayoutInitialization",
             "Tooling"
           ],
@@ -9620,6 +9690,7 @@
             "SynchronousExpression",
             "RoomComposition",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "ShellLayoutEvent",
             "StaticLayoutInitialization",
             "Tooling"
@@ -9652,6 +9723,7 @@
             "SynchronousExpression",
             "RoomComposition",
             "GameplayLayoutEvent",
+            "ActivityLayoutEvent",
             "ShellLayoutEvent",
             "StaticLayoutInitialization",
             "Tooling"

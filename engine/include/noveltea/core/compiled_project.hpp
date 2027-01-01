@@ -63,6 +63,7 @@ enum class PresentationPlane : std::uint8_t;
 enum class ModelLayerMode : std::uint8_t;
 enum class ModelTextureChannel : std::uint8_t;
 enum class LayoutClockDomain : std::uint8_t;
+enum class LayoutDuringModalActivity : std::uint8_t;
 enum class StageDuringModalActivity : std::uint8_t {
     Hide,
     Visible
@@ -1242,6 +1243,7 @@ struct RoomPlacementPresentation {
     std::optional<TextContent> label;
     std::optional<LayoutId> layout;
     std::optional<std::int32_t> layout_order;
+    LayoutDuringModalActivity layout_during_modal_activity{};
 };
 struct RoomPlacement {
     RoomPlacementId id;
@@ -1319,6 +1321,7 @@ struct RoomOverlay {
     Condition condition;
     bool visible;
     std::int32_t order = 0;
+    LayoutDuringModalActivity during_modal_activity{};
 };
 struct RoomCastEntry {
     RoomCastEntryId id;
@@ -2023,6 +2026,7 @@ struct SetLayoutInstruction {
     std::uint64_t duration_ms;
     PresentationInstructionWait wait;
     bool skippable;
+    LayoutDuringModalActivity during_modal_activity{};
 };
 struct BackgroundMaterialInstructionTarget {
     auto operator<=>(const BackgroundMaterialInstructionTarget&) const = default;
@@ -2405,6 +2409,8 @@ struct RunStageActivityInstruction {
     std::map<std::string, StageActivityOutcomeBranch> outcomes;
     std::optional<SceneStepId> on_cancel;
     std::optional<SceneStepId> on_fault;
+    // False launches without the HUD that the primary Controller's hudLayout would mount.
+    bool show_hud = true;
 };
 using SceneInstruction = std::variant<
     SetBackgroundInstruction, ActorCueInstruction, CallSceneSceneInstruction,

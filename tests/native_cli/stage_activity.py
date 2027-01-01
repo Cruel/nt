@@ -42,12 +42,25 @@ def main():
         (root / "scripts/activity-controller.lua").write_text(
             "return { on_mount = function() error('headless controller must not execute') end }\n",
             encoding="utf-8")
+        hud = {
+            "displayName": "HUD", "mount": {"defaultParent": "nt-layout-preview-mount"},
+            "rml": {"sourceMode": "file"}, "rcss": {"sourceMode": "file"},
+            "lua": {"sourceMode": "none"}, "script": {"enabled": False},
+            "contract": {"hud": {"fields": {
+                "score": {"type": "integer", "defaultValue": 0}}}}}
+        folder = root / "records/layouts/activity-hud"
+        folder.mkdir(parents=True)
+        (folder / "layout.yaml").write_text(
+            json.dumps({"id": "activity-hud", "label": "HUD", "data": hud}), encoding="utf-8")
+        (folder / "layout.rml").write_text("<rml><body/></rml>\n", encoding="utf-8")
+        (folder / "layout.rcss").write_text("body { color: #ffffff; }\n", encoding="utf-8")
         write("stages", "activity", {
             "space": "canvas-2d", "nodes": [
                 {"id": "camera", "camera": {"projection": "canvas-2d",
                                               "referenceSize": [1920, 1080]}},
                 {"id": "primary", "controller": {
                     "script": "activity-controller",
+                    "hudLayout": "activity-hud",
                     "activityContract": {
                         "inputs": {"count": {"type": "integer"}},
                         "outcomes": {"done": {"payload": {"type": "integer"}}},
@@ -95,6 +108,11 @@ def main():
         report = invoke("test", "run", "activity-mock")
         steps = report["native"]["report"]["steps"]
         assert steps[0]["handled"] and steps[0]["expectations"][0]["passed"], report
+        scene["events"][0]["showHud"] = False
+        write("scenes", "activity-witness", scene)
+        without_hud = invoke("test", "run", "activity-mock")["native"]["report"]["steps"]
+        assert [(s["handled"], s["expectations"]) for s in without_hud] == \
+            [(s["handled"], s["expectations"]) for s in steps], without_hud
         outcome["stageActivityOutcome"]["expectInputs"]["count"] = 8
         write("tests", "activity-mock", data)
         rejected = invoke("test", "run", "activity-mock", expected=6)

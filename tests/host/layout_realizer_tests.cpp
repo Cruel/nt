@@ -20,6 +20,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <array>
 #include <fstream>
 #include <functional>
@@ -577,6 +578,79 @@ TEST_CASE("PresentationLayoutReconciler re-primes an exact retained contextual L
     REQUIRE(reconciler.reconcile(source));
     REQUIRE(layouts.mounted_layouts().size() == 1);
     CHECK(layouts.mounted_layouts().front().mounted.instance == original_instance);
+}
+
+TEST_CASE(
+    "PresentationLayoutReconciler keeps an Activity overlay hidden on frames before its reveal")
+{
+    assets::AssetManager assets;
+    FakeLayoutBackend backend;
+    LayoutRealizer realizer(assets, backend, LayoutRealizer::BorrowedBackendForTesting{});
+    const auto project = load_project("minimal.json");
+    REQUIRE(realizer.bind_session(project, *HostGeneration::from_number(7)));
+    presentation::RuntimeLayoutManager layouts;
+    layouts.bind_document_host(&realizer);
+    PresentationLayoutReconciler reconciler(layouts, realizer);
+    reconciler.bind_project(project);
+    AssetWorldPresentationResourceResolver resources(assets);
+    StagePresentationBackend stages(resources);
+    StageTransitionBackend transitions(stages);
+
+    const auto session = core::PresentationSessionId::from_number(1);
+    const core::SessionPresentationOwner owner{session};
+    const auto mount = [&](const char* key, std::string_view layout) {
+        return core::PresentationMountedLayout{
+            .key = core::ScopedLayoutMountKey{core::ScopedLayoutInstanceId::create(key).value()},
+            .owner = owner,
+            .layout = core::LayoutId::create(std::string(layout)).value(),
+            .policy = policy(0, core::LayoutVisibility::Visible),
+            .composition_group = core::PresentationCompositionGroup::Interface,
+        };
+    };
+    core::StageSnapshot activity_stages;
+    activity_stages.activity = core::StageSnapshot::Activity{
+        {owner, core::StageMountSlotId::create("activity").value()},
+        session,
+        std::bit_cast<core::FlowFrameId>(std::uint64_t{1}),
+        std::bit_cast<core::StageActivityFlowBlockerHandle>(std::uint64_t{2}),
+        {}};
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.revision = core::PresentationSnapshotRevision::from_number(1);
+    snapshot.stages = std::make_shared<const core::StageSnapshot>(std::move(activity_stages));
+    snapshot.layouts = {mount("ambient", core::compiled::builtin_inventory_layout_id),
+                        mount("overlay", core::compiled::builtin_verb_menu_layout_id)};
+    snapshot.layouts.back().activity_bounds = core::compiled::NormalizedRect{0, 0, 1, 1};
+    // Drawn above the overlay, so the overlay enters below an existing document.
+    snapshot.layouts.front().policy.plane = core::PresentationPlane::MenuOverlay;
+    auto before = snapshot;
+    before.stages = nullptr;
+    before.layouts.pop_back();
+    REQUIRE(reconciler.reconcile(before));
+    const auto original = realizer.document_id(layouts.mounted_layouts().front().mounted.instance);
+    REQUIRE(original);
+    snapshot.revision = core::PresentationSnapshotRevision::from_number(2);
+    const auto reconciled = reconciler.reconcile(snapshot);
+    if (!reconciled)
+        for (const auto& diagnostic : reconciled.error())
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+    REQUIRE(reconciled);
+    std::string ambient;
+    std::string overlay;
+    for (const auto& layout : layouts.mounted_layouts())
+        (layout.activity_bounds ? overlay : ambient) =
+            realizer.document_id(layout.mounted.instance).value();
+
+    CHECK(ambient == *original);
+    CHECK(std::ranges::find(backend.calls, "unload:" + *original) == backend.calls.end());
+    reconciler.apply_transition_state(transitions, stages);
+    CHECK(backend.visible_documents.contains(ambient));
+    CHECK_FALSE(backend.visible_documents.contains(overlay));
+    REQUIRE(layouts.reveal_modal_activity());
+    backend.calls.clear();
+    reconciler.apply_transition_state(transitions, stages);
+    CHECK(backend.visible_documents.contains(overlay));
+    // Hiding an ambient Layout through the backend would fire its onhide.
+    CHECK(std::ranges::find(backend.calls, "hide:" + ambient) == backend.calls.end());
 }
 
 TEST_CASE("PresentationLayoutReconciler does not expose an earlier update when a later load fails")

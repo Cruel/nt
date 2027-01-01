@@ -34,6 +34,10 @@ public:
     void bind_input_sink(RuntimeUiInputSink* sink) noexcept;
     void bind_layout_gameplay_admission(std::function<bool()> admission);
     void bind_continue_handler(std::function<std::optional<bool>()> handler);
+    // True while a Stage Activity runs and the given Layout owner may only read gameplay. The owner
+    // is absent outside an input event.
+    void bind_activity_gate(
+        std::function<bool(std::optional<core::MountedLayoutOwner> event_owner)> gate);
     // Names the connected Mount whose Layout code is running, or nothing.
     void
     bind_stage_event_sender(std::function<std::optional<core::LayoutMountOccurrenceId>()> sender);
@@ -135,7 +139,10 @@ private:
     core::Diagnostics& m_diagnostics;
     lua_State* m_lua_state = nullptr;
     RuntimeUiInputSink* m_input_sink = nullptr;
+    [[nodiscard]] bool deny_during_activity();
     std::function<bool()> m_layout_gameplay_admission;
+    std::function<bool(std::optional<core::MountedLayoutOwner>)> m_activity_gate;
+    std::optional<core::MountedLayoutOwner> m_event_owner;
     std::function<std::optional<bool>()> m_continue_handler;
     std::function<bool(std::string_view)> m_vn_control_handler;
     std::function<std::optional<core::LayoutMountOccurrenceId>()> m_stage_event_sender;

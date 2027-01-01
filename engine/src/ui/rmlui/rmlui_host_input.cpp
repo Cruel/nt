@@ -99,7 +99,7 @@ bool RmlUiHost::dispatch_transformed_event(const SDL_Event& event,
 #if NOVELTEA_ENABLE_DEVTOOLS
         debugger_active = it->context == m_debugger_host_context && debugger_snapshot().visible;
 #endif
-        if (!it->context || is_layout_surface_context(it->key) ||
+        if (!it->context || it->input_suspended || is_layout_surface_context(it->key) ||
             it->key.input == core::LayoutInputMode::None ||
             (debugger_active && !dispatch_debugger) || (!debugger_active && !dispatch_runtime) ||
             (!debugger_active && has_visible_document && !has_visible_document(it->context)))
@@ -403,15 +403,15 @@ void RmlUiHost::refresh_pointer_cursor(const VisibleDocumentPredicate& has_visib
 bool RmlUiHost::wants_pointer_input() const
 {
     return std::any_of(m_contexts.begin(), m_contexts.end(), [](const auto& record) {
-        return record.context && !is_layout_surface_context(record.key) &&
-               record.context->IsMouseInteracting();
+        return record.context && !record.input_suspended &&
+               !is_layout_surface_context(record.key) && record.context->IsMouseInteracting();
     });
 }
 
 bool RmlUiHost::wants_keyboard_input() const
 {
     return std::any_of(m_contexts.begin(), m_contexts.end(), [](const auto& record) {
-        if (!record.context || is_layout_surface_context(record.key))
+        if (!record.context || record.input_suspended || is_layout_surface_context(record.key))
             return false;
         // RmlUi keeps its internal root focused when no document element
         // owns keyboard input. It must not capture gameplay Controller input.

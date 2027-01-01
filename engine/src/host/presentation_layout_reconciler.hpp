@@ -90,6 +90,7 @@ private:
         // Set when a panel document has served every revision from this one to `revision`.
         std::optional<core::PresentationSnapshotRevision> first_revision = std::nullopt;
         std::optional<core::PersistableValue> hud_defaults = std::nullopt;
+        std::optional<core::compiled::NormalizedRect> activity_bounds = std::nullopt;
 
         [[nodiscard]] bool serves(core::PresentationSnapshotRevision value) const noexcept
         {

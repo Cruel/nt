@@ -3522,6 +3522,21 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                   </Select>
                 </Label>
                 <Label>
+                  {t('stageMount.duringModalActivity')}
+                  <Select
+                    value={selected.duringModalActivity ?? 'hide'}
+                    onValueChange={(value) => {
+                      const { duringModalActivity: _old, ...rest } = selected;
+                      replaceStep(
+                        value === 'visible' ? { ...rest, duringModalActivity: 'visible' } : rest,
+                      );
+                    }}
+                  >
+                    <SelectItem value="hide">{t('stageMount.hide')}</SelectItem>
+                    <SelectItem value="visible">{t('stageMount.displayOnly')}</SelectItem>
+                  </Select>
+                </Label>
+                <Label>
                   Transition
                   <Select
                     value={selected.transition}

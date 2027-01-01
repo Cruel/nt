@@ -1,4 +1,5 @@
 #include "noveltea/presentation/runtime_presentation.hpp"
+#include "noveltea/core/layout_policies.hpp"
 #include "noveltea/core/video_motion_markers.hpp"
 
 #include "noveltea/presentation/room_presentation.hpp"
@@ -357,6 +358,7 @@ bool valid_layout_policy(const MountedLayoutPolicy& policy) noexcept
            policy.gameplay_pause <= GameplayPausePolicy::PauseWhileVisible &&
            policy.visibility <= LayoutVisibility::Visible &&
            policy.escape_dismissal <= EscapeDismissalPolicy::Dismiss &&
+           policy.during_modal_activity <= LayoutDuringModalActivity::Visible &&
            !policy.entrance_operation && !policy.exit_operation;
 }
 
@@ -1585,6 +1587,7 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
         LayoutId layout;
         std::int32_t order = 0;
         bool visible = true;
+        LayoutDuringModalActivity during_modal_activity = LayoutDuringModalActivity::Hide;
     };
     std::vector<StageLayout> stage_layouts;
     struct StageDraft {
@@ -1855,8 +1858,9 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
                     });
                 stage_layouts.push_back(
                     {owner, "room-overlay-" + overlay.overlay.text(), overlay.layout,
-                     authored == staged_room->overlays.end() ? 0 : authored->order,
-                     overlay.visible});
+                     authored == staged_room->overlays.end() ? 0 : authored->order, overlay.visible,
+                     authored == staged_room->overlays.end() ? LayoutDuringModalActivity::Hide
+                                                             : authored->during_modal_activity});
             }
         }
     }
@@ -2578,6 +2582,82 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
                                           "Effective postprocess stack exceeds its bounded scope"));
     }
 
+    const auto append_layout_materials = [&](const PresentationOwner& owner,
+                                             const MountedLayoutPresentationKey& key,
+                                             const compiled::LayoutResource& layout) {
+        std::vector<PresentationMaterialTextureBinding> material_textures;
+        for (const auto& application : layout.dependencies.materials) {
+            append_authored_application_parameters(
+                owner, MaterialOccurrence{LayoutMaterialOccurrence{key, application.material}},
+                application.material, application.parameters, std::nullopt);
+            for (const auto& texture : application.textures) {
+                const auto* asset = project.find_asset(texture.source);
+                if (asset != nullptr)
+                    material_textures.push_back(PresentationMaterialTextureBinding{
+                        application.material, texture.name, "project:/" + asset->path});
+            }
+        }
+        return material_textures;
+    };
+    const auto append_activity_overlay = [&](const StageSnapshot::Activity& activity,
+                                             const StageActivityFlowBlocker& blocker,
+                                             const compiled::RunStageActivityInstruction& entry,
+                                             const Stage& stage) {
+        StageNodePath primary;
+        const auto* controller = find_stage_activity_controller(stage, &primary);
+        if (!entry.show_hud || !controller || !controller->hud_layout)
+            return;
+        const auto* layout = project.find_layout(*controller->hud_layout);
+        if (!layout) {
+            diagnostics.push_back(
+                unresolved("Stage Activity Layout", controller->hud_layout->text()));
+            return;
+        }
+        auto instance = ScopedLayoutInstanceId::create("stage-activity-" +
+                                                       std::to_string(blocker.handle.number()));
+        if (!instance) {
+            append_diagnostics(diagnostics, std::move(instance).error());
+            return;
+        }
+        const PresentationOwner owner = activity.mount.owner;
+        const MountedLayoutPresentationKey key = ScopedLayoutMountKey{*instance.value_if()};
+        auto policy = reserved_layout_policy(compiled::LayoutSlot::Hud);
+        policy.local_order = std::numeric_limits<std::int32_t>::max();
+        auto inputs = state.resolve_layout_inputs(
+            project, DesiredMountedLayout{key,
+                                          owner,
+                                          *controller->hud_layout,
+                                          policy,
+                                          {},
+                                          PresentationCompositionGroup::Interface,
+                                          blocker.overlay,
+                                          {},
+                                          {}});
+        if (!inputs) {
+            append_diagnostics(diagnostics, std::move(inputs).error());
+            return;
+        }
+        auto material_textures = append_layout_materials(owner, key, *layout);
+        result.publication.layouts.push_back(
+            PresentationMountedLayout{key,
+                                      owner,
+                                      *controller->hud_layout,
+                                      policy,
+                                      {},
+                                      PresentationCompositionGroup::Interface,
+                                      blocker.overlay,
+                                      std::move(*inputs.value_if()),
+                                      {},
+                                      layout->contract.state,
+                                      {},
+                                      std::move(material_textures),
+                                      std::nullopt,
+                                      std::nullopt,
+                                      false,
+                                      StageNodeKey{activity.mount, {{}, std::move(primary)}},
+                                      hud_defaults(*layout),
+                                      entry.bounds.value_or(compiled::NormalizedRect{0, 0, 1, 1})});
+    };
     for (const auto& mount : state.mounted_layouts()) {
         if (!state.presentation_owner_is_active(mount.owner))
             continue;
@@ -2643,19 +2723,8 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
             if (!state_valid)
                 continue;
         }
-        std::vector<PresentationMaterialTextureBinding> material_textures;
-        for (const auto& application : layout_definition->dependencies.materials) {
-            append_authored_application_parameters(
-                mount.owner,
-                MaterialOccurrence{LayoutMaterialOccurrence{mount.key, application.material}},
-                application.material, application.parameters, std::nullopt);
-            for (const auto& texture : application.textures) {
-                const auto* asset = project.find_asset(texture.source);
-                if (asset != nullptr)
-                    material_textures.push_back(PresentationMaterialTextureBinding{
-                        application.material, texture.name, "project:/" + asset->path});
-            }
-        }
+        auto material_textures =
+            append_layout_materials(mount.owner, mount.key, *layout_definition);
         result.publication.layouts.push_back(PresentationMountedLayout{
             mount.key, mount.owner, mount.layout, mount.policy, mount.scale_overrides,
             mount.composition_group, mount.occurrence, std::move(*inputs.value_if()),
@@ -2693,6 +2762,7 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
         policy.visibility =
             stage_layout.visible ? LayoutVisibility::Visible : LayoutVisibility::Hidden;
         policy.escape_dismissal = EscapeDismissalPolicy::Ignore;
+        policy.during_modal_activity = stage_layout.during_modal_activity;
         result.publication.layouts.push_back(
             PresentationMountedLayout{ScopedLayoutMountKey{*scoped.value_if()},
                                       PresentationOwner{stage_layout.owner},
@@ -2968,6 +3038,13 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
                              instruction->bounds.value_or(compiled::NormalizedRect{0, 0, 1, 1}),
                              true, true, StageDuringModalActivity::Hide,
                              std::numeric_limits<std::uint64_t>::max()});
+                        if (const auto stage = project.spatial()->stages.find(instruction->stage);
+                            stage != project.spatial()->stages.end())
+                            append_activity_overlay(*activity, *blocker, *instruction,
+                                                    stage->second);
+                        if (!diagnostics.empty())
+                            return Result<PresentationLoweringDraft, Diagnostics>::failure(
+                                std::move(diagnostics));
                         break;
                     }
                 }

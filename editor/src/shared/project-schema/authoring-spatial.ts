@@ -1280,6 +1280,7 @@ const nodeFields = z
         mode: z.enum(['bounds', 'screen']),
         condition: conditionSchema.optional(),
         order: z.number().int().min(-2147483648).max(2147483647).optional(),
+        duringModalActivity: z.enum(['hide', 'visible']).optional(),
       })
       .strict()
       .optional(),

@@ -1172,11 +1172,13 @@ TEST_CASE("Layout Mount bindings and signal connections survive save restore wit
     const auto input = id<LayoutInputId>("count");
     const auto signal = id<LayoutSignalId>("confirm");
     const auto original_owner = PresentationOwner{state.session_presentation_owner()};
+    auto policy = reserved_layout_policy(compiled::LayoutSlot::Custom);
+    policy.during_modal_activity = LayoutDuringModalActivity::Visible;
     REQUIRE(state.upsert_mounted_layout(
         project, DesiredMountedLayout{key,
                                       original_owner,
                                       id<LayoutId>("contract-layout"),
-                                      reserved_layout_policy(compiled::LayoutSlot::Custom),
+                                      policy,
                                       {},
                                       PresentationCompositionGroup::Interface,
                                       std::nullopt,
@@ -1213,6 +1215,7 @@ TEST_CASE("Layout Mount bindings and signal connections survive save restore wit
     REQUIRE(encoded_mount !=
             (encoded.value()["presentation"]["mountedLayouts"]).array_range().end());
     CHECK((*encoded_mount)["connectedSignals"] == jsoncons::json::array({"confirm"}));
+    CHECK((*encoded_mount)["policy"]["duringModalActivity"] == jsoncons::json(1));
     REQUIRE(encoded.value()["presentation"]["layoutStateSlots"].size() == 1);
     CHECK(encoded.value()["presentation"]["layoutStateSlots"][0]["value"] == 7);
 

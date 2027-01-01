@@ -25,8 +25,9 @@ namespace noveltea::core {
                                .exit_operation = std::nullopt};
 }
 
-[[nodiscard]] inline MountedLayoutPolicy room_overlay_policy(std::int32_t order,
-                                                             bool visible) noexcept
+[[nodiscard]] inline MountedLayoutPolicy room_overlay_policy(
+    std::int32_t order, bool visible,
+    LayoutDuringModalActivity during_modal_activity = LayoutDuringModalActivity::Hide) noexcept
 {
     return MountedLayoutPolicy{.plane = PresentationPlane::WorldOverlay,
                                .local_order = order,
@@ -37,7 +38,8 @@ namespace noveltea::core {
                                    visible ? LayoutVisibility::Visible : LayoutVisibility::Hidden,
                                .escape_dismissal = EscapeDismissalPolicy::Ignore,
                                .entrance_operation = std::nullopt,
-                               .exit_operation = std::nullopt};
+                               .exit_operation = std::nullopt,
+                               .during_modal_activity = during_modal_activity};
 }
 
 } // namespace noveltea::core

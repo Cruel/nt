@@ -2272,6 +2272,7 @@ TEST_CASE("Lua API contract matches RuntimeCapabilityProfile descriptors and sym
         {"SynchronousExpression", runtime::RuntimeCapabilityProfile::SynchronousExpression},
         {"RoomComposition", runtime::RuntimeCapabilityProfile::RoomComposition},
         {"GameplayLayoutEvent", runtime::RuntimeCapabilityProfile::GameplayLayoutEvent},
+        {"ActivityLayoutEvent", runtime::RuntimeCapabilityProfile::ActivityLayoutEvent},
         {"ShellLayoutEvent", runtime::RuntimeCapabilityProfile::ShellLayoutEvent},
         {"StaticLayoutInitialization",
          runtime::RuntimeCapabilityProfile::StaticLayoutInitialization},

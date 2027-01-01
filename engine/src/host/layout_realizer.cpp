@@ -79,6 +79,12 @@ public:
                        : m_runtime_ui.hide_document(document_id);
     }
 
+    void set_modal_suppression(const std::string& document_id,
+                               presentation::LayoutModalSuppression suppression) override
+    {
+        m_runtime_ui.set_document_modal_suppression(document_id, suppression);
+    }
+
     bool set_opacity(const std::string& document_id, float opacity) override
     {
         return m_runtime_ui.set_document_opacity(document_id, opacity);
@@ -96,7 +102,7 @@ public:
                     layout.material_parameters, layout.material_camera_zoom, layout.trigger_context,
                     layout.material_textures, layout.mounted.layout.text(),
                     layout.mounted.policy.local_order, layout.room_geometry, layout.hud_values,
-                    layout.hud_connected},
+                    layout.hud_connected, layout.activity_bounds},
                 staged);
         } else {
             m_runtime_ui.set_layout_mount_context(document_id, std::nullopt, staged);
@@ -1510,6 +1516,21 @@ LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recrea
             }
             continue;
         }
+        if (desired_layout.activity_bounds) {
+            // Count overlays down from the top. In sequence, one would renumber every Layout drawn
+            // above it, and a renumbered document is rebuilt without its local state.
+            auto group = std::numeric_limits<LayoutContextCompatibilityGroup>::max();
+            if (const auto existing = m_realized.find(mounted.instance.number());
+                existing != m_realized.end())
+                group = existing->second.compatibility_group;
+            else
+                while (std::ranges::any_of(m_realized, [&](const auto& entry) {
+                    return entry.second.compatibility_group == group;
+                }))
+                    --group;
+            candidate.realized.compatibility_group = group;
+            continue;
+        }
         const ContextCompatibility compatibility{
             .plane = mounted.policy.plane,
             .composition_group = desired_layout.composition_group,
@@ -1629,6 +1650,7 @@ LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recrea
     published(m_backend.apply_order(next_order));
     for (const auto& candidate : candidates) {
         const auto& realized = candidate.realized;
+        m_backend.set_modal_suppression(realized.document_id, realized.desired.modal_suppression);
         published(m_backend.set_visible(realized.document_id,
                                         realized.desired.mounted.policy.visibility ==
                                             core::LayoutVisibility::Visible));

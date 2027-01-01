@@ -244,6 +244,7 @@ end
 - `patch_hud` replaces whole fields. One bad name or type rejects the entire patch: check `local ok, err = ctx:patch_hud(...)`. A callback that raises an error publishes none of its writes.
 - In RML, bind `{{ hud.heading }}` and use `data-if="hud_connected"` inside `data-model="noveltea"`. A Layout script sends with `Game.ui.send_stage_event("recenter", { heading = 0 })` and reads `Game.mount_context():hud_connected()`.
 - Events arrive in order before the next update, and wait while the controller clock is paused. They are dropped if the Mount or controller went away.
+- A modal Stage Activity opens its primary Controller's `hudLayout` by itself, over the whole game viewport. Do not mount it. Write the first values in `on_mount`; they are in place before `onshow`. Use `showHud: false` on `run-stage-activity` to start without it. To place controls over an inset Stage, read `activity_bounds` in RML or `Game.mount_context():activity_bounds()` in Lua. Its buttons may only send HUD events, so finish or cancel from `on_ui_event`.
 - HUD values are not saved. Write them again from `on_mount` after a load. The snapshot is limited to 64 KiB, an event payload to 8 KiB, and 64 events may wait.
 
 Parent-to-child sample merging gives the child controller precedence on overlapping disposable fields.

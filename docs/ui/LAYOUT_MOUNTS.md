@@ -71,6 +71,32 @@ Controllers inside a mounted Composition cannot be reached. One Controller may s
 - A save keeps only the connection, as the physical Stage Mount and Node path. Values, writes and queued events are never saved
   or replayed.
 
+## Activity overlays
+
+`run-stage-activity` mounts the primary Controller's `hudLayout` and connects it. No `noveltea.layouts.mount`
+call is needed, and secondary Controllers never open one.
+
+- The overlay lies in front of `GameUi`, above gameplay Layouts and Session Stages and below Shell and DevTools.
+  It covers the whole game viewport, even when `bounds` insets the Activity Stage.
+- `activity_bounds` in the model and `Game.mount_context():activity_bounds()` give the Stage's place as fractions
+  from the top-left. Any other Mount has `available = false` in the model and gets `nil` in Lua.
+- `on_mount` runs before anything is shown. If it finishes, cancels or faults there, neither the Stage nor the
+  overlay appears. Otherwise its HUD writes are in place before `onshow`.
+- Empty overlay space passes input to the Activity Stage. Clicks outside both go nowhere. Escape follows the
+  Controller's `escapeBehavior`, and VN Hide UI does not hide the overlay.
+- It ends with the Activity: on completion, cancel, fault, Load, Rollback or reset.
+
+Every other gameplay Layout is ambient while an Activity runs. It loses focus, input, pause, dismissal and
+cursor requests, but keeps its document, state and HUD values, and gets no `onhide` or `onshow`.
+`duringModalActivity` only decides whether it can be seen: `hide` is the default, and `visible` keeps it on screen
+for display. Set it on a `set-layout` event, on a Stage Node's `canvasLayout`, or as `during_modal_activity` in
+`noveltea.layouts.mount`. It is saved with the Mount. `set-layout` inside a transition group always uses `hide`.
+Layouts drawn on a Surface inside a Stage follow that Stage instead.
+
+During an Activity, gameplay Layouts and the overlay may read gameplay, move the cursor and send HUD events.
+Gameplay input, state commits, VN controls and Shell commands from them are refused with
+`runtime_ui.activity_read_only`. Only the primary Controller can finish or cancel.
+
 ## Saved state
 
 A Layout saves only what it commits: `context:commit_state(scope, value)`. Never treat Lua variables, focus,

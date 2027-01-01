@@ -1,0 +1,7 @@
+<rml>
+<head><title>Puzzle HUD</title></head>
+<body data-model="noveltea">
+  <div id="score">Score: {{ hud.score }}</div>
+  <button id="give-up" onclick="Game.ui.send_stage_event('give_up', {})">Give up</button>
+</body>
+</rml>

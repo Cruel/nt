@@ -88,6 +88,8 @@ Result<FlowBlocker, Diagnostics> FlowExecutor::block_stage_activity(CompositionI
     if (auto* value = blocker.value_if()) {
         auto& activity = std::get<StageActivityFlowBlocker>(*value);
         activity.inputs = std::move(inputs);
+        activity.overlay =
+            LayoutMountOccurrenceId::from_number(m_state.m_next_layout_mount_occurrence++);
         m_state.m_blocker = activity;
     }
     return blocker;

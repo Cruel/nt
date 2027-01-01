@@ -69,6 +69,8 @@ public:
         double material_camera_zoom = 1.0;
         std::optional<std::int32_t> presentation_order;
         std::uint64_t cursor_source_id = 0;
+        // A Stage Activity holds this context: no events, focus claims or cursor requests.
+        bool input_suspended = false;
 #if NOVELTEA_ENABLE_DEVTOOLS
         bool recent_event_processed = false;
         bool recent_event_consumed = false;
@@ -218,6 +220,8 @@ public:
         Rml::Context* context, std::optional<core::LayoutMountOccurrenceId> occurrence,
         std::vector<core::PresentationMaterialParameter> parameters,
         std::vector<core::PresentationMaterialTextureBinding> textures, double camera_zoom);
+    // Keeps focus and document state for when input returns.
+    void set_context_input_suspended(Rml::Context* context, bool suspended);
     void set_context_presentation_order(Rml::Context* context,
                                         std::optional<std::int32_t> order) noexcept;
 

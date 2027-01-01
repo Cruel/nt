@@ -1556,6 +1556,8 @@ jsoncons::json encode_policy(const MountedLayoutPolicy& value,
                                 {"gameplayPause", encode_enum(value.gameplay_pause)},
                                 {"visibility", encode_enum(value.visibility)},
                                 {"escapeDismissal", encode_enum(value.escape_dismissal)}});
+    if (value.during_modal_activity != LayoutDuringModalActivity::Hide)
+        encoded.insert_or_assign("duringModalActivity", encode_enum(value.during_modal_activity));
     if (scale_overrides.ui || scale_overrides.text) {
         jsoncons::json overrides = jsoncons::json::object();
         if (scale_overrides.ui)
@@ -1577,7 +1579,7 @@ std::optional<DecodedMountedLayoutPolicy> decode_policy(Decoder& d, const jsonco
 {
     if (!d.object(value, pointer,
                   {"plane", "order", "clock", "input", "gameplayPause", "visibility",
-                   "escapeDismissal", "scaleOverrides"}))
+                   "escapeDismissal", "duringModalActivity", "scaleOverrides"}))
         return std::nullopt;
     const auto* plane_value = d.member(value, "plane", pointer);
     const auto* order_value = d.member(value, "order", pointer);
@@ -1608,6 +1610,11 @@ std::optional<DecodedMountedLayoutPolicy> decode_policy(Decoder& d, const jsonco
     auto escape = escape_value ? decode_enum(d, *escape_value, child(pointer, "escapeDismissal"),
                                              EscapeDismissalPolicy::Dismiss)
                                : std::nullopt;
+    // Omitted at its default, like the other optional policy fields.
+    const auto* modal_value = json_access::member(value, "duringModalActivity");
+    auto modal = modal_value ? decode_enum(d, *modal_value, child(pointer, "duringModalActivity"),
+                                           LayoutDuringModalActivity::Visible)
+                             : std::optional{LayoutDuringModalActivity::Hide};
     LayoutScaleOverrides scale_overrides;
     bool scale_overrides_ok = true;
     if (scale_overrides_value) {
@@ -1632,18 +1639,19 @@ std::optional<DecodedMountedLayoutPolicy> decode_policy(Decoder& d, const jsonco
             }
         }
     }
-    return plane && order && clock && input && pause && visibility && escape && scale_overrides_ok
-               ? std::optional<DecodedMountedLayoutPolicy>{{.policy = {.plane = *plane,
-                                                                       .local_order = *order,
-                                                                       .clock = *clock,
-                                                                       .input = *input,
-                                                                       .gameplay_pause = *pause,
-                                                                       .visibility = *visibility,
-                                                                       .escape_dismissal = *escape,
-                                                                       .entrance_operation =
-                                                                           std::nullopt,
-                                                                       .exit_operation =
-                                                                           std::nullopt},
+    return plane && order && clock && input && pause && visibility && escape && modal &&
+                   scale_overrides_ok
+               ? std::optional<DecodedMountedLayoutPolicy>{{.policy =
+                                                                {.plane = *plane,
+                                                                 .local_order = *order,
+                                                                 .clock = *clock,
+                                                                 .input = *input,
+                                                                 .gameplay_pause = *pause,
+                                                                 .visibility = *visibility,
+                                                                 .escape_dismissal = *escape,
+                                                                 .entrance_operation = std::nullopt,
+                                                                 .exit_operation = std::nullopt,
+                                                                 .during_modal_activity = *modal},
                                                             .scale_overrides = scale_overrides}}
                : std::nullopt;
 }

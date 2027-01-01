@@ -1369,6 +1369,105 @@ TEST_CASE("RuntimeUI keeps two copies of a HUD Layout apart and sends events onl
     CHECK(shown("hud-a") == "none:off");
 }
 
+TEST_CASE("RuntimeUI keeps ambient documents alive but inert while a Stage Activity runs")
+{
+    using namespace noveltea;
+    using Suppression = presentation::LayoutModalSuppression;
+    test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    RecordingRuntimeUiInputSink sink;
+    ui.bind_input_sink(&sink);
+    bool active = false;
+    ui.bind_stage_activity_state([&] { return active; });
+    const std::string rml = R"RML(<rml><head><style>
+        body { width: 100%; height: 100%; }
+        #action { position: absolute; left: 0; top: 0; width: 100%; height: 100%; cursor: pointer; }
+    </style></head><body data-model="noveltea">
+        <span id="bounds">{{ activity_bounds.available }}:{{ activity_bounds.x }}:{{ activity_bounds.y }}:{{ activity_bounds.width }}:{{ activity_bounds.height }}</span>
+        <input id="action" type="text"/></body></rml>)RML";
+    const auto owner = core::PresentationOwner{
+        core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)}};
+    std::uint32_t group = 0;
+    for (const std::string id : {"ambient", "overlay"}) {
+        REQUIRE(RuntimeUiFacadeAccess::load_document_from_memory(ui, id, rml,
+                                                                 "preview://" + id + ".rml", true));
+        REQUIRE(ui.apply_layout_policy(id, {}, 0, core::MountedLayoutOwner::Gameplay, {}, ++group));
+        RuntimeUiLayoutMountContext context{
+            owner, core::ScopedLayoutMountKey{core::ScopedLayoutInstanceId::create(id).value()},
+            core::LayoutMountOccurrenceId::from_number(group)};
+        if (id == "overlay")
+            context.activity_bounds = core::compiled::NormalizedRect{0.25, 0.125, 0.5, 0.75};
+        ui.set_layout_mount_context(id, std::move(context));
+        REQUIRE(ui.show_document(id));
+    }
+    auto* driver = ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
+    REQUIRE(driver);
+    const auto run = [&](const std::string& id, const std::string& source) {
+        return ui.with_layout_invocation(id, [&] {
+            require_lua(fixture.lua_state(), source.c_str());
+            return true;
+        });
+    };
+    const auto bounds = [&](const char* id) {
+        driver->document(id)->GetContext()->Update();
+        return std::string(driver->element(id, "bounds")->GetInnerRML());
+    };
+    CHECK(bounds("overlay") == "1:0.25:0.125:0.5:0.75");
+    CHECK(bounds("ambient") == "0:0:0:1:1");
+    REQUIRE(run("overlay", "local b = Game.mount_context():activity_bounds(); "
+                           "assert(b.x == 0.25 and b.y == 0.125 and b.width == 0.5 and "
+                           "b.height == 0.75)"));
+    REQUIRE(run("ambient", "assert(Game.mount_context():activity_bounds() == nil)"));
+
+    int lifecycle = 0;
+    for (const char* event : {"show", "hide", "unload"})
+        REQUIRE(RuntimeUiFacadeAccess::add_event_listener(ui, "ambient", "", event,
+                                                          [&] { ++lifecycle; }));
+    auto* document = driver->document("ambient");
+    driver->element("ambient", "action")->SetAttribute("value", "kept");
+    REQUIRE(driver->element("ambient", "action")->Focus());
+    REQUIRE(ui.hide_document("overlay"));
+    document->GetContext()->Update();
+    CHECK(ui.wants_keyboard_input());
+
+    active = true;
+    for (const auto policy : {Suppression::DisplayOnly, Suppression::Hidden}) {
+        ui.set_document_modal_suppression("ambient", policy);
+        CHECK(driver->document("ambient")->IsVisible() == (policy == Suppression::DisplayOnly));
+        CHECK_FALSE(ui.wants_keyboard_input());
+        CHECK_FALSE(ui.wants_pointer_input());
+    }
+    // The bindings every Layout can reach may not change gameplay, whatever Lua path is used.
+    for (const char* id : {"ambient", "overlay"}) {
+        REQUIRE(run(id, "assert(not Game.shell.pause())"));
+        REQUIRE(run(id, "assert(not Game.mount_context():dismiss())"));
+    }
+    CHECK(sink.gameplay_inputs == 0);
+    CHECK(sink.shell_commands == 0);
+    ui.set_document_modal_suppression("ambient", Suppression::None);
+    active = false;
+    REQUIRE(run("ambient", "assert(Game.shell.pause())"));
+    CHECK(sink.shell_commands == 1);
+    CHECK(driver->document("ambient") == document);
+    CHECK(document->IsVisible());
+    CHECK(driver->element("ambient", "action")->GetAttribute<Rml::String>("value", "") == "kept");
+    CHECK(ui.wants_keyboard_input());
+    CHECK(lifecycle == 0);
+
+    // A document unloaded while suppressed must not leave its context dead for the next one.
+    ui.set_document_modal_suppression("ambient", Suppression::DisplayOnly);
+    REQUIRE(ui.unload_document("ambient"));
+    REQUIRE(RuntimeUiFacadeAccess::load_document_from_memory(ui, "next", rml, "preview://next.rml",
+                                                             true));
+    REQUIRE(ui.apply_layout_policy("next", {}, 0, core::MountedLayoutOwner::Gameplay, {}, 1));
+    REQUIRE(ui.show_document("next"));
+    ui.set_document_modal_suppression("next", Suppression::None);
+    REQUIRE(driver->element("next", "action")->Focus());
+    driver->document("next")->GetContext()->Update();
+    CHECK(ui.wants_keyboard_input());
+}
+
 TEST_CASE("RuntimeUI position hints derive activation advice from Trigger Context")
 {
     noveltea::test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});

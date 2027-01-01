@@ -3427,6 +3427,18 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
             auto inputs = parse_layout_input_assignments(options);
             auto signals = parse_layout_signal_connections(options);
             auto hud = parse_hud_connection(options);
+            auto during_modal_activity = core::LayoutDuringModalActivity::Hide;
+            if (const auto raw = options ? options->raw_get<sol::object>("during_modal_activity")
+                                         : sol::object{};
+                !filter_nil(raw)) {
+                const auto name = raw.is<std::string>() ? raw.as<std::string>() : std::string{};
+                if (name != "hide" && name != "visible")
+                    return mutation(view, core::Result<void, core::Diagnostics>::failure(invalid(
+                                              "runtime.invalid_layout_during_modal_activity",
+                                              "during_modal_activity must be hide or visible")));
+                if (name == "visible")
+                    during_modal_activity = core::LayoutDuringModalActivity::Visible;
+            }
             std::optional<core::LayoutScaleInheritance> ui_scale;
             std::optional<core::LayoutScaleInheritance> text_scale;
             if (options) {
@@ -3487,7 +3499,8 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                         ? core::EscapeDismissalPolicy::Dismiss
                         : core::EscapeDismissalPolicy::Ignore,
                 .entrance_operation = std::nullopt,
-                .exit_operation = std::nullopt};
+                .exit_operation = std::nullopt,
+                .during_modal_activity = during_modal_activity};
             core::LayoutScaleOverrides scale_overrides{.ui = ui_scale, .text = text_scale};
             return mutation(view,
                             with_presentation_command(
@@ -3586,6 +3599,10 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
             object["dismiss_on_escape"] =
                 (*mounted)->policy.escape_dismissal == core::EscapeDismissalPolicy::Dismiss;
             object["composition"] = layout_composition_name((*mounted)->composition_group);
+            object["during_modal_activity"] =
+                (*mounted)->policy.during_modal_activity == core::LayoutDuringModalActivity::Visible
+                    ? "visible"
+                    : "hide";
             return {sol::make_object(view, object), nil(view)};
         });
     noveltea["layouts"] = layouts;

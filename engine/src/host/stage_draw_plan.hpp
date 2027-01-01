@@ -58,14 +58,18 @@ using StageHighlightSampler =
 
 [[nodiscard]] inline StageDrawPlan
 make_stage_draw_plan(std::span<const RealizedStageOutput> outputs, Size reference,
-                     const StageHighlightSampler& highlight_for = {})
+                     const StageHighlightSampler& highlight_for = {},
+                     const std::optional<core::StageMountKey>& hidden_stage = std::nullopt)
 {
     StageDrawPlan plan;
-    const auto screen_outputs =
-        std::ranges::count_if(outputs, [](const auto& output) { return !output.surface; });
+    const auto screen_outputs = std::ranges::count_if(outputs, [&](const auto& output) {
+        return !output.surface && !(hidden_stage && output.geometry.stage == *hidden_stage);
+    });
     const bool native_overlay = screen_outputs == 1;
     for (std::size_t output_index = 0; output_index < outputs.size(); ++output_index) {
         const auto& output = outputs[output_index];
+        if (hidden_stage && output.geometry.stage == *hidden_stage)
+            continue;
         const auto viewport = output.geometry.viewport;
         const bool use_native_overlay =
             native_overlay && viewport == Rect{0, 0, reference.width, reference.height};

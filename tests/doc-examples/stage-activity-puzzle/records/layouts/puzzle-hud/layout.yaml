@@ -1,0 +1,20 @@
+id: puzzle-hud
+label: Puzzle HUD
+data:
+  displayName: Puzzle HUD
+  lua:
+    sourceMode: none
+  mount:
+    defaultParent: nt-layout-preview-mount
+  rcss:
+    sourceMode: file
+  rml:
+    sourceMode: file
+  script:
+    enabled: false
+  contract:
+    hud:
+      fields:
+        score: {type: integer, defaultValue: 0}
+      events:
+        give_up: {}

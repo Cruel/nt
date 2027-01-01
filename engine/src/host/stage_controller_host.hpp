@@ -120,6 +120,8 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     queue_ui_event(core::StageOccurrenceId receiver, core::LayoutMountOccurrenceId sender,
                    std::string name, core::PersistableValue payload);
+    // Whether the Activity's primary Controller ran on_mount and neither faulted nor settled.
+    [[nodiscard]] bool activity_continues(const core::StageSnapshot& snapshot) const noexcept;
     // Null while the Controller cannot supply a HUD: not mounted yet, faulted or settled.
     // Borrowed until the next host call.
     [[nodiscard]] const core::PersistableValue*

@@ -385,12 +385,15 @@ StageLighting evaluate_stage_lighting(const MountedStage& stage,
     return result;
 }
 
-const StageControllerAttachment* find_stage_activity_controller(const Stage& stage)
+const StageControllerAttachment* find_stage_activity_controller(const Stage& stage,
+                                                                StageNodePath* path)
 {
     const StageControllerAttachment* primary = nullptr;
+    StageNodePath current;
     bool ambiguous = false;
     const auto visit = [&](const auto& self, const std::vector<StageNode>& nodes) -> void {
         for (const auto& node : nodes) {
+            current.push_back(node.id);
             for (const auto& attachment : node.attachments) {
                 const auto* controller = std::get_if<StageControllerAttachment>(&attachment);
                 if (!controller || !controller->activity_contract)
@@ -398,8 +401,11 @@ const StageControllerAttachment* find_stage_activity_controller(const Stage& sta
                 if (primary)
                     ambiguous = true;
                 primary = controller;
+                if (path)
+                    *path = current;
             }
             self(self, node.children);
+            current.pop_back();
         }
     };
     visit(visit, stage.nodes);

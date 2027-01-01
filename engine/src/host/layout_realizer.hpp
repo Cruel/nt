@@ -68,6 +68,13 @@ public:
                      core::LayoutScalePolicy scale_policy,
                      LayoutContextCompatibilityGroup compatibility_group) = 0;
         [[nodiscard]] virtual bool set_visible(const std::string& document_id, bool visible) = 0;
+        // Applied before set_visible, so a hidden ambient document never shows a frame.
+        virtual void set_modal_suppression(const std::string& document_id,
+                                           presentation::LayoutModalSuppression suppression)
+        {
+            (void)document_id;
+            (void)suppression;
+        }
         [[nodiscard]] virtual bool set_opacity(const std::string& document_id, float opacity) = 0;
         [[nodiscard]] virtual bool
         set_mount_context(const std::string& document_id,

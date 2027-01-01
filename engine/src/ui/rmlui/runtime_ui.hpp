@@ -19,6 +19,7 @@
 #include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/core/runtime_shell_contracts.hpp"
 #include "noveltea/core/stage_controller_input.hpp"
+#include "noveltea/presentation/runtime_layout_manager.hpp"
 #include "noveltea/surface.hpp"
 
 union SDL_Event;
@@ -131,6 +132,8 @@ public:
     bool show_document(const std::string& id);
     bool hide_document(const std::string& id);
     bool set_document_opacity(const std::string& id, float opacity);
+    void set_document_modal_suppression(const std::string& id,
+                                        presentation::LayoutModalSuppression suppression);
     void set_layout_mount_context(const std::string& id,
                                   std::optional<RuntimeUiLayoutMountContext> context,
                                   bool staged = false);
@@ -210,6 +213,8 @@ public:
     void bind_title_document(const std::string& project_title, const std::string& subtitle,
                              const std::string& start_label) override;
     void bind_layout_gameplay_admission(std::function<bool()> admission);
+    // Reports whether a Stage Activity is running, which leaves non-Shell Layouts read-only.
+    void bind_stage_activity_state(std::function<bool()> active);
     void bind_message_localization(const core::compiled::Localization& localization,
                                    std::string runtime_locale,
                                    const core::CompiledProject* project = nullptr);
