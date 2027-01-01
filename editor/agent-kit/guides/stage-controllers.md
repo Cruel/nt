@@ -32,7 +32,8 @@ and gameplay scripts. Before writing controller Lua, read the full behavioral co
   voice ceilings are enforced fail-closed; see
   [`../reference/stage-controller-api.md#budgets`](../reference/stage-controller-api.md#budgets).
 - **Remappable input:** Prefer `ctx.input:is_action_down(action)` and `on_action(ctx, action, pressed)`
-  over raw key polling so player rebinds work automatically.
+  over raw key polling so player rebinds work automatically. Sticks and mouse look are polled or
+  locked explicitly; see [`../technical/STAGE_CONTROLLERS.md`](../technical/STAGE_CONTROLLERS.md#gamepad-sticks-and-triggers).
 - **Headless test limitation:** Under `noveltea test run`, modal Stage Activity outcomes are
   simulated and execute **zero controller Lua**. Always pair authored Tests with live runtime
   verification when testing controller logic; see [`authored-tests.md`](authored-tests.md).

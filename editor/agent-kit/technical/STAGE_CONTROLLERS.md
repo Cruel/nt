@@ -190,6 +190,20 @@ Pointer events dispatch after UI and Layout Surface admission, with the innermos
 
 An Input Region with no `target` or `signal` starts off. Turn it on with `node:set_admits_input(region, true)`, for example in `on_mount`, before the Controller can receive its pointer events.
 
+### Gamepad sticks and triggers
+
+Poll analog input in `on_update` or `on_fixed_update`; there is no stick event. This adds a stick to the keyboard movement:
+
+```lua
+local stick = ctx.input:stick("left", 0.2) or {x = 0, y = 0}
+local pull = ctx.input:analog_axis("right_trigger", 0.05) or 0
+```
+
+- `stick` takes `left` or `right` and applies one round deadzone, so diagonals keep their direction. `analog_axis` reads one axis or trigger.
+- Sticks run from -1 to 1 with positive Y down. Triggers run from 0 to 1.
+- Values return to zero on focus loss, blocking UI, Activity entry and, for gameplay-clock controllers, pause. They stay zero until the gamepad sends new input.
+- The gamepad used last supplies the values. Input Actions still work for buttons and triggers.
+
 ### Pointer lock for mouse look
 
 Use `capture_pointer()` for an inspection drag. For first-person mouse look, ask for the lock explicitly:

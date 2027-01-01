@@ -28,7 +28,7 @@
   },
   "documents": {
     "GUIDE.md": {
-      "reviewed": "2026-12-31",
+      "reviewed": "2027-01-01",
       "strategy": "Concise task and diagnostic router connecting agent-only guides, generated contracts, LuaLS stubs, runnable examples, workflows, technical references, system layouts, and raw JSON Schemas.",
       "sources": [
         {
@@ -46,12 +46,12 @@
         },
         {
           "input": "tools/editor_tool/native_cli_help.txt",
-          "sha256": "03a33b6030f4d738282c997321f12a48a6d50e9cb7661e9109e410bc363eb464"
+          "sha256": "5666d1f908d0ae4cb78cd8cdcb49bd4b5a47b0bb3ef24df3fa5069b7fdb4aa0c"
         }
       ]
     },
     "guides/audio-and-video.md": {
-      "reviewed": "2026-12-31",
+      "reviewed": "2027-01-01",
       "strategy": "Invariant-first agent guide covering desired vs. transient audio, smooth Voice Ducking, intro/loop markers, Disposable seeking, Audio Filters, Speech Signal, positional sound on Stages, Stage Video with optional sound, and shipped synchronized Cinematic Playback.",
       "sources": [
         {
@@ -79,11 +79,11 @@
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.audio",
-          "sha256": "7ead4426d57d108410b6bcb7e15011f477ca753ac5c9f66befc3556a74525aed"
+          "sha256": "77fa64d9e2573807b0883234194c4a74e6bd1a60a577993fcaf541cb2b5033a9"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.presentation",
-          "sha256": "335baf6aaba3c982a59bb5e148f18f204d5e3dc20d0dfc7fe4a4f12210c7142c"
+          "sha256": "20771ba7cf6f078df7c51355789478596c2b8625054f87b106d9ce67ae4bc3ec"
         },
         {
           "input": "engine/contracts/lua-api.json#types.AudioFilterBus",
@@ -124,7 +124,7 @@
       ]
     },
     "guides/authored-tests.md": {
-      "reviewed": "2026-12-31",
+      "reviewed": "2027-01-01",
       "strategy": "Invariant-first authored-Test guide delegating exact input/expectation vocabularies to generated reference while covering zero-duration settle, isolated player state, ui-click addressing, --verify-spatial, and simulated-outcome limits.",
       "sources": [
         {
@@ -142,7 +142,7 @@
         },
         {
           "input": "tools/editor_tool/native_cli_help.txt",
-          "sha256": "03a33b6030f4d738282c997321f12a48a6d50e9cb7661e9109e410bc363eb464"
+          "sha256": "5666d1f908d0ae4cb78cd8cdcb49bd4b5a47b0bb3ef24df3fa5069b7fdb4aa0c"
         }
       ]
     },
@@ -175,7 +175,7 @@
       ]
     },
     "guides/presentation-and-localization.md": {
-      "reviewed": "2026-12-31",
+      "reviewed": "2027-01-01",
       "strategy": "Invariant-first guide for Layout ownership and ActiveText role routing, typography.yaml, Asset/Material/Shader boundaries, and stable Message/localized media identity.",
       "sources": [
         {
@@ -195,7 +195,7 @@
         },
         {
           "input": "editor/src/shared/project-schema/authoring-layouts.ts",
-          "sha256": "555e1473426b0a55003e4e86dd141aec550cde3e505d3098c9c2145e38ec2f13"
+          "sha256": "c40224f8b052d8896086838e7b82914c9faeb5c0c8eec343c669ab1be42df473"
         },
         {
           "input": "editor/src/shared/project-schema/authoring-localization.ts",
@@ -241,7 +241,7 @@
       ]
     },
     "guides/spatial-and-3d.md": {
-      "reviewed": "2026-12-31",
+      "reviewed": "2027-01-01",
       "strategy": "Invariant-first guide for Rooms, Stages, Stage Node attachment exclusivity, World3D lighting/shadows, Materials, prepared Models, skinning/morphs/layers, and VRM 1.0/VRMA 1.0/MToon/SpringBones/IK.",
       "sources": [
         {
@@ -290,7 +290,7 @@
         },
         {
           "input": "editor/src/shared/project-schema/authoring-spatial.ts",
-          "sha256": "fd168b77f469dc092783a1bc1560f90b18edfbb34aa16ba5e0778539a07edca7"
+          "sha256": "bdcdac62994b51f47312cf24f0659fef947d053b594c97319b9cdb47af32afff"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.models",
@@ -326,7 +326,7 @@
         },
         {
           "input": "engine/contracts/stage-node-attachments.json",
-          "sha256": "bec2f77343139debb713412a8065ba1d9aa2a4665e2dbbfc69d59d6c29c2c08b"
+          "sha256": "826553d208670c4a2492e37405f55558f955eaab536c6bbf3f7ba33415c597a4"
         }
       ]
     },
@@ -358,7 +358,7 @@
       ]
     },
     "guides/story-and-vn.md": {
-      "reviewed": "2026-12-31",
+      "reviewed": "2027-01-01",
       "strategy": "Invariant-first guide for Characters, Dialogues, retained Dialogue Windows, Scenes, Player Profiles, Rollback/Rollforward, VN playback loop, voiceLocale, and Input Actions.",
       "sources": [
         {
@@ -384,15 +384,15 @@
         },
         {
           "input": "editor/src/shared/project-schema/authoring-dialogues.ts",
-          "sha256": "7ec8785e4cf26ff5ad0eb25b713e7eab0d5040f5008cc7944ae767283676dfb5"
+          "sha256": "8a9ecff16a2a5bcc2313b98efccdcb0618e7dda5fe0a9feea4a38c9030eccfc4"
         },
         {
           "input": "editor/src/shared/project-schema/authoring-scenes.ts",
-          "sha256": "0a79a3c42faa0ff3644f3f97b9bf7a7fdba17e6100df1f00543eb2254c8a0d4c"
+          "sha256": "12e31a686e24d243f8d2d7d0092d0052c7767ad16a3ab331fd58b7f68eaf845f"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.profile",
-          "sha256": "51ca1a27d06bab30b261d912f825dd17022f01efdaa44151b3a663556f59ca3a"
+          "sha256": "b3f6ae3ab89541b776aafbac93cf442e2ce1e59386307afdc243a2251ebc3dc0"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.rollback",
@@ -432,7 +432,7 @@
       ]
     },
     "technical/LAYOUTS.md": {
-      "reviewed": "2026-12-31",
+      "reviewed": "2027-01-01",
       "strategy": "Runtime/Layout authoring behavior outside Project schemas; built-in role/path/baseline facts derive from engine/assets/system/ui/ and system-layouts/manifest.json.",
       "sources": [
         {
@@ -450,7 +450,7 @@
       "watches": [
         {
           "input": "editor/src/shared/project-schema/authoring-layouts.ts",
-          "sha256": "555e1473426b0a55003e4e86dd141aec550cde3e505d3098c9c2145e38ec2f13"
+          "sha256": "c40224f8b052d8896086838e7b82914c9faeb5c0c8eec343c669ab1be42df473"
         },
         {
           "input": "engine/assets/system/ui/",
@@ -459,7 +459,7 @@
       ]
     },
     "technical/LUA.md": {
-      "reviewed": "2026-12-29",
+      "reviewed": "2027-01-01",
       "strategy": "Document Lua 5.5.0 sandbox, Script Module lifecycle, and capability-profile semantics; exact signatures live in generated reference/lua-api.md and types/noveltea.lua.",
       "sources": [
         {
@@ -494,7 +494,7 @@
         },
         {
           "input": "engine/contracts/lua-api.json#profiles",
-          "sha256": "01e9f77d6aa73cf6a30e461064be80987efb3888e846aeafa8df6880541c1f4f"
+          "sha256": "24cd235c713a0cda0df2babefb8423d6aaa1152149dbc0907306bac0e5a000ae"
         },
         {
           "input": "engine/contracts/lua-api.json#returnConventions",
@@ -675,7 +675,7 @@
       ]
     },
     "technical/RMLUI_DATA_BINDING.md": {
-      "reviewed": "2026-12-31",
+      "reviewed": "2027-01-01",
       "strategy": "Document RmlUi data-binding expression semantics against the generated noveltea data model contract.",
       "sources": [
         {
@@ -701,12 +701,12 @@
         },
         {
           "input": "engine/contracts/rmlui-data-model.json#roots",
-          "sha256": "ca1b3159e7f6725c20a0635747d7a80fb6f63569f95f985689591e8b221d4a75"
+          "sha256": "a820c05de6ab5293f561999f1a7c87a13fb0b36227b60f7611543d4272eae32d"
         }
       ]
     },
     "technical/RMLUI_LUA.md": {
-      "reviewed": "2026-12-21",
+      "reviewed": "2027-01-01",
       "strategy": "Document RmlUi-authored Layout Lua event/element/document surface under NovelTea’s pinned Lua 5.5 + RmlUi profile.",
       "sources": [
         {
@@ -763,11 +763,11 @@
         },
         {
           "input": "editor/src/shared/project-schema/authoring-layouts.ts",
-          "sha256": "555e1473426b0a55003e4e86dd141aec550cde3e505d3098c9c2145e38ec2f13"
+          "sha256": "c40224f8b052d8896086838e7b82914c9faeb5c0c8eec343c669ab1be42df473"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.game",
-          "sha256": "d7274af1ea8868717e284bab166708675074fdb306de3d4a4d6370980569e467"
+          "sha256": "ae4feffea3feafda7a8515385fbf1561d7b7e0af500c73c9b89e8e8fae011af1"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.game_shell",
@@ -775,7 +775,7 @@
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.game_ui",
-          "sha256": "fd1642f465427f03813cf01da83a33a51e2860328957f6254c7ae7b3baff0153"
+          "sha256": "59ab7962d33d410d0e621c705d35988cca8142eba7546ed0ea0c2103addf75f7"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.layout",
@@ -819,7 +819,7 @@
       ]
     },
     "technical/STAGE_CONTROLLERS.md": {
-      "reviewed": "2026-12-31",
+      "reviewed": "2027-01-01",
       "strategy": "Document Stage Controller and modal Stage Activity behavioral rules (isolation, Ambient vs. Activity authority, atomic batch rollback, save/rollback teardown, resource allowlists, input routing) while delegating exact API shapes and budgets to engine/contracts/stage-controller-api.json.",
       "sources": [
         {
@@ -837,12 +837,12 @@
         },
         {
           "input": "engine/contracts/stage-controller-api.json",
-          "sha256": "a8f7091e97faae7f037e01b840ae16a77323b6474a6f5add75405cb005ac68e6"
+          "sha256": "317a3baa3f16408bb06e651ad3716ed7668ca448bc28b85e2b315e4e5c53fc8b"
         }
       ]
     },
     "workflows/AUTHORING.md": {
-      "reviewed": "2026-12-31",
+      "reviewed": "2027-01-01",
       "strategy": "Concise coding-agent operating procedure for file-first editing, typography.yaml, CLI/transaction routing, validation, spatial verification, and localization workflows.",
       "sources": [
         {
@@ -860,7 +860,7 @@
         },
         {
           "input": "tools/editor_tool/native_cli_help.txt",
-          "sha256": "03a33b6030f4d738282c997321f12a48a6d50e9cb7661e9109e410bc363eb464"
+          "sha256": "5666d1f908d0ae4cb78cd8cdcb49bd4b5a47b0bb3ef24df3fa5069b7fdb4aa0c"
         }
       ]
     }

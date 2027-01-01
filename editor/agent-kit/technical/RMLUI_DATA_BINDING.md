@@ -105,10 +105,11 @@ Example:
 
 Do not rely on memorized field lists or callback signatures. The generated authoritative reference is:
 
-- `.noveltea/agent/reference/rmlui-data-model.md` — all four model roots (`project`, `profile`, `gameplay`, `shell`), nested projection types and arrays, every flat `data-event-*` callback with argument domains/prerequisites/disallowed contexts, all `nt-*` custom components, and internal bindings.
+- `.noveltea/agent/reference/rmlui-data-model.md` — all four model roots (`project`, `profile`, `gameplay`, `shell`), the Mount-local roots (`hud`, `hud_connected`, `activity_bounds`), nested projection types and arrays, every flat `data-event-*` callback with argument domains/prerequisites/disallowed contexts, all `nt-*` custom components, and internal bindings.
 
 Key behavioral rules:
 
+- `hud`, `hud_connected` and `activity_bounds` belong to one Mount. Two Mounts of the same Layout can show different values. See [Stage Controllers](STAGE_CONTROLLERS.md#hud-channel).
 - Scene and Dialogue choices are projected independently. `gameplay.scene.choices` may temporarily overlay the game while `gameplay.dialogue.choices` remains available to the Dialogue layout underneath.
 - `gameplay.dialogue.interrupts` lists the Line Interrupts of the active Dialogue. Draw buttons only where `hidden_from_built_in` and `requires_payload` are false, disable them when `enabled` is false, and call `ui_dialogue_interrupt(interrupt.id)`. An interrupt that requires a payload must come from a Layout Signal.
 - `ui_statement_navigate('previous' | 'next')` works only while `gameplay.dialogue.can_previous` or `can_next` is true. `manual_advance` means Auto and Skip do not advance the Line.

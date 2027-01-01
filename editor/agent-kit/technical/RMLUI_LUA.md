@@ -270,6 +270,8 @@ Important Layout-specific rules:
 
 - Gameplay Layout events are non-yielding. Do not call `audio.play_and_wait`, `audio.stop_and_wait`, or manually `coroutine.yield()` from RML event code.
 - `Game.ui.*` is the typed input surface for gameplay Layout interaction and validates against the current published gameplay view.
+- `Game.ui.send_stage_event(name, payload)` sends an event declared in `contract.hud` to the connected Stage Controller. It returns `false` when it cannot be queued. See [Stage Controllers](STAGE_CONTROLLERS.md#hud-channel).
+- While a modal Stage Activity runs, gameplay Layout events can read gameplay, change the cursor and send HUD events. Other `Game.ui.*` calls are refused.
 - `Game.shell.*` and `Game.start()` are for shell/system Layout contexts and are not a general gameplay-script control API.
 - General `noveltea.*`, `audio.*`, and `Game.*` calls remain subject to the capability profile of the current Layout invocation. A globally visible function is not proof that the current Layout has authority to use it.
 - Prefer stable NovelTea IDs from current model/markup state rather than display text or DOM position.

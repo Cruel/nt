@@ -54,7 +54,18 @@ Activation-triggered contextual Layouts may receive an immutable Trigger Context
 
 During a Layout event, use `Game.mount_context()` to transform that snapshot into the receiving Layout's logical coordinates and to access occurrence-safe contextual operations. `context:dismiss()` dismisses only the exact live occurrence; `context:present_child(...)` creates a child whose lifetime follows that exact parent occurrence; `context:present_child_inventory()` presents Player Inventory as a contextual child. Parent lifetime and captured activation geometry are intentionally separate, so source movement/disappearance does not invalidate the snapshot and parent dismissal still removes descendants.
 
-A Layout with `contract.hud` can be connected to a Stage Controller for live values and events. Pass `hud` to `noveltea.layouts.mount` and see [Stage Controllers](STAGE_CONTROLLERS.md#hud-channel).
+A Layout with `contract.hud` can be connected to a Stage Controller for live values and events:
+
+```yaml
+contract:
+  hud:
+    fields:
+      heading: { type: number, defaultValue: 0 }
+    events:
+      recenter: {}
+```
+
+Every field needs a `defaultValue`, which the Layout shows while disconnected. Pass `hud` to `noveltea.layouts.mount` and see [Stage Controllers](STAGE_CONTROLLERS.md#hud-channel).
 
 While a modal Stage Activity runs, other gameplay Layouts are hidden and inert. Set `duringModalActivity: visible` (Lua: `during_modal_activity = "visible"`) to keep one on screen for display only. No Layout can change gameplay until the Activity ends.
 

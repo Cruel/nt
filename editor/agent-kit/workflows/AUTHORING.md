@@ -75,7 +75,8 @@ transactions, external tooling, or execution. Key commands:
   `--gaze-target <none|camera|world:x,y,z|node:path|anchor:id>`, and `--target-node <path>` (stage only).
 - **Continuous Capture & Avatar Review:** `noveltea capture model <asset-or-path> --output-dir <folder>`
   records evenly timed PNGs, `capture.json`, optional `poses.jsonl` (`--dump-pose`), and optional VP9
-  `capture.webm` (`--video`); local `.vrm`/`.vrma` files work without a Project. `noveltea review
+  `capture.webm` (`--video`); local `.vrm`/`.vrma` files work without a Project. `noveltea capture stage <id>` records a whole
+  Stage. Both take `--audio`, `--viseme-track` and `--motion-track`. `noveltea review
 <avatar.vrm|asset-id>...` runs `humanoid-review` (five stills, expression sheet, 4 s camera-orbit
   turntable, five shipped movements with hips horizontal lock, optional `--motion`, offline `index.html`,
   and side-by-side comparison page for multiple avatars). Without `--output-dir`, `review` writes to a
