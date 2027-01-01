@@ -89,10 +89,12 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/session_operation_id.hpp
     engine/include/noveltea/core/session_random.hpp
     engine/include/noveltea/core/session_state.hpp
+    engine/include/noveltea/core/spatial_collider.hpp
     engine/include/noveltea/core/spatial_math.hpp
     engine/include/noveltea/core/stereo_gain.hpp
     engine/include/noveltea/core/spatial_region_coverage.hpp
     engine/include/noveltea/core/spatial_stage.hpp
+    engine/include/noveltea/core/stage_collider_query.hpp
     engine/include/noveltea/core/spatial_stage_persistence.hpp
     engine/include/noveltea/core/character_blink_policy.hpp
     engine/include/noveltea/core/character_mouth_policy.hpp
@@ -156,6 +158,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/src/core/runtime_user_settings.cpp
     engine/src/core/save_state.cpp
     engine/src/core/session_state.cpp
+    engine/src/core/spatial_collider.cpp
     engine/src/core/spatial_math.cpp
     engine/src/vrm/humanoid.cpp
     engine/src/vrm/constraints.cpp
@@ -164,6 +167,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/src/core/spatial_region_coverage.cpp
     engine/src/core/spatial_region_coverage_internal.hpp
     engine/src/core/spatial_stage.cpp
+    engine/src/core/stage_collider_query.cpp
     engine/src/core/stage_acoustics.cpp
     engine/src/core/audio_spatial_source.cpp
     engine/src/core/stage_parameter.cpp

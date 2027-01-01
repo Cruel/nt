@@ -319,6 +319,121 @@ std::optional<ParticleEmitter> decode_particle_emitter(Decoder& decoder, const J
     return result;
 }
 
+std::optional<Collider> decode_collider(Decoder& decoder, const Json& value,
+                                        const std::string& path)
+{
+    if (!decoder.object(value, path, {"id", "shape", "role", "layers", "enabled", "tag"}))
+        return std::nullopt;
+    const auto* id_value = decoder.member(value, "id", path);
+    const auto id =
+        id_value ? decoder.id<ColliderId>(*id_value, pointer_child(path, "id")) : std::nullopt;
+    const auto* shape_value = decoder.member(value, "shape", path);
+    if (!id || !shape_value)
+        return std::nullopt;
+    const auto sp = pointer_child(path, "shape");
+    if (!shape_value->is_object()) {
+        decoder.error(k_code_type, "Expected a Collider shape object.", sp);
+        return std::nullopt;
+    }
+    const auto* kind_value = decoder.member(*shape_value, "kind", sp);
+    const auto kind =
+        kind_value
+            ? decoder.enumeration<ColliderShapeKind>(*kind_value, pointer_child(sp, "kind"),
+                                                     {{"rectangle", ColliderShapeKind::Rectangle},
+                                                      {"circle", ColliderShapeKind::Circle},
+                                                      {"capsule", ColliderShapeKind::Capsule},
+                                                      {"polygon", ColliderShapeKind::Polygon},
+                                                      {"box", ColliderShapeKind::Box},
+                                                      {"sphere", ColliderShapeKind::Sphere},
+                                                      {"cylinder", ColliderShapeKind::Cylinder}})
+            : std::nullopt;
+    if (!kind)
+        return std::nullopt;
+    Collider result{*id, {}};
+    auto& shape = result.shape;
+    shape.kind = *kind;
+    const auto required = [&](std::string_view key) {
+        const auto* item = decoder.member(*shape_value, key, sp);
+        return item ? number(decoder, *item, pointer_child(sp, key)) : 0.f;
+    };
+    bool known = false;
+    switch (*kind) {
+    case ColliderShapeKind::Rectangle:
+    case ColliderShapeKind::Box:
+        known = decoder.object(*shape_value, sp, {"kind", "center", "size"});
+        if (const auto* size = decoder.member(*shape_value, "size", sp)) {
+            if (*kind == ColliderShapeKind::Box)
+                shape.size = vector3(decoder, *size, pointer_child(sp, "size"));
+            else {
+                const auto planar = vector2(decoder, *size, pointer_child(sp, "size"));
+                shape.size = {planar.x, planar.y, 0};
+            }
+        }
+        break;
+    case ColliderShapeKind::Circle:
+    case ColliderShapeKind::Sphere:
+        known = decoder.object(*shape_value, sp, {"kind", "center", "radius"});
+        shape.radius = required("radius");
+        break;
+    case ColliderShapeKind::Capsule:
+    case ColliderShapeKind::Cylinder:
+        known = decoder.object(*shape_value, sp, {"kind", "center", "radius", "height"});
+        shape.radius = required("radius");
+        shape.height = required("height");
+        break;
+    case ColliderShapeKind::Polygon: {
+        known = decoder.object(*shape_value, sp, {"kind", "points", "yMin", "yMax"});
+        const auto pp = pointer_child(sp, "points");
+        const auto* points = decoder.member(*shape_value, "points", sp);
+        if (!points)
+            return std::nullopt;
+        if (!points->is_array() || points->size() > max_collider_polygon_vertices) {
+            decoder.error(k_code_type, "Expected 3 to 128 Collider polygon points.", pp);
+            return std::nullopt;
+        }
+        for (std::size_t i = 0; i < points->size(); ++i)
+            if (const auto* point = json_access::element(*points, i))
+                shape.points.push_back(vector2(decoder, *point, pointer_index(pp, i)));
+        if (const auto* item = field(*shape_value, "yMin"))
+            shape.y_min = number(decoder, *item, pointer_child(sp, "yMin"));
+        if (const auto* item = field(*shape_value, "yMax"))
+            shape.y_max = number(decoder, *item, pointer_child(sp, "yMax"));
+        break;
+    }
+    }
+    if (!known)
+        return std::nullopt;
+    if (const auto* item = field(*shape_value, "center")) {
+        const auto cp = pointer_child(sp, "center");
+        if (*kind == ColliderShapeKind::Rectangle || *kind == ColliderShapeKind::Circle) {
+            const auto center = vector2(decoder, *item, cp);
+            shape.center = {center.x, center.y, 0};
+        } else
+            shape.center = vector3(decoder, *item, cp);
+    }
+    if (const auto* item = field(value, "role")) {
+        const auto role =
+            decoder.enumeration<ColliderRole>(*item, pointer_child(path, "role"),
+                                              {{"solid", ColliderRole::Solid},
+                                               {"trigger", ColliderRole::Trigger},
+                                               {"containment", ColliderRole::Containment}});
+        if (!role)
+            return std::nullopt;
+        result.role = *role;
+    }
+    if (const auto* item = field(value, "layers")) {
+        const auto layers =
+            decoder.unsigned_integer<std::uint32_t>(*item, pointer_child(path, "layers"));
+        if (!layers)
+            return std::nullopt;
+        result.layers = *layers;
+    }
+    result.enabled = boolean_field(decoder, value, path, "enabled", true);
+    if (const auto* item = field(value, "tag"))
+        result.tag = decoder.string(*item, pointer_child(path, "tag"), true);
+    return result;
+}
+
 std::optional<AudioSource> decode_audio_source(Decoder& decoder, const Json& value,
                                                const std::string& path)
 {
@@ -2465,6 +2580,7 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                          "camera",
                          "inputRegion",
                          "inputRegions",
+                         "colliders",
                          "layoutSurface",
                          "dropSurface",
                          "text",
@@ -3043,6 +3159,16 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
             for (std::size_t i = 0; i < items->size(); ++i)
                 if (const auto* elem = json_access::element(*items, i))
                     decode_region(elem, pointer_index(p, i), true);
+    }
+    if (const auto* items = field(value, "colliders")) {
+        const auto p = pointer_child(path, "colliders");
+        if (!items->is_array() || items->size() > max_stage_node_colliders)
+            decoder.error(k_code_type, "Expected at most 128 Colliders.", p);
+        else
+            for (std::size_t i = 0; i < items->size(); ++i)
+                if (const auto* item = json_access::element(*items, i))
+                    if (auto collider = decode_collider(decoder, *item, pointer_index(p, i)))
+                        result.attachments.emplace_back(std::move(*collider));
     }
     if (const auto* item = field(value, "layoutSurface")) {
         const auto p = pointer_child(path, "layoutSurface");

@@ -14,6 +14,7 @@
 #include "noveltea/core/particle_spawner.hpp"
 #include "noveltea/core/prepared_model.hpp"
 #include "noveltea/core/reactive_driver.hpp"
+#include "noveltea/core/spatial_collider.hpp"
 #include "noveltea/core/spatial_math.hpp"
 #include "noveltea/core/stage_node_attachment_registry.generated.hpp"
 #include "noveltea/core/stage_node_key.hpp"
@@ -880,7 +881,7 @@ inline constexpr float max_particle_rate = 1'000'000;
 using StageAttachment =
     std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface, StageText, DropSurface,
                  StageControllerAttachment, Model, Light, Compositing, Deformation, AudioSource,
-                 SimulationAttachment, ParticleEmitter>;
+                 SimulationAttachment, ParticleEmitter, Collider>;
 
 [[nodiscard]] bool accepts_stage_impulse(std::span<const StageAttachment> attachments,
                                          std::span<const ReactiveDriver> drivers,

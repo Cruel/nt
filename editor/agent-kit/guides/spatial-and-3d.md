@@ -96,7 +96,12 @@ transform or lens change moves the Node, so every output that uses that Camera s
   See [`audio-and-video.md`](audio-and-video.md).
 - `composition` mounts are containers: no primary drawable, `camera`, `light`, `layoutSurface`, or
   `canvasLayout` on the mounting Node.
-- Composable non-drawables (`inputRegions`, `dropSurface`, `light`, `camera`, `controller`,
+- `colliders` lists named query shapes for Stage Controller raycasts. Canvas takes `rectangle`, `circle`,
+  `capsule` and `polygon`; World takes `box`, `sphere`, `capsule`, `cylinder` and `polygon`. Polygon points
+  are XY on Canvas and XZ in World. Use `layers` and `role` (`solid`, `trigger`, `containment`) to filter.
+  Shapes cannot rotate on their own, so rotate the Node. See
+  [`technical/STAGE_CONTROLLERS.md`](../technical/STAGE_CONTROLLERS.md#raycasts).
+- Composable non-drawables (`inputRegions`, `colliders`, `dropSurface`, `light`, `camera`, `controller`,
   `reactiveDrivers`, `motion`, `flatten`) combine per the registry's space/cardinality rules.
 - `motion` lists up to 8 ambient loops, each with its own `id`, `track` and optional `playbackRate` and
   `enabled`. Name an inline track of the same Stage or Composition with `track: { kind: inline, id }`, or

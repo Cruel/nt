@@ -429,6 +429,152 @@ TEST_CASE("Stage tone mapping round-trips through native disk compilation", "[li
     }
 }
 
+TEST_CASE("Colliders round-trip from records to engine data without 3D on a pure Canvas",
+          "[spatial][collider]")
+{
+    namespace core = noveltea::core;
+    Copy project(kMinimalProject);
+    std::filesystem::create_directories(project.root / "records/compositions");
+    std::filesystem::create_directories(project.root / "records/stages");
+    const auto compile = [&](std::string_view space, std::string_view node,
+                             std::string_view part) -> std::optional<Json> {
+        write(project.root / "records/compositions/gate.yaml",
+              "id: gate\nlabel: Gate\ndata:\n  nodes:\n    - id: part\n" + std::string(part));
+        write(project.root / "records/stages/yard.yaml",
+              "id: yard\nlabel: Yard\ndata:\n  space: " + std::string(space) +
+                  "\n  nodes:\n    - id: mount\n      composition: gate\n    - id: wall\n" +
+                  std::string(node));
+        std::string error;
+        auto session = noveltea::authoring::ProjectSession::open(project.root, error);
+        if (!session || !session->validate_project().valid)
+            return std::nullopt;
+        const auto prepared =
+            session->prepare_complete_working(session->snapshot().working_revision, {}, true);
+        REQUIRE(prepared.accepted);
+        return noveltea::cli::compile_native_compiled_project(
+            core::json_access::parse(prepared.complete_project_json).value());
+    };
+    const auto colliders = [](const Json& compiled) {
+        auto decoded = core::decode_compiled_project(compiled, "colliders.json");
+        REQUIRE(decoded);
+        std::vector<core::Collider> result;
+        const auto collect = [&](const auto& nodes) {
+            for (const auto& node : nodes)
+                for (const auto& item : node.attachments)
+                    if (const auto* collider = std::get_if<core::Collider>(&item))
+                        result.push_back(*collider);
+        };
+        const auto* spatial = decoded.value().spatial();
+        REQUIRE(spatial);
+        collect(spatial->stages.at(core::StageId::create("yard").value()).nodes);
+        collect(spatial->compositions.at(core::CompositionId::create("gate").value()).nodes);
+        return result;
+    };
+    const auto needs_3d = [](const Json& compiled) {
+        auto decoded = core::decode_compiled_project(compiled, "colliders.json");
+        REQUIRE(decoded);
+        return decoded.value().required_features().contains("spatial-3d");
+    };
+    using Kind = core::ColliderShapeKind;
+    using Role = core::ColliderRole;
+    const auto id = [](const char* text) { return core::ColliderId::create(text).value(); };
+    const std::string shared =
+        "      colliders:\n"
+        "        - id: floor\n          role: containment\n"
+        "          shape: {kind: polygon, points: [[0, 0], [2, 0], [0, 2]]}\n";
+    const core::Collider floor{id("floor"),
+                               {.kind = Kind::Polygon, .points = {{0, 0}, {2, 0}, {0, 2}}},
+                               Role::Containment};
+
+    const auto canvas = compile(
+        "canvas-2d",
+        "      colliders:\n"
+        "        - {id: panel, shape: {kind: rectangle, center: [1, 2], size: [3, 4]}}\n"
+        "        - {id: zone, role: trigger, layers: 4294967295, enabled: false, tag: door,\n"
+        "           shape: {kind: circle, radius: 5}}\n"
+        "        - {id: post, shape: {kind: capsule, center: [1, 2, 0], radius: 1, height: 6}}\n",
+        shared);
+    REQUIRE(canvas);
+    CHECK_FALSE(needs_3d(*canvas));
+    CHECK(colliders(*canvas) ==
+          std::vector<core::Collider>{
+              {id("panel"), {.kind = Kind::Rectangle, .center = {1, 2, 0}, .size = {3, 4, 0}}},
+              {id("zone"),
+               {.kind = Kind::Circle, .radius = 5},
+               Role::Trigger,
+               0xffffffffu,
+               false,
+               "door"},
+              {id("post"), {.kind = Kind::Capsule, .center = {1, 2, 0}, .radius = 1, .height = 6}},
+              floor});
+    const auto world =
+        compile("world-3d",
+                "      transform: {rotationDeg: [30, 0, 0]}\n"
+                "      colliders:\n"
+                "        - {id: crate, shape: {kind: box, center: [1, 2, 3], size: [4, 5, 6]}}\n"
+                "        - {id: orb, shape: {kind: sphere, radius: 2}}\n"
+                "        - {id: drum, shape: {kind: cylinder, radius: 2, height: 3}}\n"
+                "        - {id: step, shape: {kind: polygon, points: [[0, 0], [1, 0], [0, 1]], "
+                "yMin: -1, yMax: 2}}\n",
+                shared);
+    REQUIRE(world);
+    CHECK(needs_3d(*world));
+    CHECK(colliders(*world) ==
+          std::vector<core::Collider>{
+              {id("crate"), {.kind = Kind::Box, .center = {1, 2, 3}, .size = {4, 5, 6}}},
+              {id("orb"), {.kind = Kind::Sphere, .radius = 2}},
+              {id("drum"), {.kind = Kind::Cylinder, .radius = 2, .height = 3}},
+              {id("step"),
+               {.kind = Kind::Polygon,
+                .points = {{0, 0}, {1, 0}, {0, 1}},
+                .y_min = -1.f,
+                .y_max = 2.f}},
+              floor});
+
+    // Colliders never reach a save, so editing them keeps old saves valid.
+    const auto bare = compile("canvas-2d", "      visible: true\n", "      visible: true\n");
+    const auto added =
+        compile("canvas-2d", "      visible: true\n" + shared, "      visible: true\n" + shared);
+    REQUIRE(bare);
+    REQUIRE(added);
+    CHECK(bare->at("saveContract") == added->at("saveContract"));
+
+    const auto one = [](std::string_view fields) {
+        return "      colliders:\n        - {id: a, " + std::string(fields) + "}\n";
+    };
+    const std::string box = "shape: {kind: box, size: [1, 1, 1]}";
+    const std::string triangle = "shape: {kind: polygon, points: [[0, 0], [2, 0], [0, 2]]}";
+    for (const auto& [space, node, part] :
+         std::vector<std::tuple<std::string, std::string, std::string>>{
+             {"canvas-2d", one(box), ""},
+             {"world-3d", one("shape: {kind: circle, radius: 1}"), ""},
+             {"world-3d", one(box + ", role: containment"), ""},
+             {"world-3d", one(box + ", layers: 0"), ""},
+             {"world-3d", one(box + ", tag: ''"), ""},
+             {"world-3d", one(box + ", mask: 1"), ""},
+             {"world-3d", one(box) + "        - {id: a, " + box + "}\n", ""},
+             {"world-3d", one("shape: {kind: polygon, points: [[0, 0], [2, 2], [2, 0], [0, 2]]}"),
+              ""},
+             {"world-3d", one("shape: {kind: polygon, points: [[0, 0], [2, 0], [0, 2]], yMax: 1}"),
+              ""},
+             {"world-3d",
+              "      transform: {rotationDeg: [5, 0, 0]}\n" + one(triangle + ", role: containment"),
+              ""}}) {
+        CAPTURE(space, node, part);
+        CHECK_FALSE(compile(space, node, part.empty() ? "      visible: true\n" : part));
+    }
+
+    // A Composition has no space of its own, so only its mounting Stage can reject the shape.
+    auto mounted = compile("world-3d", "      visible: true\n", one(box));
+    REQUIRE(mounted);
+    (*mounted)["stages"][0]["space"] = "canvas-2d";
+    const auto rejected = core::decode_compiled_project(*mounted, "colliders.json");
+    REQUIRE_FALSE(rejected);
+    CHECK(std::ranges::any_of(rejected.error(), [](const auto& diagnostic) {
+        return diagnostic.code == "spatial.invalid_collider";
+    }));
+}
+
 TEST_CASE("Audio Source records compile on a pure Canvas and reject unsupported fields",
           "[spatial-audio]")
 {

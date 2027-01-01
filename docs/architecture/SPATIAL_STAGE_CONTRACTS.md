@@ -629,6 +629,49 @@ target. A hit is converted to a stable target before dispatch, so replays do not
 
 Editor selection is separate. It picks visible content, including decoration.
 
+## Colliders
+
+`colliders` lists 1 to 128 uniquely named query shapes on a Canvas or World Node, in a Stage or an authored
+Composition. They draw nothing, block nothing by themselves and do not make a Canvas Stage use 3D.
+Only Stage Controllers query them.
+
+| Shape | Space | Fields |
+| --- | --- | --- |
+| `rectangle`, `circle` | Canvas | `center` (two numbers), then `size` (`[width, height]`) or `radius` |
+| `capsule` | both | `center`, `radius`, `height` along local Y, caps included; on Canvas, center Z is 0 |
+| `box`, `sphere`, `cylinder` | World | `center`, then `size` (`[x, y, z]`), `radius`, or `radius` and `height` |
+| `polygon` | both | 3 to 128 `points`, in XY on Canvas and XZ in World; World may set `yMin` and `yMax` together |
+
+- `enabled` defaults to true, `role` to `solid` and `layers` to 1. `role` is `solid`, `trigger` or
+  `containment`. `layers` is a 32-bit mask and cannot be zero. `tag` is one optional free-form label.
+- Polygons may be concave. Self-intersection, degenerate edges and zero area are rejected. Without Y
+  bounds, a World polygon is unbounded in local Y.
+- `containment` needs a polygon, and its Node or any ancestor may not have authored pitch or roll.
+- Shapes have no rotation of their own. Rotate the Node.
+- A shape follows the full ancestor transform, including reflections. Scale that a shape cannot represent,
+  such as unequal scale on a circle, fails the query with `spatial.invalid_collider_transform`, but only
+  when its filters select that Collider.
+- Colliders are authored data and are never saved.
+
+### Raycasts
+
+`ctx:raycast(origin, direction, options)` covers the caller's whole mounted Stage, including mounted and
+spawned Compositions, and never another mount. The implementation is
+`engine/src/core/stage_collider_query.cpp` for the domain and `bind_stage_controller.cpp` for Lua.
+
+- Disabled Colliders and the `layers`, `roles` and `exclude` filters are applied before any transform check.
+- The nearest hit wins. Equal distances resolve in a stable order.
+- Solids and triggers are filled: a ray that starts inside hits at distance 0 with the normal opposite to
+  its direction. Containment is only its boundary, hit from either side.
+- Canvas rays ignore Node depth.
+- Queries read logical transforms: transforms written earlier in the same callback count, Reactive
+  Drivers do not.
+- A `ColliderIdentity` stands for one live Node occurrence and Collider ID. It stays comparable after the
+  Node is destroyed and never matches a later one.
+
+The Editor draws the Colliders of selected Nodes as edit-only
+[wireframes](../editor/preview/STAGE_VIEWPORT.md).
+
 ## Drop Surface domain contract (#730)
 
 A Drop Surface lets an Interactable be placed on a Stage.

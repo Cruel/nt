@@ -761,7 +761,8 @@
       "deformation": "Deformação",
       "audioSource": "Fonte de áudio",
       "simulationSurface": "Superfície de simulação",
-      "particleEmitter": "Emissor de partículas"
+      "particleEmitter": "Emissor de partículas",
+      "colliders": "Colisores"
     },
     "summary": {
       "image": "Imagem: {{id}}",
@@ -855,7 +856,8 @@
       "editCanvasLayout": "Editar layout de tela do nó do palco",
       "setActiveCamera": "Definir câmera ativa da viewport",
       "editAudioSource": "Editar fonte de áudio",
-      "editMountedInput": "Editar entrada da composição"
+      "editMountedInput": "Editar entrada da composição",
+      "editColliders": "Editar colisores"
     },
     "visual": {
       "videoStart": "Início (ms)",
@@ -1349,6 +1351,43 @@
         "additive": "Uma trilha aditiva não pode alterar este tipo de campo.",
         "facet": "Animar: desvincule a faceta padrão primeiro."
       }
+    },
+    "colliders": {
+      "item": "Colisor {{id}}",
+      "id": "ID do colisor",
+      "invalidId": "Use um ID em minúsculas com letras, dígitos e hifens.",
+      "enabled": "Ativo",
+      "remove": "Remover colisor {{id}}",
+      "add": "Adicionar colisor",
+      "role": "Função",
+      "roles": {
+        "solid": "Sólido",
+        "trigger": "Gatilho",
+        "containment": "Contenção"
+      },
+      "shape": "Forma",
+      "shapes": {
+        "rectangle": "Retângulo",
+        "circle": "Círculo",
+        "capsule": "Cápsula",
+        "polygon": "Polígono",
+        "box": "Caixa",
+        "sphere": "Esfera",
+        "cylinder": "Cilindro"
+      },
+      "center": "Centro",
+      "size": "Tamanho",
+      "radius": "Raio",
+      "height": "Altura",
+      "layers": "Máscara de camadas",
+      "tag": "Etiqueta",
+      "points": "Pontos",
+      "pointAxis": "Ponto {{index}} {{axis}}",
+      "insertPoint": "Inserir um ponto após {{index}}",
+      "removePoint": "Remover ponto {{index}}",
+      "bounded": "Limitar altura",
+      "yMin": "Y inferior",
+      "yMax": "Y superior"
     }
   },
   "stageTree": {

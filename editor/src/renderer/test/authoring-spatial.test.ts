@@ -1310,3 +1310,56 @@ describe('Ambient Motion Entries', () => {
     });
   });
 });
+
+it('accepts only Collider shapes that fit their Stage and stay solvable', () => {
+  const square = [
+    [-1, -1],
+    [1, -1],
+    [1, 1],
+    [-1, 1],
+  ];
+  const box = { kind: 'box', size: [1, 1, 1] };
+  const polygon = { kind: 'polygon', points: square };
+  const accepts = (
+    space: string,
+    colliders: object[],
+    rotationDeg = [0, 0, 0],
+    parentRotationDeg = [0, 0, 0],
+  ) =>
+    stageDataSchema.safeParse({
+      kind: 'stage',
+      space,
+      nodes: [
+        {
+          id: 'parent',
+          transform: { rotationDeg: parentRotationDeg },
+          children: [{ id: 'node', transform: { rotationDeg }, colliders }],
+        },
+      ],
+    }).success;
+  const world = (...colliders: object[]) => accepts('world-3d', colliders);
+  const containment = { id: 'a', shape: polygon, role: 'containment' };
+  expect(world({ id: 'a', shape: box }, { id: 'b', shape: box, tag: 'door' })).toBe(true);
+  expect(world({ id: 'a', shape: box }, { id: 'a', shape: box })).toBe(false);
+  expect(world({ id: 'a', shape: box, layers: 0xffffffff, enabled: false })).toBe(true);
+  for (const layers of [0, -1, 1.5, 0x100000000])
+    expect(world({ id: 'a', shape: box, layers })).toBe(false);
+  expect(world({ ...containment, shape: box })).toBe(false);
+  expect(world({ ...containment, shape: { ...polygon, yMin: 0, yMax: 3 } })).toBe(true);
+  expect(world({ ...containment, shape: { ...polygon, yMin: 0 } })).toBe(false);
+  expect(world({ ...containment, shape: { ...polygon, yMin: 3, yMax: 0 } })).toBe(false);
+  expect(
+    world({
+      id: 'a',
+      shape: { kind: 'polygon', points: [square[0], square[2], square[1], square[3]] },
+    }),
+  ).toBe(false);
+  expect(accepts('canvas-2d', [{ id: 'a', shape: box }])).toBe(false);
+  expect(accepts('canvas-2d', [containment], [0, 0, 30])).toBe(true);
+  expect(accepts('canvas-2d', [{ id: 'a', shape: { ...polygon, yMin: 0, yMax: 1 } }])).toBe(false);
+  // Only World containment must stay upright, parents included.
+  expect(accepts('world-3d', [containment], [0, 90, 0], [0, 30, 0])).toBe(true);
+  expect(accepts('world-3d', [containment], [10, 0, 0])).toBe(false);
+  expect(accepts('world-3d', [containment], [0, 0, 0], [0, 0, 10])).toBe(false);
+  expect(accepts('world-3d', [{ ...containment, role: 'trigger' }], [10, 0, 0])).toBe(true);
+});

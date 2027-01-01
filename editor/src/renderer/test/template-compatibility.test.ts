@@ -99,6 +99,18 @@ describe('template compatibility', () => {
     expect(compatible.compatible).toBe(true);
   });
 
+  it('keeps Canvas Colliders free of 3D support alongside a World control', () => {
+    const collider = (kind: string) => ({
+      transform: { billboard: 'none' },
+      colliders: [{ id: 'body', shape: { kind } }],
+    });
+    const nodes = ['rectangle', 'circle', 'capsule', 'polygon'].map(collider);
+    const canvas = { space: 'canvas-2d', nodes };
+    const compositions = [{ nodes: [{ children: nodes }] }];
+    expect(spatialRequiredFeatures([canvas], compositions)).toEqual([]);
+    const world = { space: 'world-3d', nodes: [collider('box')] };
+    expect(spatialRequiredFeatures([canvas, world], compositions)).toEqual(['spatial-3d']);
+  });
   it('distinguishes reachable Model attachments from primitive 3D support', () => {
     const world = { space: 'world-3d', nodes: [{ mesh: { primitive: 'box' } }] };
     expect(spatialRequiredFeatures([world], [])).toEqual(['spatial-3d']);

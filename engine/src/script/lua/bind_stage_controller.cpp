@@ -103,6 +103,7 @@ bool valid_text_utf8(std::string_view value)
 
 constexpr const char* context_type = "noveltea.stage-controller.context";
 constexpr const char* node_type = "noveltea.stage-controller.node";
+constexpr const char* collider_identity_type = "noveltea.stage-controller.collider-identity";
 constexpr const char* model_node_type = "noveltea.stage-controller.model-node";
 struct ContextHandle {
     std::shared_ptr<StageControllerContext> context;
@@ -110,6 +111,10 @@ struct ContextHandle {
 struct NodeHandle {
     std::shared_ptr<StageControllerContext> context;
     core::StageOccurrenceId id;
+};
+// Carries no context, so it never grants access and stays comparable after its Node is gone.
+struct ColliderIdentity {
+    core::StageColliderKey key;
 };
 struct ModelNodeHandle {
     std::shared_ptr<StageControllerContext> context;
@@ -649,6 +654,232 @@ int set_rotation(lua_State* state)
     if (!handle->context->write(handle->id, transform))
         return rejected(state, "spatial.invalid_controller_rotation");
     lua_pushboolean(state, true);
+    return 1;
+}
+
+// Returns the one live userdata for this Collider, so it works as a Lua table key. Once Lua
+// drops every reference the cache lets go, and nothing can tell a new userdata from the old one.
+void push_collider_identity(lua_State* state, const core::StageColliderKey& key)
+{
+    static const char cache_key = 0;
+    luaL_checkstack(state, 5, nullptr);
+    if (lua_rawgetp(state, LUA_REGISTRYINDEX, &cache_key) != LUA_TTABLE) {
+        lua_pop(state, 1);
+        lua_newtable(state);
+        lua_createtable(state, 0, 1);
+        lua_pushliteral(state, "v");
+        lua_setfield(state, -2, "__mode");
+        lua_setmetatable(state, -2);
+        lua_pushvalue(state, -1);
+        lua_rawsetp(state, LUA_REGISTRYINDEX, &cache_key);
+    }
+    // Collider IDs never contain ':'.
+    lua_pushfstring(state, "%s:%I", key.collider.text().c_str(),
+                    static_cast<LUAI_UACINT>(key.occurrence.number()));
+    lua_pushvalue(state, -1);
+    if (lua_rawget(state, -3) != LUA_TUSERDATA) {
+        lua_pop(state, 1);
+        new (lua_newuserdatauv(state, sizeof(ColliderIdentity), 0)) ColliderIdentity{key};
+        luaL_setmetatable(state, collider_identity_type);
+        lua_pushvalue(state, -2);
+        lua_pushvalue(state, -2);
+        lua_rawset(state, -5);
+    }
+    lua_replace(state, -3);
+    lua_pop(state, 1);
+}
+
+int collider_identity(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    if (!handle || !handle->context->resolve(handle->id))
+        return rejected(state, "spatial.stale_node");
+    std::size_t size = 0;
+    const auto* text = lua_type(state, 2) == LUA_TSTRING ? lua_tolstring(state, 2, &size) : nullptr;
+    const auto* collider =
+        text ? handle->context->collider(handle->id, std::string_view{text, size}) : nullptr;
+    if (!collider)
+        return rejected(state, "spatial.unknown_collider");
+    push_collider_identity(state, {handle->id, collider->id});
+    return 1;
+}
+
+const char* collider_role_name(core::ColliderRole role)
+{
+    switch (role) {
+    case core::ColliderRole::Solid:
+        return "solid";
+    case core::ColliderRole::Trigger:
+        return "trigger";
+    case core::ColliderRole::Containment:
+        return "containment";
+    }
+    return "";
+}
+
+// A Canvas vector may omit z, which must then be zero.
+std::optional<Vec3> query_vector(lua_State* state, int index, bool canvas)
+{
+    if (!lua_istable(state, index))
+        return std::nullopt;
+    std::array<std::optional<float>, 3> axes;
+    bool missing_z = false;
+    constexpr std::array names{"x", "y", "z"};
+    for (std::size_t i = 0; i < axes.size(); ++i) {
+        lua_pushstring(state, names[i]);
+        lua_rawget(state, index);
+        axes[i] = number(state, -1);
+        missing_z = lua_isnil(state, -1);
+        lua_pop(state, 1);
+    }
+    if (canvas && (missing_z || axes[2] == 0.f))
+        axes[2] = 0.f;
+    else if (canvas)
+        return std::nullopt;
+    return axes[0] && axes[1] && axes[2] ? std::optional{Vec3{*axes[0], *axes[1], *axes[2]}}
+                                         : std::nullopt;
+}
+
+bool add_query_role(lua_State* state, int index, std::uint8_t& roles)
+{
+    if (lua_type(state, index) != LUA_TSTRING)
+        return false;
+    const std::string_view name = lua_tostring(state, index);
+    for (const auto role :
+         {core::ColliderRole::Solid, core::ColliderRole::Trigger, core::ColliderRole::Containment})
+        if (name == collider_role_name(role)) {
+            roles |= core::collider_role_bit(role);
+            return true;
+        }
+    return false;
+}
+
+bool add_query_exclusion(lua_State* state, int index, std::vector<core::StageColliderKey>& excluded)
+{
+    const auto* identity =
+        static_cast<ColliderIdentity*>(luaL_testudata(state, index, collider_identity_type));
+    if (identity)
+        excluded.push_back(identity->key);
+    return identity != nullptr;
+}
+
+// Reads one value or a plain array of them.
+template<class Add> bool one_or_many(lua_State* state, int index, const Add& add)
+{
+    if (!lua_istable(state, index))
+        return add(index);
+    const auto count = lua_rawlen(state, index);
+    std::size_t visited = 0;
+    lua_pushnil(state);
+    while (lua_next(state, index)) {
+        const bool valid = lua_isinteger(state, -2) && lua_tointeger(state, -2) >= 1 &&
+                           static_cast<lua_Unsigned>(lua_tointeger(state, -2)) <= count &&
+                           add(lua_gettop(state));
+        if (!valid) {
+            lua_pop(state, 2);
+            return false;
+        }
+        lua_pop(state, 1);
+        ++visited;
+    }
+    return visited == count;
+}
+
+bool collider_query_options(lua_State* state, int index, core::ColliderFilter& filter,
+                            double& maximum_distance)
+{
+    if (lua_isnoneornil(state, index))
+        return true;
+    if (!lua_istable(state, index))
+        return false;
+    lua_pushnil(state);
+    while (lua_next(state, index)) {
+        const int value = lua_gettop(state);
+        bool valid = false;
+        if (lua_type(state, -2) == LUA_TSTRING) {
+            const std::string_view key = lua_tostring(state, -2);
+            if (key == "layers") {
+                int integral = 0;
+                const auto layers = lua_type(state, value) == LUA_TNUMBER
+                                        ? lua_tointegerx(state, value, &integral)
+                                        : 0;
+                valid = integral && layers >= 0 && layers <= 0xffffffffLL;
+                filter.layers = static_cast<std::uint32_t>(layers);
+            } else if (key == "roles") {
+                filter.roles = 0;
+                valid = one_or_many(
+                    state, value, [&](int at) { return add_query_role(state, at, filter.roles); });
+            } else if (key == "exclude") {
+                valid = one_or_many(state, value, [&](int at) {
+                    return add_query_exclusion(state, at, filter.excluded);
+                });
+            } else if (key == "max_distance") {
+                maximum_distance =
+                    lua_type(state, value) == LUA_TNUMBER ? lua_tonumber(state, value) : -1;
+                valid = std::isfinite(maximum_distance) && maximum_distance >= 0;
+            }
+        }
+        lua_settop(state, value - 1);
+        if (!valid) {
+            lua_pop(state, 1);
+            return false;
+        }
+    }
+    return true;
+}
+
+int raycast(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    const auto space = handle ? handle->context->stage_space() : std::nullopt;
+    if (!space)
+        return rejected(state, "spatial.invalid_controller_context");
+    luaL_checkstack(state, 12, nullptr);
+    std::optional<core::StageColliderRayResult> result;
+    {
+        const bool canvas = *space == core::StageSpace::Canvas2D;
+        const auto origin = query_vector(state, 2, canvas);
+        const auto direction = query_vector(state, 3, canvas);
+        if (!origin || !direction || *direction == Vec3{})
+            return rejected(state, "spatial.invalid_ray");
+        core::ColliderRay ray{*origin, *direction, std::numeric_limits<double>::infinity()};
+        core::ColliderFilter filter;
+        if (!collider_query_options(state, 4, filter, ray.maximum_distance))
+            return rejected(state, "spatial.invalid_query_options");
+        result = handle->context->raycast(ray, filter);
+    }
+    if (!result)
+        return rejected(state, "spatial.invalid_controller_context");
+    if (std::holds_alternative<core::InvalidColliderTransform>(*result))
+        return rejected(state, "spatial.invalid_collider_transform");
+    const auto* hit = std::get_if<core::StageColliderHit>(&*result);
+    if (!hit) {
+        lua_pushnil(state);
+        return 1;
+    }
+    lua_createtable(state, 0, 9);
+    push_collider_identity(state, {hit->occurrence, hit->collider->id});
+    lua_setfield(state, -2, "identity");
+    lua_pushstring(state, hit->collider->id.text().c_str());
+    lua_setfield(state, -2, "collider_id");
+    if (hit->collider->tag) {
+        lua_pushlstring(state, hit->collider->tag->data(), hit->collider->tag->size());
+        lua_setfield(state, -2, "tag");
+    }
+    lua_pushinteger(state, static_cast<lua_Integer>(hit->collider->layers));
+    lua_setfield(state, -2, "layers");
+    lua_pushstring(state, collider_role_name(hit->collider->role));
+    lua_setfield(state, -2, "role");
+    push_vec(state, hit->geometry.point);
+    lua_setfield(state, -2, "point");
+    push_vec(state, hit->geometry.normal);
+    lua_setfield(state, -2, "normal");
+    lua_pushnumber(state, hit->geometry.distance);
+    lua_setfield(state, -2, "distance");
+    if (const auto* node = handle->context->resolve(hit->occurrence)) {
+        push_node(state, *handle, node);
+        lua_setfield(state, -2, "node");
+    }
     return 1;
 }
 
@@ -2418,6 +2649,25 @@ core::StageSnapshot StageControllerTransientForest::compose_without(
     return candidate;
 }
 
+void StageControllerTransientForest::append_live(
+    std::vector<const core::MountedStageNode*>& nodes) const
+{
+    if (m_owned.empty())
+        return;
+    std::set<core::StageOccurrenceId> live;
+    for (const auto* node : nodes)
+        live.insert(node->occurrence);
+    for (const auto& [owner, tree] : m_owned) {
+        if (!live.contains(owner))
+            continue;
+        for (const auto& node : tree.nodes)
+            if (node.parent && live.contains(*node.parent)) {
+                nodes.push_back(&node);
+                live.insert(node.occurrence);
+            }
+    }
+}
+
 const core::MountedStageNode*
 StageControllerTransientForest::resolve(core::StageOccurrenceId owner,
                                         core::StageOccurrenceId id) const
@@ -2611,6 +2861,7 @@ StageControllerContext::spawn(core::StageNode root,
             }
         }
     }
+    m_colliders.reset(); // Transient Nodes may move in memory.
     return m_transients->spawn(*m_project.spatial(), *m_snapshot, m_owner, target, std::move(root),
                                controller->max_transient_nodes);
 }
@@ -2687,6 +2938,7 @@ core::Result<void, core::Diagnostics> StageControllerContext::destroy(core::Stag
     if (!node || !node->transient || !m_transients)
         return transient_failure<void>("spatial.stale_node",
                                        "Node is not an owned transient occurrence");
+    m_colliders.reset(); // It points at Nodes that may go away.
     auto destroyed = m_transients->destroy(*m_snapshot, m_owner, id);
     if (destroyed) {
         std::erase_if(m_writes, [&](const auto& entry) { return !resolve(entry.first); });
@@ -2863,6 +3115,7 @@ void StageControllerContext::begin(const core::StageSnapshot& snapshot,
     m_preview_settlement.reset();
     m_snapshot = &snapshot;
     m_base_samples = &samples;
+    m_colliders.reset();
     m_batch = std::move(batch);
     std::erase_if(m_writes, [&](const auto& entry) { return !resolve(entry.first); });
     std::erase_if(m_model_clips, [&](const auto& entry) { return !resolve(entry.first); });
@@ -2870,6 +3123,7 @@ void StageControllerContext::begin(const core::StageSnapshot& snapshot,
 
 void StageControllerContext::end() noexcept
 {
+    m_colliders.reset();
     m_snapshot = nullptr;
     m_base_samples = nullptr;
     m_motion_samples = nullptr;
@@ -3115,13 +3369,13 @@ const core::MountedStageNode* StageControllerContext::node(core::StageOccurrence
     return nullptr;
 }
 
-std::optional<core::Transform> StageControllerContext::transform(core::StageOccurrenceId id) const
+std::optional<core::EvaluatedTransform>
+StageControllerContext::logical_transform(const core::MountedStageNode& node,
+                                          const core::Mat4& parent) const
 {
-    const auto* target = resolve(id);
-    if (!target)
-        return std::nullopt;
+    const auto id = node.occurrence;
     const core::TransformOverride empty;
-    const auto desired = m_snapshot->desired.find(target->key);
+    const auto desired = m_snapshot->desired.find(node.key);
     const auto layer = [&](const auto& values) -> const core::TransformOverride& {
         const auto found = values.find(id);
         return found != values.end() ? found->second : empty;
@@ -3132,15 +3386,79 @@ std::optional<core::Transform> StageControllerContext::transform(core::StageOccu
         controller = found->second.transform;
     if (const auto found = m_writes.find(id); found != m_writes.end())
         merge_transform(controller, found->second.transform);
-    // Local pose evaluation does not require rebuilding the Stage tree.
-    auto evaluated = core::evaluate_transform(
-        core::committed_transform(*target,
-                                  desired == m_snapshot->desired.end() ? empty : desired->second,
-                                  *m_base_samples),
+    return core::evaluate_transform(
+        core::committed_transform(
+            node, desired == m_snapshot->desired.end() ? empty : desired->second, *m_base_samples),
         empty, layer(m_base_samples->motion_replace), layer(m_base_samples->finite),
         layer(m_base_samples->motion_additive), layer(m_base_samples->disposable), controller,
-        core::identity_matrix);
+        parent);
+}
+
+std::optional<core::Transform> StageControllerContext::transform(core::StageOccurrenceId id) const
+{
+    const auto* target = resolve(id);
+    if (!target)
+        return std::nullopt;
+    // Local pose evaluation does not require rebuilding the Stage tree.
+    const auto evaluated = logical_transform(*target, core::identity_matrix);
     return evaluated ? std::optional{evaluated->local} : std::nullopt;
+}
+
+const core::MountedStage* StageControllerContext::mounted_stage() const
+{
+    if (!m_snapshot)
+        return nullptr;
+    for (const auto& stage : m_snapshot->stages)
+        if (std::ranges::find(stage.nodes, m_owner, &core::MountedStageNode::occurrence) !=
+            stage.nodes.end())
+            return &stage;
+    return nullptr;
+}
+
+std::optional<core::StageSpace> StageControllerContext::stage_space() const
+{
+    const auto* stage = mounted_stage();
+    return stage ? std::optional{stage->space} : std::nullopt;
+}
+
+const core::Collider* StageControllerContext::collider(core::StageOccurrenceId id,
+                                                       std::string_view collider_id) const
+{
+    if (const auto* target = resolve(id))
+        for (const auto& item : target->attachments)
+            if (const auto* value = std::get_if<core::Collider>(&item);
+                value && value->id.text() == collider_id)
+                return value;
+    return nullptr;
+}
+
+std::optional<core::StageColliderRayResult>
+StageControllerContext::raycast(const core::ColliderRay& ray, const core::ColliderFilter& filter)
+{
+    if (!m_snapshot || !m_base_samples)
+        return std::nullopt;
+    if (!m_colliders) {
+        const auto* stage = mounted_stage();
+        if (!stage)
+            return std::nullopt;
+        std::vector<const core::MountedStageNode*> nodes;
+        nodes.reserve(stage->nodes.size());
+        for (const auto& node : stage->nodes)
+            if (!node.transient)
+                nodes.push_back(&node);
+        if (m_transients)
+            m_transients->append_live(nodes);
+        m_colliders.emplace(stage->space == core::StageSpace::Canvas2D ? core::ColliderSpace::Canvas
+                                                                       : core::ColliderSpace::World,
+                            nodes);
+    }
+    return m_colliders->raycast(ray, filter,
+                                [this](const core::MountedStageNode& node,
+                                       const core::Mat4& parent) -> std::optional<core::Mat4> {
+                                    const auto evaluated = logical_transform(node, parent);
+                                    return evaluated ? std::optional{evaluated->world}
+                                                     : std::nullopt;
+                                });
 }
 
 std::optional<core::PreparedModelStaticPose> StageControllerContext::evaluate_model(
@@ -3571,6 +3889,8 @@ bool StageControllerContext::write(core::StageOccurrenceId id, const core::Trans
     if (!core::valid_stage_transform_override(candidate))
         return false;
     m_writes[id].transform = candidate;
+    if (m_colliders)
+        m_colliders->invalidate_transforms();
     return true;
 }
 
@@ -4111,6 +4431,7 @@ void bind_stage_controller_context(lua_State* state, int environment,
 {
     static const luaL_Reg context_methods[] = {{"root", root},
                                                {"node", node},
+                                               {"raycast", raycast},
                                                {"is_down", is_down},
                                                {"is_action_down", is_action_down},
                                                {"axis", axis},
@@ -4166,6 +4487,7 @@ void bind_stage_controller_context(lua_State* state, int environment,
         {"set_parameters", stage_parameter_patch<false>},
         {"commit_parameters", stage_parameter_patch<true>},
         {"destroy", destroy_node},
+        {"collider_identity", collider_identity},
         {"node", child_node},
         {"model_node", model_node},
         {"morph_weight", model_read_override<true>},
@@ -4193,6 +4515,8 @@ void bind_stage_controller_context(lua_State* state, int environment,
         {nullptr, nullptr}};
     metatable(state, context_type, destroy<ContextHandle>, context_methods);
     metatable(state, node_type, destroy<NodeHandle>, node_methods);
+    static const luaL_Reg identity_methods[] = {{nullptr, nullptr}};
+    metatable(state, collider_identity_type, destroy<ColliderIdentity>, identity_methods);
     metatable(state, model_node_type, destroy<ModelNodeHandle>, model_node_methods);
     lua_pushliteral(state, "__nt_controller_ctx");
     new (lua_newuserdatauv(state, sizeof(ContextHandle), 0)) ContextHandle{context};

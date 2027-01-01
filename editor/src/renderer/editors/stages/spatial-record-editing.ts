@@ -360,7 +360,8 @@ export function commitSpatialNodeField<
     | 'simulationSurface'
     | 'particleEmitter'
     | 'inputRegion'
-    | 'inputRegions',
+    | 'inputRegions'
+    | 'colliders',
 >(
   collection: 'stages' | 'compositions',
   id: string,

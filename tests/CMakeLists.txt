@@ -346,6 +346,7 @@ add_executable(noveltea_presentation_tests
     core/presentation_checkpoint_contracts_tests.cpp
     core/presentation_coordinator_tests.cpp
     core/runtime_presentation_tests.cpp
+    core/spatial_collider_tests.cpp
     core/spatial_math_tests.cpp
     core/motion_track_tests.cpp
     core/reactive_driver_tests.cpp

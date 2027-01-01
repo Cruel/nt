@@ -1189,6 +1189,18 @@ export const stageNodeAttachmentRegistry = [
     commonContexts: ['empty', 'drawable'],
   },
   {
+    id: 'colliders',
+    fields: ['colliders'],
+    spaces: ['canvas-2d', 'world-3d'],
+    cardinality: 'multi',
+    group: '',
+    conflicts: [],
+    requires: [],
+    autoPairRequires: [],
+    billboard: true,
+    commonContexts: ['empty', 'drawable'],
+  },
+  {
     id: 'dropSurface',
     fields: ['dropSurface'],
     spaces: ['canvas-2d', 'world-3d'],

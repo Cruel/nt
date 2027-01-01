@@ -4,6 +4,7 @@
 
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/stage_controller_resources.hpp"
+#include "noveltea/core/stage_collider_query.hpp"
 #include "noveltea/core/stage_controller_input.hpp"
 #include "noveltea/core/stage_motion.hpp"
 #include "noveltea/core/runtime_world_types.hpp"
@@ -64,6 +65,8 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics> destroy(const core::StageSnapshot& base,
                                                                 core::StageOccurrenceId owner,
                                                                 core::StageOccurrenceId id);
+    // Appends live transient Nodes below `nodes`, in the order compose() adds them.
+    void append_live(std::vector<const core::MountedStageNode*>& nodes) const;
     void retire(core::StageOccurrenceId owner) noexcept { m_owned.erase(owner); }
     // Only committed base publications may retire orphaned parent subtrees.
     void prune(const core::StageSnapshot& base);
@@ -292,8 +295,18 @@ public:
     }
     [[nodiscard]] bool is_down(core::StageControllerKey key) const noexcept;
     [[nodiscard]] std::optional<Vec2> pointer() const noexcept;
+    // Every enabled Collider of this Controller's mount, at the logical pose this callback sees.
+    // nullopt outside a callback.
+    [[nodiscard]] std::optional<core::StageColliderRayResult>
+    raycast(const core::ColliderRay& ray, const core::ColliderFilter& filter);
+    [[nodiscard]] std::optional<core::StageSpace> stage_space() const;
+    [[nodiscard]] const core::Collider* collider(core::StageOccurrenceId id,
+                                                 std::string_view collider_id) const;
 
 private:
+    [[nodiscard]] std::optional<core::EvaluatedTransform>
+    logical_transform(const core::MountedStageNode& node, const core::Mat4& parent) const;
+    [[nodiscard]] const core::MountedStage* mounted_stage() const;
     [[nodiscard]] std::optional<core::PreparedModelStaticPose>
     evaluate_model(core::StageOccurrenceId id,
                    std::optional<std::pair<std::uint32_t, core::TransformOverride>> write =
@@ -345,6 +358,8 @@ private:
     std::optional<core::CompositionInputs> m_preview_inputs;
     std::optional<PreviewActivitySettlement> m_preview_settlement;
     std::vector<core::MountedCompositionSignal> m_preview_signals;
+    // Built by the first query of a callback. Points into the snapshot and live transients.
+    std::optional<core::StageColliderQuery> m_colliders;
 };
 
 void merge_controller_samples(ControllerSamples& target, const ControllerSamples& source);

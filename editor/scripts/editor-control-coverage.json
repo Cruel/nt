@@ -755,6 +755,13 @@
       "onClick": 2,
       "onCommit": 1
     },
+    "stages/inspector/StageColliderInspector.tsx": {
+      "onBlur": 2,
+      "onChange": 2,
+      "onCheckedChange": 2,
+      "onClick": 4,
+      "onCommit": 6
+    },
     "stages/inspector/StageColorMatrixField.tsx": {
       "onClick": 1,
       "onCommit": 3,
@@ -959,7 +966,7 @@
       "onChangeOrientation": 1,
       "onChangeSnap": 1,
       "onClick": 11,
-      "onCommit": 13,
+      "onCommit": 14,
       "onCommitLayering": 1,
       "onCommitPatch": 1,
       "onCommitTransform": 1,
@@ -982,7 +989,7 @@
       "onPositionChange": 1,
       "onPreviewVisibility": 2,
       "onRegion": 1,
-      "onRemove": 19,
+      "onRemove": 20,
       "onRenamed": 1,
       "onResetInspection": 1,
       "onResetView": 1,

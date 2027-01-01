@@ -341,6 +341,7 @@ describe('Stage Node attachment registry', () => {
     const onModel = availableStageNodeAttachments('world-3d', { model: {} });
     expect(onModel.common).toEqual([
       'inputRegions',
+      'colliders',
       'dropSurface',
       'controller',
       'reactiveDrivers',
@@ -361,6 +362,7 @@ describe('Stage Node attachment registry', () => {
     const onVisual2d = availableStageNodeAttachments('canvas-2d', { visualColor: '#fff' });
     expect(onVisual2d.common).toEqual([
       'inputRegions',
+      'colliders',
       'dropSurface',
       'controller',
       'reactiveDrivers',
@@ -377,7 +379,7 @@ describe('Stage Node attachment registry', () => {
     // On a Composition mount: Controller/ReactiveDrivers/Motion are Common, InputRegions/DropSurface are Advanced.
     const onComposition = availableStageNodeAttachments('world-3d', { composition: {} });
     expect(onComposition.common).toEqual(['controller', 'reactiveDrivers', 'motion']);
-    expect(onComposition.advanced).toEqual(['inputRegions', 'dropSurface']);
+    expect(onComposition.advanced).toEqual(['inputRegions', 'colliders', 'dropSurface']);
   });
 
   it('admits one Audio Source beside any attachment except a Composition mount', () => {

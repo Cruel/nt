@@ -811,6 +811,47 @@ describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
     await waitFor(() => expect(node()).not.toHaveProperty('audioSource'));
   });
 
+  it('adds, reshapes and removes Colliders and refuses invalid geometry', async () => {
+    admitNativeRendererCommandFixture(createBaseProject('world-3d'));
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'crate' }));
+    const colliders = () =>
+      useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2]?.colliders;
+    const edit = (label: string, value: string) => {
+      const input = screen.getByLabelText(label);
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value } });
+      fireEvent.blur(input);
+    };
+    fireEvent.click(screen.getByRole('button', { name: 'Add Attachment' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Colliders/ }));
+    await waitFor(() =>
+      expect(colliders()).toEqual([{ id: 'collider', shape: { kind: 'box', size: [1, 1, 1] } }]),
+    );
+    edit('Collider ID', 'panel');
+    await waitFor(() => expect(colliders()?.[0]?.id).toBe('panel'));
+    edit('Layer mask', '4294967295');
+    await waitFor(() => expect(colliders()?.[0]?.layers).toBe(0xffffffff));
+
+    // Only a polygon can contain, so the role brings its shape along.
+    fireEvent.change(screen.getByLabelText('Role'), { target: { value: 'containment' } });
+    await waitFor(() => expect(colliders()?.[0]?.shape.kind).toBe('polygon'));
+    fireEvent.click(screen.getByRole('switch', { name: 'Limit height' }));
+    await waitFor(() => expect(colliders()?.[0]?.shape).toMatchObject({ yMin: 0, yMax: 2 }));
+    edit('Bottom Y', '5');
+    expect(await screen.findByRole('alert')).toHaveTextContent('yMin must be below yMax.');
+    edit('Point 1 X', '3');
+    expect(await screen.findByRole('alert')).toHaveTextContent('must not intersect itself');
+    expect(colliders()?.[0]?.shape).toMatchObject({ yMin: 0, points: { 0: [-0.5, -0.5] } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add Collider' }));
+    await waitFor(() => expect(colliders()).toHaveLength(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Collider panel' }));
+    await waitFor(() => expect(colliders()?.map((item) => item.id)).toEqual(['collider']));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Collider collider' }));
+    await waitFor(() => expect(colliders()).toBeUndefined());
+  });
+
   it('drops the Sway of a World plane that becomes a box', async () => {
     const project = createBaseProject('world-3d');
     const { id } = project.stages.hall!.data.nodes[2]!;

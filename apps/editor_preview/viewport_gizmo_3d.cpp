@@ -314,6 +314,107 @@ ParticleEmitterGizmoParams particle_emitter_gizmo_params(const core::ParticleEmi
     return params;
 }
 
+std::vector<WorldLightWireEdge> collider_wireframe(const core::Collider& collider,
+                                                   core::ColliderSpace space,
+                                                   const core::Mat4& world)
+{
+    std::vector<WorldLightWireEdge> edges;
+    const auto& shape = collider.shape;
+    const auto center = shape.center;
+    const auto edge = [&](Vec3 a, Vec3 b, bool dashed = false) {
+        const auto place = [&](Vec3 p) {
+            return core::transform_point(world, {p.x + center.x, p.y + center.y, p.z + center.z});
+        };
+        edges.push_back({place(a), place(b), dashed});
+    };
+    constexpr float pi = std::numbers::pi_v<float>;
+    // An arc around `origin` from axis u toward axis v.
+    const auto arc = [&](Vec3 origin, Vec3 u, Vec3 v, float from, float to) {
+        const int segments = std::max(1, static_cast<int>(std::lround((to - from) / (pi / 16))));
+        const auto at = [&](int i) {
+            const float angle = from + (to - from) * static_cast<float>(i) / segments;
+            const float c = std::cos(angle) * shape.radius, s = std::sin(angle) * shape.radius;
+            return Vec3{origin.x + u.x * c + v.x * s, origin.y + u.y * c + v.y * s,
+                        origin.z + u.z * c + v.z * s};
+        };
+        for (int i = 0; i < segments; ++i)
+            edge(at(i), at(i + 1));
+    };
+    constexpr Vec3 x{1, 0, 0}, y{0, 1, 0}, z{0, 0, 1};
+    const bool canvas = space == core::ColliderSpace::Canvas;
+    const float hx = shape.size.x / 2, hy = shape.size.y / 2, hz = shape.size.z / 2;
+    const auto outline = [&](const std::vector<Vec3>& points) {
+        for (std::size_t i = 0; i < points.size(); ++i)
+            edge(points[i], points[(i + 1) % points.size()]);
+    };
+    using Kind = core::ColliderShapeKind;
+    switch (shape.kind) {
+    case Kind::Rectangle:
+        outline({{-hx, -hy, 0}, {hx, -hy, 0}, {hx, hy, 0}, {-hx, hy, 0}});
+        break;
+    case Kind::Box:
+        for (const float side : {-hz, hz})
+            outline({{-hx, -hy, side}, {hx, -hy, side}, {hx, hy, side}, {-hx, hy, side}});
+        for (const auto& [px, py] : {Vec2{-hx, -hy}, Vec2{hx, -hy}, Vec2{hx, hy}, Vec2{-hx, hy}})
+            edge({px, py, -hz}, {px, py, hz});
+        break;
+    case Kind::Circle:
+        arc({}, x, y, 0, 2 * pi);
+        break;
+    case Kind::Sphere:
+        arc({}, x, y, 0, 2 * pi);
+        arc({}, y, z, 0, 2 * pi);
+        arc({}, z, x, 0, 2 * pi);
+        break;
+    case Kind::Capsule:
+    case Kind::Cylinder: {
+        const bool capsule = shape.kind == Kind::Capsule;
+        const float half =
+            capsule ? std::max(0.f, shape.height / 2 - shape.radius) : shape.height / 2;
+        const float r = shape.radius;
+        if (!canvas)
+            for (const float end : {-half, half})
+                arc({0, end, 0}, x, z, 0, 2 * pi);
+        for (const Vec3 side : {x, z}) {
+            if (canvas && side == z)
+                continue;
+            edge({side.x * r, -half, side.z * r}, {side.x * r, half, side.z * r});
+            edge({-side.x * r, -half, -side.z * r}, {-side.x * r, half, -side.z * r});
+            if (capsule) {
+                arc({0, half, 0}, side, y, 0, pi);
+                arc({0, -half, 0}, side, y, pi, 2 * pi);
+            }
+        }
+        break;
+    }
+    case Kind::Polygon: {
+        if (canvas) {
+            std::vector<Vec3> points;
+            for (const auto& point : shape.points)
+                points.push_back({point.x, point.y, 0});
+            outline(points);
+            break;
+        }
+        // Long enough to read as open-ended without leaving every view.
+        constexpr float open_reach = 10;
+        const bool open = !shape.y_min || !shape.y_max;
+        const float low = open ? -open_reach : *shape.y_min;
+        const float high = open ? open_reach : *shape.y_max;
+        const auto levels = open ? std::vector<float>{0} : std::vector<float>{low, high};
+        for (const float level : levels) {
+            std::vector<Vec3> points;
+            for (const auto& point : shape.points)
+                points.push_back({point.x, level, point.y});
+            outline(points);
+        }
+        for (const auto& point : shape.points)
+            edge({point.x, low, point.y}, {point.x, high, point.y}, open);
+        break;
+    }
+    }
+    return edges;
+}
+
 std::vector<WorldLightWireEdge> particle_emitter_wireframe(const core::Mat4& world,
                                                            const ParticleEmitterGizmoParams& params,
                                                            float direction_length)

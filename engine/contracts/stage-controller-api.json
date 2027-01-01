@@ -375,6 +375,27 @@
           "description": "Returns the Node handle of the Input Region hit that triggered the current pointer callback."
         },
         {
+          "name": "raycast",
+          "params": [
+            {
+              "name": "origin",
+              "type": "table"
+            },
+            {
+              "name": "direction",
+              "type": "table"
+            },
+            {
+              "name": "options",
+              "type": "RaycastOptions",
+              "optional": true
+            }
+          ],
+          "returnConvention": "query",
+          "authority": "any",
+          "description": "Returns a `RaycastHit` for the nearest matching Collider on the caller's mounted Stage, or a single `nil` for a miss. `origin` and `direction` are `{x, y, z}` tables in Stage space; `direction` may have any nonzero length. On a Canvas Stage `z` may be omitted and must otherwise be zero. The ray sees earlier Motion, Scene and Controller changes and this callback's own writes, but no Reactive Drivers. Equal distances keep Stage order, then Collider order. Errors: `spatial.invalid_ray`, `spatial.invalid_query_options`, `spatial.invalid_controller_context`, and `spatial.invalid_collider_transform` when a selected Collider's transform cannot preserve its shape."
+        },
+        {
           "name": "capture_pointer",
           "params": [],
           "returnConvention": "mutation",
@@ -1026,6 +1047,18 @@
           "description": "Removes this transient node and its owned transient subtree. Authored nodes reject."
         },
         {
+          "name": "collider_identity",
+          "params": [
+            {
+              "name": "collider_id",
+              "type": "string"
+            }
+          ],
+          "returnConvention": "query",
+          "authority": "any",
+          "description": "Returns the `ColliderIdentity` of one Collider on this Node. It is the same Lua value that queries report, so it works as a table key before the first query. It stays comparable after the Node is gone and never equals a replacement. Errors: `spatial.stale_node` and `spatial.unknown_collider`."
+        },
+        {
           "name": "node",
           "params": [
             {
@@ -1276,6 +1309,11 @@
           "description": "Queues the evaluated local TRS in the durable Ambient batch. Rejected under Activity authority, in preview and on transient nodes."
         }
       ]
+    },
+    "collider_identity": {
+      "luaType": "ColliderIdentity",
+      "description": "Opaque key for one Collider of one live Node. Compare it or use it as a table key. It grants no access to the Node.",
+      "methods": []
     }
   },
   "events": {
@@ -1787,6 +1825,81 @@
           "name": "ik",
           "type": "table",
           "description": "IK intent."
+        }
+      ]
+    },
+    "RaycastOptions": {
+      "description": "`raycast` options. An unknown field or wrong type returns `spatial.invalid_query_options`.",
+      "fields": [
+        {
+          "name": "layers",
+          "type": "integer",
+          "description": "Bit mask from 0 to 0xFFFFFFFF. A Collider matches on any shared bit. Omit it to select every layer; 0 selects none."
+        },
+        {
+          "name": "roles",
+          "type": "string|string[]",
+          "description": "`solid`, `trigger` or `containment`, or an array of them. Defaults to `solid`."
+        },
+        {
+          "name": "exclude",
+          "type": "ColliderIdentity|ColliderIdentity[]",
+          "description": "Colliders to ignore."
+        },
+        {
+          "name": "max_distance",
+          "type": "number",
+          "description": "Longest distance in Stage units, zero or more. Unlimited by default."
+        }
+      ]
+    },
+    "RaycastHit": {
+      "description": "Table returned by `raycast`.",
+      "fields": [
+        {
+          "name": "identity",
+          "type": "ColliderIdentity",
+          "description": "Stable key of the hit Collider."
+        },
+        {
+          "name": "collider_id",
+          "type": "string",
+          "description": "Authored Collider ID."
+        },
+        {
+          "name": "tag",
+          "type": "string|nil",
+          "description": "Authored tag."
+        },
+        {
+          "name": "layers",
+          "type": "integer",
+          "description": "Layer mask."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "`solid`, `trigger` or `containment`."
+        },
+        {
+          "name": "point",
+          "type": "table",
+          "description": "`{x, y, z}` in Stage space."
+        },
+        {
+          "name": "normal",
+          "type": "table",
+          "description": "Unit `{x, y, z}` against the ray. Solids and triggers are filled, so a ray that starts inside one has distance 0 and its own direction reversed. A containment polygon is hit at its boundary from either side."
+        },
+        {
+          "name": "distance",
+          "type": "number",
+          "description": "Distance from `origin` in Stage units."
+        },
+        {
+          "name": "node",
+          "type": "ControllerNode|nil",
+          "description": "The Node, only when it belongs to this Controller's subtree."
         }
       ]
     }

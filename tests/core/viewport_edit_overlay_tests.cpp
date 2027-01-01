@@ -3786,3 +3786,66 @@ TEST_CASE("Particle emitter wireframe gizmos cover every emission shape and dire
             CHECK(std::ranges::count_if(edges, [](const auto& e) { return e.dashed; }) == 6);
     }
 }
+
+TEST_CASE("Collider wireframes trace each shape in Stage space", "[editor][collider]")
+{
+    using namespace noveltea::core;
+    using Kind = ColliderShapeKind;
+    const auto outline = [](ColliderShape shape, ColliderSpace space, const Mat4& world) {
+        const Collider collider{ColliderId::create("shape").value(), std::move(shape)};
+        return noveltea::editor_preview::collider_wireframe(collider, space, world);
+    };
+    const auto moved = *local_matrix(Transform{.position = {10, 0, 0}, .scale = {2, 2, 2}});
+    struct Case {
+        ColliderShape shape;
+        ColliderSpace space;
+        Vec3 low, high; // Extent after scaling by two and moving X by ten.
+    };
+    const std::vector<Case> cases{
+        {{.kind = Kind::Rectangle, .center = {1, 0, 0}, .size = {2, 4, 0}},
+         ColliderSpace::Canvas,
+         {10, -4, 0},
+         {14, 4, 0}},
+        {{.kind = Kind::Circle, .radius = 1}, ColliderSpace::Canvas, {8, -2, 0}, {12, 2, 0}},
+        {{.kind = Kind::Capsule, .radius = 1, .height = 6},
+         ColliderSpace::Canvas,
+         {8, -6, 0},
+         {12, 6, 0}},
+        {{.kind = Kind::Capsule, .radius = 1, .height = 6},
+         ColliderSpace::World,
+         {8, -6, -2},
+         {12, 6, 2}},
+        {{.kind = Kind::Box, .size = {2, 4, 6}}, ColliderSpace::World, {8, -4, -6}, {12, 4, 6}},
+        {{.kind = Kind::Sphere, .radius = 1}, ColliderSpace::World, {8, -2, -2}, {12, 2, 2}},
+        {{.kind = Kind::Cylinder, .radius = 1, .height = 4},
+         ColliderSpace::World,
+         {8, -4, -2},
+         {12, 4, 2}},
+        {{.kind = Kind::Polygon, .points = {{0, 0}, {1, 0}, {0, 3}}},
+         ColliderSpace::Canvas,
+         {10, 0, 0},
+         {12, 6, 0}},
+        {{.kind = Kind::Polygon, .points = {{0, 0}, {1, 0}, {0, 3}}, .y_min = 1, .y_max = 2},
+         ColliderSpace::World,
+         {10, 2, 0},
+         {12, 4, 6}},
+    };
+    for (const auto& item : cases) {
+        INFO("kind " << static_cast<int>(item.shape.kind));
+        Vec3 low{1e9f, 1e9f, 1e9f}, high{-1e9f, -1e9f, -1e9f};
+        for (const auto& edge : outline(item.shape, item.space, moved))
+            for (const auto& p : {edge.a, edge.b}) {
+                CHECK_FALSE(edge.dashed);
+                low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)};
+                high = {std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)};
+            }
+        for (const auto& [actual, expected] : {std::pair{low, item.low}, {high, item.high}}) {
+            CHECK(actual.x == Approx(expected.x).margin(1e-4));
+            CHECK(actual.y == Approx(expected.y).margin(1e-4));
+            CHECK(actual.z == Approx(expected.z).margin(1e-4));
+        }
+    }
+    const auto open = outline({.kind = Kind::Polygon, .points = {{0, 0}, {1, 0}, {0, 3}}},
+                              ColliderSpace::World, identity_matrix);
+    CHECK(std::ranges::count_if(open, [](const auto& edge) { return edge.dashed; }) == 3);
+}

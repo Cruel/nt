@@ -296,6 +296,8 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
         projection["sessionStages"] = compiled_project.at("sessionStages");
     const auto normalize_nodes = [](const auto& self, Json& nodes) -> void {
         for (auto& node : nodes.array_range()) {
+            // Queries read Colliders live. No save row names one.
+            node.erase("colliders");
             if (node.contains("light") && node.at("light").empty())
                 node.erase("light");
             for (const auto& item : noveltea::stage_node_registry::parameters)

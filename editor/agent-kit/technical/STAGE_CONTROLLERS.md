@@ -31,6 +31,26 @@ For `StageControllerAmbient`, buffered gameplay mutations validate against a can
 
 `ctx:emit_signal(name, payload)` buffers a typed Composition Signal against the controller's own mounted Composition instance (or its innermost containing instance). Read-only callbacks cannot buffer authoritative signals.
 
+## Raycasts
+
+`ctx:raycast(origin, direction, options)` returns the nearest Collider hit on the controller's own mounted Stage, or `nil` for a miss. An invalid call returns `nil` and an error.
+
+```lua
+local hit, err = ctx:raycast({x = 0, y = 1, z = 0}, {x = 1, y = 0, z = 0}, {
+    max_distance = 10,
+    layers = 1,
+    exclude = ctx:root():collider_identity("body"),
+})
+if hit then
+    if hit.node then hit.node:set_visible(false) end
+end
+```
+
+- Only `solid` Colliders are hit unless you pass `roles`. Omitting `layers` selects every layer; `0` selects none.
+- `hit.node` is present only for a Node in this controller's own subtree, so check it before use.
+- Use `hit.identity` as a table key. `node:collider_identity(id)` gives the same key before any query.
+- Transforms set earlier in the same callback count. Reactive Driver output does not.
+
 ## Save, rollback, and teardown
 
 - Disposable handles, transient children, cursor requests, and disposable SFX voices are never saved in `SessionState`. Save File writes and successful continuous Stage retention do not restart mounted controllers.

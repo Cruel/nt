@@ -18,7 +18,8 @@ TEST_CASE("Stage Controller public transient handles admit whole trees and isola
 {
     Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
         document["compositions"] = noveltea::core::json_access::parse(R"json([
-          {"id":"badge","nodes":[{"id":"face","children":[{"id":"detail"}]}]}
+          {"id":"badge","nodes":[{"id":"face","children":[{"id":"detail",
+            "colliders":[{"id":"bump","shape":{"kind":"capsule","radius":1,"height":2}}]}]}]}
         ])json")
                                        .value();
         for (auto& stage : document["stages"].array_range())
@@ -104,7 +105,15 @@ TEST_CASE("Stage Controller public transient handles admit whole trees and isola
         assert(not child:commit_transform())
         badge = assert(ctx:spawn_composition({composition="badge", parent=child}))
         detail = assert(badge:node("face/detail"))
+        local function probe()
+            return __nt_controller_ctx:raycast({x=-100,y=0,z=0}, {x=1,y=0,z=0})
+        end
+        local first = assert(probe())
         assert(detail:set_position(7, 0, 0))
+        local moved = assert(probe())
+        assert(moved.collider_id == "bump" and moved.node:position().x == 7)
+        assert(math.abs(moved.distance - first.distance - 7) < 1e-3)
+        assert(detail:collider_identity("bump") == moved.identity)
         region = assert(ctx:spawn_input_region({parent=child, id="hit",
             bounds={x=0,y=0,width=10,height=10}}))
         local extra, err = ctx:spawn_node()
@@ -175,7 +184,11 @@ TEST_CASE("Stage Controller public transient handles admit whole trees and isola
     CHECK(published == previous);
     reject_admission = false;
     (void)invoke(R"(
+        local sight = {{x=-100,y=0,z=0}, {x=1,y=0,z=0}}
+        assert(__nt_controller_ctx:raycast(sight[1], sight[2]))
         assert(child:destroy())
+        local gone, problem = __nt_controller_ctx:raycast(sight[1], sight[2])
+        assert(gone == nil and problem == nil)
         assert(not child:position() and not detail:position() and not region:position())
         assert(not child:destroy() and not child:commit_transform())
         local late, stale = __nt_controller_ctx:play_sfx("audio-voice",

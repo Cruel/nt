@@ -761,7 +761,8 @@
       "deformation": "⟦Deformation⟧",
       "audioSource": "⟦Audio Source⟧",
       "simulationSurface": "⟦Simulation Surface⟧",
-      "particleEmitter": "⟦Particle Emitter⟧"
+      "particleEmitter": "⟦Particle Emitter⟧",
+      "colliders": "⟦Colliders⟧"
     },
     "summary": {
       "image": "⟦Image: {{id}}⟧",
@@ -855,7 +856,8 @@
       "editCanvasLayout": "⟦Edit Stage node canvas layout⟧",
       "setActiveCamera": "⟦Set active viewport camera⟧",
       "editAudioSource": "⟦Edit Audio Source⟧",
-      "editMountedInput": "⟦Edit Composition input⟧"
+      "editMountedInput": "⟦Edit Composition input⟧",
+      "editColliders": "⟦Edit Colliders⟧"
     },
     "visual": {
       "videoStart": "⟦Start (ms)⟧",
@@ -1349,6 +1351,43 @@
         "additive": "⟦An additive track cannot change this kind of field.⟧",
         "facet": "⟦Animate: unbind the Standard Facet first.⟧"
       }
+    },
+    "colliders": {
+      "item": "⟦Collider {{id}}⟧",
+      "id": "⟦Collider ID⟧",
+      "invalidId": "⟦Use a lowercase ID with letters, digits and hyphens.⟧",
+      "enabled": "⟦Enabled⟧",
+      "remove": "⟦Remove Collider {{id}}⟧",
+      "add": "⟦Add Collider⟧",
+      "role": "⟦Role⟧",
+      "roles": {
+        "solid": "⟦Solid⟧",
+        "trigger": "⟦Trigger⟧",
+        "containment": "⟦Containment⟧"
+      },
+      "shape": "⟦Shape⟧",
+      "shapes": {
+        "rectangle": "⟦Rectangle⟧",
+        "circle": "⟦Circle⟧",
+        "capsule": "⟦Capsule⟧",
+        "polygon": "⟦Polygon⟧",
+        "box": "⟦Box⟧",
+        "sphere": "⟦Sphere⟧",
+        "cylinder": "⟦Cylinder⟧"
+      },
+      "center": "⟦Center⟧",
+      "size": "⟦Size⟧",
+      "radius": "⟦Radius⟧",
+      "height": "⟦Height⟧",
+      "layers": "⟦Layer mask⟧",
+      "tag": "⟦Tag⟧",
+      "points": "⟦Points⟧",
+      "pointAxis": "⟦Point {{index}} {{axis}}⟧",
+      "insertPoint": "⟦Insert a point after {{index}}⟧",
+      "removePoint": "⟦Remove point {{index}}⟧",
+      "bounded": "⟦Limit height⟧",
+      "yMin": "⟦Bottom Y⟧",
+      "yMax": "⟦Top Y⟧"
     }
   },
   "stageTree": {

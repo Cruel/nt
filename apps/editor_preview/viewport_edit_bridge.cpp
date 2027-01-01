@@ -728,6 +728,20 @@ void world_helper_segment(QuadBatch& batch, const core::WorldStageOutputFrame& g
         line(batch, at(distance), at(std::min(distance + 8, length)), color, geometry.viewport);
 }
 
+Color collider_color(const core::Collider& collider)
+{
+    const float alpha = collider.enabled ? .95f : .35f;
+    switch (collider.role) {
+    case core::ColliderRole::Trigger:
+        return {.36f, .9f, .46f, alpha};
+    case core::ColliderRole::Containment:
+        return {.36f, .62f, 1.f, alpha};
+    case core::ColliderRole::Solid:
+        break;
+    }
+    return {1.f, .5f, .3f, alpha};
+}
+
 void world_helper_box(QuadBatch& batch, const core::WorldStageOutputFrame& geometry,
                       const core::Mat4& world, Vec3 min, Vec3 max, Color color, bool dashed)
 {
@@ -791,6 +805,14 @@ void world_node_helpers(QuadBatch& batch, const core::MountedStage& stage,
             const auto params = particle_emitter_gizmo_params(*emitter);
             for (const auto& edge : particle_emitter_wireframe(world, params, 1.f))
                 world_helper_segment(batch, geometry, edge.a, edge.b, particle_color, edge.dashed);
+            has_helper = true;
+            continue;
+        }
+        if (const auto* collider = std::get_if<core::Collider>(&attachment)) {
+            for (const auto& edge :
+                 collider_wireframe(*collider, core::ColliderSpace::World, world))
+                world_helper_segment(batch, geometry, edge.a, edge.b, collider_color(*collider),
+                                     edge.dashed);
             has_helper = true;
             continue;
         }
@@ -1472,6 +1494,25 @@ QuadBatch selection_overlay_for_output(const RealizedStageFrame& frame, std::siz
                                              ui);
             }
             if (is_selected) {
+                const auto placed =
+                    std::ranges::find(output.geometry.evaluated_nodes, node->occurrence,
+                                      &core::EvaluatedStageNode::occurrence);
+                // Follows the Node's own depth, so the outline stays on its artwork.
+                const auto view = core::canvas_view_matrix(
+                    output.geometry.projection, output.geometry.camera_world,
+                    output.geometry.viewport, node->canvas.zpos, node->canvas.zzoom);
+                if (view && placed != output.geometry.evaluated_nodes.end())
+                    for (const auto& attachment : node->attachments)
+                        if (const auto* collider = std::get_if<core::Collider>(&attachment))
+                            for (const auto& edge :
+                                 collider_wireframe(*collider, core::ColliderSpace::Canvas,
+                                                    placed->transform.world)) {
+                                const auto a = core::transform_point(*view, edge.a);
+                                const auto b = core::transform_point(*view, edge.b);
+                                line(batch, {a.x, a.y}, {b.x, b.y},
+                                     canvas_gizmo_color(collider_color(*collider)), viewport,
+                                     canvas_thickness(1.5f, ui));
+                            }
                 if (const auto* emitter = core::stage_particle_emitter(node->attachments)) {
                     const auto pose =
                         std::ranges::find(output.geometry.evaluated_nodes, node->occurrence,

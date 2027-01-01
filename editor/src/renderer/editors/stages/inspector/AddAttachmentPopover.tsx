@@ -2,6 +2,7 @@ import { addAmbientEntry, ambientTrackOptions } from '../ambient-motion-editing'
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  BrickWall,
   Activity,
   Blend,
   Box,
@@ -51,6 +52,7 @@ import {
   type GpuAttachmentSpec,
 } from '../spatial-record-editing';
 import { stageNodeGridMeshRules } from '../../../../shared/project-schema/stage-node-attachment-registry.generated';
+import { defaultColliderShape } from './StageColliderInspector';
 import { canvasSubtreeBounds } from '../canvas-subtree-bounds';
 import type { StageNodePresetId, StageSpace } from '../stage-node-presets';
 import { StageNodeRecordPickerDialog } from '../StageAddNodeMenu';
@@ -66,6 +68,7 @@ const ATTACHMENT_ICON: Record<StageNodeAttachmentId, typeof Box> = {
   canvasLayout: LayoutGrid,
   composition: Component,
   inputRegions: SquareDashedMousePointer,
+  colliders: BrickWall,
   dropSurface: Hand,
   controller: Code2,
   reactiveDrivers: Activity,
@@ -89,6 +92,7 @@ const ATTACHMENT_LABEL_KEY: Record<StageNodeAttachmentId, string> = {
   canvasLayout: 'stageInspector.attachments.canvasLayout',
   composition: 'stageInspector.attachments.composition',
   inputRegions: 'stageInspector.attachments.inputRegions',
+  colliders: 'stageInspector.attachments.colliders',
   dropSurface: 'stageInspector.attachments.dropSurface',
   controller: 'stageInspector.attachments.controller',
   reactiveDrivers: 'stageInspector.attachments.reactiveDrivers',
@@ -248,6 +252,19 @@ export function AddAttachmentPopover({
               };
         return { inputRegions: [...existing, nextRegion] };
       }
+      case 'colliders':
+        return {
+          colliders: [
+            ...(node.colliders ?? []),
+            {
+              id: uniqueSpatialId(
+                'collider',
+                (node.colliders ?? []).map((item) => item.id),
+              ),
+              shape: defaultColliderShape(world ? 'box' : 'rectangle', world),
+            },
+          ],
+        };
       case 'dropSurface':
         return {
           dropSurface: {

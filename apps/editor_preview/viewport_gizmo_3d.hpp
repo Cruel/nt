@@ -168,6 +168,10 @@ particle_emitter_gizmo_params(const core::ParticleEmitter& emitter);
 [[nodiscard]] std::vector<WorldLightWireEdge>
 particle_emitter_wireframe(const core::Mat4& world, const ParticleEmitterGizmoParams& params,
                            float direction_length);
+// Outline of one Collider in Stage space. An unbounded World polygon has dashed uprights.
+[[nodiscard]] std::vector<WorldLightWireEdge> collider_wireframe(const core::Collider& collider,
+                                                                 core::ColliderSpace space,
+                                                                 const core::Mat4& world);
 [[nodiscard]] std::vector<WorldLightWireEdge>
 world_light_wireframe(const core::Mat4& world, const core::Light& light, float icon_radius);
 [[nodiscard]] std::vector<WorldSelectionBounds>

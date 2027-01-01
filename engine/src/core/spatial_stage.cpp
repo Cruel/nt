@@ -3481,6 +3481,13 @@ static bool valid_deformation(const Deformation& deformation) noexcept
            accepts("anchor", {sway.anchor.x, sway.anchor.y});
 }
 
+static std::optional<ColliderSpace> collider_space(std::optional<StageSpace> space)
+{
+    if (!space)
+        return std::nullopt;
+    return *space == StageSpace::Canvas2D ? ColliderSpace::Canvas : ColliderSpace::World;
+}
+
 Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                                               std::optional<StageSpace> space)
 {
@@ -3557,6 +3564,7 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
     bool drop_surface_seen = false;
     bool rectangular_regions = true;
     std::set<InputRegionId> regions;
+    std::set<ColliderId> colliders;
     std::set<std::pair<AssetId, std::uint8_t>> indexed_regions;
     for (const auto& attachment : node.attachments) {
         if (const auto* camera = std::get_if<Camera>(&attachment)) {
@@ -3696,6 +3704,16 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
             if (region->has_highlight() && !std::holds_alternative<Rect>(region->shape))
                 return fail<void>("spatial.invalid_region_highlight",
                                   "Region highlights require planar coverage");
+        } else if (const auto* collider = std::get_if<Collider>(&attachment)) {
+            add_count(A::colliders);
+            const auto problem = collider_problem(*collider, collider_space(space));
+            if (problem)
+                return fail<void>("spatial.invalid_collider", *problem);
+            if (!colliders.insert(collider->id).second ||
+                colliders.size() > max_stage_node_colliders)
+                return fail<void>("spatial.invalid_collider",
+                                  "A Node needs unique Collider IDs and at most 128 Colliders: " +
+                                      collider->id.text());
         } else if (const auto* visual = std::get_if<Visual>(&attachment)) {
             add_count(A::visual);
             if (space == StageSpace::World3D && visual->material)
@@ -4388,8 +4406,25 @@ Result<void, Diagnostics> validate_stage_definition(const SpatialDefinitions& de
         return fail<void>("spatial.invalid_audio_listener",
                           "Audio Listener requires a Node owned by this Stage");
     auto expanded = StageExpansion(definitions, stage.space).expand(stage);
-    return expanded ? Result<void, Diagnostics>::success()
-                    : Result<void, Diagnostics>::failure(std::move(expanded.error()));
+    if (!expanded)
+        return Result<void, Diagnostics>::failure(std::move(expanded.error()));
+    const auto& nodes = expanded.value();
+    if (stage.space == StageSpace::World3D)
+        for (const auto& node : nodes) {
+            if (std::ranges::none_of(node.effective().attachments, [](const auto& item) {
+                    const auto* collider = std::get_if<Collider>(&item);
+                    return collider && collider->role == ColliderRole::Containment;
+                }))
+                continue;
+            for (const auto* at = &node; at;
+                 at = at->parent_index ? &nodes[*at->parent_index] : nullptr)
+                if (has_pitch_or_roll(at->effective().transform.rotation))
+                    return fail<void>("spatial.tilted_containment",
+                                      "A containment Collider must stay upright. Remove pitch and "
+                                      "roll from this Node and its parents: " +
+                                          address_text(node.address));
+        }
+    return Result<void, Diagnostics>::success();
 }
 
 Result<void, Diagnostics> validate_composition_definition(const SpatialDefinitions& definitions,

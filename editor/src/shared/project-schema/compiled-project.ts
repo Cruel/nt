@@ -76,6 +76,7 @@ import {
   spatialToneMappingSchema,
   validateModelPlaybackCommand,
 } from './authoring-spatial';
+import { collidersSchema } from './stage-colliders';
 import { simulationTextureOverrideShape } from './authoring-material-applications';
 
 /**
@@ -4213,6 +4214,7 @@ const stageNodeWireFields = strict({
   camera: spatialCameraSchema.optional(),
   inputRegion: spatialInputRegionSchema.optional(),
   inputRegions: z.array(spatialInputRegionSchema.extend({ id })).max(128).optional(),
+  colliders: collidersSchema.optional(),
   dropSurface: dropSurfaceSchemaFor(assetReferenceSchema).optional(),
   layoutSurface: strict({
     layout: layoutReferenceSchema,

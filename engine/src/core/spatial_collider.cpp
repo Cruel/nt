@@ -1,0 +1,533 @@
+#include "noveltea/core/spatial_collider.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <span>
+
+namespace noveltea::core {
+namespace {
+
+// Relative slack for the float error of a composed ancestor chain.
+constexpr double basis_tolerance = 1e-4;
+constexpr double infinity = std::numeric_limits<double>::infinity();
+
+struct Vec3d {
+    double x = 0, y = 0, z = 0;
+};
+struct Vec2d {
+    double x = 0, y = 0;
+};
+
+Vec3d operator+(Vec3d a, Vec3d b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+Vec3d operator-(Vec3d a, Vec3d b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+Vec3d operator*(Vec3d a, double s) { return {a.x * s, a.y * s, a.z * s}; }
+double dot(Vec3d a, Vec3d b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+double length(Vec3d a) { return std::sqrt(dot(a, a)); }
+Vec3d cross(Vec3d a, Vec3d b)
+{
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+Vec2d operator-(Vec2d a, Vec2d b) { return {a.x - b.x, a.y - b.y}; }
+double cross(Vec2d a, Vec2d b) { return a.x * b.y - a.y * b.x; }
+double dot(Vec2d a, Vec2d b) { return a.x * b.x + a.y * b.y; }
+Vec3d wide(Vec3 v) { return {v.x, v.y, v.z}; }
+Vec2d wide(Vec2 v) { return {v.x, v.y}; }
+bool finite(Vec3d v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
+
+bool coordinate(double value)
+{
+    return std::isfinite(value) && std::abs(value) <= max_collider_coordinate;
+}
+bool extent(double value) { return value > 0 && coordinate(value); }
+
+// Whether p, known to be collinear with a-b, lies on the closed segment.
+bool within(Vec2d a, Vec2d b, Vec2d p)
+{
+    return p.x >= std::min(a.x, b.x) && p.x <= std::max(a.x, b.x) && p.y >= std::min(a.y, b.y) &&
+           p.y <= std::max(a.y, b.y);
+}
+
+bool segments_touch(Vec2d a, Vec2d b, Vec2d c, Vec2d d)
+{
+    const auto side = [](double v) { return (v > 0) - (v < 0); };
+    const int abc = side(cross(b - a, c - a)), abd = side(cross(b - a, d - a));
+    const int cda = side(cross(d - c, a - c)), cdb = side(cross(d - c, b - c));
+    if (abc * abd < 0 && cda * cdb < 0)
+        return true;
+    return (abc == 0 && within(a, b, c)) || (abd == 0 && within(a, b, d)) ||
+           (cda == 0 && within(c, d, a)) || (cdb == 0 && within(c, d, b));
+}
+
+double twice_area(std::span<const Vec2> points)
+{
+    double area = 0;
+    const auto origin = wide(points.front());
+    for (std::size_t i = 1; i + 1 < points.size(); ++i)
+        area += cross(wide(points[i]) - origin, wide(points[i + 1]) - origin);
+    return area;
+}
+
+std::optional<std::string> polygon_problem(std::span<const Vec2> points)
+{
+    const auto n = points.size();
+    if (n < 3 || n > max_collider_polygon_vertices)
+        return "A Collider polygon needs 3 to 128 points.";
+    for (const auto& point : points)
+        if (!coordinate(point.x) || !coordinate(point.y))
+            return "Collider polygon points must be finite and within ±1048576.";
+    for (std::size_t i = 0; i < n; ++i)
+        if (points[i] == points[(i + 1) % n])
+            return "Collider polygon edges need two different points.";
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto a = wide(points[i]), b = wide(points[(i + 1) % n]);
+        // Neighbours share one point, so only a fold back along the edge overlaps.
+        const auto next = wide(points[(i + 2) % n]);
+        if (cross(b - a, next - b) == 0 && dot(b - a, next - b) < 0)
+            return "A Collider polygon must not intersect itself.";
+        for (std::size_t j = i + 2; j < n; ++j)
+            if ((j + 1) % n != i &&
+                segments_touch(a, b, wide(points[j]), wide(points[(j + 1) % n])))
+                return "A Collider polygon must not intersect itself.";
+    }
+    if (twice_area(points) == 0)
+        return "A Collider polygon needs a nonzero area.";
+    return std::nullopt;
+}
+
+// Columns of the evaluated linear part, and the inverse used to bring rays into shape space.
+struct Basis {
+    Vec3d x, y, z, translation;
+    Vec3d row_x, row_y, row_z; // Rows of the inverse, which are also the normal basis.
+
+    [[nodiscard]] Vec3d to_local(Vec3d v) const
+    {
+        return {dot(row_x, v), dot(row_y, v), dot(row_z, v)};
+    }
+    [[nodiscard]] Vec3d normal_to_world(Vec3d n) const
+    {
+        const auto world = row_x * n.x + row_y * n.y + row_z * n.z;
+        return world * (1 / length(world));
+    }
+};
+
+std::optional<Basis> compatible_basis(ColliderShapeKind kind, ColliderSpace space, const Mat4& m)
+{
+    Basis b{.x = {m[0], m[1], m[2]},
+            .y = {m[4], m[5], m[6]},
+            .z = {m[8], m[9], m[10]},
+            .translation = {m[12], m[13], m[14]},
+            .row_x = {},
+            .row_y = {},
+            .row_z = {}};
+    if (!finite(b.x) || !finite(b.y) || !finite(b.z) || !finite(b.translation))
+        return std::nullopt;
+    if (space == ColliderSpace::Canvas) {
+        const double flat = basis_tolerance * std::min(length(b.x), length(b.y));
+        if (std::abs(b.x.z) > flat || std::abs(b.y.z) > flat)
+            return std::nullopt;
+        // Canvas geometry ignores depth, including the Node's Z position and scale.
+        b.x.z = b.y.z = b.translation.z = 0;
+        b.z = {0, 0, 1};
+    }
+    const double lx = length(b.x), ly = length(b.y), lz = length(b.z);
+    const auto perpendicular = [](Vec3d a, double la, Vec3d c, double lc) {
+        return std::abs(dot(a, c)) <= basis_tolerance * la * lc;
+    };
+    const auto equal = [](double a, double c) {
+        return std::abs(a - c) <= basis_tolerance * std::max(a, c);
+    };
+    const bool xy = perpendicular(b.x, lx, b.y, ly), yz = perpendicular(b.y, ly, b.z, lz),
+               xz = perpendicular(b.x, lx, b.z, lz);
+    const bool canvas = space == ColliderSpace::Canvas;
+    bool valid = false;
+    switch (kind) {
+    case ColliderShapeKind::Rectangle:
+    case ColliderShapeKind::Box:
+        valid = xy && yz && xz;
+        break;
+    case ColliderShapeKind::Circle:
+    case ColliderShapeKind::Sphere:
+    case ColliderShapeKind::Capsule:
+        valid = xy && yz && xz && equal(lx, ly) && (canvas || equal(lx, lz));
+        break;
+    case ColliderShapeKind::Cylinder:
+        valid = xy && yz && xz && equal(lx, lz);
+        break;
+    case ColliderShapeKind::Polygon:
+        valid = canvas || (xy && yz);
+        break;
+    }
+    const auto yz_cross = cross(b.y, b.z);
+    const double determinant = dot(b.x, yz_cross);
+    if (!valid || !std::isfinite(determinant) || !(std::abs(determinant) > 1e-12 * lx * ly * lz))
+        return std::nullopt;
+    b.row_x = yz_cross * (1 / determinant);
+    b.row_y = cross(b.z, b.x) * (1 / determinant);
+    b.row_z = cross(b.x, b.y) * (1 / determinant);
+    return finite(b.row_x) && finite(b.row_y) && finite(b.row_z) ? std::optional{b} : std::nullopt;
+}
+
+// Where a line is inside a convex volume. `normal` belongs to the entry.
+struct Span {
+    double enter = -infinity;
+    double leave = infinity;
+    Vec3d normal{};
+    [[nodiscard]] bool empty() const { return !(enter <= leave); }
+};
+constexpr Span no_span{infinity, -infinity, {}};
+
+Span slab(double origin, double direction, double minimum, double maximum, Vec3d axis)
+{
+    if (direction == 0)
+        return origin >= minimum && origin <= maximum ? Span{} : no_span;
+    const double a = (minimum - origin) / direction, b = (maximum - origin) / direction;
+    return {std::min(a, b), std::max(a, b), axis * (direction > 0 ? -1.0 : 1.0)};
+}
+
+Span intersect(const Span& a, const Span& b)
+{
+    return {std::max(a.enter, b.enter), std::min(a.leave, b.leave),
+            a.enter >= b.enter ? a.normal : b.normal};
+}
+
+Span box_span(Vec3d origin, Vec3d direction, Vec3d half)
+{
+    return intersect(intersect(slab(origin.x, direction.x, -half.x, half.x, {1, 0, 0}),
+                               slab(origin.y, direction.y, -half.y, half.y, {0, 1, 0})),
+                     slab(origin.z, direction.z, -half.z, half.z, {0, 0, 1}));
+}
+
+// A sphere, or an infinite Y cylinder when `radial` drops the Y axis.
+Span round_span(Vec3d origin, Vec3d direction, double radius, bool radial)
+{
+    if (radial)
+        origin.y = direction.y = 0;
+    const double a = dot(direction, direction);
+    if (a == 0)
+        return dot(origin, origin) <= radius * radius ? Span{} : no_span;
+    // Measure from the closest approach, which keeps precision for distant origins.
+    const double middle = -dot(origin, direction) / a;
+    const auto nearest = origin + direction * middle;
+    const double remaining = radius * radius - dot(nearest, nearest);
+    if (remaining < 0)
+        return no_span;
+    const double half = std::sqrt(remaining / a);
+    return {middle - half, middle + half, origin + direction * (middle - half)};
+}
+
+Span capsule_span(Vec3d origin, Vec3d direction, double radius, double height)
+{
+    const double half = std::max(0.0, height / 2 - radius);
+    Span result = no_span;
+    const auto join = [&](const Span& part) {
+        if (part.empty())
+            return;
+        result.enter = std::min(result.enter, part.enter);
+        result.leave = std::max(result.leave, part.leave);
+    };
+    join(round_span(origin - Vec3d{0, half, 0}, direction, radius, false));
+    join(round_span(origin + Vec3d{0, half, 0}, direction, radius, false));
+    if (half > 0)
+        join(intersect(round_span(origin, direction, radius, true),
+                       slab(origin.y, direction.y, -half, half, {0, 1, 0})));
+    if (!result.empty() && std::isfinite(result.enter)) {
+        const auto point = origin + direction * result.enter;
+        result.normal = point - Vec3d{0, std::clamp(point.y, -half, half), 0};
+    }
+    return result;
+}
+
+struct LocalHit {
+    double distance;
+    std::optional<Vec3d> normal; // Absent for a ray that starts inside.
+};
+
+std::optional<LocalHit> filled_hit(const Span& span, double maximum)
+{
+    if (span.empty() || span.leave <= 0 || span.enter > maximum)
+        return std::nullopt;
+    if (span.enter < 0)
+        return LocalHit{0, std::nullopt};
+    return LocalHit{span.enter, span.normal};
+}
+
+enum class Side {
+    Outside,
+    Inside,
+    Boundary
+};
+Side polygon_side(std::span<const Vec2> points, Vec2d p)
+{
+    bool inside = false;
+    for (std::size_t i = 0, j = points.size() - 1; i < points.size(); j = i++) {
+        const auto a = wide(points[j]), b = wide(points[i]);
+        const auto edge = b - a, to = p - a;
+        const double squared = dot(edge, edge);
+        const double along = dot(to, edge) / squared;
+        const double offset = cross(edge, to);
+        if (along >= 0 && along <= 1 && offset * offset <= 1e-18 * squared * squared)
+            return Side::Boundary;
+        if ((a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x)
+            inside = !inside;
+    }
+    return inside ? Side::Inside : Side::Outside;
+}
+
+// The ray is in the polygon plane plus an extrusion axis: {u, v} and w.
+std::optional<LocalHit> polygon_hit(std::span<const Vec2> points, Vec2d origin, Vec2d direction,
+                                    const Span& slab_span, bool boundary, double maximum)
+{
+    if (slab_span.empty())
+        return std::nullopt;
+    const auto finish = [&](double enter, double leave,
+                            const auto& edge_normal) -> std::optional<LocalHit> {
+        const bool from_slab = slab_span.enter > enter;
+        const double first = std::max(enter, slab_span.enter);
+        const double last = std::min(leave, slab_span.leave);
+        if (first > last)
+            return std::nullopt;
+        if (!boundary)
+            return filled_hit({first, last, from_slab ? slab_span.normal : edge_normal(first)},
+                              maximum);
+        // Leaving through a face: the normal is turned against the ray by the caller.
+        const bool entering = first > 0;
+        const double distance = entering ? first : last;
+        if (distance < 0 || distance > maximum || !std::isfinite(distance))
+            return std::nullopt;
+        const bool on_slab = entering ? from_slab : slab_span.leave < leave;
+        return LocalHit{distance, on_slab ? slab_span.normal : edge_normal(distance)};
+    };
+    if (direction.x == 0 && direction.y == 0) {
+        if (polygon_side(points, origin) == Side::Outside)
+            return std::nullopt;
+        return finish(-infinity, infinity, [](double) { return Vec3d{}; });
+    }
+
+    // Between neighbouring crossings the ray is entirely inside or outside, so a midpoint
+    // decides each stretch and no vertex needs a special case.
+    std::array<double, max_collider_polygon_vertices * 2> crossings;
+    std::size_t count = 0;
+    const double squared = dot(direction, direction);
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const auto a = wide(points[i]);
+        const auto edge = wide(points[(i + 1) % points.size()]) - a;
+        const auto to = a - origin;
+        const double denominator = cross(direction, edge);
+        if (denominator == 0) {
+            if (cross(to, direction) == 0) {
+                crossings[count++] = dot(to, direction) / squared;
+                crossings[count++] = dot(to, direction) / squared + dot(edge, direction) / squared;
+            }
+            continue;
+        }
+        const double along = cross(to, direction) / denominator;
+        if (along >= -1e-9 && along <= 1 + 1e-9)
+            crossings[count++] = cross(to, edge) / denominator;
+    }
+    std::sort(crossings.begin(), crossings.begin() + static_cast<std::ptrdiff_t>(count));
+
+    const double winding = twice_area(points) > 0 ? 1 : -1;
+    const auto edge_normal = [&](double at) {
+        // At a shared vertex choose the edge that faces the ray most directly.
+        Vec3d best{};
+        double most = -1;
+        const Vec2d p{origin.x + direction.x * at, origin.y + direction.y * at};
+        double closest = infinity;
+        for (int pass = 0; pass < 2; ++pass)
+            for (std::size_t i = 0; i < points.size(); ++i) {
+                const auto a = wide(points[i]);
+                const auto edge = wide(points[(i + 1) % points.size()]) - a;
+                const double size = std::sqrt(dot(edge, edge));
+                const double along = std::clamp(dot(p - a, edge) / (size * size), 0.0, 1.0);
+                const Vec2d gap{p.x - a.x - edge.x * along, p.y - a.y - edge.y * along};
+                const double distance = std::sqrt(dot(gap, gap));
+                if (pass == 0) {
+                    closest = std::min(closest, distance);
+                    continue;
+                }
+                const Vec2d normal{edge.y / size * winding, -edge.x / size * winding};
+                const double facing = std::abs(dot(normal, direction));
+                if (distance <= closest + 1e-9 * (1 + std::abs(p.x) + std::abs(p.y)) &&
+                    facing > most) {
+                    most = facing;
+                    best = {normal.x, 0, normal.y};
+                }
+            }
+        return best;
+    };
+
+    std::optional<double> start;
+    for (std::size_t i = 0; i < count; ++i) {
+        const bool last = i + 1 == count;
+        bool inside = false;
+        if (!last) {
+            // Edges that share a vertex cross there together, apart from rounding.
+            if (crossings[i + 1] - crossings[i] <= 1e-9 * (1 + std::abs(crossings[i])))
+                continue;
+            const double middle = (crossings[i] + crossings[i + 1]) / 2;
+            inside = polygon_side(points, {origin.x + direction.x * middle,
+                                           origin.y + direction.y * middle}) != Side::Outside;
+        }
+        if (inside) {
+            if (!start)
+                start = crossings[i];
+        } else if (start) {
+            if (auto hit = finish(*start, crossings[i], edge_normal))
+                return hit;
+            start.reset();
+        }
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+bool has_pitch_or_roll(const Quaternion& rotation) noexcept
+{
+    const double length =
+        std::sqrt(double(rotation.x) * rotation.x + double(rotation.y) * rotation.y +
+                  double(rotation.z) * rotation.z + double(rotation.w) * rotation.w);
+    return !(std::abs(rotation.x) <= 1e-6 * length && std::abs(rotation.z) <= 1e-6 * length);
+}
+
+std::optional<std::string> collider_problem(const Collider& collider,
+                                            std::optional<ColliderSpace> space)
+{
+    const auto& shape = collider.shape;
+    const bool canvas_only =
+        shape.kind == ColliderShapeKind::Rectangle || shape.kind == ColliderShapeKind::Circle;
+    const bool world_only = shape.kind == ColliderShapeKind::Box ||
+                            shape.kind == ColliderShapeKind::Sphere ||
+                            shape.kind == ColliderShapeKind::Cylinder;
+    if (collider.layers == 0)
+        return "A Collider needs at least one layer.";
+    if (collider.tag && collider.tag->empty())
+        return "A Collider tag must not be empty.";
+    if (collider.role > ColliderRole::Containment || shape.kind > ColliderShapeKind::Cylinder)
+        return "Unknown Collider role or shape.";
+    if (space == ColliderSpace::Canvas && world_only)
+        return "This Collider shape requires a 3D World Stage.";
+    if (space == ColliderSpace::World && canvas_only)
+        return "This Collider shape requires a Canvas Stage.";
+    if (collider.role == ColliderRole::Containment && shape.kind != ColliderShapeKind::Polygon)
+        return "Only a polygon Collider can define containment.";
+    if (!coordinate(shape.center.x) || !coordinate(shape.center.y) || !coordinate(shape.center.z))
+        return "A Collider center must be finite and within ±1048576.";
+    if ((canvas_only || space == ColliderSpace::Canvas) && shape.center.z != 0)
+        return "A Canvas Collider center must have z = 0.";
+    switch (shape.kind) {
+    case ColliderShapeKind::Rectangle:
+    case ColliderShapeKind::Box:
+        if (!extent(shape.size.x) || !extent(shape.size.y) ||
+            (shape.kind == ColliderShapeKind::Box && !extent(shape.size.z)))
+            return "A Collider size must be positive.";
+        break;
+    case ColliderShapeKind::Circle:
+    case ColliderShapeKind::Sphere:
+        if (!extent(shape.radius))
+            return "A Collider radius must be positive.";
+        break;
+    case ColliderShapeKind::Cylinder:
+    case ColliderShapeKind::Capsule:
+        if (!extent(shape.radius) || !extent(shape.height))
+            return "A Collider radius and height must be positive.";
+        if (shape.kind == ColliderShapeKind::Capsule &&
+            double(shape.height) < 2 * double(shape.radius))
+            return "A capsule height includes both caps, so it must be at least twice the radius.";
+        break;
+    case ColliderShapeKind::Polygon:
+        if (shape.y_min.has_value() != shape.y_max.has_value())
+            return "Set both yMin and yMax, or neither for an unbounded extrusion.";
+        if (shape.y_min) {
+            if (space == ColliderSpace::Canvas)
+                return "Only a World polygon Collider has yMin and yMax.";
+            if (!coordinate(*shape.y_min) || !coordinate(*shape.y_max) ||
+                !(*shape.y_min < *shape.y_max))
+                return "yMin must be below yMax.";
+        }
+        return polygon_problem(shape.points);
+    }
+    return std::nullopt;
+}
+
+ColliderRayResult raycast_collider(const Collider& collider, ColliderSpace space, const Mat4& world,
+                                   const ColliderRay& ray)
+{
+    const auto& shape = collider.shape;
+    const auto basis = compatible_basis(shape.kind, space, world);
+    if (!basis)
+        return IncompatibleColliderTransform{};
+    auto start = wide(ray.origin);
+    const auto raw = wide(ray.direction);
+    const double size = length(raw);
+    if (!(size > 0) || !std::isfinite(size))
+        return std::monostate{};
+    const auto direction = raw * (1 / size);
+    if (space == ColliderSpace::Canvas)
+        start.z = 0;
+    // The direction keeps its Stage length through the inverse, so local distances are Stage
+    // distances under any scale or shear.
+    const auto origin = basis->to_local(start - basis->translation) - wide(shape.center);
+    const auto local = basis->to_local(direction);
+
+    std::optional<LocalHit> hit;
+    const double radius = shape.radius;
+    switch (shape.kind) {
+    case ColliderShapeKind::Rectangle:
+        hit = filled_hit(box_span(origin, local, {shape.size.x / 2.0, shape.size.y / 2.0, 1}),
+                         ray.maximum_distance);
+        break;
+    case ColliderShapeKind::Box:
+        hit = filled_hit(
+            box_span(origin, local, {shape.size.x / 2.0, shape.size.y / 2.0, shape.size.z / 2.0}),
+            ray.maximum_distance);
+        break;
+    case ColliderShapeKind::Circle:
+    case ColliderShapeKind::Sphere:
+        hit = filled_hit(round_span(origin, local, radius, false), ray.maximum_distance);
+        break;
+    case ColliderShapeKind::Capsule:
+        hit = filled_hit(capsule_span(origin, local, radius, shape.height), ray.maximum_distance);
+        break;
+    case ColliderShapeKind::Cylinder: {
+        auto round = round_span(origin, local, radius, true);
+        round.normal.y = 0;
+        hit = filled_hit(intersect(round, slab(origin.y, local.y, -shape.height / 2.0,
+                                               shape.height / 2.0, {0, 1, 0})),
+                         ray.maximum_distance);
+        break;
+    }
+    case ColliderShapeKind::Polygon: {
+        const bool boundary = collider.role == ColliderRole::Containment;
+        if (space == ColliderSpace::Canvas) {
+            hit = polygon_hit(shape.points, {origin.x, origin.y}, {local.x, local.y}, Span{},
+                              boundary, ray.maximum_distance);
+            if (hit && hit->normal)
+                hit->normal = Vec3d{hit->normal->x, hit->normal->z, 0};
+        } else {
+            const auto span = shape.y_min
+                                  ? slab(origin.y, local.y, *shape.y_min, *shape.y_max, {0, 1, 0})
+                                  : Span{};
+            hit = polygon_hit(shape.points, {origin.x, origin.z}, {local.x, local.z}, span,
+                              boundary, ray.maximum_distance);
+        }
+        break;
+    }
+    }
+    if (!hit)
+        return std::monostate{};
+    auto normal = direction * -1.0;
+    if (hit->normal && dot(*hit->normal, *hit->normal) > 0) {
+        normal = basis->normal_to_world(*hit->normal);
+        if (dot(normal, direction) > 0)
+            normal = normal * -1.0;
+    }
+    const auto point = start + direction * hit->distance;
+    return ColliderRayHit{{float(point.x), float(point.y), float(point.z)},
+                          {float(normal.x), float(normal.y), float(normal.z)},
+                          hit->distance};
+}
+
+} // namespace noveltea::core

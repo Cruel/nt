@@ -170,6 +170,7 @@ each video is waited for only once.
 - **Particle Emitters** draw their emission shape bounds (`point`, `box`, `circle`, `sphere`, `edge`,
   and dashed `mask-texture` rect) and primary emission direction arrow in both Canvas 2D and World 3D,
   strictly compiled out when `NOVELTEA_ENABLE_EDITOR_VIEWPORT` is off.
+- **Colliders** of selected Nodes are drawn as edit-only wireframes, colored by role. Edit them in the Inspector.
 - Ctrl or Cmd reverses snapping while held.
 
 ## Handles, picking and drawing

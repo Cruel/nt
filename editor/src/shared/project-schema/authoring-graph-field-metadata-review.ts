@@ -691,6 +691,11 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
     /^\/(?:(?:stages|compositions)\/\*\/data|rooms\/\*\/data\/stages\/\*\/inline)\/nodes\/\*\/audioSource\/.+$/,
     OWNER,
   ],
+  // #1093: Colliders change only queries of their owning Stage, Composition or Room.
+  [
+    /^\/(?:(?:stages|compositions)\/\*\/data|rooms\/\*\/data\/stages\/\*\/inline)\/nodes\/\*\/colliders\/.+$/,
+    OWNER,
+  ],
   // #1003: so does the soundtrack of a direct Stage video.
   [
     /^\/(?:(?:stages|compositions)\/\*\/data|rooms\/\*\/data\/stages\/\*\/inline)\/nodes\/\*\/visual\/audio(?:\/|$)/,
@@ -1986,7 +1991,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     assets: '91e9461a',
     bootstrapModule: 'd01eb484',
     characters: '646ac430',
-    compositions: 'e87b8598',
+    compositions: 'fc124257',
     dialogues: '6113cacf',
     entrypoint: 'a61673d4',
     export: 'a3c1d6b3',
@@ -2004,14 +2009,14 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     profileProperties: '7610ba84',
     profiles: '1bd1be66',
     project: 'da3be83d',
-    rooms: '95abe09e',
+    rooms: '3499c1e7',
     scenes: '116a6cb4',
     schema: '63fb9bb9',
     scripts: 'ed763f32',
     sessionStages: '664fb502',
     settings: '9abfe215',
     speech: '7ea81b63',
-    stages: 'e9f8e23e',
+    stages: '1535a677',
     tests: '776de8de',
     traits: '371bbceb',
     typography: '52452765',

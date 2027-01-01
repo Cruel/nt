@@ -2,6 +2,7 @@ import { Group, Panel } from 'react-resizable-panels';
 import { useStageEditorLayout } from './useStageEditorLayout';
 import { PanelResizeSeparator } from '@/components/resize-separator';
 import {
+  BrickWall,
   Blend,
   Activity,
   Box,
@@ -132,6 +133,7 @@ import { StageTextInspector } from './StageTextInspector';
 import { StageAttachmentInspector } from './StageAttachmentInspector';
 import { StageModelInspector } from './StageModelInspector';
 import { StageControllerInspector } from './StageControllerInspector';
+import { StageColliderInspector } from './inspector/StageColliderInspector';
 import { StageReactiveDriverInspector } from './StageReactiveDriverInspector';
 import { StageRootInspector } from './StageRootInspector';
 import { StagePreviewStatus } from './StagePreviewStatus';
@@ -3180,6 +3182,56 @@ export function StageEditor({
                         sections={['inputRegions']}
                         disabled={nodeReadOnly}
                         onChange={onNodeChange}
+                      />
+                    </InspectorSection>
+                  )}
+
+                  {!selection.compositionId && node.colliders && (
+                    <InspectorSection
+                      title={t('stageInspector.attachments.colliders')}
+                      icon={<BrickWall className="size-3.5 text-orange-400" aria-hidden="true" />}
+                      onRemove={
+                        nodeReadOnly
+                          ? undefined
+                          : () =>
+                              removeAttachment(
+                                { colliders: undefined },
+                                'stageInspector.attachments.colliders',
+                              )
+                      }
+                      removeLabel={t('stageInspector.removeAttachment', {
+                        name: t('stageInspector.attachments.colliders'),
+                      })}
+                    >
+                      <StageColliderInspector
+                        key={`colliders:${selection.key}`}
+                        colliders={node.colliders}
+                        space={space}
+                        disabled={nodeReadOnly}
+                        onCommit={async (colliders) => {
+                          if (nodeReadOnly) return false;
+                          try {
+                            const result = await commitSpatialNodeField(
+                              collection,
+                              stageId,
+                              nodePath,
+                              'colliders',
+                              node.colliders,
+                              colliders,
+                              t('stageInspector.commands.editColliders'),
+                            );
+                            setError(
+                              result.ok
+                                ? null
+                                : (result.diagnostics[0]?.message ??
+                                    t('stageAttachments.rejected')),
+                            );
+                            return result.ok;
+                          } catch (reason: unknown) {
+                            setError(reason instanceof Error ? reason.message : String(reason));
+                            return false;
+                          }
+                        }}
                       />
                     </InspectorSection>
                   )}

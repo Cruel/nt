@@ -273,6 +273,8 @@ TEST_CASE("Stage Controller handle and dynamic members match the contract in the
     CHECK(context_live == method_names(handles.at("context").at("methods")));
     CHECK(node_live == method_names(handles.at("node").at("methods")));
     CHECK(model_node_live == method_names(handles.at("model_node").at("methods")));
+    CHECK(live_handle_methods(state, "noveltea.stage-controller.collider-identity") ==
+          method_names(handles.at("collider_identity").at("methods")));
 
     // ctx.input aliases the context, so the documented input facet must be a subset of its methods.
     for (const auto& method : handles.at("context").at("methods").array_range())
@@ -298,6 +300,136 @@ TEST_CASE("Stage Controller handle and dynamic members match the contract in the
             }
         }
     }
+}
+
+TEST_CASE("Stage Controller raycasts stay on their mount and report stable identities",
+          "[stage-controller-contract][collider]")
+{
+    Harness harness(minimal_project_document());
+    assets::AssetManager sources;
+    script::ScriptRuntime scripts;
+    REQUIRE(scripts.initialize({&sources}));
+    REQUIRE(scripts.prepare_project_modules(harness.project()));
+    const auto environment = scripts.create_controller_environment();
+    REQUIRE(environment);
+
+    const auto stage_id = core::StageId::create("yard").value();
+    const auto node = [&](const core::StageMountKey& mount, std::uint64_t occurrence,
+                          const char* name, std::optional<std::uint64_t> parent, Vec3 position,
+                          std::vector<core::Collider> colliders) {
+        const auto id = core::StageNodeId::create(name).value();
+        core::MountedStageNode result{
+            .key = {mount, {{}, {id}}},
+            .authored = {stage_id, {id}},
+            .occurrence = core::StageOccurrenceId::from_number(occurrence),
+            .parent = parent ? std::optional{core::StageOccurrenceId::from_number(*parent)}
+                             : std::nullopt,
+            .authored_transform = {.position = position},
+            .canvas = {},
+            .attachments = {}};
+        for (auto& collider : colliders)
+            result.attachments.emplace_back(std::move(collider));
+        return result;
+    };
+    const auto sphere = [](const char* id, std::uint32_t layers,
+                           core::ColliderRole role = core::ColliderRole::Solid) {
+        return core::Collider{core::ColliderId::create(id).value(),
+                              {.kind = core::ColliderShapeKind::Sphere, .radius = 1},
+                              role,
+                              layers};
+    };
+    const auto first = core::continuous_stage_mount_key(stage_id);
+    auto second = first;
+    second.slot = core::StageMountSlotId::create("other").value();
+    auto wall = sphere("panel", 0x80000000u);
+    wall.tag = "door";
+
+    core::StageSnapshot snapshot;
+    snapshot.stages.reserve(2); // Keeps `yard` valid.
+    auto& yard = snapshot.stages.emplace_back(first, stage_id, core::StageSpace::World3D);
+    yard.nodes = {node(first, 1, "rig", std::nullopt, {0, 0, 0}, {sphere("body", 1)}),
+                  node(first, 2, "arm", 1, {0, 4, 0}, {sphere("hand", 2)}),
+                  node(first, 3, "wall", std::nullopt, {10, 0, 0},
+                       {wall, sphere("zone", 4, core::ColliderRole::Trigger)})};
+    auto& other = snapshot.stages.emplace_back(second, stage_id, core::StageSpace::World3D);
+    other.nodes = {node(second, 11, "wall", std::nullopt, {5, 0, 0}, {wall})};
+    core::StageEvaluationSamples samples;
+    auto context = std::make_shared<script::StageControllerContext>(
+        core::StageOccurrenceId::from_number(1), &harness.project());
+    const auto run = [&](const char* source) {
+        const auto invoked = scripts.invoke_controller_callback(
+            environment.value(), {.source = source, .chunk_name = "controller-raycast"},
+            harness.issuer(), std::nullopt, context, &snapshot, &samples);
+        if (!invoked)
+            UNSCOPED_INFO(invoked.error().message);
+        return invoked.has_value();
+    };
+    REQUIRE(run(R"lua(
+local ctx = __nt_controller_ctx
+local rig = ctx:root()
+local origin, right = {x = 0, y = 0, z = 0}, {x = 2, y = 0, z = 0}
+
+-- The identity is known before any query and keys the same table entry.
+body = rig:collider_identity("body")
+local seen = {[body] = "me"}
+local own = ctx:raycast(origin, right)
+assert(own.distance == 0 and own.normal.x == -1 and seen[own.identity] == "me")
+assert(own.node:position().x == 0)
+assert(rig:collider_identity("body") == body)
+assert(rig:node("arm"):collider_identity("hand") ~= body)
+local missing, why = rig:collider_identity("nope")
+assert(missing == nil and why == "spatial.unknown_collider")
+
+-- A sibling is hit without granting access, and the other mount's nearer wall is not.
+local hit = ctx:raycast(origin, right, {exclude = body})
+assert(hit.collider_id == "panel" and hit.tag == "door" and hit.role == "solid")
+assert(hit.layers == 0x80000000 and hit.distance == 9 and hit.node == nil)
+assert(hit.point.x == 9 and hit.normal.x == -1)
+panel = hit.identity
+local zone = ctx:raycast(origin, right, {exclude = {body}, roles = {"trigger", "solid"}, layers = 4})
+assert(zone.collider_id == "zone" and zone.tag == nil and zone.identity ~= panel)
+assert(ctx:raycast(origin, right, {exclude = {body, panel}}) == nil)
+assert(ctx:raycast(origin, right, {layers = 0}) == nil)
+assert(ctx:raycast(origin, right, {roles = {}}) == nil)
+assert(ctx:raycast(origin, right, {exclude = body, max_distance = 8.5}) == nil)
+
+-- Writes made earlier in this callback reach the next ray, through the parent as well.
+local up = {x = 0, y = 1, z = 0}
+assert(ctx:raycast(origin, up, {exclude = body}).distance == 3)
+assert(rig:set_position({x = 0, y = 2, z = 0}))
+assert(ctx:raycast(origin, up, {exclude = body}).distance == 5)
+assert(rig:set_scale({x = 1, y = 2, z = 1}))
+local bad, code = ctx:raycast(origin, right, {exclude = body, layers = 2})
+assert(bad == nil and code == "spatial.invalid_collider_transform")
+assert(ctx:raycast(origin, right, {layers = 0x80000000}).distance == 9)
+
+for _, options in ipairs({{layers = -1}, {layers = 0x100000000}, {layers = 1.5}, {layers = "1"},
+                          {roles = "wall"}, {roles = {solid = true}}, {exclude = rig},
+                          {max_distance = -1}, {max_distance = 0/0}, {mask = 1}, 7}) do
+    local value, reason = ctx:raycast(origin, right, options)
+    assert(value == nil and reason == "spatial.invalid_query_options")
+end
+for _, direction in ipairs({{x = 0, y = 0, z = 0}, {x = 1, y = 0}, {x = 1/0, y = 0, z = 0}, 3}) do
+    local value, reason = ctx:raycast(origin, direction)
+    assert(value == nil and reason == "spatial.invalid_ray")
+end
+)lua"));
+
+    // The wall is replaced by a new occurrence of the same authored Node, and the Stage becomes
+    // a Canvas, where z is optional.
+    yard.space = core::StageSpace::Canvas2D;
+    yard.nodes[2].occurrence = core::StageOccurrenceId::from_number(4);
+    for (auto& attachment : yard.nodes[2].attachments)
+        std::get<core::Collider>(attachment).shape.kind = core::ColliderShapeKind::Circle;
+    CHECK(run(R"lua(
+local ctx = __nt_controller_ctx
+local hit = ctx:raycast({x = 0, y = 0}, {x = 1, y = 0}, {layers = 0x80000000})
+assert(hit.collider_id == "panel" and hit.identity ~= panel and panel == panel)
+assert(ctx:raycast({x = 0, y = 0}, {x = 1, y = 0}, {exclude = panel, layers = 0x80000000}))
+assert(ctx:root():collider_identity("body") == body)
+local value, reason = ctx:raycast({x = 0, y = 0}, {x = 1, y = 0, z = 1})
+assert(value == nil and reason == "spatial.invalid_ray")
+)lua"));
 }
 
 TEST_CASE("Stage Controller engine budgets equal the contract", "[stage-controller-contract]")

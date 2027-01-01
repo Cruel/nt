@@ -46,6 +46,12 @@ import {
 } from './authoring-material-applications';
 import { modelTextureChannelsSchema } from './authoring-assets';
 import { audioSourceSchemaFor } from './authoring-audio';
+import {
+  colliderViolations,
+  collidersSchema,
+  hasPitchOrRoll,
+  type ColliderData,
+} from './stage-colliders';
 import { hotspotHighlightSchema, imageNormalizedRectSchema } from './authoring-hotspots';
 import { cursorTargetSchema } from './authoring-cursor-vocabulary';
 import { motionTrackSchema } from './authoring-motion-tracks';
@@ -1283,6 +1289,7 @@ const nodeFields = z
     camera: spatialCameraSchema.optional(),
     inputRegion: inputRegion.optional(),
     inputRegions: z.array(stageNamedInputRegionSchema).max(128).optional(),
+    colliders: collidersSchema.optional(),
     layoutSurface: layoutSurface.optional(),
     dropSurface: dropSurfaceSchemaFor(assetRefSchema).optional(),
     text: stageTextSchema.optional(),
@@ -1464,6 +1471,8 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
         };
         reactiveDrivers?: { pointerBrush?: z.infer<typeof pointerBrushSchema> }[];
         motion?: AmbientMotionEntryData[];
+        transform?: { rotationDeg?: number[] };
+        colliders?: ColliderData[];
         mesh?: {
           primitive?: string;
           transparent?: boolean;
@@ -1552,9 +1561,16 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
           });
       }
       let seen = false;
-      const visit = (nodes: Node[], path: (string | number)[]) => {
+      const visit = (nodes: Node[], path: (string | number)[], parentTilted = false) => {
         nodes.forEach((node, index) => {
           const nodePath = [...path, index];
+          const tilted = parentTilted || hasPitchOrRoll(node.transform?.rotationDeg);
+          for (const problem of colliderViolations(node.colliders ?? [], value.space, tilted))
+            ctx.addIssue({
+              code: 'custom',
+              path: [...nodePath, 'colliders', ...problem.path],
+              message: problem.message,
+            });
           if (!stageNodeHasPointerBounds(value.space, node)) {
             const requireBounds = (
               brush: z.infer<typeof pointerBrushSchema> | undefined,
@@ -1734,7 +1750,7 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
                 });
             }
           }
-          if (node.children) visit(node.children, [...nodePath, 'children']);
+          if (node.children) visit(node.children, [...nodePath, 'children'], tilted);
         });
       };
       visit(value.nodes, ['nodes']);

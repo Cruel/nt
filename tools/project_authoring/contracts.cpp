@@ -56,6 +56,66 @@ template<class Issue> void validate_acoustic_settings(const Json& binding, const
         issue("/cone/innerDegrees", "innerDegrees cannot exceed outerDegrees.");
 }
 
+float json_float(const Json& value) { return value.is_number() ? value.as<float>() : 0.f; }
+
+Vec3 json_vec3(const Json& value)
+{
+    if (!value.is_array() || value.size() < 2)
+        return {};
+    return {json_float(value.at(0)), json_float(value.at(1)),
+            value.size() > 2 ? json_float(value.at(2)) : 0.f};
+}
+
+// Returns nullopt for a shape that the structural schema rejects. colliderProblem in
+// stage-colliders.ts mirrors core::collider_problem, which then checks the values.
+std::optional<core::Collider> authored_collider(const Json& value)
+{
+    using Kind = core::ColliderShapeKind;
+    if (!value.is_object() || !value.contains("id") || !value.at("id").is_string() ||
+        !value.contains("shape") || !value.at("shape").is_object())
+        return std::nullopt;
+    const auto& shape = value.at("shape");
+    auto id = core::ColliderId::create(value.at("id").as<std::string>());
+    if (!id || !shape.contains("kind") || !shape.at("kind").is_string())
+        return std::nullopt;
+    core::Collider result{std::move(id).value(), {}};
+    constexpr std::array kinds{std::pair{"rectangle", Kind::Rectangle},
+                               std::pair{"circle", Kind::Circle},
+                               std::pair{"capsule", Kind::Capsule},
+                               std::pair{"polygon", Kind::Polygon},
+                               std::pair{"box", Kind::Box},
+                               std::pair{"sphere", Kind::Sphere},
+                               std::pair{"cylinder", Kind::Cylinder}};
+    const auto kind = shape.at("kind").as<std::string>();
+    const auto found = std::ranges::find_if(kinds, [&](const auto& k) { return k.first == kind; });
+    if (found == kinds.end())
+        return std::nullopt;
+    auto& out = result.shape;
+    out.kind = found->second;
+    if (shape.contains("center"))
+        out.center = json_vec3(shape.at("center"));
+    if (shape.contains("size"))
+        out.size = json_vec3(shape.at("size"));
+    if (shape.contains("radius"))
+        out.radius = json_float(shape.at("radius"));
+    if (shape.contains("height"))
+        out.height = json_float(shape.at("height"));
+    if (shape.contains("yMin"))
+        out.y_min = json_float(shape.at("yMin"));
+    if (shape.contains("yMax"))
+        out.y_max = json_float(shape.at("yMax"));
+    if (shape.contains("points") && shape.at("points").is_array())
+        for (const auto& point : shape.at("points").array_range()) {
+            const auto planar = json_vec3(point);
+            out.points.push_back({planar.x, planar.y});
+        }
+    if (value.contains("role"))
+        result.role = value.at("role") == "containment" ? core::ColliderRole::Containment
+                      : value.at("role") == "trigger"   ? core::ColliderRole::Trigger
+                                                        : core::ColliderRole::Solid;
+    return result; // The schema alone checks layers, enabled and tag.
+}
+
 // Mirrors audioSpatialBindingSchema and validateAudioCueBinding in authoring-audio.ts.
 template<class Issue> void validate_spatial_binding(const Json& binding, const Issue& issue)
 {
@@ -1822,8 +1882,8 @@ class Validator {
                     issue(errors, path + "/audioListener", "semantic." + id,
                           "The Audio Listener must be a Node owned by this Stage.");
             }
-            const auto visit = [&](const auto& self, const Json& nodes,
-                                   const std::string& base) -> void {
+            const auto visit = [&](const auto& self, const Json& nodes, const std::string& base,
+                                   const bool parent_tilted = false) -> void {
                 if (!nodes.is_array())
                     return;
                 const bool world = value->contains("space") && value->at("space") == "world-3d";
@@ -1901,6 +1961,35 @@ class Validator {
                                   location + "/particleEmitter/pointerBrush/interactionBounds",
                                   "semantic." + id,
                                   "Particle Emitter pointer brush requires interactionBounds.");
+                    }
+                    bool tilted = parent_tilted;
+                    if (const auto* transform = field(node, "transform"))
+                        if (const auto* rotation = field(*transform, "rotationDeg"))
+                            tilted |= core::has_pitch_or_roll(
+                                core::euler_yxz_degrees(json_vec3(*rotation)));
+                    if (const auto* colliders = field(node, "colliders");
+                        colliders && colliders->is_array()) {
+                        const auto space = canvas  ? std::optional{core::ColliderSpace::Canvas}
+                                           : world ? std::optional{core::ColliderSpace::World}
+                                                   : std::nullopt;
+                        std::set<std::string> names;
+                        for (std::size_t j = 0; j < colliders->size(); ++j) {
+                            const auto& item = colliders->at(j);
+                            const auto at = location + "/colliders/" + std::to_string(j);
+                            const auto collider = authored_collider(item);
+                            if (!collider)
+                                continue; // The schema already reported its shape.
+                            if (!names.insert(collider->id.text()).second)
+                                issue(errors, at + "/id", "semantic." + id,
+                                      "Duplicate Collider ID '" + collider->id.text() + "'.");
+                            if (const auto problem = core::collider_problem(*collider, space))
+                                issue(errors, at, "semantic." + id, *problem);
+                            else if (!canvas && tilted &&
+                                     collider->role == core::ColliderRole::Containment)
+                                issue(errors, at + "/role", "semantic." + id,
+                                      "A containment Collider must stay upright. Remove pitch and "
+                                      "roll from this Node and its parents.");
+                        }
                     }
                     std::set<std::string> motion_entries;
                     if (const auto* motion = field(node, "motion"); motion && motion->is_array())
@@ -2234,7 +2323,7 @@ class Validator {
                         seen = true;
                     }
                     if (node.contains("children") && node.at("children").is_array())
-                        self(self, node.at("children"), location + "/children");
+                        self(self, node.at("children"), location + "/children", tilted);
                 }
             };
             visit(visit, value->at("nodes"), path + "/nodes");
