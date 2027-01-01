@@ -1,7 +1,9 @@
 # Separate Camera Selection from Stage Node motion
 
-Accepted design for [same-Stage camera choreography](../runtime/plans/INTERACTIVE_GAMEPLAY_ROADMAP.md#1-same-stage-camera-choreography--direct-stage-transformfov-easing)
-([#1076](https://github.com/Cruel/nt/issues/1076)), pending implementation.
+Status: accepted. Implemented in #1077 to #1088. Certification evidence and open gates are in #1089.
+This records the design for
+[same-Stage camera choreography](../runtime/plans/INTERACTIVE_GAMEPLAY_ROADMAP.md#1-same-stage-camera-choreography--direct-stage-transformfov-easing)
+([#1076](https://github.com/Cruel/nt/issues/1076)).
 
 ## An output selects a Camera, and the mount owns the Camera's pose
 
