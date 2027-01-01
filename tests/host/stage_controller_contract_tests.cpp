@@ -541,14 +541,16 @@ TEST_CASE("Stage Controller Nodes read world transforms and aim once",
 
     const auto stage_id = core::StageId::create("yard").value();
     const auto mount = core::continuous_stage_mount_key(stage_id);
+    // Spawned Nodes count up from 1 across the process, so the authored ones stay clear of them.
+    constexpr std::uint64_t base = 1'000'000;
     const auto node = [&](std::uint64_t occurrence, const char* name,
                           std::optional<std::uint64_t> parent, core::Transform transform) {
         const auto id = core::StageNodeId::create(name).value();
         return core::MountedStageNode{
             .key = {mount, {{}, {id}}},
             .authored = {stage_id, {id}},
-            .occurrence = core::StageOccurrenceId::from_number(occurrence),
-            .parent = parent ? std::optional{core::StageOccurrenceId::from_number(*parent)}
+            .occurrence = core::StageOccurrenceId::from_number(base + occurrence),
+            .parent = parent ? std::optional{core::StageOccurrenceId::from_number(base + *parent)}
                              : std::nullopt,
             .authored_transform = transform,
             .canvas = {},
@@ -568,7 +570,7 @@ TEST_CASE("Stage Controller Nodes read world transforms and aim once",
         node(5, "mark", 2, {.position = {-6, 5, 2}, .pivot = {0, 1, 0}})};
     core::StageEvaluationSamples samples;
     // Motion and an earlier Controller both place the rig.
-    const auto rig = core::StageOccurrenceId::from_number(2);
+    const auto rig = core::StageOccurrenceId::from_number(base + 2);
     samples.motion_additive[rig].position = Vec3{0, 1, 0};
     samples.controllers[rig].transform.scale = Vec3{2, 1, 1};
     yard.nodes[1].attachments.emplace_back(
@@ -672,7 +674,7 @@ fails("spatial.invalid_look_at_target", mark:look_at(hand))
 )lua"));
 
     // `mark` is replaced, so its old handle no longer names a target.
-    yard.nodes[4].occurrence = core::StageOccurrenceId::from_number(6);
+    yard.nodes[4].occurrence = core::StageOccurrenceId::from_number(base + 6);
     CHECK(run(R"lua(
 local kept = lens:rotation()
 fails("spatial.invalid_look_at_target", lens:look_at(mark))
