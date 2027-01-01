@@ -699,11 +699,31 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
         auto owner = save_presentation_owner(session, frame_ids, layout.owner);
         if (!owner)
             return Result<SaveState, Diagnostics>::failure(owner.error());
-        if (*owner.value_if())
-            save.mounted_layouts.push_back(
-                SavedMountedLayout{layout.key, **owner.value_if(), layout.layout, layout.policy,
-                                   layout.scale_overrides, layout.composition_group, layout.inputs,
-                                   layout.connected_signals});
+        if (!*owner.value_if())
+            continue;
+        std::optional<SavedStageNodeKey> hud_controller;
+        if (const auto& target = layout.hud_controller) {
+            // A continuous Stage may return after the Room that left it out. A finished visit or
+            // Flow never does, so its connection is not saved.
+            if (const auto* continuous =
+                    std::get_if<ContinuousStagePresentationOwner>(&target->mount.owner)) {
+                hud_controller =
+                    SavedStageNodeKey{SavedContinuousStagePresentationOwner{continuous->stage},
+                                      target->mount.slot, target->address};
+            } else if (session.presentation_owner_is_active(target->mount.owner)) {
+                auto target_owner =
+                    save_presentation_owner(session, frame_ids, target->mount.owner);
+                if (!target_owner)
+                    return Result<SaveState, Diagnostics>::failure(target_owner.error());
+                if (*target_owner.value_if())
+                    hud_controller = SavedStageNodeKey{**target_owner.value_if(),
+                                                       target->mount.slot, target->address};
+            }
+        }
+        save.mounted_layouts.push_back(
+            SavedMountedLayout{layout.key, **owner.value_if(), layout.layout, layout.policy,
+                               layout.scale_overrides, layout.composition_group, layout.inputs,
+                               layout.connected_signals, std::move(hud_controller)});
     }
     for (const auto& slot : session.m_layout_state_slots) {
         auto saved_scope_owner = std::visit(

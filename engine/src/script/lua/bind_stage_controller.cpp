@@ -1,5 +1,6 @@
 #include "bind_stage_controller.hpp"
 #include "audio_spatial_options.hpp"
+#include "lua_binding_helpers.hpp"
 #include "model_humanoid_options.hpp"
 
 #include "noveltea/core/feature_contract_graph.hpp"
@@ -2878,6 +2879,63 @@ std::optional<core::CompositionValue> signal_value(lua_State* state, int index,
     return std::nullopt;
 }
 
+int finish_hud_patch(lua_State* state, StageControllerContext& context,
+                     core::PersistableValue::Object patch)
+{
+    const auto applied = context.patch_hud(std::move(patch));
+    if (!applied)
+        return rejected(state, applied.error().front().code.c_str());
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+// The field's declared shape tells `{}` in an Array field from an empty object.
+bool read_hud_field(lua_State* state, int index, const core::LayoutHudContract& hud,
+                    std::string name, core::PersistableValue::Object& patch)
+{
+    const auto field = std::ranges::find(hud.fields, name, &core::LayoutHudFieldDefinition::id);
+    auto value = detail::persistable_value_at(state, index,
+                                              field != hud.fields.end() ? &field->shape : nullptr);
+    if (!value)
+        return false;
+    patch.emplace_back(std::move(name), std::move(*value.value_if()));
+    return true;
+}
+
+int set_hud_value(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    const auto* hud = handle ? handle->context->hud_contract() : nullptr;
+    if (!hud)
+        return rejected(state, "layout.hud_unavailable");
+    auto name = signal_string(state, 2);
+    core::PersistableValue::Object patch;
+    if (!name || lua_gettop(state) != 3 || !read_hud_field(state, 3, *hud, std::move(*name), patch))
+        return rejected(state, "layout.hud_invalid_patch");
+    return finish_hud_patch(state, *handle->context, std::move(patch));
+}
+
+int patch_hud(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    const auto* hud = handle ? handle->context->hud_contract() : nullptr;
+    if (!hud)
+        return rejected(state, "layout.hud_unavailable");
+    if (!lua_istable(state, 2))
+        return rejected(state, "layout.hud_invalid_patch");
+    core::PersistableValue::Object patch;
+    lua_pushnil(state);
+    while (lua_next(state, 2) != 0) {
+        auto name = signal_string(state, -2);
+        if (!name || !read_hud_field(state, lua_gettop(state), *hud, std::move(*name), patch)) {
+            lua_pop(state, 2);
+            return rejected(state, "layout.hud_invalid_patch");
+        }
+        lua_pop(state, 1);
+    }
+    return finish_hud_patch(state, *handle->context, std::move(patch));
+}
+
 int emit_signal(lua_State* state)
 {
     const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
@@ -3773,6 +3831,30 @@ void StageControllerContext::flush_particle_bursts(const ControllerParticleBurst
             sink(id, count);
 }
 
+void StageControllerContext::set_hud_contract(const core::LayoutHudContract* contract)
+{
+    m_hud_contract = contract;
+    m_hud_pending.reset();
+    m_hud_values = contract ? core::layout_hud_defaults(*contract) : core::PersistableValue{};
+}
+
+core::Result<void, core::Diagnostics>
+StageControllerContext::patch_hud(core::PersistableValue::Object patch)
+{
+    if (!m_hud_contract || !m_snapshot)
+        return core::Result<void, core::Diagnostics>::failure({core::Diagnostic{
+            .code = "layout.hud_unavailable", .message = "Controller declares no HUD Layout"}});
+    if (!m_hud_pending)
+        m_hud_pending = m_hud_values;
+    return core::apply_layout_hud_patch(*m_hud_contract, *m_hud_pending, std::move(patch));
+}
+
+void StageControllerContext::commit_hud()
+{
+    if (m_hud_pending)
+        m_hud_values = std::move(*std::exchange(m_hud_pending, std::nullopt));
+}
+
 void StageControllerContext::begin(const core::StageSnapshot& snapshot,
                                    const core::StageEvaluationSamples& samples,
                                    std::shared_ptr<runtime::ControllerCommandBatch> batch) noexcept
@@ -3780,6 +3862,7 @@ void StageControllerContext::begin(const core::StageSnapshot& snapshot,
     if (m_retired)
         return;
     m_activity_completion.reset();
+    m_hud_pending.reset();
     m_stage_impulses.clear();
     m_particle_bursts.clear();
     m_preview_signals.clear();
@@ -3821,6 +3904,7 @@ void StageControllerContext::retire() noexcept
         return;
     m_retired = true;
     m_activity_completion.reset();
+    set_hud_contract(nullptr);
     m_preview_signals.clear();
     m_preview_settlement.reset();
     end();
@@ -5451,6 +5535,8 @@ void bind_stage_controller_context(lua_State* state, int environment,
                                                {"analog_axis", analog_axis},
                                                {"stick", stick},
                                                {"pointer", pointer},
+                                               {"set_hud_value", set_hud_value},
+                                               {"patch_hud", patch_hud},
                                                {"emit_signal", emit_signal},
                                                {"pointer_target", pointer_target},
                                                {"capture_pointer", capture_pointer},

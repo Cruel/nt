@@ -3826,6 +3826,8 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
         if (node.contains("controller")) {
             auto& controller = node["controller"];
             controller["script"] = reference(controller.at("script"), "script");
+            if (controller.contains("hudLayout"))
+                controller["hudLayout"] = reference(controller.at("hudLayout"), "layout");
             if (controller.contains("dependencies"))
                 for (const auto& [field, kind] : {std::pair{"assets", "asset"},
                                                   {"models", "asset"},

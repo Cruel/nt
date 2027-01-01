@@ -643,6 +643,121 @@ TEST_CASE("Continuous Stage cast resolves independently of tracked Location",
           (condition ? 1 : 0));
 }
 
+TEST_CASE("A HUD connection follows its continuous Stage through Rooms and a load",
+          "[layout][spatial]")
+{
+    Fixture fixture("interaction-program.json", {}, [](auto& document) {
+        document["resources"]["layouts"].push_back(core::json_access::parse(R"json({
+      "id":"compass-hud","kind":"document",
+      "dependencies":{"data":[],"fonts":[],"images":[],"materials":[],"scripts":[],"stylesheets":[]},
+      "mount":{"defaultParent":"nt-layout-preview-mount","scopedStyles":true},
+      "scalePolicy":{"text":"inherit","ui":"inherit"},
+      "script":{"enabled":false,"namespace":null},"target":"default-ui",
+      "lua":{"kind":"inline","text":""},"rcss":{"kind":"inline","text":""},
+      "rml":{"kind":"inline","text":"<rml><body/></rml>"},
+      "contract":{"inputs":[],"signals":[],"state":null,"hud":{"events":[
+          {"id":"ping","fields":[]}],"fields":[
+          {"id":"label","shape":{"type":"string","nullable":false,"hasDefault":true,
+                                 "defaultValue":"none"}}]}}
+    })json")
+                                                       .value());
+        document["stages"] = core::json_access::parse(R"([
+          {"id":"shared","space":"canvas-2d","continuity":"continuous","nodes":[
+            {"id":"camera","camera":{"projection":"canvas-2d"}},
+            {"id":"rig","children":[{"id":"player","controller":{
+              "script":{"kind":"script","id":"player"},
+              "hudLayout":{"kind":"layout","id":"compass-hud"}}},
+              {"id":"other","controller":{"script":{"kind":"script","id":"player"}}}]}],
+           "outputs":[{"camera":{"compositionInstances":[],"terminal":["camera"]},
+                       "target":{"kind":"viewport"}}]}
+        ])")
+                                 .value();
+        document["resources"]["scripts"].push_back(
+            core::json_access::parse(
+                R"({"id":"player","source":{"kind":"inline-lua","source":"return {}"}})")
+                .value());
+        document["roomStageMounts"] = core::json_access::parse(R"({
+          "start":[{"slotId":"here","stage":{"kind":"stage","id":"shared"}}],
+          "hall":[{"slotId":"there","stage":{"kind":"stage","id":"shared"}}],
+          "tower":[]
+        })")
+                                          .value();
+    });
+    auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    // Declaring hudLayout mounts nothing.
+    const auto is_hud = [](const auto& layout) { return layout.layout.text() == "compass-hud"; };
+    CHECK(std::ranges::none_of(started.publication->presentation.layouts, is_hud));
+
+    REQUIRE(execute_session_lua(fixture, R"(
+        local function mount(hud, layout)
+            return noveltea.layouts.mount('compass', layout or 'compass-hud',
+                                          { owner = 'session', hud = hud })
+        end
+        local shared = { owner = 'continuous', stage_id = 'shared' }
+        for _, hud in ipairs({
+            { mount = shared }, { node = 'rig/player' }, 'shared',
+            { mount = shared, node = 'rig/missing' }, { mount = shared, node = 'rig' },
+            { mount = shared, node = 'rig/other' },
+            { mount = shared, node = 'rig/player', extra = true },
+            { mount = { owner = 'continuous', slot_id = 'here' }, node = 'rig/player' },
+            { mount = { owner = 'active-room', stage_id = 'shared' }, node = 'rig/player' },
+            { mount = { owner = 'continuous', stage_id = 'shared', slot_id = 'here' },
+              node = 'rig/player' },
+            { mount = { owner = 'active-room', slot_id = 'there' }, node = 'rig/player' },
+        }) do
+            local ok, err = mount(hud)
+            assert(not ok and err)
+        end
+        assert(not mount({ mount = shared, node = 'rig/player' }, 'hud-inline'))
+        assert(mount({ mount = shared, node = 'rig/player' }))
+    )",
+                                "connect-hud"));
+    auto connected = dispatch_settled(*fixture.session, core::AdvanceTimeInput{});
+    REQUIRE(connected.diagnostics.empty());
+    REQUIRE(connected.publication);
+    const auto receiver = [&](const runtime::RuntimePublication& publication) {
+        const auto layout = std::ranges::find_if(publication.presentation.layouts, is_hud);
+        REQUIRE(layout != publication.presentation.layouts.end());
+        REQUIRE(layout->hud_controller);
+        CHECK(layout->hud_defaults == core::PersistableValue{core::PersistableValue::Object{
+                                          {"label", core::PersistableValue{std::string("none")}}}});
+        const auto* node = core::mounted_stage_node(*publication.stages, *layout->hud_controller);
+        REQUIRE(node);
+        CHECK(node->authored.path.back().text() == "player");
+        return node->occurrence;
+    };
+    const auto original = receiver(*connected.publication);
+
+    auto navigated = dispatch_settled(
+        *fixture.session, core::NavigateRoomInput{make_id<core::RoomExitIdTag>("north-exit")});
+    REQUIRE(navigated.diagnostics.empty());
+    REQUIRE(navigated.publication);
+    REQUIRE(navigated.publication->gameplay_ui.room);
+    CHECK(navigated.publication->gameplay_ui.room->room.text() == "hall");
+    CHECK(receiver(*navigated.publication) == original);
+
+    const auto quicksave = core::TypedSaveSlotId::quicksave();
+    REQUIRE(
+        dispatch_settled(*fixture.session, core::SaveRuntimeInput{quicksave}).diagnostics.empty());
+    const auto encoded = fixture.saves.read_slot(quicksave).value();
+    const auto saved = core::json_access::parse(encoded).value();
+    std::size_t connections = 0;
+    for (const auto& layout : saved["presentation"]["mountedLayouts"].array_range())
+        connections += layout.contains("hudController");
+    CHECK(connections == 1);
+    CHECK(encoded.find("\"none\"") == std::string::npos);
+
+    REQUIRE(fixture.session->dispatch(core::LoadRuntimeInput{quicksave}).diagnostics.empty());
+    commit_load_candidate(fixture, quicksave);
+    auto restored = dispatch_settled(
+        *fixture.session, core::NavigateRoomInput{make_id<core::RoomExitIdTag>("south-exit")});
+    REQUIRE(restored.diagnostics.empty());
+    REQUIRE(restored.publication);
+    (void)receiver(*restored.publication);
+}
+
 TEST_CASE("Semantic replay of a Stage Hotspot ignores disposable visual offsets", "[spatial]")
 {
     std::vector<core::RuntimeInputMessage> recording;

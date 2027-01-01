@@ -554,7 +554,8 @@ void analyze_controller_calls(SourceAnalysis& output, const std::vector<Token>& 
         const auto physical_column = line == 1 ? base_column + column - 1 : column;
         output.controller_references.push_back(
             {std::string(family), token.text, physical_line, physical_column});
-        if (!collect_lexical_literals || family == "scripts" || family == "inputActions")
+        if (!collect_lexical_literals || family == "scripts" || family == "inputActions" ||
+            family == "hudFields")
             return;
         const bool quoted = source[token.begin] == '\'' || source[token.begin] == '"';
         const auto inner = source.substr(token.begin + 1, token.end - token.begin - 2);
@@ -582,6 +583,25 @@ void analyze_controller_calls(SourceAnalysis& output, const std::vector<Token>& 
             if (call && call->first.size() == 1)
                 if (auto index = literal(call->first.front()))
                     add("inputActions", *index);
+            continue;
+        }
+        if (matches(i, {"ctx", ":", "set_hud_value", "("})) {
+            const auto call = call_arguments(tokens, i + 3);
+            if (call && !call->first.empty())
+                if (auto index = literal(call->first.front()))
+                    add("hudFields", *index);
+            continue;
+        }
+        if (matches(i, {"ctx", ":", "patch_hud", "("})) {
+            const auto call = call_arguments(tokens, i + 3);
+            if (call && call->first.size() == 1)
+                for (const auto& [_, value] : controller_named_fields(tokens, call->first.front()))
+                    // `name =` or `["name"] =` immediately precedes the value.
+                    add("hudFields", value.first - (tokens[value.first - 2].text == "]" &&
+                                                            tokens[value.first - 2].kind ==
+                                                                Token::Kind::Punctuation
+                                                        ? 3
+                                                        : 2));
             continue;
         }
         if (matches(i, {"import", "("})) {

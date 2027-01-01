@@ -1133,6 +1133,7 @@ export const stageControllerSchemaFor = <
   N extends z.ZodType,
   C extends z.ZodType,
   G extends z.ZodType,
+  L extends z.ZodType,
 >(
   script: S,
   asset: A,
@@ -1140,6 +1141,7 @@ export const stageControllerSchemaFor = <
   animation: N,
   composition: C,
   stage: G,
+  layout: L,
 ) =>
   z
     .object({
@@ -1148,6 +1150,9 @@ export const stageControllerSchemaFor = <
       fixedStepMs: z.number().int().min(8).max(250).optional(),
       escapeBehavior: z.enum(['shell-pause', 'cancel-activity', 'controller-input']).optional(),
       maxTransientNodes: z.number().int().min(1).max(2048).optional(),
+      hudLayout: layout
+        .optional()
+        .describe('Layout whose contract.hud this Controller supplies. Never mounts UI by itself.'),
       activityContract: stageActivityContractSchema.optional(),
       dependencies: z
         .object({
@@ -1224,6 +1229,7 @@ export const stageControllerSchema = validateControllerSchema(
     animationRefSchema,
     compositionRefSchema,
     stageRefSchema,
+    layoutRefSchema,
   ),
 );
 

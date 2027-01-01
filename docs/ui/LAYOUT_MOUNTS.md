@@ -44,6 +44,33 @@ Contract names may use underscores, unlike Project IDs, so Lua can write `saved_
 In an event, `Game.mount_context()` gives `input`, `signal`, `state` and the other functions. They are listed
 in the [Lua binding reference](../runtime/LUA_BINDING_REFERENCE.md).
 
+## HUD Channel connections
+
+A Stage Controller that sets `hudLayout` may supply the HUD Channel of that Layout. The reference brings the
+Layout into validation, packaging and readiness, but mounts nothing. Mount the Layout and name the Controller:
+
+```lua
+noveltea.layouts.mount("compass", "compass-hud", {
+  hud = { mount = { owner = "continuous", stage_id = "harbor" }, node = "player" },
+})
+```
+
+`mount` is the Stage selector from `noveltea.stages`: `stage_id` for a `continuous` Stage, `slot_id` for other owners. `node` is the
+path of a Node in that Stage whose Controller names this same Layout. The Stage must already be mounted.
+Controllers inside a mounted Composition cannot be reached. One Controller may supply several Mounts.
+
+- The Controller writes with `ctx:set_hud_value` and `ctx:patch_hud`. RmlUi sees at most one combined
+  snapshot per frame, and RCSS or RML reads it from the Mount-local `hud` root. Values hold while the
+  Controller clock is paused.
+- The Layout sends with `Game.ui.send_stage_event(name, payload)`. The event waits in the Controller's queue
+  and reaches `on_ui_event` on its next running update, never inside the RmlUi callback. At delivery, both
+  occurrences, the Mount's input authority and the Stage's input admission are checked again. An event that
+  fails is dropped and never goes to a replacement.
+- When the Controller is missing, faulted or replaced, `hud` returns to the contract defaults and
+  `hud_connected` is false until a matching Controller runs.
+- A save keeps only the connection, as the physical Stage Mount and Node path. Values, writes and queued events are never saved
+  or replayed.
+
 ## Saved state
 
 A Layout saves only what it commits: `context:commit_state(scope, value)`. Never treat Lua variables, focus,

@@ -512,6 +512,10 @@ export function StageControllerInspector({
   const [scriptToAttach, setScriptToAttach] = useState<string | null>(null);
   const selectedScript = scripts.length === 1 ? scripts[0]!.id : scriptToAttach;
   const blocked = disabled || busy;
+  const hudLayoutId = value?.hudLayout?.$ref.id;
+  const hudLayouts = Object.values(project.layouts).filter(
+    (layout) => layout.id === hudLayoutId || layout.data.contract.hud,
+  );
   async function commit(next: ControllerAttachment | undefined) {
     if (blocked) return false;
     const parsed = next && stageControllerSchema.safeParse(next);
@@ -730,6 +734,43 @@ export function StageControllerInspector({
               onValue={(maxTransientNodes) => update({ maxTransientNodes })}
             />
           </div>
+          {(hudLayouts.length > 0 || hudLayoutId) && (
+            <div className="space-y-1">
+              <span className="block text-[11px] text-muted-foreground">
+                {t('stageController.hudLayout')}
+              </span>
+              <Select
+                items={[
+                  { value: '__none__', label: t('stageController.noHudLayout') },
+                  ...hudLayouts.map((layout) => ({ value: layout.id, label: layout.label })),
+                ]}
+                value={hudLayoutId ?? '__none__'}
+                disabled={blocked}
+                onValueChange={(id) =>
+                  void update({
+                    hudLayout:
+                      id && id !== '__none__' ? { $ref: { collection: 'layouts', id } } : undefined,
+                  })
+                }
+              >
+                <SelectTrigger
+                  size="sm"
+                  aria-label={t('stageController.hudLayout')}
+                  className="w-full"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__none__">{t('stageController.noHudLayout')}</SelectItem>
+                  {hudLayouts.map((layout) => (
+                    <SelectItem key={layout.id} value={layout.id}>
+                      {layout.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           {(allowActivity || value.activityContract) && (
             <label className="flex items-center justify-between gap-2 text-xs">
               <span>{t('stageController.activity')}</span>

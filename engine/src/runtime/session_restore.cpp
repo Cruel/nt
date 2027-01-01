@@ -954,10 +954,28 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
         auto owner = restore_presentation_owner(saved.owner, frame_ids, *state);
         if (!owner)
             return Result<SessionState, Diagnostics>::failure(owner.error());
+        std::optional<StageNodeKey> hud_controller;
+        if (const auto& target = saved.hud_controller) {
+            // The Current Room may leave this Stage out, so the owner need not be active yet.
+            if (const auto* continuous =
+                    std::get_if<SavedContinuousStagePresentationOwner>(&target->owner)) {
+                hud_controller = StageNodeKey{
+                    {ContinuousStagePresentationOwner{continuous->stage}, target->slot},
+                    target->address};
+            } else {
+                auto target_owner = restore_presentation_owner(target->owner, frame_ids, *state);
+                if (!target_owner)
+                    return Result<SessionState, Diagnostics>::failure(target_owner.error());
+                hud_controller =
+                    StageNodeKey{{*target_owner.value_if(), target->slot}, target->address};
+            }
+        }
         auto restored = state->upsert_mounted_layout(
-            project, DesiredMountedLayout{saved.key, *owner.value_if(), saved.layout, saved.policy,
-                                          saved.scale_overrides, saved.composition_group,
-                                          std::nullopt, saved.inputs, saved.connected_signals});
+            project,
+            DesiredMountedLayout{saved.key, *owner.value_if(), saved.layout, saved.policy,
+                                 saved.scale_overrides, saved.composition_group, std::nullopt,
+                                 saved.inputs, saved.connected_signals, std::nullopt, std::nullopt,
+                                 std::nullopt, std::move(hud_controller)});
         if (!restored)
             return Result<SessionState, Diagnostics>::failure(restored.error());
     }

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 
 namespace noveltea::core {
@@ -69,6 +70,8 @@ public:
     {
         return std::nullopt;
     }
+    // Replaces the whole connected set; a Mount left out returns to its contract defaults.
+    virtual void publish_layout_huds(std::span<const RuntimeUiHudPublication>) {}
     virtual void append_speech_signal(core::SpeechSignalFrame&, bool) {}
     virtual void bind_speech_blip_host(ActiveTextSpeechBlipHost) {}
     virtual void bind_line_voice_source(std::function<core::LineVoiceFrame()>) {}

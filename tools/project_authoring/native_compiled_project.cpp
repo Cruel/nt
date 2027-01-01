@@ -431,7 +431,7 @@ ControllerSourceReader pinned_controller_source_reader(const std::filesystem::pa
 
 void infer_stage_controller_resources(Json& spatial, const Json& scripts,
                                       const ControllerSourceReader& read_source,
-                                      const Json& input_actions)
+                                      const Json& input_actions, const Json& layouts)
 {
     const auto builtins = core::builtin_input_actions();
     std::map<std::string, const Json*> catalogue;
@@ -459,7 +459,25 @@ void infer_stage_controller_resources(Json& spatial, const Json& scripts,
             throw std::runtime_error("Incomplete Controller Lua source analysis: " + id);
         return analyses.emplace(id, std::move(analysis)).first->second;
     };
+    const auto hud_fields = [&](const Json& controller) -> std::optional<std::set<std::string>> {
+        if (!controller.contains("hudLayout"))
+            return std::nullopt;
+        const auto& id = controller.at("hudLayout").at("id");
+        for (const auto& layout : layouts.array_range()) {
+            if (layout.at("id") != id)
+                continue;
+            if (!layout.contains("contract") || layout.at("contract").at("hud").is_null())
+                break;
+            const auto& hud = layout.at("contract").at("hud");
+            std::set<std::string> fields;
+            for (const auto& field : hud.at("fields").array_range())
+                fields.insert(field.at("id").as<std::string>());
+            return fields;
+        }
+        return std::nullopt;
+    };
     const auto infer = [&](Json& controller) {
+        const auto fields = hud_fields(controller);
         std::set<std::string> seen;
         std::vector<std::string> pending{controller.at("script").at("id").as<std::string>()};
         std::map<std::string, std::set<std::string>> dependencies;
@@ -481,6 +499,16 @@ void infer_stage_controller_resources(Json& spatial, const Json& scripts,
                         throw std::runtime_error("Unknown Input Action '" + ref.id +
                                                  "' in Controller Script '" + id + "' (line " +
                                                  std::to_string(ref.line) + ").");
+                } else if (ref.family == "hudFields") {
+                    if (!fields || !fields->contains(ref.id))
+                        throw std::runtime_error(
+                            (controller.contains("hudLayout")
+                                 ? "HUD field '" + ref.id +
+                                       "' is not declared by the Controller's hudLayout"
+                                 : "HUD field '" + ref.id +
+                                       "' requires a hudLayout on the Controller") +
+                            " in Controller Script '" + id + "' (line " + std::to_string(ref.line) +
+                            ").");
                 } else
                     dependencies[ref.family].insert(ref.id);
             }
@@ -737,7 +765,7 @@ Json compile_native_compiled_project(const Json& project, const Json* source_rev
         }
     }
     infer_stage_controller_resources(wire, wire["resources"]["scripts"], read_source,
-                                     object(project, "inputActions"));
+                                     object(project, "inputActions"), wire["resources"]["layouts"]);
     lower_controller_model_catalogs(wire["resources"]["assets"], wire, lower_model);
     check();
     validate_closure(wire);

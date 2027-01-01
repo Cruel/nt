@@ -34,6 +34,9 @@ public:
     void bind_input_sink(RuntimeUiInputSink* sink) noexcept;
     void bind_layout_gameplay_admission(std::function<bool()> admission);
     void bind_continue_handler(std::function<std::optional<bool>()> handler);
+    // Names the connected Mount whose Layout code is running, or nothing.
+    void
+    bind_stage_event_sender(std::function<std::optional<core::LayoutMountOccurrenceId>()> sender);
     void bind_vn_control_handler(std::function<bool(std::string_view)> handler);
     void bind_static_initialization_failure(std::function<void(std::string)> failure);
 
@@ -52,6 +55,7 @@ public:
 
     [[nodiscard]] bool dispatch_input(const core::RuntimeInputMessage& input);
     [[nodiscard]] bool dispatch_layout_input(const core::RuntimeInputMessage& input);
+    [[nodiscard]] bool send_stage_event(std::string name, core::PersistableValue payload);
     [[nodiscard]] bool dispatch_shell_command(const core::RuntimeShellCommand& command);
     [[nodiscard]] bool dispatch_layout_event(core::MountedLayoutOwner owner,
                                              const std::function<bool()>& dispatch);
@@ -134,6 +138,7 @@ private:
     std::function<bool()> m_layout_gameplay_admission;
     std::function<std::optional<bool>()> m_continue_handler;
     std::function<bool(std::string_view)> m_vn_control_handler;
+    std::function<std::optional<core::LayoutMountOccurrenceId>()> m_stage_event_sender;
     std::function<void(std::string)> m_static_initialization_failure;
     std::optional<RuntimeUiGameplayValues> m_values;
     core::PersistableValue m_startup_context{core::PersistableValue::Object{}};

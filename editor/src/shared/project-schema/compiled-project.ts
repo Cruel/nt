@@ -4255,6 +4255,7 @@ const stageNodeWireFields = strict({
       animationReferenceSchema,
       typedReference('composition'),
       typedReference('stage'),
+      layoutReferenceSchema,
     ).extend({
       inferredDependencies: strict({
         assets: z.array(assetReferenceSchema).optional(),

@@ -23,6 +23,7 @@ enum class ControllerCallback {
     PointerUp,
     Wheel,
     PointerLockChanged,
+    UiEvent,
     Count
 };
 
@@ -38,6 +39,7 @@ inline constexpr std::string_view controller_callback_names[] = {
     "on_pointer_up",
     "on_wheel",
     "on_pointer_lock_changed",
+    "on_ui_event",
 };
 static_assert(std::size(controller_callback_names) ==
               static_cast<std::size_t>(ControllerCallback::Count));
@@ -107,6 +109,21 @@ public:
     {
         m_outputs = outputs;
     }
+    // Rechecked for each event just before its callback; a false answer drops the event.
+    void set_ui_event_admission(
+        std::function<bool(core::LayoutMountOccurrenceId sender, core::StageOccurrenceId receiver)>
+            admission)
+    {
+        m_ui_event_admission = std::move(admission);
+    }
+    // Queues a validated event for the receiver's next eligible advance. Never runs Lua.
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    queue_ui_event(core::StageOccurrenceId receiver, core::LayoutMountOccurrenceId sender,
+                   std::string name, core::PersistableValue payload);
+    // Null while the Controller cannot supply a HUD: not mounted yet, faulted or settled.
+    // Borrowed until the next host call.
+    [[nodiscard]] const core::PersistableValue*
+    hud_values(core::StageOccurrenceId owner) const noexcept;
     void set_preview_activity(core::StageOccurrenceId owner, core::CompositionInputs inputs)
     {
         m_preview_activity = owner;
@@ -179,6 +196,11 @@ private:
         std::function<bool(const core::AssetId&)> cursor_image_ready,
         script::StageControllerTransientForest::Admission transient_admission,
         script::ControllerSfx sfx, script::ControllerSfxRetire retire_sfx, bool preview);
+    struct UiEvent {
+        core::LayoutMountOccurrenceId sender;
+        std::string name;
+        core::PersistableValue payload;
+    };
     struct Occurrence {
         core::StageControllerAttachment attachment;
         script::ScriptEnvironmentHandle environment;
@@ -190,6 +212,7 @@ private:
         bool mutation_warning = false;
         bool activity_settled = false;
         std::string fault_message{};
+        std::vector<UiEvent> ui_events{};
     };
     [[nodiscard]] std::optional<bool>
     invoke(Occurrence& occurrence, const core::MountedStageNode& node,
@@ -197,8 +220,15 @@ private:
            const runtime::RuntimeCapabilityIssuer& issuer, bool read_only,
            ControllerCallback callback, std::string_view args, StageControllerFrameResult& result);
     void rebuild_samples(const core::StageSnapshot& snapshot);
+    void deliver_ui_events(Occurrence& occurrence, const core::MountedStageNode& node,
+                           const core::StageSnapshot& snapshot,
+                           const core::StageEvaluationSamples& samples,
+                           const runtime::RuntimeCapabilityIssuer& issuer, bool read_only,
+                           StageControllerFrameResult& result);
     void suppress_faulted_overlay_regions(const core::StageSnapshot& snapshot,
                                           script::ControllerSamples& samples) const;
+    std::function<bool(core::LayoutMountOccurrenceId, core::StageOccurrenceId)>
+        m_ui_event_admission;
     struct PointerCapture {
         core::StageOccurrenceId owner;
         core::StageOccurrenceId target;

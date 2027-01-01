@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -806,6 +807,7 @@ struct RuntimeUI::State {
     bool dispatch_shell_command(const core::RuntimeShellCommand& command);
     bool dispatch_layout_typed_input(const core::RuntimeInputMessage& input);
     void install_mount_context_lua_api();
+    void apply_hud(const std::string& id, const RuntimeUiLayoutMountContext& context);
     void remove_mount_context_lua_api() noexcept;
     void install_shell_lua_api();
     void remove_shell_lua_api() noexcept;
@@ -887,6 +889,8 @@ struct RuntimeUI::State {
     std::optional<RuntimeUiProfileValues> profile_values;
     std::unordered_map<core::compiled::SystemLayoutRole, std::string> system_layout_documents;
     std::unordered_map<std::string, RuntimeUiLayoutMountContext> layout_mount_contexts;
+    // Live values by Mount occurrence, kept so a republished Mount does not flash its defaults.
+    std::map<std::uint64_t, core::PersistableValue> live_huds;
     using CursorOwnerToken = host::CursorAuthority::OwnerToken;
     std::unordered_map<std::string, std::unordered_map<std::uint64_t, CursorOwnerToken>>
         layout_cursor_owners;
@@ -1245,6 +1249,10 @@ void RuntimeUI::State::install_mount_context_lua_api()
                            core::RuntimeInputMessage{core::ClearLayoutStateInput{
                                context->owner, context->key, context->occurrence, *scope}});
             });
+        mount.set_function("hud_connected", [resolve_mount_context](sol::table mount) {
+            const auto* context = resolve_mount_context(mount);
+            return context && context->hud_connected;
+        });
         mount.set_function("dismiss", [this, resolve_mount_context](sol::table mount) {
             const auto* context = resolve_mount_context(mount);
             return context &&
@@ -1925,6 +1933,16 @@ bool RuntimeUI::initialize(assets::AssetManager* assets, SDL_Window* window,
         m_state->action_gateway =
             std::make_unique<ui::rmlui::RuntimeUiActionGateway>(m_state->typed_diagnostics);
     m_state->action_gateway->set_lua_state(m_state->lua_state);
+    m_state->action_gateway->bind_stage_event_sender(
+        [state = m_state]() -> std::optional<core::LayoutMountOccurrenceId> {
+            if (state->gameplay_ui_hidden || !state->active_layout_mount_document)
+                return std::nullopt;
+            const auto context =
+                state->layout_mount_contexts.find(*state->active_layout_mount_document);
+            return context != state->layout_mount_contexts.end() && context->second.hud_connected
+                       ? std::optional{context->second.occurrence}
+                       : std::nullopt;
+        });
     m_state->action_gateway->bind_vn_control_handler([state = m_state](std::string_view action) {
         const auto* view = state->action_gateway->view();
         if (!view || (!view->scene && !view->dialogue) || state->gameplay_ui_hidden ||
@@ -3733,12 +3751,8 @@ void RuntimeUI::set_layout_mount_context(const std::string& id,
                     document->UpdateDocument();
                 }
             }
-            if (m_state->data_model && document_context &&
-                (context->hud_values.has_value() || context->hud_connected)) {
-                m_state->data_model->set_hud(*document_context,
-                                             context->hud_values ? &*context->hud_values : nullptr,
-                                             context->hud_connected);
-            }
+            context->hud_connected = m_state->live_huds.contains(context->occurrence.number());
+            m_state->apply_hud(id, *context);
         }
         m_state->layout_mount_contexts.insert_or_assign(id, std::move(*context));
     } else {
@@ -3765,6 +3779,50 @@ void RuntimeUI::set_layout_mount_context(const std::string& id,
     }
     m_state->refresh_mounted_maps();
     m_state->refresh_cursor_eligibility();
+}
+
+void RuntimeUI::State::apply_hud(const std::string& id, const RuntimeUiLayoutMountContext& context)
+{
+    auto* document_context = document_registry ? document_registry->document_context(id) : nullptr;
+    if (!data_model || !document_context)
+        return;
+    const auto live = live_huds.find(context.occurrence.number());
+    const auto* values = live != live_huds.end() ? &live->second
+                         : context.hud_values    ? &*context.hud_values
+                                                 : nullptr;
+    data_model->set_hud(*document_context, values, live != live_huds.end());
+}
+
+void RuntimeUI::publish_layout_huds(std::span<const RuntimeUiHudPublication> huds)
+{
+    if (!m_state)
+        return;
+    auto& live = m_state->live_huds;
+    std::set<std::uint64_t> changed;
+    std::erase_if(live, [&](const auto& entry) {
+        const bool gone = std::ranges::none_of(
+            huds, [&](const auto& hud) { return hud.occurrence.number() == entry.first; });
+        if (gone)
+            changed.insert(entry.first);
+        return gone;
+    });
+    for (const auto& hud : huds) {
+        const auto [entry, added] = live.try_emplace(hud.occurrence.number(), *hud.values);
+        if (!added && entry->second == *hud.values)
+            continue;
+        if (!added)
+            entry->second = *hud.values;
+        changed.insert(entry->first);
+    }
+    if (changed.empty())
+        return;
+    for (auto& [id, context] : m_state->layout_mount_contexts) {
+        const auto occurrence = context.occurrence.number();
+        if (!changed.contains(occurrence))
+            continue;
+        context.hud_connected = live.contains(occurrence);
+        m_state->apply_hud(id, context);
+    }
 }
 
 void RuntimeUI::set_layout_cursor_image_dependencies(const std::string& id,

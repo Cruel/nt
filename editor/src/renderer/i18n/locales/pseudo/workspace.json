@@ -395,6 +395,8 @@
     "unscaled": "⟦Unscaled⟧",
     "fixedStep": "⟦Fixed step (ms)⟧",
     "disabledFixedStep": "⟦Disabled⟧",
+    "hudLayout": "⟦HUD Layout⟧",
+    "noHudLayout": "⟦None⟧",
     "transientLimit": "⟦Maximum transient nodes⟧",
     "escape": "⟦Escape behavior⟧",
     "shellPause": "⟦Shell pause⟧",

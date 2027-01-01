@@ -218,4 +218,32 @@ end
 - Release the lock before the player must click a HUD. Handle `denied`: Android has no lock, and a browser can refuse one.
 - On Web, a request made without a recent click or key press stays `pending` until the player's next one. Ask from `on_pointer_down`, or show a "click to look" prompt while `pending`. The browser keeps the unlocking Escape, so the reason is usually `browser` instead of `escape`. Browsers can refuse a new lock for about a second after that, so let the player retry after `denied`.
 
+## HUD Channel
+
+Set `hudLayout` on the controller attachment to a Layout that declares `contract.hud`. This packages the Layout but does not show it. Mount it from gameplay Lua and connect it:
+
+```lua
+noveltea.layouts.mount("compass", "compass-hud", {
+  hud = { mount = { owner = "continuous", stage_id = "harbor" }, node = "player" },
+})
+```
+
+`mount` is the same selector `noveltea.stages` takes, and the Stage must already be mounted. `node` is the path of the Node that carries the controller.
+
+```lua
+function M.on_update(ctx, dt)
+  ctx:set_hud_value("heading", heading)
+  ctx:patch_hud({ speed = speed, markers = markers })
+end
+
+function M.on_ui_event(ctx, name, payload)
+  if name == "recenter" then heading = payload.heading end
+end
+```
+
+- `patch_hud` replaces whole fields. One bad name or type rejects the entire patch: check `local ok, err = ctx:patch_hud(...)`. A callback that raises an error publishes none of its writes.
+- In RML, bind `{{ hud.heading }}` and use `data-if="hud_connected"` inside `data-model="noveltea"`. A Layout script sends with `Game.ui.send_stage_event("recenter", { heading = 0 })` and reads `Game.mount_context():hud_connected()`.
+- Events arrive in order before the next update, and wait while the controller clock is paused. They are dropped if the Mount or controller went away.
+- HUD values are not saved. Write them again from `on_mount` after a load. The snapshot is limited to 64 KiB, an event payload to 8 KiB, and 64 events may wait.
+
 Parent-to-child sample merging gives the child controller precedence on overlapping disposable fields.

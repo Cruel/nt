@@ -1642,6 +1642,39 @@ parse_stage_mount_selector(const sol::object& raw)
               : Result::failure(id.error());
 }
 
+struct HudConnectionOption {
+    runtime::StageMountSelector mount;
+    core::StageNodePath node;
+};
+
+// `hud = { mount = <Stage mount selector>, node = "path/to/controller" }` of a Layout mount.
+core::Result<std::optional<HudConnectionOption>, core::Diagnostics>
+parse_hud_connection(const sol::optional<sol::table>& options)
+{
+    using Result = core::Result<std::optional<HudConnectionOption>, core::Diagnostics>;
+    if (!options)
+        return Result::success(std::nullopt);
+    const auto raw = options->raw_get<sol::object>("hud");
+    if (filter_nil(raw))
+        return Result::success(std::nullopt);
+    if (raw.get_type() != sol::type::table ||
+        !filter_fields(raw.as<sol::table>(), {"mount", "node"}))
+        return Result::failure(invalid("runtime.invalid_hud_connection",
+                                       "A HUD connection is a table with mount and node"));
+    const auto table = raw.as<sol::table>();
+    auto mount = parse_stage_mount_selector(table.raw_get<sol::object>("mount"));
+    if (!mount)
+        return Result::failure(mount.error());
+    const auto text = table.raw_get<sol::object>("node");
+    auto node = text.get_type() == sol::type::string
+                    ? parse_stage_node_path(text.as<std::string_view>())
+                    : std::nullopt;
+    if (!node || node->empty())
+        return Result::failure(invalid("runtime.invalid_hud_connection",
+                                       "A HUD connection names its Controller by Node path"));
+    return Result::success(HudConnectionOption{std::move(*mount.value_if()), std::move(*node)});
+}
+
 using AudioSpatialOption = std::optional<core::compiled::AudioSpatialBinding>;
 
 core::Result<AudioSpatialOption, core::Diagnostics>
@@ -3393,6 +3426,7 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
             auto entrance = parse_layout_transition(options);
             auto inputs = parse_layout_input_assignments(options);
             auto signals = parse_layout_signal_connections(options);
+            auto hud = parse_hud_connection(options);
             std::optional<core::LayoutScaleInheritance> ui_scale;
             std::optional<core::LayoutScaleInheritance> text_scale;
             if (options) {
@@ -3435,6 +3469,8 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
             if (!signals)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(signals.error()));
+            if (!hud)
+                return mutation(view, core::Result<void, core::Diagnostics>::failure(hud.error()));
 
             core::MountedLayoutPolicy policy{
                 .plane = *plane.value_if(),
@@ -3459,13 +3495,23 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                                 owner_value->scope, std::move(owner_value->room),
                                 [&](const runtime::RuntimeCapabilitySet& caps,
                                     core::PresentationOwner resolved_owner) {
+                                    std::optional<core::StageNodeKey> hud_controller;
+                                    if (const auto& connection = *hud.value_if()) {
+                                        auto controller = caps.resolve_hud_controller(
+                                            connection->mount, connection->node, *layout_value);
+                                        if (!controller)
+                                            return core::Result<void, core::Diagnostics>::failure(
+                                                controller.error());
+                                        hud_controller = std::move(*controller.value_if());
+                                    }
                                     return caps.upsert_mounted_layout(
                                         core::DesiredMountedLayout{
                                             core::ScopedLayoutMountKey{std::move(*instance_value)},
                                             std::move(resolved_owner), std::move(*layout_value),
                                             policy, scale_overrides, *composition.value_if(),
                                             std::nullopt, std::move(*inputs.value_if()),
-                                            std::move(*signals.value_if())},
+                                            std::move(*signals.value_if()), std::nullopt,
+                                            std::nullopt, std::nullopt, std::move(hud_controller)},
                                         std::move(*entrance.value_if()));
                                 }));
         });

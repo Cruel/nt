@@ -1271,6 +1271,104 @@ end
     CHECK(value->GetInnerRML() == "7");
 }
 
+TEST_CASE("RuntimeUI keeps two copies of a HUD Layout apart and sends events only while connected")
+{
+    using Value = noveltea::core::PersistableValue;
+    using Object = Value::Object;
+    using Occurrence = noveltea::core::LayoutMountOccurrenceId;
+    struct StageEventSink final : noveltea::RuntimeUiInputSink {
+        bool submit_gameplay_input(noveltea::core::RuntimeInputMessage) override { return false; }
+        bool submit_shell_command(noveltea::core::RuntimeShellCommand) override { return false; }
+        bool dispatch_layout_event(noveltea::core::MountedLayoutOwner,
+                                   const std::function<bool()>& dispatch) override
+        {
+            return dispatch();
+        }
+        noveltea::core::Result<void, noveltea::core::Diagnostics>
+        submit_stage_event(Occurrence sender, std::string name, Value payload) override
+        {
+            events.emplace_back(sender, std::move(name), std::move(payload));
+            return noveltea::core::Result<void, noveltea::core::Diagnostics>::success();
+        }
+        std::vector<std::tuple<Occurrence, std::string, Value>> events;
+    } sink;
+    noveltea::test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    ui.bind_input_sink(&sink);
+    const std::string kDocument = R"RML(<rml><head><title>HUD</title></head>
+<body><div data-model="noveltea"><span id="label">{{ hud.label }}</span>
+<span id="on" data-class-on="hud_connected">x</span></div></body></rml>)RML";
+    const Value defaults{Object{{"label", Value{std::string("none")}}}};
+    const auto owner = noveltea::core::PresentationOwner{noveltea::core::SessionPresentationOwner{
+        noveltea::core::PresentationSessionId::from_number(1)}};
+    const auto mount = [&](const std::string& id, std::uint64_t occurrence) {
+        noveltea::RuntimeUiLayoutMountContext context{
+            owner,
+            noveltea::core::ScopedLayoutMountKey{
+                noveltea::core::ScopedLayoutInstanceId::create(id).value()},
+            Occurrence::from_number(occurrence)};
+        context.hud_values = defaults;
+        ui.set_layout_mount_context(id, std::move(context));
+    };
+    std::uint32_t group = 0;
+    for (const std::string id : {"hud-a", "hud-b"}) {
+        REQUIRE(RuntimeUiFacadeAccess::load_document_from_memory(ui, id, kDocument,
+                                                                 "preview://" + id + ".rml", true));
+        REQUIRE(ui.apply_layout_policy(id, {}, 0, noveltea::core::MountedLayoutOwner::Gameplay, {},
+                                       ++group));
+        mount(id, group);
+        REQUIRE(ui.show_document(id));
+    }
+    auto* driver = noveltea::ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
+    REQUIRE(driver);
+    const auto shown = [&](const std::string& id) {
+        driver->document(id)->GetContext()->Update();
+        return std::string(driver->element(id, "label")->GetInnerRML()) +
+               (driver->element(id, "on")->IsClassSet("on") ? ":on" : ":off");
+    };
+    const auto run = [&](const std::string& id, const std::string& source) {
+        return ui.with_layout_invocation(id, [&] {
+            require_lua(fixture.lua_state(), source.c_str());
+            return true;
+        });
+    };
+    CHECK(shown("hud-a") == "none:off");
+    CHECK(shown("hud-b") == "none:off");
+
+    const Value live{Object{{"label", Value{std::string("north")}}}};
+    const std::array first{noveltea::RuntimeUiHudPublication{Occurrence::from_number(1), &live}};
+    ui.publish_layout_huds(first);
+    CHECK(shown("hud-a") == "north:on");
+    CHECK(shown("hud-b") == "none:off");
+    // Republishing the Mount itself keeps the live values.
+    mount("hud-a", 1);
+    CHECK(shown("hud-a") == "north:on");
+
+    REQUIRE(run("hud-a", "assert(Game.mount_context():hud_connected()); "
+                         "assert(Game.ui.send_stage_event('ping', {value = 3, list = {1, 2}})); "
+                         "assert(Game.ui.send_stage_event('pong'))"));
+    REQUIRE(run("hud-b", "assert(not Game.mount_context():hud_connected()); "
+                         "assert(not Game.ui.send_stage_event('ping', {}))"));
+    require_lua(fixture.lua_state(), "assert(not Game.ui.send_stage_event('ping', {}))");
+    REQUIRE(sink.events.size() == 2);
+    CHECK(std::get<0>(sink.events[0]) == Occurrence::from_number(1));
+    CHECK(std::get<1>(sink.events[0]) == "ping");
+    CHECK(
+        std::get<2>(sink.events[0]) ==
+        Value{Object{{"list", Value{Value::Array{Value{std::int64_t{1}}, Value{std::int64_t{2}}}}},
+                     {"value", Value{std::int64_t{3}}}}});
+    CHECK(std::get<2>(sink.events[1]) == Value{Object{}});
+
+    // A replacement starts disconnected with the contract defaults.
+    mount("hud-a", 9);
+    CHECK(shown("hud-a") == "none:off");
+    mount("hud-a", 1);
+    CHECK(shown("hud-a") == "north:on");
+    ui.publish_layout_huds({});
+    CHECK(shown("hud-a") == "none:off");
+}
+
 TEST_CASE("RuntimeUI position hints derive activation advice from Trigger Context")
 {
     noveltea::test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});

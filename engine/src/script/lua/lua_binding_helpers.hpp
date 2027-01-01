@@ -13,6 +13,10 @@
 
 namespace noveltea::script::detail {
 
+// `shape` tells an empty table in an Array field from an empty object. It validates nothing else.
+[[nodiscard]] core::Result<core::PersistableValue, core::Diagnostics>
+persistable_value_at(lua_State* state, int index, const core::LayoutStateShape* shape = nullptr);
+
 using ObjectResult = std::tuple<sol::object, sol::object>;
 using MutationResult = std::tuple<bool, sol::object>;
 

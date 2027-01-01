@@ -1713,6 +1713,16 @@ private:
                                    std::get_if<StageControllerAttachment>(&attachment)) {
                         const auto base = location + "/controller";
                         require(m_scripts, controller->script, "script", base + "/script");
+                        if (controller->hud_layout) {
+                            require(m_layouts, *controller->hud_layout, "layout",
+                                    base + "/hudLayout");
+                            const auto layout = std::ranges::find(
+                                m_input.layouts, *controller->hud_layout, &LayoutResource::id);
+                            if (layout != m_input.layouts.end() && !layout->contract.hud)
+                                error("stage.hud_layout_without_contract",
+                                      "A Controller's hudLayout must declare contract.hud.",
+                                      base + "/hudLayout");
+                        }
                         for (const auto* deps :
                              {&controller->dependencies, &controller->inferred_dependencies}) {
                             const bool inferred = deps == &controller->inferred_dependencies;

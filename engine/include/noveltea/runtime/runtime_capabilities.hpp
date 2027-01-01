@@ -443,6 +443,9 @@ public:
     remove_mounted_stage(core::StageMountKey key) const;
     [[nodiscard]] core::Result<std::optional<core::DesiredMountedStage>, core::Diagnostics>
     mounted_stage(const core::StageMountKey& key) const;
+    [[nodiscard]] core::Result<core::StageNodeKey, core::Diagnostics>
+    resolve_hud_controller(const StageMountSelector& mount, const core::StageNodePath& path,
+                           const core::LayoutId& layout) const;
     // The latest committed publication: resolved values with their saved overrides, without queued
     // commands, unfinished easing, motion, Controllers or Reactive Drivers.
     [[nodiscard]] core::Result<core::StageNodePath, core::Diagnostics>

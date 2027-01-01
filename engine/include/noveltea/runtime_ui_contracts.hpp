@@ -75,6 +75,12 @@ struct RuntimeUiEventResult {
     std::vector<std::string> routed_layout_surface_documents = {};
 };
 
+// One connected Mount and its Controller's current values, borrowed for the call.
+struct RuntimeUiHudPublication {
+    core::LayoutMountOccurrenceId occurrence;
+    const core::PersistableValue* values;
+};
+
 struct RuntimeUiLayoutEventCapture {
     std::vector<core::RuntimeInputMessage> inputs;
     std::vector<core::RuntimeShellCommand> shell_commands;
@@ -94,6 +100,13 @@ public:
                                                               RuntimeUiLayoutEventCapture&)
     {
         return dispatch_layout_event(owner, dispatch);
+    }
+    // Only queues. The connected Controller receives the event on a later advance.
+    [[nodiscard]] virtual core::Result<void, core::Diagnostics>
+    submit_stage_event(core::LayoutMountOccurrenceId, std::string, core::PersistableValue)
+    {
+        return core::Result<void, core::Diagnostics>::failure({core::Diagnostic{
+            .code = "layout.hud_disconnected", .message = "This host has no HUD Controllers"}});
     }
 };
 

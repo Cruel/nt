@@ -4146,6 +4146,12 @@ Result<void, Diagnostics> SessionState::upsert_mounted_layout(const CompiledProj
                 "Mounted Layout signal connection is not declared by the Layout contract"));
         connected_signals.push_back(signal);
     }
+    if (value.hud_controller && (!layout_definition->contract.hud ||
+                                 !valid_stage_node_address(value.hud_controller->address) ||
+                                 !value.hud_controller->address.composition_instances.empty()))
+        return Result<void, Diagnostics>::failure(feature_error(
+            "runtime.invalid_hud_connection",
+            "A HUD connection requires contract.hud and a public Controller Node path"));
 
     const auto mounted_layout = value.layout;
     const auto mounted_key = value.key;

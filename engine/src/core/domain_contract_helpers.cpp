@@ -852,6 +852,118 @@ bool layout_hud_contract_valid(const LayoutHudContract& hud, Diagnostics* diagno
     return valid;
 }
 
+PersistableValue layout_hud_defaults(const LayoutHudContract& hud)
+{
+    PersistableValue::Object values;
+    values.reserve(hud.fields.size());
+    for (const auto& field : hud.fields)
+        values.emplace_back(field.id, field.shape.default_value.value_or(PersistableValue{}));
+    return PersistableValue{std::move(values)};
+}
+
+Result<void, Diagnostics> apply_layout_hud_patch(const LayoutHudContract& hud,
+                                                 PersistableValue& snapshot,
+                                                 PersistableValue::Object patch)
+{
+    using Output = Result<void, Diagnostics>;
+    const auto fail = [](std::string code, std::string message) {
+        return Output::failure(
+            {Diagnostic{.code = std::move(code), .message = std::move(message)}});
+    };
+    auto* values = std::get_if<PersistableValue::Object>(&snapshot.value);
+    std::size_t total = 0;
+    if (const auto bytes = persistable_value_logical_bytes(snapshot); values && bytes)
+        total = *bytes;
+    else
+        return fail("layout.hud_invalid_snapshot", "HUD snapshot is invalid");
+    std::vector<PersistableValue*> targets;
+    targets.reserve(patch.size());
+    for (const auto& [name, value] : patch) {
+        const auto field = std::ranges::find(hud.fields, name, &LayoutHudFieldDefinition::id);
+        const auto target =
+            std::ranges::find(*values, name, &PersistableValue::Object::value_type::first);
+        if (field == hud.fields.end() || target == values->end())
+            return fail("layout.hud_unknown_field", "HUD field '" + name + "' is not declared");
+        if (std::ranges::find(targets, &target->second) != targets.end())
+            return fail("layout.hud_duplicate_field", "HUD field '" + name + "' repeats");
+        if (!persistable_value_matches(field->shape, value, true, max_hud_shape_depth))
+            return fail("layout.hud_type_mismatch",
+                        "HUD field '" + name + "' does not match its declared shape");
+        const auto added = persistable_value_logical_bytes(value);
+        const auto removed = persistable_value_logical_bytes(target->second);
+        if (!added || !removed || !checked_add_bytes(total, *added))
+            return fail("layout.hud_snapshot_bytes_exceeded", "HUD snapshot is too large");
+        total -= *removed;
+        targets.push_back(&target->second);
+    }
+    if (total > max_hud_snapshot_bytes)
+        return fail("layout.hud_snapshot_bytes_exceeded",
+                    "HUD snapshot exceeds 64 KiB of logical data");
+    for (std::size_t index = 0; index < patch.size(); ++index)
+        *targets[index] = std::move(patch[index].second);
+    return Output::success();
+}
+
+namespace {
+void restore_empty_arrays(const LayoutStateShape& shape, PersistableValue& value)
+{
+    if (auto* object = std::get_if<PersistableValue::Object>(&value.value)) {
+        if (shape.type == LayoutStateShapeType::Array && object->empty()) {
+            value.value = PersistableValue::Array{};
+            return;
+        }
+        for (auto& [name, child] : *object) {
+            const auto field = std::ranges::find(shape.fields, name, &LayoutStateObjectField::id);
+            if (field != shape.fields.end() && !field->shape.empty())
+                restore_empty_arrays(field->shape.front(), child);
+        }
+    } else if (auto* array = std::get_if<PersistableValue::Array>(&value.value);
+               array && !shape.items.empty()) {
+        for (auto& child : *array)
+            restore_empty_arrays(shape.items.front(), child);
+    }
+}
+} // namespace
+
+Result<void, Diagnostics> validate_layout_hud_event(const LayoutHudContract& hud,
+                                                    std::string_view event,
+                                                    PersistableValue& payload)
+{
+    using Output = Result<void, Diagnostics>;
+    const auto fail = [&](std::string code, std::string message) {
+        return Output::failure({Diagnostic{.code = std::move(code),
+                                           .message = "HUD event '" + std::string(event) + "' " +
+                                                      std::move(message)}});
+    };
+    const auto definition = std::ranges::find(hud.events, event, &LayoutHudEventDefinition::id);
+    if (definition == hud.events.end())
+        return fail("layout.hud_unknown_event", "is not declared");
+    const auto bytes = persistable_value_logical_bytes(payload);
+    if (!bytes || *bytes > max_hud_event_payload_bytes)
+        return fail("layout.hud_event_bytes_exceeded", "payload exceeds 8 KiB of logical data");
+    auto* object = std::get_if<PersistableValue::Object>(&payload.value);
+    if (!object)
+        return fail("layout.hud_type_mismatch", "payload must be an object");
+    std::size_t known = 0;
+    for (const auto& field : definition->fields) {
+        const auto value =
+            std::ranges::find(*object, field.id, &PersistableValue::Object::value_type::first);
+        if (value == object->end()) {
+            if (field.required)
+                return fail("layout.hud_type_mismatch", "requires field '" + field.id + "'");
+            continue;
+        }
+        ++known;
+        restore_empty_arrays(field.shape, value->second);
+        if (!persistable_value_matches(field.shape, value->second, true, max_hud_shape_depth))
+            return fail("layout.hud_type_mismatch",
+                        "field '" + field.id + "' does not match its declared shape");
+    }
+    if (known != object->size())
+        return fail("layout.hud_unknown_field", "has an undeclared or repeated field");
+    return Output::success();
+}
+
 bool layout_contract_value_matches(const LayoutContractValueShape& shape,
                                    const RuntimeValue& value) noexcept
 {

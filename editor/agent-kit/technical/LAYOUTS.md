@@ -54,6 +54,8 @@ Activation-triggered contextual Layouts may receive an immutable Trigger Context
 
 During a Layout event, use `Game.mount_context()` to transform that snapshot into the receiving Layout's logical coordinates and to access occurrence-safe contextual operations. `context:dismiss()` dismisses only the exact live occurrence; `context:present_child(...)` creates a child whose lifetime follows that exact parent occurrence; `context:present_child_inventory()` presents Player Inventory as a contextual child. Parent lifetime and captured activation geometry are intentionally separate, so source movement/disappearance does not invalidate the snapshot and parent dismissal still removes descendants.
 
+A Layout with `contract.hud` can be connected to a Stage Controller for live values and events. Pass `hud` to `noveltea.layouts.mount` and see [Stage Controllers](STAGE_CONTROLLERS.md#hud-channel).
+
 Inventory UI rows represent exact Interactable Instance IDs with their quantity and presentation. Activating a row uses ordinary exact Interactable Primary Activate/Verb resolution. Do not create aggregate Item/Stack identities or infer gameplay identity from a row index.
 
 When customizing a built-in, create or edit a tracked project Layout and assign that Layout to the role. Copy any RML/RCSS you want the project to own into tracked project source and update its URLs/dependencies accordingly. Keeping a documented `system|/...` reference means that resource remains engine-owned and can change when the installed NovelTea version changes.

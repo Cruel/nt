@@ -11,6 +11,9 @@ Do not copy its tables into this document. For authors, see
   and `shell`, plus mount-local sibling roots `hud` and `hud_connected` (isolated per context, defaulting
   to `{}` and `false`). A document or Fragment opts in with `data-model="noveltea"`. System role does not
   matter.
+- A connected Stage Controller fills `hud` at most once per frame, without a gameplay publication. Only changed
+  fields are replaced, but RmlUi can dirty only a whole root, so expressions on `hud` are evaluated again.
+  See [HUD Channel connections](LAYOUT_MOUNTS.md#hud-channel-connections).
 - Values are read-only. Changes go through model callbacks or Lua.
 - Reading a value gives no right to act. A callback passes the same Layout and permission checks as the
   equivalent Lua function.

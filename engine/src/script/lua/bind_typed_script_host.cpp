@@ -597,6 +597,12 @@ void bind_identity_reader(sol::table project, const char* name, core::ProjectDef
 
 } // namespace
 
+core::Result<core::PersistableValue, core::Diagnostics>
+detail::persistable_value_at(lua_State* state, int index, const core::LayoutStateShape* shape)
+{
+    return persistable_value(sol::object(state, index), shape);
+}
+
 void bind_typed_script_host(lua_State* state, LuaRuntimeBindingState* binding)
 {
     sol::state_view lua(state);

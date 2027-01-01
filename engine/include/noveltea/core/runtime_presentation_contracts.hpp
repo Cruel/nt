@@ -71,6 +71,10 @@ struct PresentationMountedLayout {
     std::optional<TriggerContext> trigger_context;
     std::optional<PresentationLayoutRoomGeometry> room_geometry;
     bool dialogue_document = false;
+    std::optional<StageNodeKey> hud_controller = std::nullopt;
+    // Contract defaults, shown while no Controller supplies the HUD Channel. Live values never
+    // enter a publication.
+    std::optional<PersistableValue> hud_defaults = std::nullopt;
     bool operator==(const PresentationMountedLayout&) const = default;
 };
 

@@ -350,6 +350,7 @@ RuntimeLayoutManager::PublicationDraft::mount(RuntimeLayoutMountRequest request)
         .composition_group = request.composition_group,
         .publication_revision = request.publication_revision,
         .room_geometry = std::move(request.room_geometry),
+        .hud_values = std::move(request.hud_values),
     });
     m_next_instance_id = m_next_instance_id == std::numeric_limits<std::uint64_t>::max()
                              ? 0
@@ -405,6 +406,7 @@ RuntimeLayoutManager::PublicationDraft::update(core::MountedLayoutInstanceId id,
         .composition_group = request.composition_group,
         .publication_revision = request.publication_revision,
         .room_geometry = std::move(request.room_geometry),
+        .hud_values = std::move(request.hud_values),
     };
     m_changed = true;
     return UpdateResult::success();
@@ -616,6 +618,22 @@ RuntimeLayoutInputPolicyEvaluation RuntimeLayoutManager::evaluate_input_policy()
                             : GameplayInputDisposition::BlockedByLayout,
             .governing_instance = governing->mounted.instance,
             .governing_mode = mode};
+}
+
+bool RuntimeLayoutManager::has_input_authority(
+    core::LayoutMountOccurrenceId occurrence) const noexcept
+{
+    const auto layout =
+        std::ranges::find(m_mounted_layouts, occurrence, &RuntimeMountedLayout::occurrence);
+    if (layout == m_mounted_layouts.end() ||
+        layout->mounted.policy.visibility != core::LayoutVisibility::Visible ||
+        layout->mounted.policy.input == core::LayoutInputMode::None)
+        return false;
+    const auto policy = evaluate_input_policy();
+    if (policy.gameplay == GameplayInputDisposition::Eligible)
+        return true;
+    const auto* governing = policy.governing_instance ? find(*policy.governing_instance) : nullptr;
+    return governing && !ordered_before(*layout, *governing);
 }
 
 std::optional<RuntimeLayoutDismissal> RuntimeLayoutManager::escape_dismissal_target() const noexcept

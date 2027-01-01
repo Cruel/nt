@@ -2405,13 +2405,16 @@ std::optional<StageControllerAttachment> stage_controller(Decoder& decoder, cons
 {
     if (!decoder.object(value, path,
                         {"script", "clock", "fixedStepMs", "escapeBehavior", "maxTransientNodes",
-                         "activityContract", "dependencies", "inferredDependencies",
+                         "hudLayout", "activityContract", "dependencies", "inferredDependencies",
                          "requiresSpatial3D"}))
         return std::nullopt;
     const auto script = reference_field<ScriptId>(decoder, value, path, "script", "script", true);
     if (!script)
         return std::nullopt;
     StageControllerAttachment result{*script};
+    if (field(value, "hudLayout"))
+        result.hud_layout =
+            reference_field<LayoutId>(decoder, value, path, "hudLayout", "layout", true);
     if (const auto* clock = field(value, "clock"))
         result.clock = decoder
                            .enumeration<LayoutClockDomain>(

@@ -800,6 +800,12 @@
           "description": "Clears an explicit Layout State Slot back to its default."
         },
         {
+          "name": "hud_connected",
+          "params": [],
+          "returnConvention": "direct",
+          "description": "Whether a live Stage Controller currently supplies this Mount's HUD Channel."
+        },
+        {
           "name": "dismiss",
           "params": [],
           "returnConvention": "ui_boolean",
@@ -5494,7 +5500,7 @@
             "GameplayLayoutEvent",
             "Tooling"
           ],
-          "description": "Mounts or replaces a stable owner-scoped custom Layout instance.",
+          "description": "Mounts or replaces a stable owner-scoped custom Layout instance. The option `hud = { mount = { owner, slot_id | stage_id }, node = \"path\" }` connects its HUD Channel to a public Stage Controller.",
           "capabilityGroup": "Presentation"
         },
         {
@@ -9990,6 +9996,36 @@
             "GameplayLayoutEvent"
           ],
           "description": "Navigates via the unique actionable Exit to a Map Location."
+        },
+        {
+          "name": "Game.ui.send_stage_event",
+          "kind": "function",
+          "vm": "frontend",
+          "binding": "live",
+          "access": "layout_ui",
+          "yields": false,
+          "returnConvention": "ui_boolean",
+          "params": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "payload",
+              "type": "table",
+              "optional": true
+            }
+          ],
+          "returns": [
+            {
+              "name": "ok",
+              "type": "boolean"
+            }
+          ],
+          "profiles": [
+            "GameplayLayoutEvent"
+          ],
+          "description": "Queues a declared HUD event for the Stage Controller connected to this Mount. Returns `false` when disconnected, invalid or when 64 events are already waiting."
         },
         {
           "name": "Game.ui.toggle_interactable",

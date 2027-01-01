@@ -4031,6 +4031,13 @@ jsoncons::json encode_presentation_records(const CompiledProject& project, const
             encoded.insert_or_assign("inputs", std::move(inputs));
         if (!connected_signals.empty())
             encoded.insert_or_assign("connectedSignals", std::move(connected_signals));
+        if (value.hud_controller)
+            encoded.insert_or_assign(
+                "hudController",
+                jsoncons::json::object(
+                    {{"owner", encode_presentation_owner(value.hud_controller->owner)},
+                     {"slot", value.hud_controller->slot.text()},
+                     {"address", encode_stage_address(value.hud_controller->address)}}));
         layouts.push_back(std::move(encoded));
     }
 
@@ -4603,7 +4610,7 @@ decode_presentation_records(Decoder& d, const jsoncons::json& value, std::string
                        const std::string& entry_pointer) -> std::optional<SavedMountedLayout> {
                       if (!d.object(entry, entry_pointer,
                                     {"key", "owner", "layout", "policy", "compositionGroup",
-                                     "inputs", "connectedSignals"}))
+                                     "inputs", "connectedSignals", "hudController"}))
                           return std::nullopt;
                       const auto* key_value = d.member(entry, "key", entry_pointer);
                       const auto* owner_value = d.member(entry, "owner", entry_pointer);
@@ -4663,6 +4670,32 @@ decode_presentation_records(Decoder& d, const jsoncons::json& value, std::string
                                   -> std::optional<LayoutSignalId> {
                                   return d.id<LayoutSignalId>(signal, signal_pointer);
                               });
+                      std::optional<SavedStageNodeKey> hud_controller;
+                      if (const auto* hud = json_access::member(entry, "hudController")) {
+                          const auto hud_pointer = child(entry_pointer, "hudController");
+                          if (!d.object(*hud, hud_pointer, {"owner", "slot", "address"}))
+                              return std::nullopt;
+                          const auto* hud_owner_value = d.member(*hud, "owner", hud_pointer);
+                          const auto* slot_value = d.member(*hud, "slot", hud_pointer);
+                          const auto* address_value = d.member(*hud, "address", hud_pointer);
+                          auto hud_owner =
+                              hud_owner_value
+                                  ? decode_presentation_owner(d, *hud_owner_value,
+                                                              child(hud_pointer, "owner"))
+                                  : std::nullopt;
+                          auto slot =
+                              slot_value
+                                  ? d.id<StageMountSlotId>(*slot_value, child(hud_pointer, "slot"))
+                                  : std::nullopt;
+                          auto address = address_value
+                                             ? decode_stage_address(d, *address_value,
+                                                                    child(hud_pointer, "address"))
+                                             : std::nullopt;
+                          if (!hud_owner || !slot || !address)
+                              return std::nullopt;
+                          hud_controller = SavedStageNodeKey{std::move(*hud_owner),
+                                                             std::move(*slot), std::move(*address)};
+                      }
                       return key && owner && layout && policy && group && inputs && signals
                                  ? std::optional<SavedMountedLayout>{{std::move(*key),
                                                                       std::move(*owner),
@@ -4671,7 +4704,8 @@ decode_presentation_records(Decoder& d, const jsoncons::json& value, std::string
                                                                       std::move(
                                                                           policy->scale_overrides),
                                                                       *group, std::move(*inputs),
-                                                                      std::move(*signals)}}
+                                                                      std::move(*signals),
+                                                                      std::move(hud_controller)}}
                                  : std::nullopt;
                   })
             : std::nullopt;

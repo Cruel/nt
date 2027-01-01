@@ -2016,6 +2016,39 @@ TEST_CASE("Compiled Composition contracts decode and reject private overrides", 
     }));
 }
 
+TEST_CASE("A Controller hudLayout is a validated, packaged Layout dependency",
+          "[spatial][stage][controller]")
+{
+    auto document = fixture("resources");
+    document["stages"].push_back(noveltea::core::json_access::parse(R"({
+      "id":"controller-stage","space":"canvas-2d","nodes":[{"id":"root","controller":{
+        "script":{"kind":"script","id":"inline-module"},
+        "hudLayout":{"kind":"layout","id":"hud-assets"}}}]})")
+                                     .value());
+    auto& layout = *path_member(document, {"resources", "layouts", "0"});
+    REQUIRE(layout["id"] == "hud-assets");
+    document["settings"]["systemLayouts"][0]["layout"] = nullptr;
+    const auto hud = noveltea::core::json_access::parse(R"({"inputs":[],"signals":[],"state":null,
+      "hud":{"events":[],"fields":[{"id":"label","shape":{"type":"string","nullable":false,
+        "hasDefault":true,"defaultValue":""}}]}})")
+                         .value();
+    layout["contract"] = hud;
+    auto project = decode_compiled_project(document);
+    REQUIRE(project);
+    const auto& resources = project.value().feature_contract()->package_inclusion().resources;
+    CHECK(resources.contains(LayoutId::create("hud-assets").value()));
+    CHECK(resources.contains(AssetId::create("image-main").value()));
+
+    auto missing = document;
+    missing["stages"][missing["stages"].size() - 1]["nodes"][0]["controller"]["hudLayout"]["id"] =
+        "absent";
+    CHECK_FALSE(decode_compiled_project(missing));
+    (*path_member(document, {"resources", "layouts", "0"}))["contract"]["hud"] = nullptr;
+    const auto plain = decode_compiled_project(document);
+    REQUIRE_FALSE(plain);
+    CHECK(has_code(plain.error(), "stage.hud_layout_without_contract"));
+}
+
 TEST_CASE("Compiled Controller resources reject absent and wrong-kind dependencies",
           "[spatial][stage][controller]")
 {

@@ -307,6 +307,9 @@ public:
         return m_dependencies.host_values;
     }
 
+    // Call once per frame before RuntimeUI updates, so a frame's writes reach it as one snapshot.
+    void publish_layout_huds();
+
     void bind_layout_realizer(LayoutRealizationSink* layout_realizer) noexcept
     {
         m_dependencies.layout_realizer = layout_realizer;
@@ -451,6 +454,12 @@ private:
     [[nodiscard]] bool dispatch_runtime_ui_layout_event(
         GameSessionGeneration generation, core::MountedLayoutOwner owner,
         const std::function<bool()>& dispatch, RuntimeUiLayoutEventCapture* capture = nullptr);
+    void refresh_hud_mounts();
+    [[nodiscard]] bool admits_stage_event(core::LayoutMountOccurrenceId sender,
+                                          core::StageOccurrenceId receiver);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    submit_stage_event(GameSessionGeneration generation, core::LayoutMountOccurrenceId sender,
+                       std::string name, core::PersistableValue payload);
     void deliver_runtime_ui_events(std::span<const runtime::RuntimeEvent> events);
     void refresh_profile_projection();
     [[nodiscard]] core::Result<std::unique_ptr<runtime::RuntimeSessionCandidate>, core::Diagnostics>
@@ -536,6 +545,14 @@ private:
     bool m_shutdown = false;
     std::pair<std::uint32_t, std::uint32_t> m_stage_controller_work_counts{};
     std::unique_ptr<StageControllerHost> m_stage_controllers;
+    struct HudMount {
+        core::LayoutMountOccurrenceId sender;
+        core::StageOccurrenceId receiver;
+    };
+    std::vector<HudMount> m_hud_mounts;
+    std::optional<std::pair<GameSessionGeneration, runtime::RuntimePublicationRevision>>
+        m_hud_mounts_source;
+    bool m_huds_published = false;
     std::unique_ptr<script::ScriptRuntime> m_project_scripts;
     std::unique_ptr<RunningGamePresentationPort> m_running_game_presentation_port;
     std::unique_ptr<runtime::RunningGame> m_running_game;

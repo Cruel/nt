@@ -399,6 +399,7 @@ struct SavedMountedLayout {
     PresentationCompositionGroup composition_group = PresentationCompositionGroup::Interface;
     std::vector<LayoutInputAssignment> inputs;
     std::vector<LayoutSignalId> connected_signals;
+    std::optional<SavedStageNodeKey> hud_controller = std::nullopt;
 };
 
 struct SavedVisitLayoutStateOwner {

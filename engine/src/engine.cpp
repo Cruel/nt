@@ -5566,6 +5566,7 @@ void Engine::Impl::render()
                  m_preview_host.focused_content_owner().kind != host::FocusedContentKind::None)
             ? host::VnPlaybackFrame{}
             : m_game_host.vn_playback_frame();
+    m_game_host.publish_layout_huds();
     m_runtime_ui.begin_frame(
         clocks,
         !m_static_focused_preview &&

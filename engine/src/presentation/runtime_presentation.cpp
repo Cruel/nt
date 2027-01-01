@@ -16,6 +16,12 @@
 
 namespace noveltea::core {
 namespace {
+std::optional<PersistableValue> hud_defaults(const compiled::LayoutResource& layout)
+{
+    return layout.contract.hud ? std::optional{layout_hud_defaults(*layout.contract.hud)}
+                               : std::nullopt;
+}
+
 Diagnostic unresolved(std::string family, const std::string& id)
 {
     return Diagnostic{.code = "presentation.unresolved_reference",
@@ -2654,7 +2660,8 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
             mount.key, mount.owner, mount.layout, mount.policy, mount.scale_overrides,
             mount.composition_group, mount.occurrence, std::move(*inputs.value_if()),
             mount.connected_signals, layout_definition->contract.state, std::move(state_values),
-            std::move(material_textures), mount.trigger_context, std::nullopt});
+            std::move(material_textures), mount.trigger_context, std::nullopt, false,
+            mount.hud_controller, hud_defaults(*layout_definition)});
         if (const auto* placement_key = std::get_if<RoomPlacementLayoutMountKey>(&mount.key);
             placement_key != nullptr && result.camera) {
             const compiled::RoomPlacementRef placement_ref{placement_key->room,
@@ -2700,7 +2707,10 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
                                       {},
                                       {},
                                       std::nullopt,
-                                      std::nullopt});
+                                      std::nullopt,
+                                      false,
+                                      std::nullopt,
+                                      hud_defaults(*layout_definition)});
     }
 
     const auto* visible_dialogue = presented_dialogue_frame(state.flow_stack());

@@ -1,4 +1,5 @@
 #include "ui/rmlui/runtime_ui_action_gateway.hpp"
+#include "script/lua/lua_binding_helpers.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -221,6 +222,28 @@ void RuntimeUiActionGateway::bind_layout_gameplay_admission(std::function<bool()
 void RuntimeUiActionGateway::bind_continue_handler(std::function<std::optional<bool>()> handler)
 {
     m_continue_handler = std::move(handler);
+}
+
+void RuntimeUiActionGateway::bind_stage_event_sender(
+    std::function<std::optional<core::LayoutMountOccurrenceId>()> sender)
+{
+    m_stage_event_sender = std::move(sender);
+}
+
+bool RuntimeUiActionGateway::send_stage_event(std::string name, core::PersistableValue payload)
+{
+    if (m_static_initialization_failure)
+        return invalid("runtime_ui.static_stage_event_denied",
+                       "Static Layout initialization cannot send Stage events");
+    const auto sender = m_stage_event_sender ? m_stage_event_sender() : std::nullopt;
+    if (!sender || !m_input_sink)
+        return invalid("layout.hud_disconnected",
+                       "HUD event '" + name + "' has no connected Controller");
+    auto queued = m_input_sink->submit_stage_event(*sender, std::move(name), std::move(payload));
+    if (queued)
+        return true;
+    core::append_diagnostics(m_diagnostics, std::move(queued).error());
+    return false;
 }
 
 void RuntimeUiActionGateway::bind_vn_control_handler(std::function<bool(std::string_view)> handler)
@@ -1147,6 +1170,17 @@ void RuntimeUiActionGateway::install_lua_api()
         return action_rebind_command_builder(std::move(text));
     });
     ui.set_function("cancel_command_builder", [this]() { return action_cancel_command_builder(); });
+    ui.set_function("send_stage_event", [this](std::string name, sol::object payload) {
+        if (!payload.valid() || payload == sol::lua_nil)
+            return send_stage_event(std::move(name),
+                                    core::PersistableValue{core::PersistableValue::Object{}});
+        payload.push();
+        auto value = script::detail::persistable_value_at(m_lua_state, -1);
+        lua_pop(m_lua_state, 1);
+        return value ? send_stage_event(std::move(name), std::move(*value.value_if()))
+                     : invalid("layout.hud_type_mismatch",
+                               "HUD event payload: " + value.error().front().message);
+    });
     game["ui"] = std::move(ui);
 }
 

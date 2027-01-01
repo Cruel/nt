@@ -616,6 +616,8 @@ struct StageControllerAttachment {
     std::uint32_t max_transient_nodes = default_stage_controller_transient_nodes;
     std::optional<StageActivityContract> activity_contract = std::nullopt;
     StageControllerDependencies dependencies = {};
+    // Declares the HUD Channel contract this Controller supplies. Never mounts UI by itself.
+    std::optional<LayoutId> hud_layout = std::nullopt;
     // Certified compiler evidence; assets here are specifically Image Assets.
     StageControllerDependencies inferred_dependencies = {};
     bool requires_spatial_3d = false;

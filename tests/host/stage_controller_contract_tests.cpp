@@ -19,6 +19,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <set>
 #include <string>
@@ -63,6 +64,38 @@ void add_module(jsoncons::json& project, const std::string& id, const std::strin
     project["resources"]["scripts"].push_back(jsoncons::json::object(
         {{"id", id},
          {"source", jsoncons::json::object({{"kind", "inline-lua"}, {"source", source}})}}));
+}
+
+// An inline Layout whose HUD Channel has `label`, `tags` and `big` fields and a `ping` event.
+void add_hud_layout(jsoncons::json& project, const std::string& id)
+{
+    auto layout = core::json_access::parse(R"json({
+      "kind":"document","dependencies":{"data":[],"fonts":[],"images":[],"materials":[],
+        "scripts":[],"stylesheets":[]},
+      "mount":{"defaultParent":"nt-layout-preview-mount","scopedStyles":true},
+      "scalePolicy":{"text":"inherit","ui":"inherit"},
+      "script":{"enabled":false,"namespace":null},"target":"default-ui",
+      "lua":{"kind":"inline","text":""},"rcss":{"kind":"inline","text":""},
+      "rml":{"kind":"inline","text":"<rml><body/></rml>"},
+      "contract":{"inputs":[],"signals":[],"state":null,"hud":{
+        "fields":[
+          {"id":"label","shape":{"type":"string","nullable":false,"hasDefault":true,
+                                 "defaultValue":"none"}},
+          {"id":"tags","shape":{"type":"array","nullable":false,"hasDefault":true,
+             "defaultValue":[],"items":{"type":"string","nullable":false,"hasDefault":false,
+                                        "defaultValue":null}}},
+          {"id":"big","shape":{"type":"string","nullable":false,"hasDefault":true,
+                               "defaultValue":""}}],
+        "events":[{"id":"ping","fields":[
+          {"id":"value","required":true,"shape":{"type":"any","nullable":true,
+             "hasDefault":false,"defaultValue":null}},
+          {"id":"tags","required":false,"shape":{"type":"array","nullable":false,
+             "hasDefault":false,"defaultValue":null,"items":{"type":"string","nullable":false,
+                                        "hasDefault":false,"defaultValue":null}}}]}]}}
+    })json")
+                      .value();
+    layout["id"] = id;
+    project["resources"]["layouts"].push_back(std::move(layout));
 }
 
 std::set<std::string> method_names(const jsoncons::json& methods)
@@ -1229,6 +1262,9 @@ TEST_CASE("Stage Controller lifecycle export dispatch matches the contract",
 
     ControllerStage fixture("controller");
     add_module(fixture.document, "controller", module);
+    add_hud_layout(fixture.document, "hud");
+    fixture.document["stages"][0]["nodes"][0]["children"][0]["controller"]["hudLayout"] =
+        jsoncons::json::object({{"kind", "layout"}, {"id", "hud"}});
     Harness harness(fixture.document);
     assets::AssetManager sources;
     std::vector<std::string> callbacks;
@@ -1252,6 +1288,15 @@ TEST_CASE("Stage Controller lifecycle export dispatch matches the contract",
     for (const auto& diagnostic : frame.diagnostics)
         UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
     REQUIRE(frame.diagnostics.empty());
+
+    REQUIRE(host.queue_ui_event(child.occurrence, core::LayoutMountOccurrenceId::from_number(1),
+                                "ping",
+                                core::PersistableValue{core::PersistableValue::Object{
+                                    {"value", core::PersistableValue{true}}}}));
+    tick = clock.advance(0.020, false, false);
+    REQUIRE(tick);
+    CHECK(
+        host.advance(snapshot, tick.value(), harness.issuer(), samples, false).diagnostics.empty());
 
     samples.controllers = host.samples();
     const auto key_down = host.route_key(snapshot, core::StageControllerKey::Right, true, false,
@@ -1812,6 +1857,130 @@ TEST_CASE("Stage Controller pointer lock has one eligible owner and never return
     REQUIRE(tick);
     (void)host.advance(occurrences.snapshot(), tick.value(), harness.issuer(), samples);
     CHECK(host.pointer_lock_state() == State::Released);
+}
+
+TEST_CASE("Stage Controller HUD writes are atomic and UI events keep their order",
+          "[stage-controller-contract]")
+{
+    ControllerStage fixture("controller");
+    add_hud_layout(fixture.document, "hud");
+    fixture.document["stages"][0]["nodes"][0]["children"][0]["controller"]["hudLayout"] =
+        jsoncons::json::object({{"kind", "layout"}, {"id", "hud"}});
+    add_module(fixture.document, "controller", R"(
+        local function code(ok, err) return ok and 'ok' or err end
+        return {
+          on_mount = function(ctx)
+            print('H:' .. code(ctx:set_hud_value('label', 'one')))
+            print('H:' .. code(ctx:patch_hud({label = 'lost', missing = 1})))
+            print('H:' .. code(ctx:patch_hud({label = 'lost', tags = {1}})))
+            print('H:' .. code(ctx:patch_hud({label = 'lost', big = string.rep('x', 65536)})))
+            print('H:' .. code(ctx:patch_hud({tags = {'a'}})))
+          end,
+          on_update = function(ctx) print('H:update') end,
+          on_ui_event = function(ctx, name, payload)
+            local value = payload.value
+            if value == Data.null then value = 'null' end
+            if type(value) == 'number' then value = math.type(value) .. value end
+            print('H:' .. name .. ':' .. tostring(value) ..
+                  (payload.tags and #payload.tags or ''))
+            assert(ctx:set_hud_value('label', 'event'))
+            assert(ctx:set_hud_value('tags', {}))
+            if value == 'boom' then error('deliberate') end
+          end,
+        }
+    )");
+    Harness harness(fixture.document);
+    assets::AssetManager sources;
+    std::vector<std::string> log;
+    StageControllerHost host;
+    REQUIRE(
+        host.initialize(harness.project(), sources, [&](const script::ScriptDebugMessage& message) {
+            if (message.message.starts_with("H:"))
+                log.push_back(message.message.substr(2));
+        }));
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(*harness.project().spatial(),
+                                  {controller_mount(harness.state(), fixture.stage_id)}));
+    const auto snapshot = occurrences.snapshot();
+    const auto receiver = find_node(snapshot, "child").occurrence;
+    const auto sender = core::LayoutMountOccurrenceId::from_number(4);
+    const auto stale = core::LayoutMountOccurrenceId::from_number(5);
+    host.set_ui_event_admission(
+        [&](core::LayoutMountOccurrenceId from, core::StageOccurrenceId to) {
+            return from == sender && to == receiver;
+        });
+    core::RuntimeClock clock;
+    const auto step = [&](bool paused = false) {
+        auto tick = clock.advance(0.005, paused, false);
+        REQUIRE(tick);
+        return host.advance(snapshot, tick.value(), harness.issuer(), {}).diagnostics.size();
+    };
+    const auto send = [&](core::PersistableValue value,
+                          std::optional<core::LayoutMountOccurrenceId> from = {}) {
+        const auto result = host.queue_ui_event(
+            receiver, from.value_or(sender), "ping",
+            core::PersistableValue{core::PersistableValue::Object{{"value", std::move(value)}}});
+        return result ? std::string("ok") : result.error().front().code;
+    };
+    const auto field = [&](std::size_t index) {
+        const auto* values = host.hud_values(receiver);
+        REQUIRE(values);
+        return std::get<core::PersistableValue::Object>(values->value).at(index).second;
+    };
+    using Value = core::PersistableValue;
+    using Log = std::vector<std::string>;
+    const auto take = [&] { return std::exchange(log, {}); };
+
+    CHECK(host.hud_values(receiver) == nullptr);
+    CHECK(send(Value{true}) == "layout.hud_disconnected");
+    REQUIRE(step() == 0);
+    CHECK(take() == Log{"ok", "layout.hud_unknown_field", "layout.hud_type_mismatch",
+                        "layout.hud_snapshot_bytes_exceeded", "ok", "update"});
+    CHECK(field(0) == Value{std::string("one")});
+    CHECK(field(1) == Value{Value::Array{Value{std::string("a")}}});
+
+    // Invalid events never enter the queue. Payload bytes: 4 + 4 + "value" + 4 + text.
+    CHECK(send(Value{std::string(8192 - 17, 'x')}) == "ok");
+    CHECK(send(Value{std::string(8192 - 16, 'x')}) == "layout.hud_event_bytes_exceeded");
+    CHECK_FALSE(host.queue_ui_event(receiver, sender, "other", Value{Value::Object{}}));
+    CHECK_FALSE(host.queue_ui_event(receiver, sender, "ping", Value{Value::Object{}}));
+    REQUIRE(step() == 0);
+    take();
+
+    // A paused clock holds events and values. A stale sender is dropped, never redirected.
+    CHECK(send(Value{std::numeric_limits<std::int64_t>::min()}) == "ok");
+    CHECK(send(Value{std::string("dropped")}, stale) == "ok");
+    CHECK(send(Value{-0.1}) == "ok");
+    CHECK(send(Value{std::monostate{}}) == "ok");
+    CHECK(send(Value{std::string("a\"\n\0b", 5)}) == "ok");
+    CHECK(host.queue_ui_event(
+        receiver, sender, "ping",
+        Value{Value::Object{{"tags", Value{Value::Object{}}}, {"value", Value{true}}}}));
+    REQUIRE(step(true) == 0);
+    CHECK(take().empty());
+    CHECK(field(0) == Value{std::string("event")});
+    REQUIRE(step() == 0);
+    CHECK(take() == Log{"ping:integer-9223372036854775808", "ping:float-0.1", "ping:null",
+                        std::string("ping:a\"\n\0b", 10), "ping:true0", "update"});
+    CHECK(field(1) == Value{Value::Array{}});
+
+    // The 65th pending event is rejected and the first 64 survive.
+    for (int index = 0; index < 64; ++index)
+        REQUIRE(send(Value{std::int64_t{index}}) == "ok");
+    CHECK(send(Value{true}) == "layout.hud_event_queue_full");
+    REQUIRE(step() == 0);
+    const auto delivered = take();
+    REQUIRE(delivered.size() == 65);
+    CHECK(delivered.front() == "ping:integer0");
+    CHECK(delivered[63] == "ping:integer63");
+
+    // A fault discards its own writes, its remaining queue and the connection.
+    CHECK(send(Value{std::string("boom")}) == "ok");
+    CHECK(send(Value{std::string("after")}) == "ok");
+    CHECK(step() == 1);
+    CHECK(take() == Log{"ping:boom"});
+    CHECK(host.hud_values(receiver) == nullptr);
+    CHECK(send(Value{true}) == "layout.hud_disconnected");
 }
 
 } // namespace noveltea::host

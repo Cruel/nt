@@ -1066,6 +1066,56 @@ TEST_CASE("native project validation rejects unknown Controller action literals"
     CHECK(declared["valid"] == true);
 }
 
+TEST_CASE("native project validation checks Controller HUD Layouts and literal fields",
+          "[stage][controller][layout]")
+{
+    Copy project("tests/projects/spatial-reference-f");
+    const auto stage = project.root / "records/stages/compass.yaml";
+    const auto layout = project.root / "records/layouts/ui-probe/layout.yaml";
+    const auto script = project.root / "scripts/compass.lua";
+    auto text = read(stage);
+    const std::string attachment = "        script: compass\n";
+    REQUIRE(text.find(attachment) != std::string::npos);
+    text.insert(text.find(attachment) + attachment.size(), "        hudLayout: ui-probe\n");
+    const auto source = read(script);
+    const auto use = [&](std::string_view calls) {
+        write(script, "local function probe(ctx, name)\n  ctx:set_hud_value(name, 1)\n" +
+                          std::string(calls) + "end\n" + source);
+    };
+    const auto validate = [&] {
+        auto result =
+            disk_validate(project.root, "project-validate",
+                          jsoncons::json::object({{"includeFontCoverageInputs", true},
+                                                  {"compactValidationResponse", true},
+                                                  {"finalizeSourceGenerationProof", true}}));
+        REQUIRE(noveltea::core::json_access::value_or(result, "ok", false));
+        return result;
+    };
+    const auto reports = [&](std::string_view message) {
+        return noveltea::core::json_access::dump(validate()).find(message) != std::string::npos;
+    };
+    use("  ctx:set_hud_value('heading', 1)\n");
+    CHECK(reports("HUD field 'heading' requires a hudLayout on the Controller"));
+    write(stage, text);
+    CHECK(reports("HUD field 'heading' is not declared by the Controller's hudLayout"));
+    use("");
+    const auto undeclared = validate();
+    INFO(noveltea::core::json_access::dump(undeclared));
+    CHECK(undeclared["valid"] == false);
+    write(layout, read(layout) + R"(  contract:
+    hud:
+      fields:
+        heading: {type: integer, nullable: false, defaultValue: 0}
+      events: {}
+)");
+    use("  ctx:set_hud_value('heading', 1)\n  ctx:patch_hud({heading = 2, ['heading'] = 3})\n");
+    const auto valid = validate();
+    INFO(noveltea::core::json_access::dump(valid));
+    CHECK(valid["valid"] == true);
+    use("  ctx:patch_hud({heading = 2, ['speed'] = 3})\n");
+    CHECK(reports("HUD field 'speed' is not declared by the Controller's hudLayout"));
+}
+
 TEST_CASE("Group bounds, child clips and Color Matrices enter the Save Contract sparsely",
           "[blend-mode][compositing]")
 {

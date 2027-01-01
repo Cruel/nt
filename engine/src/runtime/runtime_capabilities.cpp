@@ -939,6 +939,17 @@ RuntimeCapabilitySet::mounted_stage(const core::StageMountKey& key) const
         [&](const RuntimeCommandGateway* gateway) { return gateway->mounted_stage(key); });
 }
 
+core::Result<core::StageNodeKey, core::Diagnostics>
+RuntimeCapabilitySet::resolve_hud_controller(const StageMountSelector& mount,
+                                             const core::StageNodePath& path,
+                                             const core::LayoutId& layout) const
+{
+    return invoke_checked(require_query(RuntimeCapabilityGroup::Presentation, "HUD connection"),
+                          [&](const RuntimeCommandGateway* gateway) {
+                              return gateway->resolve_hud_controller(mount, path, layout);
+                          });
+}
+
 core::Result<core::StageNodePath, core::Diagnostics>
 RuntimeCapabilitySet::stage_camera(const StageMountSelector& mount,
                                    const std::optional<core::StageOutputId>& output) const

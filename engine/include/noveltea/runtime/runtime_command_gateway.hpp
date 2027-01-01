@@ -457,6 +457,11 @@ public:
     // when the mount is stale, unpublished or out of reach of the running Flow.
     [[nodiscard]] core::Result<core::StageMountKey, core::Diagnostics>
     resolve_stage_mount(const StageMountSelector& selector) const;
+    // The public Controller Node behind a HUD connection. Reads desired state, so a Stage whose
+    // first publication is still pending already counts as mounted.
+    [[nodiscard]] core::Result<core::StageNodeKey, core::Diagnostics>
+    resolve_hud_controller(const StageMountSelector& selector, const core::StageNodePath& path,
+                           const core::LayoutId& layout) const;
     // The latest committed publication: resolved values with their saved overrides, without queued
     // commands, unfinished easing, motion, Controllers or Reactive Drivers.
     [[nodiscard]] core::Result<core::StageNodePath, core::Diagnostics>

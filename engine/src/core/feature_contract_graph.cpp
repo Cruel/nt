@@ -95,6 +95,8 @@ void append_controller_dependencies(std::set<FeatureDependency>& edges,
         append(dependencies->audio);
         append(dependencies->stages);
     }
+    if (controller.hud_layout)
+        edges.insert(*controller.hud_layout);
     if (controller.activity_contract)
         for (const auto& [name, type] : controller.activity_contract->inputs)
             append(type.allowed_styles);

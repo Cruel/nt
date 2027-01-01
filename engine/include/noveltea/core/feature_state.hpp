@@ -10,6 +10,7 @@
 #include "noveltea/core/presentation_contracts.hpp"
 #include "noveltea/core/presentation_keys.hpp"
 #include "noveltea/core/spatial_math.hpp"
+#include "noveltea/core/stage_node_key.hpp"
 
 #include <chrono>
 #include <array>
@@ -364,6 +365,8 @@ struct DesiredMountedLayout {
     std::optional<TriggerContext> trigger_context = std::nullopt;
     std::optional<LayoutPresentationParent> presentation_parent = std::nullopt;
     std::optional<LayoutReplacementGroupId> replacement_group = std::nullopt;
+    // Public Controller Node of the physical Stage Mount that supplies this Mount's HUD Channel.
+    std::optional<StageNodeKey> hud_controller = std::nullopt;
     bool operator==(const DesiredMountedLayout&) const = default;
 };
 

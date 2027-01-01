@@ -350,6 +350,15 @@ public:
         profile_values = std::move(values);
     }
     std::optional<RuntimeUiProfileValues> profile_values;
+    void publish_layout_huds(std::span<const RuntimeUiHudPublication> values) override
+    {
+        huds.clear();
+        for (const auto& hud : values)
+            huds.emplace_back(hud.occurrence, *hud.values);
+        ++hud_publish_count;
+    }
+    std::vector<std::pair<core::LayoutMountOccurrenceId, core::PersistableValue>> huds;
+    std::size_t hud_publish_count = 0;
     [[nodiscard]] std::optional<std::uint64_t> layout_error_serial() const noexcept override
     {
         return profile_layout_error_serial;
@@ -4157,6 +4166,179 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
     CHECK(host.submit_runtime_input(core::StopRuntimeInput{}).accepted());
     CHECK(host.stage_controller_samples().empty());
     CHECK_FALSE(host.has_stage_controller_cursor_requests());
+}
+
+TEST_CASE("GameHost connects HUD Mounts to their Controller and rechecks queued events")
+{
+    auto project = noveltea::core::json_access::parse(minimal_compiled_project_fixture()).value();
+    project["resources"]["layouts"].push_back(noveltea::core::json_access::parse(R"json({
+      "id":"compass-hud","kind":"document",
+      "dependencies":{"data":[],"fonts":[],"images":[],"materials":[],"scripts":[],"stylesheets":[]},
+      "mount":{"defaultParent":"nt-layout-preview-mount","scopedStyles":true},
+      "scalePolicy":{"text":"inherit","ui":"inherit"},
+      "script":{"enabled":false,"namespace":null},"target":"default-ui",
+      "lua":{"kind":"inline","text":""},"rcss":{"kind":"inline","text":""},
+      "rml":{"kind":"inline","text":"<rml><body/></rml>"},
+      "contract":{"inputs":[],"signals":[],"state":null,"hud":{"events":[
+          {"id":"ping","fields":[]}],"fields":[
+          {"id":"label","shape":{"type":"string","nullable":false,"hasDefault":true,
+                                 "defaultValue":"none"}}]}}
+    })json")
+                                                  .value());
+    project["stages"][0]["nodes"][0]["controller"] =
+        noveltea::core::json_access::parse(R"({"script":{"kind":"script","id":"controller"},
+            "hudLayout":{"kind":"layout","id":"compass-hud"}})")
+            .value();
+    const std::string source = R"(
+        local pings = 0
+        local function mount(id, hud)
+            assert(noveltea.layouts.mount(id, 'compass-hud', { hud = hud }))
+        end
+        return {
+            on_mount = function(ctx)
+                local here = { mount = { owner = 'active-room', slot_id = 'default' }, node = 'camera' }
+                mount('first', here)
+                mount('second', here)
+                mount('alone')
+                assert(ctx:set_hud_value('label', 'draft'))
+                assert(ctx:set_hud_value('label', 'ready'))
+            end,
+            on_ui_event = function(ctx, name)
+                pings = pings + 1
+                assert(ctx:set_hud_value('label', name .. pings))
+            end,
+        }
+    )";
+    project["resources"]["scripts"].push_back(jsoncons::json::object(
+        {{"id", "controller"},
+         {"source", jsoncons::json::object({{"kind", "inline-lua"}, {"source", source}})}}));
+    const auto fixture = noveltea::core::json_access::dump(project);
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    project_assets->add("hud.json", assets::AssetBytes(fixture.begin(), fixture.end()),
+                        "game-host-hud-test");
+    assets::AssetManager assets;
+    assets.mount("project", project_assets);
+    // The document host a real game binds; here it only accepts the candidate set.
+    class AcceptingDocuments final : public presentation::RuntimeLayoutDocumentHost {
+    public:
+        core::Result<void, core::Diagnostics>
+        reconcile_layouts(const std::vector<presentation::RuntimeMountedLayout>&,
+                          const presentation::LayoutPublicationAdmission& admit) override
+        {
+            return admit ? admit() : core::Result<void, core::Diagnostics>::success();
+        }
+    } documents;
+    FakeScriptInvocationPort scripts;
+    script::ScriptRuntime script_certifier;
+    REQUIRE(script_certifier.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    FakeRuntimeUiHost runtime_ui;
+    FakeLayoutRealizer layout_realizer;
+    AudioSystem audio;
+    core::RuntimeClock runtime_clock;
+    GameHostHostValues host_values;
+    FakeSystemLayoutHost system_layout_host;
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = runtime_ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = runtime_clock,
+                   .host_values = host_values,
+                   .system_layout_host = system_layout_host,
+                   .script_certifier = script_certifier});
+    GameHostLoadHooks hooks;
+    hooks.prepare_candidate = [](const runtime::RunningGame&, const runtime::RuntimePublication&,
+                                 const assets::AssetManager&) {
+        return core::Result<void, core::Diagnostics>::success();
+    };
+    REQUIRE(host.load_compiled_project({.logical_path = "project:/hud.json",
+                                        .runtime_locale = "en",
+                                        .load_title_screen = false,
+                                        .stop_runtime_after_load = false},
+                                       hooks));
+    REQUIRE(host.submit_runtime_input(core::BeginPlaybackInput{}).accepted());
+    const auto frame = [&](bool paused = false) {
+        auto clock = runtime_clock.advance(0.016, paused, false);
+        REQUIRE(clock);
+        CHECK(host.advance({.frame_clock = clock.value()}));
+        host.publish_layout_huds();
+    };
+    host.publish_layout_huds();
+    CHECK(runtime_ui.hud_publish_count == 0);
+    frame();
+    for (const auto& diagnostic : host.runtime_diagnostics())
+        UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+    REQUIRE(host.runtime_diagnostics().empty());
+
+    auto& layouts = host.runtime_layouts();
+    layouts.bind_document_host(&documents);
+    std::map<std::string, core::LayoutMountOccurrenceId> occurrences;
+    for (const auto& layout : host.runtime_publication()->presentation.layouts) {
+        const auto* key = std::get_if<core::ScopedLayoutMountKey>(&layout.key);
+        if (!key)
+            continue;
+        REQUIRE(layout.occurrence);
+        occurrences.emplace(key->instance.text(), *layout.occurrence);
+        presentation::RuntimeLayoutMountRequest request;
+        request.layout_id = layout.layout.text();
+        request.occurrence = layout.occurrence;
+        REQUIRE(layouts.mount(std::move(request)));
+    }
+    REQUIRE(occurrences.size() == 3);
+    const auto first = occurrences.at("first");
+    const auto second = occurrences.at("second");
+    const auto label = [](std::string text) {
+        return core::PersistableValue{
+            core::PersistableValue::Object{{"label", core::PersistableValue{std::move(text)}}}};
+    };
+    const auto send = [&](core::LayoutMountOccurrenceId sender) {
+        const auto sent = runtime_ui.input_sink->submit_stage_event(
+            sender, "ping", core::PersistableValue{core::PersistableValue::Object{}});
+        return sent ? std::string("ok") : sent.error().front().code;
+    };
+
+    // Both writes reach RuntimeUI as one snapshot, before it updates.
+    REQUIRE(runtime_ui.huds.size() == 2);
+    CHECK(runtime_ui.huds[0] == std::pair{first, label("ready")});
+    CHECK(runtime_ui.huds[1] == std::pair{second, label("ready")});
+    CHECK(send(occurrences.at("alone")) == "layout.hud_disconnected");
+    CHECK(send(second) == "ok");
+    CHECK(runtime_ui.huds[0].second == label("ready"));
+    frame();
+    CHECK(runtime_ui.huds[0].second == label("ping1"));
+
+    // A modal Layout above the sender blocks sending, and drops an event that already waits.
+    CHECK(send(first) == "ok");
+    presentation::RuntimeLayoutMountRequest modal;
+    modal.layout_id = "modal";
+    modal.policy.input = core::LayoutInputMode::Modal;
+    modal.policy.local_order = 10;
+    const auto blocker = layouts.mount(std::move(modal));
+    REQUIRE(blocker);
+    CHECK(send(first) == "layout.hud_event_input_denied");
+    frame();
+    REQUIRE(layouts.unmount(blocker.value()));
+    frame();
+    CHECK(runtime_ui.huds[0].second == label("ping1"));
+
+    // Saving leaves the live Channel alone. Loading starts it over and drops waiting events.
+    CHECK(send(first) == "ok");
+    REQUIRE(host.submit_runtime_input(core::SaveRuntimeInput{core::TypedSaveSlotId::quicksave()})
+                .accepted());
+    frame();
+    CHECK(runtime_ui.huds[0].second == label("ping2"));
+    CHECK(send(first) == "ok");
+    const auto loaded =
+        host.submit_runtime_input(core::LoadRuntimeInput{core::TypedSaveSlotId::quicksave()});
+    for (const auto& diagnostic : loaded.diagnostics)
+        UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+    REQUIRE(loaded.accepted());
+    frame();
+    frame();
+    REQUIRE(runtime_ui.huds.size() == 2);
+    CHECK(runtime_ui.huds[0].second == label("ready"));
 }
 
 TEST_CASE("Stage Controller transient input follows the live owner and pause clock")

@@ -132,7 +132,9 @@ visibility only replace. Layers 4 to 9 are never saved, except terminal values a
 and the exceptions in [Motion Track](../engine/MOTION_TRACK.md#live-realization-scene-cues-and-persistence).
 Models add their own [pose layers](../rendering/MODELS.md#pose-layers).
 
-Stage Controllers follow [ADR 0010](../adr/0010-stage-controllers-and-activities.md).
+Stage Controllers follow [ADR 0010](../adr/0010-stage-controllers-and-activities.md). A
+Controller's `hudLayout` is a Stage dependency like its script, but mounts nothing. See
+[HUD Channel connections](../ui/LAYOUT_MOUNTS.md#hud-channel-connections).
 
 ### Output names and Camera Selection
 

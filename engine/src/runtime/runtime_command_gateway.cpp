@@ -2254,10 +2254,12 @@ RuntimeCommandGateway::unique_gameplay_stage_node(const core::StageId& stage,
     return target;
 }
 
-core::Result<core::StageMountKey, core::Diagnostics>
-RuntimeCommandGateway::resolve_stage_mount(const StageMountSelector& selector) const
+namespace {
+core::Result<ModelPlaybackMount, core::Diagnostics>
+resolve_desired_stage_mount(const core::CompiledProject& project, const core::SessionState& state,
+                            const StageMountSelector& selector)
 {
-    using Result = core::Result<core::StageMountKey, core::Diagnostics>;
+    using Result = core::Result<ModelPlaybackMount, core::Diagnostics>;
     const auto unavailable = [](std::string message) {
         return Result::failure(
             gateway_error("spatial.stage_mount_unavailable", std::move(message)));
@@ -2269,37 +2271,82 @@ RuntimeCommandGateway::resolve_stage_mount(const StageMountSelector& selector) c
         const auto& [owner, slot] = std::get<StageSlotSelector>(selector);
         switch (owner) {
         case core::compiled::ScenePresentationOwner::Invocation:
-            if (auto invocation = running_stage_invocation(m_state))
+            if (auto invocation = running_stage_invocation(state))
                 target = {std::move(*invocation), slot};
             else
                 return unavailable("An invocation mount requires an active Scene or Dialogue");
             break;
         case core::compiled::ScenePresentationOwner::ActiveRoom:
-            if (const auto room = m_state.current_room_presentation_owner())
+            if (const auto room = state.current_room_presentation_owner())
                 target = {*room, slot};
             else
                 return unavailable("An active-room mount requires an active Room visit");
             break;
         case core::compiled::ScenePresentationOwner::RuntimeSession:
-            target = {m_state.session_presentation_owner(), slot};
+            target = {state.session_presentation_owner(), slot};
             break;
         }
     }
-    const auto mount =
-        m_services && target
-            ? resolve_model_playback_mount(m_project, m_state, target->owner, target->slot)
-            : std::nullopt;
+    auto mount = resolve_model_playback_mount(project, state, target->owner, target->slot);
     if (!mount)
         return unavailable("The selected Stage is not mounted");
     if (std::holds_alternative<core::ContinuousStagePresentationOwner>(mount->key.owner) &&
-        continuous_stages_isolated(m_project, m_state))
+        continuous_stages_isolated(project, state))
         return unavailable("An isolated Scene cannot reach the Current Room's continuous Stage");
+    return Result::success(std::move(*mount));
+}
+} // namespace
+
+core::Result<core::StageMountKey, core::Diagnostics>
+RuntimeCommandGateway::resolve_stage_mount(const StageMountSelector& selector) const
+{
+    using Result = core::Result<core::StageMountKey, core::Diagnostics>;
+    const auto resolved = resolve_desired_stage_mount(m_project, m_state, selector);
+    if (!resolved)
+        return Result::failure(resolved.error());
+    const auto& mount = *resolved.value_if();
+    const auto unpublished = [] {
+        return Result::failure(gateway_error("spatial.stage_mount_unavailable",
+                                             "The selected Stage mount is not published"));
+    };
+    if (!m_services)
+        return unpublished();
     const auto& snapshot = m_services->controller_stage_snapshot();
-    const auto published = std::ranges::find(snapshot.stages, mount->key, &core::MountedStage::key);
-    if (published == snapshot.stages.end() || published->stage != mount->stage ||
-        (snapshot.activity && snapshot.activity->mount == mount->key))
-        return unavailable("The selected Stage mount is not published");
-    return Result::success(mount->key);
+    const auto published = std::ranges::find(snapshot.stages, mount.key, &core::MountedStage::key);
+    if (published == snapshot.stages.end() || published->stage != mount.stage ||
+        (snapshot.activity && snapshot.activity->mount == mount.key))
+        return unpublished();
+    return Result::success(mount.key);
+}
+
+core::Result<core::StageNodeKey, core::Diagnostics>
+RuntimeCommandGateway::resolve_hud_controller(const StageMountSelector& selector,
+                                              const core::StageNodePath& path,
+                                              const core::LayoutId& layout) const
+{
+    using Result = core::Result<core::StageNodeKey, core::Diagnostics>;
+    auto resolved = resolve_desired_stage_mount(m_project, m_state, selector);
+    if (!resolved)
+        return Result::failure(resolved.error());
+    auto& mount = *resolved.value_if();
+    // An empty instance list keeps private Composition Controllers out of reach.
+    core::StageNodeKey key{mount.key, {{}, path}};
+    const auto* node = core::find_mounted_stage_node(*m_project.spatial(),
+                                                     {mount.key.slot, mount.stage}, key.address);
+    const core::StageControllerAttachment* controller = nullptr;
+    if (node)
+        for (const auto& attachment : node->attachments)
+            if (const auto* found = std::get_if<core::StageControllerAttachment>(&attachment))
+                controller = found;
+    if (!controller)
+        return Result::failure(gateway_error("runtime.hud_controller_missing",
+                                             "The path is not a public Controller Node of the "
+                                             "selected Stage"));
+    if (controller->hud_layout != layout)
+        return Result::failure(
+            gateway_error("runtime.hud_layout_mismatch",
+                          "The Controller's hudLayout does not name the mounted Layout"));
+    return Result::success(std::move(key));
 }
 
 core::Result<const core::MountedStageNode*, core::Diagnostics>

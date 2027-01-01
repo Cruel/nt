@@ -433,6 +433,7 @@ data:
         clock: unscaled
         fixedStepMs: 16
         maxTransientNodes: 128
+        hudLayout: activity-hud
         escapeBehavior: cancel-activity
         dependencies:
           assets: [sprite]
@@ -451,6 +452,9 @@ data:
     const root = record.data.nodes[0]!;
     expect(root.controller?.script).toEqual({
       $ref: { collection: 'scripts', id: 'activity-script' },
+    });
+    expect(root.controller?.hudLayout).toEqual({
+      $ref: { collection: 'layouts', id: 'activity-hud' },
     });
     expect(
       stageRecordSchema.parse(

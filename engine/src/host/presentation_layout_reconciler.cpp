@@ -121,6 +121,7 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
         std::optional<core::PresentationLayoutRoomGeometry> room_geometry;
         std::optional<core::StageOccurrenceId> surface_node = std::nullopt;
         bool dialogue_document = false;
+        std::optional<core::PersistableValue> hud_defaults = std::nullopt;
     };
 
     double camera_zoom = 1.0;
@@ -166,7 +167,8 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
              mount.composition_group,
              mount.room_geometry,
              std::nullopt,
-             mount.dialogue_document});
+             mount.dialogue_document,
+             mount.hud_defaults});
     }
     if (stage) {
         for (const auto& [node, pass] : stage->layout_surfaces) {
@@ -280,7 +282,8 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
                 existing->second.material_camera_zoom == item.material_camera_zoom &&
                 existing->second.trigger_context == item.trigger_context &&
                 existing->second.composition_group == item.composition_group &&
-                existing->second.room_geometry == item.room_geometry) {
+                existing->second.room_geometry == item.room_geometry &&
+                existing->second.hud_defaults == item.hud_defaults) {
                 auto reused = existing->second;
                 reused.key = item.key;
                 if (item.surface_node) {
@@ -314,6 +317,7 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
             request.material_camera_zoom = item.material_camera_zoom;
             request.trigger_context = item.trigger_context;
             request.room_geometry = item.room_geometry;
+            request.hud_values = item.hud_defaults;
             request.source =
                 builtin_inventory
                     ? presentation::RuntimeLayoutSource{presentation::RuntimeLayoutBuiltinSource{
@@ -352,7 +356,9 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
                                                                 item.composition_group,
                                                                 snapshot.revision,
                                                                 item.room_geometry,
-                                                                item.surface_node});
+                                                                item.surface_node,
+                                                                std::nullopt,
+                                                                item.hud_defaults});
                 continue;
             }
             if (retained_match && retained_revision != retained.end() &&
@@ -387,7 +393,9 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
                                                                 item.composition_group,
                                                                 snapshot.revision,
                                                                 item.room_geometry,
-                                                                item.surface_node});
+                                                                item.surface_node,
+                                                                std::nullopt,
+                                                                item.hud_defaults});
                 continue;
             }
 
@@ -415,7 +423,9 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
                                                             item.composition_group,
                                                             snapshot.revision,
                                                             item.room_geometry,
-                                                            item.surface_node});
+                                                            item.surface_node,
+                                                            std::nullopt,
+                                                            item.hud_defaults});
         }
 
         for (const auto& [identity, previous] : m_current) {

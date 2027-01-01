@@ -107,6 +107,20 @@ public:
         return it != m_catalog->materials.end() ? &*it : nullptr;
     }
 
+    // Null when the Layout is unknown or declares no HUD Channel.
+    [[nodiscard]] const LayoutHudContract* hud_contract(const LayoutId& id) const noexcept
+    {
+        const compiled::LayoutResource* layout = nullptr;
+        if (m_project) {
+            layout = m_project->find_layout(id);
+        } else if (m_catalog) {
+            const auto it =
+                std::ranges::find(m_catalog->layouts, id, &compiled::LayoutResource::id);
+            layout = it != m_catalog->layouts.end() ? &*it : nullptr;
+        }
+        return layout && layout->contract.hud ? &*layout->contract.hud : nullptr;
+    }
+
     [[nodiscard]] bool has_named_cursor(std::string_view name) const
     {
         if (m_project)

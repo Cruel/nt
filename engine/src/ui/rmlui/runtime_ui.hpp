@@ -134,6 +134,7 @@ public:
     void set_layout_mount_context(const std::string& id,
                                   std::optional<RuntimeUiLayoutMountContext> context,
                                   bool staged = false);
+    void publish_layout_huds(std::span<const RuntimeUiHudPublication> huds) override;
     [[nodiscard]] bool with_layout_invocation(const std::string& id,
                                               const std::function<bool()>& dispatch);
     void set_layout_cursor_image_dependencies(const std::string& id,

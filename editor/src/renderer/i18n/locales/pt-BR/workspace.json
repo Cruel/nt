@@ -395,6 +395,8 @@
     "unscaled": "Sem escala",
     "fixedStep": "Passo fixo (ms)",
     "disabledFixedStep": "Desativado",
+    "hudLayout": "Layout do HUD",
+    "noHudLayout": "Nenhum",
     "transientLimit": "Máximo de nós transitórios",
     "escape": "Comportamento de Escape",
     "shellPause": "Pausar jogo",

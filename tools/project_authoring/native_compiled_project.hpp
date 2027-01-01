@@ -37,7 +37,8 @@ pinned_controller_source_reader(const std::filesystem::path& root, const jsoncon
 void infer_stage_controller_resources(
     jsoncons::json& spatial, const jsoncons::json& scripts,
     const ControllerSourceReader& read_source = {},
-    const jsoncons::json& input_actions = jsoncons::json::object());
+    const jsoncons::json& input_actions = jsoncons::json::object(),
+    const jsoncons::json& layouts = jsoncons::json::array());
 
 // Attach pinned Asset-wide spawn metadata only for reachable Controller Model
 // declarations. Keep Model-free and unrelated Asset records unchanged.

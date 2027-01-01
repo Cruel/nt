@@ -31,6 +31,47 @@ std::string lua_literal(std::string_view value)
     return result;
 }
 
+std::string lua_value(const core::PersistableValue& value)
+{
+    return std::visit(
+        [](const auto& item) -> std::string {
+            using T = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, std::monostate>) {
+                return "Data.null";
+            } else if constexpr (std::is_same_v<T, bool>) {
+                return item ? "true" : "false";
+            } else if constexpr (std::is_same_v<T, std::int64_t>) {
+                // The minimum has no positive counterpart for Lua to negate.
+                return item == std::numeric_limits<std::int64_t>::min()
+                           ? "(-9223372036854775807-1)"
+                           : "(" + std::to_string(item) + ")";
+            } else if constexpr (std::is_same_v<T, double>) {
+                // An integer mantissa with a binary exponent is exact and has no locale separator.
+                int exponent = 0;
+                const auto mantissa =
+                    static_cast<std::int64_t>(std::ldexp(std::frexp(item, &exponent), 53));
+                char digits[17]{};
+                const auto end =
+                    std::to_chars(digits, digits + 16, mantissa < 0 ? -mantissa : mantissa, 16);
+                return std::string(std::signbit(item) ? "(-0x" : "(0x") +
+                       std::string(digits, end.ptr) + "p" + std::to_string(exponent - 53) + ")";
+            } else if constexpr (std::is_same_v<T, std::string>) {
+                return lua_literal(item);
+            } else {
+                std::string result = "{";
+                for (const auto& entry : item) {
+                    if constexpr (std::is_same_v<T, core::PersistableValue::Object>)
+                        result += "[" + lua_literal(entry.first) + "]=" + lua_value(entry.second);
+                    else
+                        result += lua_value(entry);
+                    result += ",";
+                }
+                return result + "}";
+            }
+        },
+        value.value);
+}
+
 std::string seconds(std::chrono::microseconds delta)
 {
     // Integer microseconds preserve deterministic conversion without locale.
@@ -167,6 +208,7 @@ void StageControllerHost::reset() noexcept
     m_preview_activity.reset();
     m_preview_inputs.clear();
     m_cursor_image_ready = {};
+    m_ui_event_admission = {};
     m_transients.reset();
     m_transient_admission = {};
     m_sfx = {};
@@ -350,6 +392,7 @@ std::optional<bool> StageControllerHost::invoke(
             node, attachment, "stage.controller_fault", invoked.error().message));
         return std::nullopt;
     }
+    occurrence.context->commit_hud();
     occurrence.context->flush_stage_impulses(m_stage_impulse_sink);
     occurrence.context->flush_particle_bursts(m_particle_burst_sink);
     auto signals = occurrence.context->take_preview_signals();
@@ -457,6 +500,9 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
                                             !environment})
                         .first;
             found->second.context->set_audio_trigger(m_audio_trigger);
+            if (attachment.hud_layout)
+                found->second.context->set_hud_contract(
+                    m_project.hud_contract(*attachment.hud_layout));
             found->second.context->set_character_blink_trigger(m_character_blink_trigger);
             if (m_preview_activity == node.occurrence)
                 found->second.context->set_preview_activity_inputs(m_preview_inputs);
@@ -506,6 +552,9 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
                 continue;
         }
         const auto before = result.batches.size();
+        if (!occurrence.ui_events.empty() &&
+            (schedule.frame_delta.count() > 0 || schedule.fixed_steps > 0))
+            deliver_ui_events(occurrence, node, snapshot, samples, issuer, read_only, result);
         for (std::uint32_t step = 0;
              step < schedule.fixed_steps && !occurrence.faulted && !result.terminal(); ++step)
             (void)invoke(occurrence, node, snapshot, samples, issuer, read_only,
@@ -544,6 +593,62 @@ StageControllerHost::inspect(core::StageOccurrenceId owner) const noexcept
                       : occurrence.mounted          ? "mounted"
                                                     : "unmounted",
                       occurrence.fault_message};
+}
+
+const core::PersistableValue*
+StageControllerHost::hud_values(core::StageOccurrenceId owner) const noexcept
+{
+    const auto found = m_occurrences.find(owner);
+    if (found == m_occurrences.end() || !found->second.mounted || found->second.faulted ||
+        found->second.activity_settled || !found->second.context->hud_contract())
+        return nullptr;
+    return &found->second.context->hud_values();
+}
+
+core::Result<void, core::Diagnostics>
+StageControllerHost::queue_ui_event(core::StageOccurrenceId receiver,
+                                    core::LayoutMountOccurrenceId sender, std::string name,
+                                    core::PersistableValue payload)
+{
+    using Output = core::Result<void, core::Diagnostics>;
+    if (!hud_values(receiver))
+        return Output::failure({core::Diagnostic{.code = "layout.hud_disconnected",
+                                                 .message = "HUD Controller is unavailable"}});
+    auto& occurrence = m_occurrences.find(receiver)->second;
+    if (auto valid =
+            core::validate_layout_hud_event(*occurrence.context->hud_contract(), name, payload);
+        !valid)
+        return valid;
+    if (occurrence.ui_events.size() >= core::max_hud_pending_events)
+        return Output::failure({core::Diagnostic{
+            .code = "layout.hud_event_queue_full",
+            .message = "HUD event '" + name + "' was rejected because its Controller already has " +
+                       std::to_string(core::max_hud_pending_events) + " pending events"}});
+    occurrence.ui_events.push_back({sender, std::move(name), std::move(payload)});
+    return Output::success();
+}
+
+void StageControllerHost::deliver_ui_events(Occurrence& occurrence,
+                                            const core::MountedStageNode& node,
+                                            const core::StageSnapshot& snapshot,
+                                            const core::StageEvaluationSamples& samples,
+                                            const runtime::RuntimeCapabilityIssuer& issuer,
+                                            bool read_only, StageControllerFrameResult& result)
+{
+    const auto events = std::exchange(occurrence.ui_events, {});
+    if (std::ranges::none_of(snapshot.stages, [&](const auto& stage) {
+            return stage.key == node.key.mount && admits_input(snapshot, stage);
+        }))
+        return;
+    for (const auto& event : events) {
+        if (occurrence.faulted || occurrence.activity_settled || result.terminal())
+            return;
+        if (m_ui_event_admission && !m_ui_event_admission(event.sender, node.occurrence))
+            continue;
+        (void)invoke(occurrence, node, snapshot, samples, issuer, read_only,
+                     ControllerCallback::UiEvent,
+                     lua_literal(event.name) + ", " + lua_value(event.payload), result);
+    }
 }
 
 void StageControllerHost::clear_input(bool gameplay_only) noexcept

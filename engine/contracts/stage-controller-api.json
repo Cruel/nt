@@ -253,6 +253,25 @@
         ],
         "consumes": false,
         "description": "Reports each pointer lock change to the controller that asked for it, before its next update or locked event. `state` is `pending`, `acquired`, `denied` or `released`. `reason` is `requested` (this controller asked), `granted`, `unavailable` (no mouse lock on this platform), `refused` (the browser or system said no), `browser` (the browser ended the lock, usually for Escape), `escape`, `focus` (window focus), `blocked` (a menu, Layout, Activity or loading takes input), `paused` (the controller clock is paused) or `devtools`. Not called after unmount, settlement or a fault."
+      },
+      {
+        "name": "on_ui_event",
+        "params": [
+          {
+            "name": "ctx",
+            "type": "ControllerContext"
+          },
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "payload",
+            "type": "table"
+          }
+        ],
+        "consumes": false,
+        "description": "Receives one event a connected Layout Mount sent with `Game.ui.send_stage_event`, in order, before the next fixed or frame update. `payload` matches the event's `contract.hud` fields. Waits while the controller clock is paused. An event is dropped when its Mount or this controller is gone, or the Mount may no longer take input."
       }
     ],
     "consumption": "Key, action, pointer and wheel exports may return `true` to consume the event. The innermost controller containing the hit Region receives pointer events first. Exports that are absent are skipped."
@@ -385,6 +404,34 @@
           "returnConvention": "mutation",
           "authority": "any",
           "description": "Buffers a typed Composition Signal from the controller's own mounted Composition instance. The payload must match the declared field names and types exactly. Read-only callbacks cannot buffer authoritative signals."
+        },
+        {
+          "name": "set_hud_value",
+          "params": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "value",
+              "type": "any"
+            }
+          ],
+          "returnConvention": "mutation",
+          "authority": "any",
+          "description": "Writes one field of this controller's `hudLayout` HUD Channel. Every connected Mount shows it before the next UI update. All writes of a failing callback are discarded."
+        },
+        {
+          "name": "patch_hud",
+          "params": [
+            {
+              "name": "values",
+              "type": "table"
+            }
+          ],
+          "returnConvention": "mutation",
+          "authority": "any",
+          "description": "Writes several HUD fields together. Each value replaces the whole field. One unknown name, wrong type or a snapshot above 64 KiB rejects the entire patch."
         },
         {
           "name": "pointer_target",

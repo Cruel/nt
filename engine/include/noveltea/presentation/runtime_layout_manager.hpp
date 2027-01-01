@@ -139,6 +139,7 @@ struct RuntimeLayoutMountRequest {
     core::PresentationSnapshotRevision publication_revision =
         core::PresentationSnapshotRevision::from_number(0);
     std::optional<core::PresentationLayoutRoomGeometry> room_geometry;
+    std::optional<core::PersistableValue> hud_values = std::nullopt;
 };
 
 class RuntimeLayoutManager {
@@ -211,6 +212,9 @@ public:
     }
     [[nodiscard]] const RuntimeMountedLayout* find(core::MountedLayoutInstanceId instance_id) const;
     [[nodiscard]] RuntimeLayoutInputPolicyEvaluation evaluate_input_policy() const noexcept;
+    // Whether this Mount is live and may act on player input: visible, interactive and not below
+    // the Layout that governs input.
+    [[nodiscard]] bool has_input_authority(core::LayoutMountOccurrenceId occurrence) const noexcept;
     [[nodiscard]] std::optional<RuntimeLayoutDismissal> escape_dismissal_target() const noexcept;
     [[nodiscard]] bool dismiss_escape_target(const RuntimeLayoutDismissal& dismissal);
 

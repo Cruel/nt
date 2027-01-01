@@ -1510,6 +1510,23 @@ bool valid_layout_record(const CompiledProject& project, const SaveState& save,
         !valid_scale_overrides(layout.scale_overrides) ||
         layout.composition_group > PresentationCompositionGroup::Debug)
         return false;
+    if (const auto& target = layout.hud_controller) {
+        if (!project.find_layout(layout.layout)->contract.hud || !project.spatial() ||
+            !valid_stage_node_address(target->address) ||
+            !target->address.composition_instances.empty())
+            return false;
+        // The Current Room may leave a continuous Stage out while the connection waits for it.
+        if (const auto* continuous =
+                std::get_if<SavedContinuousStagePresentationOwner>(&target->owner)) {
+            if (!valid_continuous_stage_node(
+                    *project.spatial(),
+                    {{ContinuousStagePresentationOwner{continuous->stage}, target->slot},
+                     target->address}))
+                return false;
+        } else if (!valid_saved_owner(project, save, target->owner)) {
+            return false;
+        }
+    }
     return std::visit(
         [&project, &save, &layout](const auto& key) {
             using T = std::decay_t<decltype(key)>;

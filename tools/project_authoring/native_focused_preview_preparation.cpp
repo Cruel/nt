@@ -2375,7 +2375,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             pinned_controller_source_reader(staging.sources, staging.revisions);
         infer_stage_controller_resources(
             spatial, resources.at("scripts"), controller_source_reader,
-            (project.contains("inputActions") ? project.at("inputActions") : Json(Json::object())));
+            (project.contains("inputActions") ? project.at("inputActions") : Json(Json::object())),
+            layouts);
         lower_controller_model_catalogs(resources["assets"], spatial, model_lowerer);
         Json room_model_catalog = Json::null();
         std::optional<FocusedRoomSemantics> room_semantics;

@@ -212,6 +212,21 @@ persistable_value_logical_bytes(const PersistableValue& value) noexcept;
                                              Diagnostics* diagnostics = nullptr,
                                              std::string_view path = "/contract/hud");
 
+// Every declared field at its default, in contract order.
+[[nodiscard]] PersistableValue layout_hud_defaults(const LayoutHudContract& hud);
+
+// Replaces whole fields of a snapshot made by layout_hud_defaults. Names, shapes and the resulting
+// snapshot size are all checked first, so a failure leaves the snapshot unchanged.
+[[nodiscard]] Result<void, Diagnostics> apply_layout_hud_patch(const LayoutHudContract& hud,
+                                                               PersistableValue& snapshot,
+                                                               PersistableValue::Object patch);
+
+// Lua cannot tell an empty array from an empty object, so an empty object in an Array field is
+// rewritten as an empty array before validation.
+[[nodiscard]] Result<void, Diagnostics> validate_layout_hud_event(const LayoutHudContract& hud,
+                                                                  std::string_view event,
+                                                                  PersistableValue& payload);
+
 [[nodiscard]] bool layout_contract_value_matches(const LayoutContractValueShape& shape,
                                                  const RuntimeValue& value) noexcept;
 

@@ -580,6 +580,13 @@ public:
         return m_host.dispatch_runtime_ui_layout_event(m_generation, owner, dispatch, &capture);
     }
 
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    submit_stage_event(core::LayoutMountOccurrenceId sender, std::string name,
+                       core::PersistableValue payload) override
+    {
+        return m_host.submit_stage_event(m_generation, sender, std::move(name), std::move(payload));
+    }
+
 private:
     GameHost& m_host;
     GameSessionGeneration m_generation;
@@ -1867,6 +1874,76 @@ bool GameHost::dispatch_runtime_ui_layout_event(GameSessionGeneration generation
     return consumed;
 }
 
+void GameHost::refresh_hud_mounts()
+{
+    if (!m_runtime_publication || !m_runtime_publication->stages) {
+        m_hud_mounts.clear();
+        m_hud_mounts_source.reset();
+        return;
+    }
+    const std::pair source{m_session_generation, m_runtime_publication->revision};
+    if (m_hud_mounts_source == source)
+        return;
+    m_hud_mounts_source = source;
+    m_hud_mounts.clear();
+    for (const auto& layout : m_runtime_publication->presentation.layouts) {
+        if (!layout.hud_controller || !layout.occurrence)
+            continue;
+        const auto* node =
+            core::mounted_stage_node(*m_runtime_publication->stages, *layout.hud_controller);
+        if (node && std::ranges::any_of(node->attachments, [&](const auto& attachment) {
+                const auto* controller = std::get_if<core::StageControllerAttachment>(&attachment);
+                return controller && controller->hud_layout == layout.layout;
+            }))
+            m_hud_mounts.push_back({*layout.occurrence, node->occurrence});
+    }
+}
+
+void GameHost::publish_layout_huds()
+{
+    refresh_hud_mounts();
+    if (m_hud_mounts.empty() && !m_huds_published)
+        return;
+    std::vector<RuntimeUiHudPublication> huds;
+    if (m_stage_controllers)
+        for (const auto& mount : m_hud_mounts)
+            if (const auto* values = m_stage_controllers->hud_values(mount.receiver))
+                huds.push_back({mount.sender, values});
+    m_dependencies.runtime_ui.publish_layout_huds(huds);
+    m_huds_published = !huds.empty();
+}
+
+bool GameHost::admits_stage_event(core::LayoutMountOccurrenceId sender,
+                                  core::StageOccurrenceId receiver)
+{
+    refresh_hud_mounts();
+    return std::ranges::any_of(m_hud_mounts,
+                               [&](const auto& mount) {
+                                   return mount.sender == sender && mount.receiver == receiver;
+                               }) &&
+           m_runtime_layouts.has_input_authority(sender);
+}
+
+core::Result<void, core::Diagnostics>
+GameHost::submit_stage_event(GameSessionGeneration generation, core::LayoutMountOccurrenceId sender,
+                             std::string name, core::PersistableValue payload)
+{
+    const auto fail = [&](std::string code, std::string message) {
+        return core::Result<void, core::Diagnostics>::failure(
+            one({.code = std::move(code), .message = "HUD event '" + name + "' " + message}));
+    };
+    refresh_hud_mounts();
+    const auto mount = std::ranges::find(m_hud_mounts, sender, &HudMount::sender);
+    if (!accepts(generation) || !m_running_game || !m_stage_controllers || m_backend_reset_active ||
+        m_pending_runtime_replacement || mount == m_hud_mounts.end())
+        return fail("layout.hud_disconnected", "has no connected Controller");
+    if (m_running_game->session().controller_replay_active() ||
+        !m_runtime_layouts.has_input_authority(sender))
+        return fail("layout.hud_event_input_denied", "came from a Mount without input authority");
+    return m_stage_controllers->queue_ui_event(mount->receiver, sender, std::move(name),
+                                               std::move(payload));
+}
+
 runtime::RuntimeDispatchResult GameHost::submit_runtime_input(GameSessionGeneration generation,
                                                               core::RuntimeInputMessage input)
 {
@@ -2270,6 +2347,10 @@ bool GameHost::advance(GameHostAdvanceInput input)
                     if (m_dependencies.controller_particle_burst && m_running_game &&
                         !m_running_game->session().controller_replay_active())
                         m_dependencies.controller_particle_burst(node, count);
+                });
+            m_stage_controllers->set_ui_event_admission(
+                [this](core::LayoutMountOccurrenceId sender, core::StageOccurrenceId receiver) {
+                    return admits_stage_event(sender, receiver);
                 });
             m_stage_controllers->set_audio_trigger([this](core::StageOccurrenceId source) {
                 m_runtime_audio_adapter.trigger_audio_source(source);

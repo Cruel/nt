@@ -2735,14 +2735,28 @@ void RuntimeUiDataModel::set_hud(Rml::Context& context, const core::PersistableV
                                     [&](const auto& record) { return record.context == &context; });
     if (found == m_impl->handles.end() || !found->hud)
         return;
-    const core::PersistableValue next_values =
-        values ? *values : core::PersistableValue{core::PersistableValue::Object{}};
-    const bool values_changed = !(found->hud->values == next_values);
-    const bool connected_changed = found->hud->connected != connected;
-    if (values_changed) {
-        found->hud->values = next_values;
-        found->handle.DirtyVariable("hud");
+    static const core::PersistableValue empty{core::PersistableValue::Object{}};
+    const auto& next = values ? *values : empty;
+    bool values_changed = false;
+    auto* current_fields = std::get_if<core::PersistableValue::Object>(&found->hud->values.value);
+    const auto* next_fields = std::get_if<core::PersistableValue::Object>(&next.value);
+    if (current_fields && next_fields &&
+        std::ranges::equal(*current_fields, *next_fields, {},
+                           &core::PersistableValue::Object::value_type::first,
+                           &core::PersistableValue::Object::value_type::first)) {
+        for (std::size_t index = 0; index < next_fields->size(); ++index)
+            if ((*current_fields)[index].second != (*next_fields)[index].second) {
+                (*current_fields)[index].second = (*next_fields)[index].second;
+                values_changed = true;
+            }
+    } else if (found->hud->values != next) {
+        found->hud->values = next;
+        values_changed = true;
     }
+    const bool connected_changed = found->hud->connected != connected;
+    // RmlUi dirties whole root variables only.
+    if (values_changed)
+        found->handle.DirtyVariable("hud");
     if (connected_changed) {
         found->hud->connected = connected;
         found->handle.DirtyVariable("hud_connected");

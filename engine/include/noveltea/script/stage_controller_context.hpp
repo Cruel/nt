@@ -155,6 +155,19 @@ public:
         return std::exchange(m_preview_settlement, std::nullopt);
     }
 
+    // Starts the HUD Channel at its contract defaults. Borrowed from the immutable project.
+    void set_hud_contract(const core::LayoutHudContract* contract);
+    [[nodiscard]] const core::LayoutHudContract* hud_contract() const noexcept
+    {
+        return m_hud_contract;
+    }
+    // Merges into this callback's pending snapshot. A failure changes nothing.
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    patch_hud(core::PersistableValue::Object patch);
+    // Publishes the callback's writes together. A callback that faults never reaches this.
+    void commit_hud();
+    [[nodiscard]] const core::PersistableValue& hud_values() const noexcept { return m_hud_values; }
+
     void begin(const core::StageSnapshot& snapshot, const core::StageEvaluationSamples& samples,
                std::shared_ptr<runtime::ControllerCommandBatch> batch) noexcept;
     void end() noexcept;
@@ -445,6 +458,9 @@ private:
     std::vector<std::pair<core::StageOccurrenceId, core::StageImpulse>> m_stage_impulses;
     std::vector<std::pair<core::StageOccurrenceId, std::uint32_t>> m_particle_bursts;
     core::Diagnostics m_diagnostics;
+    const core::LayoutHudContract* m_hud_contract = nullptr;
+    core::PersistableValue m_hud_values;
+    std::optional<core::PersistableValue> m_hud_pending;
     bool m_preview = false;
     std::optional<core::CompositionInputs> m_preview_inputs;
     std::optional<PreviewActivitySettlement> m_preview_settlement;
