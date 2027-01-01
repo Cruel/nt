@@ -290,7 +290,7 @@
         },
         {
           "input": "editor/src/shared/project-schema/authoring-spatial.ts",
-          "sha256": "7148c6ed15e862554250bc1523d5b36bf42e525bfc60ed8b01e7a4cc0693792c"
+          "sha256": "fd168b77f469dc092783a1bc1560f90b18edfbb34aa16ba5e0778539a07edca7"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.models",
@@ -384,11 +384,11 @@
         },
         {
           "input": "editor/src/shared/project-schema/authoring-dialogues.ts",
-          "sha256": "c55e922d04ec131896816b0986c6db01a18c41846b5736297eb1fd4b3c96a0d5"
+          "sha256": "7ec8785e4cf26ff5ad0eb25b713e7eab0d5040f5008cc7944ae767283676dfb5"
         },
         {
           "input": "editor/src/shared/project-schema/authoring-scenes.ts",
-          "sha256": "05510fd3301906fdd308a802513c150b78942527a53494f46cc94a76eacc07fe"
+          "sha256": "0a79a3c42faa0ff3644f3f97b9bf7a7fdba17e6100df1f00543eb2254c8a0d4c"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.profile",
@@ -478,7 +478,7 @@
         },
         {
           "input": "engine/contracts/lua-api.json#internalHelpers",
-          "sha256": "d7f85b518fb631ab807fb445f21e8f6606de1c54a60af256ca934d12e982278f"
+          "sha256": "9f8f47ca7e31fe8de5a84788444e80b232eb85e45d932a3ddfe27043632ea875"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.models",

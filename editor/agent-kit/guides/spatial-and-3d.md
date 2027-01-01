@@ -39,6 +39,43 @@ For nested Compositions, add `composition_instances` in outermost-first order. S
 and two-bone IK chains. These calls operate on a mounted Model. Stage Controllers use their own
 [handle methods](../reference/stage-controller-api.md).
 
+## Cameras, shots, and moving Nodes
+
+Choosing a Camera and moving a Camera are different changes. A selection changes what one output shows. A
+transform or lens change moves the Node, so every output that uses that Camera sees it.
+
+- **Name outputs:** give a viewport an `id` to target it. A surface output is targeted by its surface name, and both
+  share one namespace per Stage. Without `output`, a change targets the first authored viewport.
+- **Three changes**, each a Scene step, a Dialogue cue and a Lua call:
+  - `set-stage-camera` selects a public Camera Node with `camera`, or removes the choice with `clear: true`.
+  - `set-stage-transform` uses `resetAll`, `clear` and `set` (`position`, `rotationDeg` or `lookAt`, `scale`, `lens`).
+    Put the lens of a Camera in the same `set` when both must move together.
+  - `set-camera-lens` sets the one value of the projection: `zoom` (Canvas), `fovDeg` (perspective) or `verticalSize`
+    (orthographic).
+- **Selection owner:** `selectionOwner` is `invocation` (default, ends with the Scene or Dialogue), `active-room`,
+  `continuous` or `runtime-session`. The innermost owner wins. Transforms and lenses belong to the mounted Stage and
+  outlive the Scene that set them.
+- **Timing:** instant by default. `durationMs`, `easing`, `clock`, `skippable` and `await` ease the picture. The final
+  value is saved at the start, so Load and Rollback never resume halfway. A new change starts from the picture on
+  screen. Perspective and orthographic Cameras cut to each other instead of blending.
+- **`lookAt`** aims local -Z once on a World3D Stage, at `worldPoint` or at a public `node` with an optional local `offset`.
+  It does not follow later movement. Use a Stage Controller for tracking.
+- **Ambient tracks:** a replacing ambient Motion Track takes the picture back when an easing on its channel ends. Disable that
+  entry first, or animate another Node.
+- A continuous Stage mounted with `camera: inherit` keeps the framing of the last Room. Writing the Camera's `position`
+  ends that.
+
+```yaml
+- id: blend-witness
+  type: set-stage-camera
+  owner: active-room
+  target: { slotId: court }
+  camera: { compositionInstances: [], terminal: [witness-camera] }
+  durationMs: 1500
+  easing: ease-in-out
+  await: true
+```
+
 ## Stage Node attachment exclusivity
 
 - Do **not** memorize attachment conflicts—check

@@ -54,6 +54,15 @@ shapes live in [`../reference/records/characters.md`](../reference/records/chara
   - Localized `CapturedMessageOccurrence` entries re-realize on locale switch; `LuaTextExpression`
     entries remain frozen as resolved on arrival.
 
+## Stage direction in Dialogue
+
+- The cues `set-stage-camera`, `set-stage-transform` and `set-camera-lens` take the fields of the Scene steps, plus a
+  `position` with `start` and `order`. They refuse `end`. The `stage` cue is different: it changes the
+  Dialogue's own Character slots.
+- With `owner: invocation`, a cue finds the mount of the nearest calling Scene, then of the Room.
+- With `selectionOwner: invocation`, the shot ends with the Dialogue. A Handoff suspends it until the Dialogue resumes.
+- `await: true` holds the later cues of the Line, not the player's input. Skip applies the remaining cues in order.
+
 ## Line Interrupts and Statement Navigation
 
 - A **Line Interrupt** is a named response the player can trigger while a Line waits, such as pressing a
@@ -93,6 +102,8 @@ shapes live in [`../reference/records/characters.md`](../reference/records/chara
   `stage-playback`, `video-playback`, and `wait` (`waitKind: playback`). `set-particle-emitting` is saved.
   `trigger-particle-burst` and `inject-stage-impulse` are momentary, and Semantic Skip drops them.
   `curve` and `gradient` Material parameters cannot change during a Scene.
+- `set-stage-camera`, `set-stage-transform` and `set-camera-lens` direct shots on a mounted Stage, at once or eased. See
+  [Cameras, shots, and moving Nodes](spatial-and-3d.md#cameras-shots-and-moving-nodes).
 - `set-composition-inputs` is instant by default. Set `durationMs` to ease `number`, `vec2`, `vec3` and `color`
   inputs from the displayed value, with optional `easing`, `clock` (`gameplay` or `unscaled`), `skippable` and
   `await`. Other inputs in the step switch at the start. The final values are saved at once. `clear` and `resetAll`
