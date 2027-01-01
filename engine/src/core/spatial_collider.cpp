@@ -416,9 +416,13 @@ double segment_box_distance(Vec3d a, Vec3d b, Vec3d half)
     std::size_t count = 2;
     for (std::size_t i = 0; i < 3; ++i)
         for (const double face : {-limit[i], limit[i]})
-            if (const double at = (face - from[i]) / step[i]; at > 0 && at < 1)
-                stops[count++] = at;
-    std::sort(stops.begin(), stops.begin() + static_cast<std::ptrdiff_t>(count));
+            if (const double at = (face - from[i]) / step[i]; at > 0 && at < 1) {
+                // Kept in order by hand: GCC 12 rejects std::sort on a partly filled array.
+                std::size_t slot = count++;
+                for (; stops[slot - 1] > at; --slot)
+                    stops[slot] = stops[slot - 1];
+                stops[slot] = at;
+            }
     const auto squared = [&](double at) {
         double sum = 0;
         for (std::size_t i = 0; i < 3; ++i) {
