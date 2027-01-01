@@ -3023,6 +3023,72 @@ TEST_CASE("Native ImGui remains visible after presentation clear", "[gpu][imgui]
     CHECK(visible_pixels > 1000);
 }
 
+TEST_CASE("A screenshot capture leaves later frames visible under hidden ImGui", "[gpu][imgui]")
+{
+    using namespace noveltea;
+    constexpr std::uint16_t size = 64;
+    DebugCompositionFixture fixture;
+    REQUIRE(fixture.platform.initialize(
+        {.title = "Capture Clear Regression", .width = size, .height = size, .vsync = false}));
+    fixture.assets.mount_directory("system",
+                                   std::string(NOVELTEA_TEST_RUNTIME_ASSET_ROOT) + "/system");
+    const auto handles = fixture.platform.native_window_handles();
+    const auto presentation = make_presentation_metrics(fixture.platform.surface(),
+                                                        {.reference = {.size = {size, size}}});
+    REQUIRE(presentation);
+    REQUIRE(fixture.renderer.initialize({.native_display = handles.display,
+                                         .native_window = handles.window,
+                                         .native_window_type = handles.type,
+                                         .presentation = presentation.value(),
+                                         .vsync = false,
+                                         .assets = &fixture.assets}));
+    REQUIRE(fixture.debug_ui.initialize(sdl_platform::native_window(fixture.platform),
+                                        &fixture.assets));
+    fixture.color =
+        bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8, BGFX_TEXTURE_RT);
+    fixture.readback = bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8,
+                                             BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK);
+    REQUIRE(bgfx::isValid(fixture.color));
+    REQUIRE(bgfx::isValid(fixture.readback));
+    fixture.framebuffer = bgfx::createFrameBuffer(1, &fixture.color, false);
+    REQUIRE(bgfx::isValid(fixture.framebuffer));
+
+    const auto draw_game = [&] {
+        fixture.renderer.draw_fullscreen_color({0.0f, 1.0f, 0.0f, 1.0f});
+    };
+    REQUIRE(fixture.renderer.request_screenshot_capture(
+        {.request_id = 1, .width = size, .height = size}));
+    fixture.renderer.begin_frame();
+    REQUIRE(fixture.renderer.screenshot_capture_frame_active());
+    draw_game();
+    fixture.renderer.finalize_screenshot_capture();
+    fixture.renderer.end_frame();
+
+    fixture.renderer.begin_frame();
+    REQUIRE_FALSE(fixture.renderer.screenshot_capture_frame_active());
+    // Only the targets change, so each view keeps the clear state the renderer gave it.
+    for (std::uint16_t view = 0; view < bgfx::getCaps()->limits.maxViews; ++view)
+        bgfx::setViewFrameBuffer(view, fixture.framebuffer);
+    draw_game();
+    fixture.debug_ui.begin_frame(fixture.platform.surface());
+    (void)fixture.debug_ui.end_frame({}, {}, {}, 0);
+    fixture.renderer.end_frame();
+
+    bgfx::TextureRegion readback_region;
+    readback_region.init(fixture.readback, 0, 0, size, size);
+    bgfx::TextureRegion color_region;
+    color_region.init(fixture.color, 0, 0, size, size);
+    bgfx::blit(0, readback_region, color_region);
+    fixture.pixels.resize(size * size);
+    const auto ready_frame = bgfx::read(readback_region, fixture.pixels.data());
+    bool ready = false;
+    for (unsigned frame = 0; frame < 16 && !ready; ++frame)
+        ready = bgfx::frame() >= ready_frame;
+    REQUIRE(ready);
+    CHECK(fixture.pixels[size * size / 2 + size / 2] ==
+          std::array<std::uint8_t, 4>{0x00, 0xff, 0x00, 0xff});
+}
+
 namespace {
 // Multiplies a finished Stage image by u_tint.
 struct OutputTint {

@@ -128,6 +128,8 @@ bool WorldComposition::configure_frame(std::uint32_t bar_color)
     bgfx::setViewMode(ViewActiveText, bgfx::ViewMode::Sequential);
     bgfx::setViewRect(ViewDebugUI, 0, 0, static_cast<uint16_t>(host.framebuffer_size.width),
                       static_cast<uint16_t>(host.framebuffer_size.height));
+    // ViewScreenshotPresent shares this view ID, and bgfx keeps its clear after the capture frame.
+    bgfx::setViewClear(ViewDebugUI, BGFX_CLEAR_NONE);
 
     float ortho[16];
     make_ortho(ortho, static_cast<float>(m_presentation.reference.size.width),
