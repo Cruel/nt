@@ -3,6 +3,7 @@
 #include "native_focused_room_projection.hpp"
 #include "pseudo_localization.hpp"
 
+#include "contracts.hpp"
 #include "material_semantics.hpp"
 #include "localization_semantics.hpp"
 #include "native_authoring_resources.hpp"
@@ -14,6 +15,7 @@
 #include "native_runtime_paths.hpp"
 #include "native_runtime_physical.hpp"
 #include "source_authority.hpp"
+#include "yaml_codec.hpp"
 
 #include <noveltea/core/editor_runtime_protocol.hpp>
 #include <noveltea/core/displayed_text.hpp>
@@ -810,7 +812,10 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         }
         Json vrma_override = Json::null();
         Json model_sample = Json::null();
+        Json stage_sample = Json::null();
         Json vrma_sample = Json::null();
+        std::optional<std::string> capture_speech_target_character;
+        Json capture_motion_track_sample = Json::null();
         if ((options.material_shape != "cube" && options.material_shape != "plane") ||
             (!material_preview && options.material_shape != "cube"))
             throw Failure(4, "Invalid focused Material preview shape.");
@@ -1354,6 +1359,246 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                   {"visible", true}});
         }
         std::optional<std::uint32_t> model_clip = options.model_clip;
+        const auto parse_capture_motion_track = [&]() -> std::optional<Json> {
+            if (!options.capture_motion_track_id && !options.capture_motion_track_yaml)
+                return std::nullopt;
+            if (options.capture_motion_track_id) {
+                const auto& id = *options.capture_motion_track_id;
+                if (!project.contains("motion-tracks") || !project.at("motion-tracks").contains(id))
+                    throw Failure(4, "Unknown Motion Track: " + id, "motion.missing_track");
+                auto track_data = project.at("motion-tracks").at(id).at("data");
+                capture_motion_track_sample = Json::object(
+                    {{"id", id},
+                     {"durationMs", track_data.at("durationMs")},
+                     {"loop", json_access::value_or(track_data, "loop", std::string("once"))}});
+                return track_data;
+            }
+            const auto label = options.capture_motion_track_label.value_or("motion-track.yaml");
+            const auto parsed = authoring::open_yaml_source(*options.capture_motion_track_yaml);
+            if (!parsed.accepted) {
+                const auto message =
+                    parsed.error.empty() ? std::string("Invalid Motion Track YAML.") : parsed.error;
+                throw Failure(4, label + ": " + message, "motion.invalid_track");
+            }
+            auto raw_opt = json_access::parse(parsed.source_json);
+            if (!raw_opt || !raw_opt->is_object())
+                throw Failure(4, label + ": Expected a Motion Track YAML object.",
+                              "motion.invalid_track");
+            Json envelope;
+            if (raw_opt->contains("data") && raw_opt->at("data").is_object()) {
+                envelope = std::move(*raw_opt);
+                auto& data = envelope.at("data");
+                if (data.contains("kind")) {
+                    if (!data.at("kind").is_string() ||
+                        data.at("kind").as<std::string>() != "motion-track")
+                        throw Failure(4, label + ": Expected data.kind to be 'motion-track'.",
+                                      "motion.invalid_track");
+                    data.erase("kind");
+                }
+                if (!envelope.contains("id"))
+                    envelope["id"] = "capture-motion-track";
+                if (!envelope.contains("label"))
+                    envelope["label"] = label;
+            } else {
+                auto bare = std::move(*raw_opt);
+                if (bare.contains("kind")) {
+                    if (!bare.at("kind").is_string() ||
+                        bare.at("kind").as<std::string>() != "motion-track")
+                        throw Failure(4, label + ": Expected kind to be 'motion-track'.",
+                                      "motion.invalid_track");
+                    bare.erase("kind");
+                }
+                envelope = Json::object(
+                    {{"id", "capture-motion-track"}, {"label", label}, {"data", std::move(bare)}});
+            }
+            const auto validated =
+                authoring::validate_spatial_source("motion-tracks", json_access::dump(envelope));
+            if (!validated.accepted) {
+                const auto message = validated.diagnostics.empty()
+                                         ? "Invalid Motion Track YAML."
+                                         : validated.diagnostics.front().message;
+                throw Failure(4, label + ": " + message, "motion.invalid_track");
+            }
+            auto effective = json_access::parse(validated.effective_json).value();
+            auto track_data = effective.at("data");
+            capture_motion_track_sample = Json::object(
+                {{"durationMs", track_data.at("durationMs")},
+                 {"loop", json_access::value_or(track_data, "loop", std::string("once"))}});
+            return track_data;
+        };
+        const auto inspect_motion_targets = [](const Json& track_data) -> std::pair<bool, bool> {
+            bool has_self = false, has_path = false;
+            const auto walk = [&](const auto& self, const Json& node) -> void {
+                if (!node.is_object())
+                    return;
+                if (node.contains("target")) {
+                    const auto& target = node.at("target");
+                    if (target.is_string() && target.as<std::string>() == "self")
+                        has_self = true;
+                    else if (target.is_array() && !target.empty())
+                        has_path = true;
+                }
+                if (node.contains("children") && node.at("children").is_array())
+                    for (const auto& child : node.at("children").array_range())
+                        self(self, child);
+            };
+            if (track_data.contains("root"))
+                walk(walk, track_data.at("root"));
+            return {has_self, has_path};
+        };
+        const auto append_inline_motion = [](Json& owner_container, const Json& target_path,
+                                             Json& target_node, Json track_data) {
+            // Inline Stage/Composition Motion Tracks validate every channel against
+            // local node paths, so bind any `self` targets to the resolved binding path.
+            const auto bind_self = [&](const auto& self, Json& node) -> void {
+                if (!node.is_object())
+                    return;
+                if (node.contains("target") && node.at("target").is_string() &&
+                    node.at("target").as<std::string>() == "self")
+                    node["target"] = target_path;
+                if (node.contains("children") && node.at("children").is_array())
+                    for (auto& child : node.at("children").array_range())
+                        self(self, child);
+            };
+            if (track_data.contains("root"))
+                bind_self(bind_self, track_data.at("root"));
+            if (!owner_container.contains("motionTracks") ||
+                !owner_container.at("motionTracks").is_array())
+                owner_container["motionTracks"] = Json::array();
+            auto& tracks = owner_container.at("motionTracks");
+            std::string track_id = "capture-motion-track";
+            for (std::size_t suffix = 1; std::ranges::any_of(tracks.array_range(),
+                                                             [&](const auto& item) {
+                                                                 return item.is_object() &&
+                                                                        item.contains("id") &&
+                                                                        item.at("id") == track_id;
+                                                             });
+                 ++suffix)
+                track_id = "capture-motion-track-" + std::to_string(suffix);
+            track_data.erase("kind");
+            track_data["id"] = track_id;
+            tracks.push_back(std::move(track_data));
+            if (!target_node.contains("motion") || !target_node.at("motion").is_array())
+                target_node["motion"] = Json::array();
+            auto& entries = target_node.at("motion");
+            if (entries.size() >= core::max_ambient_motion_entries)
+                throw Failure(4, "Target Stage Node already has the maximum of 8 Ambient Motion "
+                                 "Entries.");
+            std::string entry_id = "capture-motion";
+            for (std::size_t suffix = 1; std::ranges::any_of(entries.array_range(),
+                                                             [&](const auto& item) {
+                                                                 return item.is_object() &&
+                                                                        item.contains("id") &&
+                                                                        item.at("id") == entry_id;
+                                                             });
+                 ++suffix)
+                entry_id = "capture-motion-" + std::to_string(suffix);
+            entries.push_back(
+                Json::object({{"id", entry_id},
+                              {"track", Json::object({{"kind", "inline"}, {"id", track_id}})},
+                              {"enabled", true},
+                              {"playbackRate", 1.0}}));
+        };
+        const auto synthesize_capture_character = [&](Json& stage_data, const Json& node_path,
+                                                      Json& target_node) -> std::string {
+            if (!project.contains("characters") || !project.at("characters").is_object())
+                project["characters"] = Json::object();
+            std::string char_id = "capture-speaker";
+            for (std::size_t suffix = 1; project["characters"].contains(char_id); ++suffix)
+                char_id = "capture-speaker-" + std::to_string(suffix);
+            const auto bare_ref_id = [](const Json& ref) -> std::string {
+                if (ref.is_string())
+                    return ref.as<std::string>();
+                if (ref.is_object() && ref.contains("$ref") && ref.at("$ref").is_object() &&
+                    ref.at("$ref").contains("id"))
+                    return ref.at("$ref").at("id").as<std::string>();
+                return {};
+            };
+            const auto model_attachment = target_node.at("model");
+            Json pose = Json::object({{"id", "default"}, {"label", "Default"}});
+            if (model_attachment.contains("clips") && model_attachment.at("clips").is_array() &&
+                !model_attachment.at("clips").empty()) {
+                const auto& clip = model_attachment.at("clips")[0];
+                if (clip.contains("clip"))
+                    pose["clip"] = clip.at("clip");
+                if (clip.contains("clipAsset"))
+                    pose["clipAsset"] = bare_ref_id(clip.at("clipAsset"));
+                if (clip.contains("loopMode"))
+                    pose["loopMode"] = clip.at("loopMode");
+            }
+            Json profile = Json::object({{"id", "default"},
+                                         {"label", "Capture"},
+                                         {"kind", "model-3d"},
+                                         {"asset", bare_ref_id(model_attachment.at("asset"))},
+                                         {"defaultPoseId", "default"},
+                                         {"autoMouthMask", true},
+                                         {"poses", Json::array({std::move(pose)})}});
+            if (model_attachment.contains("scene"))
+                profile["scene"] = model_attachment.at("scene");
+            if (model_attachment.contains("gaze"))
+                profile["gaze"] = model_attachment.at("gaze");
+            Json expr_profile = Json::object(
+                {{"profileId", "default"}, {"fadeMs", 0}, {"mouthPolicy", "override"}});
+            if (model_attachment.contains("expressionWeights"))
+                expr_profile["expressionWeights"] = model_attachment.at("expressionWeights");
+            if (model_attachment.contains("morphWeights"))
+                expr_profile["morphWeights"] = model_attachment.at("morphWeights");
+            if (model_attachment.contains("nodeVisibility"))
+                expr_profile["nodeVisibility"] = model_attachment.at("nodeVisibility");
+            const Json raw_character = Json::object(
+                {{"id", char_id},
+                 {"label", "Capture Speaker"},
+                 {"data", Json::object(
+                              {{"displayName", "Capture Speaker"},
+                               {"defaults", Json::object({{"profileId", "default"},
+                                                          {"expressionId", "default"}})},
+                               {"profiles", Json::array({std::move(profile)})},
+                               {"expressions",
+                                Json::array({Json::object(
+                                    {{"id", "default"},
+                                     {"label", "Default"},
+                                     {"profiles", Json::array({std::move(expr_profile)})}})})}})}});
+            const auto validated =
+                authoring::validate_character_source(json_access::dump(raw_character));
+            if (!validated.accepted) {
+                const auto message = validated.diagnostics.empty()
+                                         ? "Could not synthesize ephemeral Character for speech "
+                                           "capture."
+                                         : validated.diagnostics.front().message;
+                throw Failure(4, message);
+            }
+            auto char_record = json_access::parse(validated.effective_json).value();
+            char_record["data"]["initialWorldState"] =
+                Json::object({{"location", Json::object({{"kind", "unplaced"}})},
+                              {"enabled", true},
+                              {"visible", true}});
+            project["characters"][char_id] = std::move(char_record);
+            target_node.erase("model");
+            if (!stage_data.contains("cast") || !stage_data.at("cast").is_array())
+                stage_data["cast"] = Json::array();
+            std::string cast_id = "capture-speaker";
+            for (std::size_t suffix = 1; std::ranges::any_of(stage_data.at("cast").array_range(),
+                                                             [&](const auto& item) {
+                                                                 return item.is_object() &&
+                                                                        item.contains("id") &&
+                                                                        item.at("id") == cast_id;
+                                                             });
+                 ++suffix)
+                cast_id = "capture-speaker-" + std::to_string(suffix);
+            stage_data["cast"].push_back(Json::object(
+                {{"id", cast_id},
+                 {"node", node_path},
+                 {"character", Json::object({{"$ref", Json::object({{"collection", "characters"},
+                                                                    {"id", char_id}})}})},
+                 {"condition", Json::object({{"kind", "always"}})},
+                 {"profileId", "default"},
+                 {"poseId", "default"},
+                 {"expressionId", "default"},
+                 {"visible", true}}));
+            stage_cast_room = true;
+            return char_id;
+        };
+        auto injected_motion_track = parse_capture_motion_track();
         if (standalone_model) {
             const auto& data = project.at("assets").at(options.id).at("data");
             if (data.at("kind") != "model")
@@ -1546,14 +1791,55 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                       {{"kind", "directional"}, {"color", "#ffffff"}, {"intensity", 0.65}})}});
             project["stages"][local_id] = Json::object(
                 {{"id", local_id},
+                 {"label", "Model capture"},
                  {"data",
-                  Json::object({{"space", "world-3d"},
+                  Json::object({{"kind", "stage"},
+                                {"space", "world-3d"},
                                 {"nodes", Json::array({camera, object_node, ambient, key})}})}});
             if (options.capture_wind)
                 project["stages"][local_id]["data"]["springWind"] = model_sample.at("wind");
+            auto& model_stage = project["stages"][local_id]["data"];
+            auto& synthetic_object = model_stage["nodes"][1];
+            if (options.capture_speech) {
+                capture_speech_target_character = synthesize_capture_character(
+                    model_stage, Json::array({"object"}), synthetic_object);
+            }
+            if (injected_motion_track) {
+                append_inline_motion(model_stage, Json::array({"object"}), synthetic_object,
+                                     std::move(*injected_motion_track));
+                injected_motion_track.reset();
+            }
         }
         if (options.subject == "stage") {
             auto& stage = project.at("stages").at(local_id).at("data");
+            const auto find_node_in_tree = [](Json& nodes, const Json& path) -> Json* {
+                Json* node = nullptr;
+                auto* children = &nodes;
+                for (std::size_t i = 0; i < path.size(); ++i) {
+                    const auto& id = path[i];
+                    auto found =
+                        std::find_if(children->array_range().begin(), children->array_range().end(),
+                                     [&](const auto& item) { return item.at("id") == id; });
+                    if (found == children->array_range().end())
+                        return nullptr;
+                    node = &*found;
+                    if (i + 1 < path.size()) {
+                        if (!node->contains("children") || !node->at("children").is_array())
+                            return nullptr;
+                        children = &node->at("children");
+                    }
+                }
+                return node;
+            };
+            const auto parse_target_address = [&](std::string_view spec) {
+                Json instances = Json::array();
+                while (spec.find("::") != spec.npos) {
+                    const auto split = spec.find("::");
+                    instances.push_back(split_node_path(spec.substr(0, split)));
+                    spec.remove_prefix(split + 2);
+                }
+                return std::pair{std::move(instances), split_node_path(spec)};
+            };
             struct Candidate {
                 Json path;
                 Json instances;
@@ -1584,7 +1870,10 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                         self(self, node.at("children"), current, instances);
                 }
             };
-            if (!gaze_override.is_null() || !vrma_override.is_null())
+            const bool needs_humanoid_candidates =
+                !gaze_override.is_null() || !vrma_override.is_null() || options.capture_speech ||
+                injected_motion_track.has_value();
+            if (needs_humanoid_candidates)
                 visit(visit, stage.at("nodes"), Json::array(), Json::array());
             if (stage.contains("cast"))
                 for (std::size_t i = 0; i < stage.at("cast").size(); ++i) {
@@ -1605,178 +1894,246 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                         candidates.push_back({cast.at("node"), Json::array(), i});
                     }
                 }
-            if (!gaze_override.is_null() || !vrma_override.is_null()) {
+            const bool needs_humanoid_target =
+                !gaze_override.is_null() || !vrma_override.is_null() || options.capture_speech;
+            std::optional<Candidate> matched_humanoid;
+            if (needs_humanoid_target) {
+                auto filtered = candidates;
                 if (options.target_node) {
-                    std::string_view path = *options.target_node;
-                    Json instances = Json::array();
-                    while (path.find("::") != path.npos) {
-                        const auto split = path.find("::");
-                        instances.push_back(split_node_path(path.substr(0, split)));
-                        path.remove_prefix(split + 2);
-                    }
-                    const auto terminal = split_node_path(path);
-                    std::erase_if(candidates, [&](const auto& candidate) {
+                    const auto [instances, terminal] = parse_target_address(*options.target_node);
+                    std::erase_if(filtered, [&](const auto& candidate) {
                         return candidate.path != terminal || candidate.instances != instances;
                     });
                 }
-                if (candidates.size() != 1)
+                if (filtered.size() != 1)
                     throw Failure(4, "Humanoid Stage override requires a unique Model or Character "
                                      "occurrence; specify --target-node.");
-                const auto& candidate = candidates.front();
+                matched_humanoid = filtered.front();
+                const auto& candidate = *matched_humanoid;
                 if (candidate.cast) {
                     auto& cast = stage.at("cast").at(*candidate.cast);
-                    const auto id = cast.at("character").at("$ref").at("id").as<std::string>();
-                    auto private_id = id + "-focused-override";
-                    while (project["characters"].contains(private_id))
-                        private_id += "-preview";
-                    auto record = project["characters"].at(id);
-                    record["id"] = private_id;
-                    project["characters"][private_id] = std::move(record);
-                    cast["character"]["$ref"]["id"] = private_id;
-                    const auto effective =
-                        effective_focused_authoring_record(project, "characters", private_id);
-                    const auto& data = effective.at("data");
-                    const auto profile_id = json_access::value_or(
-                        cast, "profileId", data.at("defaults").at("profileId").as<std::string>());
-                    const auto profile =
-                        std::find_if(data.at("profiles").array_range().begin(),
-                                     data.at("profiles").array_range().end(),
-                                     [&](const auto& item) { return item.at("id") == profile_id; });
-                    override_character(
-                        private_id, profile_id,
-                        json_access::value_or(cast, "poseId",
-                                              profile->at("defaultPoseId").as<std::string>()));
+                    auto char_id = cast.at("character").at("$ref").at("id").as<std::string>();
+                    if (!gaze_override.is_null() || !vrma_override.is_null()) {
+                        auto private_id = char_id + "-focused-override";
+                        while (project["characters"].contains(private_id))
+                            private_id += "-preview";
+                        auto record = project["characters"].at(char_id);
+                        record["id"] = private_id;
+                        project["characters"][private_id] = std::move(record);
+                        cast["character"]["$ref"]["id"] = private_id;
+                        const auto effective =
+                            effective_focused_authoring_record(project, "characters", private_id);
+                        const auto& data = effective.at("data");
+                        const auto profile_id = json_access::value_or(
+                            cast, "profileId",
+                            data.at("defaults").at("profileId").as<std::string>());
+                        const auto profile = std::find_if(
+                            data.at("profiles").array_range().begin(),
+                            data.at("profiles").array_range().end(),
+                            [&](const auto& item) { return item.at("id") == profile_id; });
+                        override_character(
+                            private_id, profile_id,
+                            json_access::value_or(cast, "poseId",
+                                                  profile->at("defaultPoseId").as<std::string>()));
+                        char_id = private_id;
+                    }
+                    if (options.capture_speech)
+                        capture_speech_target_character = char_id;
                 } else {
-                    const auto find_node = [](Json& nodes, const Json& path) -> Json& {
-                        Json* node = nullptr;
-                        auto* children = &nodes;
-                        for (std::size_t i = 0; i < path.size(); ++i) {
-                            const auto& id = path[i];
-                            auto found = std::find_if(
-                                children->array_range().begin(), children->array_range().end(),
-                                [&](const auto& item) { return item.at("id") == id; });
-                            if (found == children->array_range().end())
-                                throw Failure(4, "Humanoid override target no longer exists.");
-                            node = &*found;
-                            if (i + 1 < path.size())
-                                children = &node->at("children");
-                        }
-                        return *node;
-                    };
                     auto* nodes = &stage.at("nodes");
                     for (const auto& path : candidate.instances.array_range()) {
-                        auto& instance = find_node(*nodes, path);
+                        auto* instance = find_node_in_tree(*nodes, path);
+                        if (!instance)
+                            throw Failure(4, "Humanoid override target no longer exists.");
                         const auto id =
-                            instance.at("composition").at("$ref").at("id").as<std::string>();
+                            instance->at("composition").at("$ref").at("id").as<std::string>();
                         auto clone = id + "-focused-override";
                         while (project["compositions"].contains(clone))
                             clone += "-preview";
                         auto record = project["compositions"].at(id);
                         record["id"] = clone;
                         project["compositions"][clone] = std::move(record);
-                        instance["composition"]["$ref"]["id"] = clone;
+                        instance->at("composition")["$ref"]["id"] = clone;
                         nodes = &project.at("compositions").at(clone).at("data").at("nodes");
                     }
-                    auto& attachment = find_node(*nodes, candidate.path).at("model");
+                    auto* target_node = find_node_in_tree(*nodes, candidate.path);
+                    if (!target_node)
+                        throw Failure(4, "Humanoid override target no longer exists.");
+                    auto& attachment = target_node->at("model");
                     if (!gaze_override.is_null())
                         attachment["gaze"] = gaze_override;
                     if (!vrma_override.is_null())
                         attachment["clips"] = Json::array({vrma_override});
+                    if (options.capture_speech) {
+                        if (!candidate.instances.empty())
+                            throw Failure(4, "Speech capture on a Composition-nested bare Model is "
+                                             "not supported; mount a Character or top-level Model "
+                                             "node.");
+                        capture_speech_target_character =
+                            synthesize_capture_character(stage, candidate.path, *target_node);
+                    }
                 }
             }
-            if (stage_cast_room) {
-                // Stage-only previews otherwise omit semantic cast projection. Reuse the
-                // same isolated static Room authority as render character.
-                room = true;
-                focused_room_id = "focused-stage-room";
-                while (project["rooms"].contains(focused_room_id))
-                    focused_room_id += "-preview";
-                std::string bootstrap = "stage-preview-bootstrap";
-                while (project["scripts"].contains(bootstrap))
-                    bootstrap += "-preview";
-                project["scripts"][bootstrap] = Json::object(
-                    {{"id", bootstrap},
-                     {"label", "Stage preview bootstrap"},
-                     {"data",
-                      Json::object({{"source", Json::object({{"kind", "inline-lua"},
-                                                             {"source", "return {}"}})}})}});
-                project["bootstrapModule"] = Json::object(
-                    {{"$ref", Json::object({{"collection", "scripts"}, {"id", bootstrap}})}});
-                Json lifecycle = Json::object({{"canEnter", Json::object({{"kind", "always"}})},
-                                               {"canLeave", Json::object({{"kind", "always"}})}});
-                for (const auto* field : {"beforeEnter", "afterEnter", "beforeLeave", "afterLeave",
-                                          "onEnterRejected", "onLeaveRejected"})
-                    lifecycle[field] = Json::array();
-                project["rooms"][focused_room_id] = Json::object(
-                    {{"id", focused_room_id},
-                     {"label", "Stage preview"},
-                     {"traits", Json::array()},
-                     {"localProperties", Json::array()},
-                     {"data",
-                      Json::object(
-                          {{"kind", "room"},
-                           {"displayName", "Stage preview"},
-                           {"description",
-                            Json::object(
-                                {{"markup", "plain"},
-                                 {"source", Json::object({{"kind", "inline"}, {"text", ""}})}})},
-                           {"scriptHooks", Json::array()},
-                           {"exits", Json::array()},
-                           {"features", Json::array()},
-                           {"lifecycle", lifecycle},
-                           {"stages",
-                            Json::array({Json::object(
-                                {{"slotId", "preview"},
-                                 {"stage",
-                                  Json::object(
-                                      {{"$ref", Json::object({{"collection", "stages"},
-                                                              {"id", local_id}})}})}})})}})}});
-                for (auto& entry : project["characters"].object_range())
-                    entry.value()["data"]["initialWorldState"] =
-                        Json::object({{"location", Json::object({{"kind", "unplaced"}})},
-                                      {"enabled", true},
-                                      {"visible", true}});
-                if (options.camera) {
-                    std::string_view path = *options.camera;
-                    Json instances = Json::array();
-                    while (path.find("::") != path.npos) {
-                        const auto split = path.find("::");
-                        instances.push_back(split_node_path(path.substr(0, split)));
-                        path.remove_prefix(split + 2);
+            if (injected_motion_track) {
+                const auto [has_self, has_path] = inspect_motion_targets(*injected_motion_track);
+                Json target_instances = Json::array();
+                Json target_path = Json::array();
+                if (options.target_node) {
+                    std::tie(target_instances, target_path) =
+                        parse_target_address(*options.target_node);
+                } else if (has_self) {
+                    if (matched_humanoid) {
+                        target_instances = matched_humanoid->instances;
+                        target_path = matched_humanoid->path;
+                    } else if (candidates.size() == 1) {
+                        target_instances = candidates.front().instances;
+                        target_path = candidates.front().path;
+                    } else {
+                        throw Failure(4,
+                                      "A self-targeted --motion-track requires a unique Model or "
+                                      "Character occurrence on the Stage; specify --target-node.");
                     }
-                    const auto terminal = split_node_path(path);
-                    Json selected = Json::null();
-                    if (stage.contains("outputs")) {
-                        for (const auto& output : stage.at("outputs").array_range()) {
-                            const auto& address = output.at("camera");
-                            if (address.at("terminal") != terminal ||
-                                address.at("compositionInstances") != instances ||
-                                output.at("target").at("kind") == "surface")
-                                continue;
-                            if (!selected.is_null())
-                                throw Failure(4, "Ambiguous authored Stage camera output: " +
-                                                     *options.camera);
-                            selected = output;
-                        }
-                    } else if (instances.empty() && terminal.size() == 1 &&
-                               std::ranges::count_if(
-                                   stage.at("nodes").array_range(),
-                                   [](const auto& node) { return node.contains("camera"); }) == 1 &&
-                               std::ranges::any_of(stage.at("nodes").array_range(),
-                                                   [&](const auto& node) {
-                                                       return node.contains("camera") &&
-                                                              node.at("id") == terminal[0];
-                                                   })) {
-                        selected = Json::object(
-                            {{"camera", Json::object({{"compositionInstances", instances},
-                                                      {"terminal", terminal}})},
-                             {"target", Json::object({{"kind", "viewport"}})}});
-                    }
-                    if (selected.is_null() || selected.at("target").at("kind") != "viewport")
-                        throw Failure(4, "No unique authored viewport camera output: " +
-                                             *options.camera);
-                    stage["outputs"] = with_surface_outputs(stage, std::move(selected));
+                } else if (stage.contains("nodes") && stage.at("nodes").is_array() &&
+                           !stage.at("nodes").empty()) {
+                    target_path = Json::array({stage.at("nodes")[0].at("id")});
+                } else {
+                    throw Failure(4, "Stage has no nodes to bind --motion-track.");
                 }
+                if (has_path && !target_instances.empty())
+                    throw Failure(4, "A path-targeted --motion-track cannot bind inside a "
+                                     "Composition instance.");
+                Json* owner_container = &stage;
+                auto* nodes = &stage.at("nodes");
+                for (const auto& path : target_instances.array_range()) {
+                    auto* instance = find_node_in_tree(*nodes, path);
+                    if (!instance || !instance->contains("composition"))
+                        throw Failure(4, "Motion Track target node not found on Stage.");
+                    const auto id =
+                        instance->at("composition").at("$ref").at("id").as<std::string>();
+                    auto clone = id + "-focused-motion";
+                    while (project["compositions"].contains(clone))
+                        clone += "-preview";
+                    auto record = project["compositions"].at(id);
+                    record["id"] = clone;
+                    project["compositions"][clone] = std::move(record);
+                    instance->at("composition")["$ref"]["id"] = clone;
+                    owner_container = &project.at("compositions").at(clone).at("data");
+                    nodes = &owner_container->at("nodes");
+                }
+                auto* binding_node = find_node_in_tree(*nodes, target_path);
+                if (!binding_node)
+                    throw Failure(4, "Motion Track target node not found on Stage.");
+                append_inline_motion(*owner_container, target_path, *binding_node,
+                                     std::move(*injected_motion_track));
+                injected_motion_track.reset();
+            }
+            if (options.capture_stage_mode) {
+                stage_sample =
+                    Json::object({{"id", options.id},
+                                  {"camera", options.camera ? Json(*options.camera) : Json::null()},
+                                  {"locale", locale},
+                                  {"targetNode",
+                                   options.target_node ? Json(*options.target_node) : Json::null()},
+                                  {"clip", vrma_sample},
+                                  {"gazeTarget", options.gaze_target ? Json(*options.gaze_target)
+                                                                     : Json::null()}});
+            }
+        }
+        if (stage_cast_room) {
+            // Stage-only previews otherwise omit semantic cast projection. Reuse the
+            // same isolated static Room authority as render character.
+            room = true;
+            if (!project.contains("rooms") || !project.at("rooms").is_object())
+                project["rooms"] = Json::object();
+            if (!project.contains("scripts") || !project.at("scripts").is_object())
+                project["scripts"] = Json::object();
+            if (!project.contains("characters") || !project.at("characters").is_object())
+                project["characters"] = Json::object();
+            focused_room_id = "focused-stage-room";
+            while (project["rooms"].contains(focused_room_id))
+                focused_room_id += "-preview";
+            std::string bootstrap = "stage-preview-bootstrap";
+            while (project["scripts"].contains(bootstrap))
+                bootstrap += "-preview";
+            project["scripts"][bootstrap] = Json::object(
+                {{"id", bootstrap},
+                 {"label", "Stage preview bootstrap"},
+                 {"data", Json::object({{"source", Json::object({{"kind", "inline-lua"},
+                                                                 {"source", "return {}"}})}})}});
+            project["bootstrapModule"] = Json::object(
+                {{"$ref", Json::object({{"collection", "scripts"}, {"id", bootstrap}})}});
+            Json lifecycle = Json::object({{"canEnter", Json::object({{"kind", "always"}})},
+                                           {"canLeave", Json::object({{"kind", "always"}})}});
+            for (const auto* field : {"beforeEnter", "afterEnter", "beforeLeave", "afterLeave",
+                                      "onEnterRejected", "onLeaveRejected"})
+                lifecycle[field] = Json::array();
+            project["rooms"][focused_room_id] = Json::object(
+                {{"id", focused_room_id},
+                 {"label", "Stage preview"},
+                 {"traits", Json::array()},
+                 {"localProperties", Json::array()},
+                 {"data",
+                  Json::object(
+                      {{"kind", "room"},
+                       {"displayName", "Stage preview"},
+                       {"description", Json::object({{"markup", "plain"},
+                                                     {"source", Json::object({{"kind", "inline"},
+                                                                              {"text", ""}})}})},
+                       {"scriptHooks", Json::array()},
+                       {"exits", Json::array()},
+                       {"features", Json::array()},
+                       {"lifecycle", lifecycle},
+                       {"stages",
+                        Json::array({Json::object(
+                            {{"slotId", "preview"},
+                             {"stage",
+                              Json::object({{"$ref", Json::object({{"collection", "stages"},
+                                                                   {"id", local_id}})}})}})})}})}});
+            for (auto& entry : project["characters"].object_range())
+                entry.value()["data"]["initialWorldState"] =
+                    Json::object({{"location", Json::object({{"kind", "unplaced"}})},
+                                  {"enabled", true},
+                                  {"visible", true}});
+            if (options.subject == "stage" && options.camera) {
+                auto& stage = project.at("stages").at(local_id).at("data");
+                std::string_view path = *options.camera;
+                Json instances = Json::array();
+                while (path.find("::") != path.npos) {
+                    const auto split = path.find("::");
+                    instances.push_back(split_node_path(path.substr(0, split)));
+                    path.remove_prefix(split + 2);
+                }
+                const auto terminal = split_node_path(path);
+                Json selected = Json::null();
+                if (stage.contains("outputs")) {
+                    for (const auto& output : stage.at("outputs").array_range()) {
+                        const auto& address = output.at("camera");
+                        if (address.at("terminal") != terminal ||
+                            address.at("compositionInstances") != instances ||
+                            output.at("target").at("kind") == "surface")
+                            continue;
+                        if (!selected.is_null())
+                            throw Failure(4, "Ambiguous authored Stage camera output: " +
+                                                 *options.camera);
+                        selected = output;
+                    }
+                } else if (instances.empty() && terminal.size() == 1 &&
+                           std::ranges::count_if(
+                               stage.at("nodes").array_range(),
+                               [](const auto& node) { return node.contains("camera"); }) == 1 &&
+                           std::ranges::any_of(
+                               stage.at("nodes").array_range(), [&](const auto& node) {
+                                   return node.contains("camera") && node.at("id") == terminal[0];
+                               })) {
+                    selected =
+                        Json::object({{"camera", Json::object({{"compositionInstances", instances},
+                                                               {"terminal", terminal}})},
+                                      {"target", Json::object({{"kind", "viewport"}})}});
+                }
+                if (selected.is_null() || selected.at("target").at("kind") != "viewport")
+                    throw Failure(4,
+                                  "No unique authored viewport camera output: " + *options.camera);
+                stage["outputs"] = with_surface_outputs(stage, std::move(selected));
             }
         }
         auto presentation_project = project;
@@ -3461,7 +3818,10 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                                locale,
                                                width,
                                                height,
-                                               std::move(model_sample)};
+                                               std::move(model_sample),
+                                               std::move(stage_sample),
+                                               std::move(capture_speech_target_character),
+                                               std::move(capture_motion_track_sample)};
         result.exit_code = 0;
         return result;
     } catch (const NativeCompileDiagnostic& failure) {

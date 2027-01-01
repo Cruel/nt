@@ -7088,7 +7088,9 @@ bool EngineTooling::set_continuous_capture_orbit(Engine& engine, std::optional<V
 }
 
 core::Diagnostics EngineTooling::advance_continuous_capture(Engine& engine,
-                                                            std::chrono::microseconds time)
+                                                            std::chrono::microseconds time,
+                                                            const core::SpeechSignalFrame* speech,
+                                                            const core::CharacterId* speech_target)
 {
     auto& impl = *engine.m_impl;
     core::RuntimeClockUpdate clock;
@@ -7096,7 +7098,43 @@ core::Diagnostics EngineTooling::advance_continuous_capture(Engine& engine,
     clock.gameplay_time = clock.unscaled_presentation_time = time;
     impl.m_static_sample_time = time;
     impl.m_focused_stage.realize(clock);
+    if (speech && speech_target)
+        impl.m_focused_stage.sample_character_speech(clock, *speech, false, speech_target);
     return impl.m_focused_stage.take_diagnostics();
+}
+
+core::DiagnosticResult<EngineTooling::CapturedSpeechTelemetry>
+EngineTooling::capture_focused_speech_telemetry(const Engine& engine,
+                                                const core::CharacterId& character)
+{
+    using R = core::DiagnosticResult<CapturedSpeechTelemetry>;
+    const auto& impl = *engine.m_impl;
+    if (!impl.m_initialized || !impl.m_static_focused_preview)
+        return R::failure({"speech.telemetry_unavailable", "Continuous Capture is not active."});
+    auto telemetry = impl.m_focused_stage.focused_speech_telemetry(character);
+    if (!telemetry)
+        return R::failure(telemetry.error());
+    CapturedSpeechTelemetry result;
+    auto& src = telemetry.value();
+    result.projection_tier = std::move(src.projection_tier);
+    result.plays_visemes = src.plays_visemes;
+    for (std::size_t i = 0; i < core::viseme_count; ++i)
+        result.viseme_targets[i] = {std::move(src.viseme_targets[i].tier),
+                                    std::move(src.viseme_targets[i].morphs),
+                                    std::move(src.viseme_targets[i].expressions)};
+    result.fallback_target_kind = std::move(src.fallback_target_kind);
+    result.fallback_targets = std::move(src.fallback_targets);
+    result.auto_mouth_mask = src.auto_mouth_mask;
+    result.explicit_mouth_morphs = src.explicit_mouth_morphs;
+    result.mouth_policy = std::move(src.mouth_policy);
+    result.mouth_channel_count = src.mouth_channel_count;
+    result.sampled_visemes = src.sampled_visemes;
+    result.closure = src.closure;
+    result.speaking_presence = src.speaking_presence;
+    result.mouth_override = src.mouth_override;
+    result.blink_weight = src.blink_weight;
+    result.rms = src.rms;
+    return R::success(std::move(result));
 }
 
 core::DiagnosticResult<std::vector<EngineTooling::CapturedModelNodePose>>

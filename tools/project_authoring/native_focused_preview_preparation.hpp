@@ -81,6 +81,11 @@ struct FocusedStageOptions {
     jsoncons::json expression_weights = nullptr;
     std::optional<std::string> target_node;
     bool explicit_time_ms = false;
+    bool capture_stage_mode = false;
+    bool capture_speech = false;
+    std::optional<std::string> capture_motion_track_id;
+    std::optional<std::string> capture_motion_track_yaml;
+    std::optional<std::string> capture_motion_track_label;
     std::map<std::string, std::string> video_placeholders;
 };
 
@@ -94,6 +99,12 @@ struct PreparedFocusedStage {
     std::uint32_t height = 0;
     // What a standalone Model shows: its source, camera and VRMA clip.
     jsoncons::json model_sample = nullptr;
+    // What a Stage capture shows: stage id, camera, locale, target node and overrides.
+    jsoncons::json stage_sample = nullptr;
+    // Target Character ID for continuous speech capture when `--audio` or `--viseme-track` is set.
+    std::optional<std::string> capture_speech_target_character;
+    // Injected Motion Track metadata (`durationMs`, `loop`, etc.) when `--motion-track` is set.
+    jsoncons::json capture_motion_track_sample = nullptr;
 };
 
 struct FocusedPreparationResult {

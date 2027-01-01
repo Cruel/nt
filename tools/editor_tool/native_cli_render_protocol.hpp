@@ -139,21 +139,34 @@ inline Json run_worker(const fs::path& worker, const fs::path& staging, Json req
             const bool frame = request["operation"] == "render-frame";
             const bool capture = request["operation"] == "capture-frames";
             const bool dump_pose = capture && request["dumpPose"] == true;
+            const bool has_speech =
+                capture && request.contains("speech") && !request["speech"].is_null();
             const bool success = response.contains("ok") && response["ok"] == true;
-            if (!(success && frame
-                      ? exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
-                                              "diagnostics", "renderer", "sourceRevision", "width",
-                                              "height", "timeMs", "pngSha256"})
-                  : success && capture && dump_pose
-                      ? exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
-                                              "diagnostics", "renderer", "sourceRevision", "width",
-                                              "height", "frames", "poseSha256"})
-                  : success && capture
-                      ? exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
-                                              "diagnostics", "renderer", "sourceRevision", "width",
-                                              "height", "frames"})
-                      : exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
-                                              "diagnostics", "renderer"})) ||
+            const bool schema_keys_ok =
+                success && frame
+                    ? exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
+                                            "diagnostics", "renderer", "sourceRevision", "width",
+                                            "height", "timeMs", "pngSha256"})
+                : success && capture && dump_pose && has_speech
+                    ? exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
+                                            "diagnostics", "renderer", "sourceRevision", "width",
+                                            "height", "frames", "poseSha256", "speechSha256",
+                                            "speechTelemetry"})
+                : success && capture && dump_pose
+                    ? exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
+                                            "diagnostics", "renderer", "sourceRevision", "width",
+                                            "height", "frames", "poseSha256"})
+                : success && capture && has_speech
+                    ? exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
+                                            "diagnostics", "renderer", "sourceRevision", "width",
+                                            "height", "frames", "speechSha256", "speechTelemetry"})
+                : success && capture
+                    ? exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
+                                            "diagnostics", "renderer", "sourceRevision", "width",
+                                            "height", "frames"})
+                    : exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
+                                            "diagnostics", "renderer"});
+            if (!schema_keys_ok ||
                 response["schema"] != "noveltea.engine-render-response" ||
                 !response["version"].is_uint64() || response["version"] != 1 ||
                 response["requestId"] != request["requestId"] || !response["ok"].is_bool() ||
@@ -185,7 +198,9 @@ inline Json run_worker(const fs::path& worker, const fs::path& staging, Json req
                      response["frames"].size() != request["frameCount"].as<std::size_t>() ||
                      !std::ranges::all_of(response["frames"].array_range(),
                                           [](const Json& hash) { return hash.is_string(); }) ||
-                     (dump_pose && !response["poseSha256"].is_string())))
+                     (dump_pose && !response["poseSha256"].is_string()) ||
+                     (has_speech && (!response["speechSha256"].is_string() ||
+                                     !response["speechTelemetry"].is_object()))))
                     fail(70, "render.invalid_response", "Worker capture identity mismatch.");
             } else if (response["exitCode"] == 6) {
                 for (const auto& item : response["diagnostics"].array_range())
@@ -208,6 +223,7 @@ inline Json run_worker(const fs::path& worker, const fs::path& staging, Json req
             fs::remove(response_path);
             fs::remove(staging / "frame.png");
             fs::remove(staging / "poses.jsonl");
+            fs::remove(staging / "speech.jsonl");
             fs::remove_all(staging / "frames");
             fs::remove_all(staging / "cache");
             if (request["operation"] == "render-status")

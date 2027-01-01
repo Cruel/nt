@@ -62,6 +62,7 @@ const witnesses = {
   texturec: 'certify-native-cli-public-contracts.mjs',
   'media-tool check': 'certify-native-cli-public-contracts.mjs',
   'capture model': '../../tests/native_cli/model_capture.py',
+  'capture stage': '../../tests/native_cli/stage_capture.py',
   review: '../../tests/native_cli/avatar_review.py',
   'render status': '../../tests/native_cli/focused_render.py',
   'render stage': '../../tests/native_cli/focused_render.py',

@@ -187,12 +187,15 @@ resolve_character_viseme_rig(const compiled::CharacterModelSpeaking& speaking,
                              const ModelPlaybackCatalog& catalog, const PreparedVrm* vrm)
 {
     CharacterVisemeRig rig;
-    const auto bind_morph = [&](CharacterVisemeTarget& target, const std::string& key,
-                                float weight) {
+    const auto bind_morph = [&](CharacterVisemeTarget& target, std::vector<std::string>& names,
+                                const std::string& key, float weight) {
         const auto found = catalog.morph_keys.find(key);
-        if (found != catalog.morph_keys.end())
+        if (found != catalog.morph_keys.end()) {
             for (const auto channel : found->second)
                 target.morphs[channel] += weight;
+            if (std::ranges::find(names, key) == names.end())
+                names.push_back(key);
+        }
     };
     const auto& expression_keys = catalog.vrm_expression_keys;
 
@@ -214,31 +217,43 @@ resolve_character_viseme_rig(const compiled::CharacterModelSpeaking& speaking,
     for (std::size_t i = 0; i < viseme_count; ++i) {
         const auto viseme = static_cast<Viseme>(i);
         auto& target = rig.targets[i];
+        auto& morph_names = rig.target_morph_names[i];
         if (const auto binding = speaking.visemes.find(viseme); binding != speaking.visemes.end()) {
             for (const auto& [key, weight] : binding->second.morph_weights)
-                bind_morph(target, key, static_cast<float>(weight));
+                bind_morph(target, morph_names, key, static_cast<float>(weight));
             for (const auto& [name, weight] : binding->second.expression_weights)
                 if (expression_keys && expression_keys->contains(name))
                     target.expressions.emplace(name, static_cast<float>(weight));
+            if (!target.empty())
+                rig.target_tiers[i] = CharacterVisemeTier::Explicit;
             continue;
         }
         if (!named_expressions[i].empty()) {
             target.expressions.emplace(named_expressions[i], 1.f);
+            rig.target_tiers[i] = CharacterVisemeTier::Auto15Viseme;
             continue;
         }
         if (!named_morphs[i].empty()) {
-            bind_morph(target, named_morphs[i], 1.f);
+            bind_morph(target, morph_names, named_morphs[i], 1.f);
+            if (!target.empty())
+                rig.target_tiers[i] = CharacterVisemeTier::Auto15Viseme;
             continue;
         }
         // `jawOpen` tells an ARKit face from a Model that merely has some mouth shapes.
-        if (by_leaf.contains("jawopen"))
+        if (by_leaf.contains("jawopen")) {
             for (const auto& part : arkit_recipe(viseme))
                 if (const auto key = by_leaf.find(std::string(part.name)); key != by_leaf.end())
-                    bind_morph(target, key->second, part.weight);
-        if (target.empty() && expression_keys)
+                    bind_morph(target, morph_names, key->second, part.weight);
+            if (!target.empty())
+                rig.target_tiers[i] = CharacterVisemeTier::ArkitRecipe;
+        }
+        if (target.empty() && expression_keys) {
             for (const auto& part : vowel_recipe(viseme))
                 if (expression_keys->contains(std::string(part.name)))
                     target.expressions.emplace(part.name, part.weight);
+            if (!target.empty())
+                rig.target_tiers[i] = CharacterVisemeTier::Vrm5Fallback;
+        }
     }
     for (std::size_t i = 0; i < viseme_count; ++i)
         rig.plays_visemes |= static_cast<Viseme>(i) != Viseme::sil && !rig.targets[i].empty();

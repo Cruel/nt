@@ -7,6 +7,7 @@
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/viseme_track.hpp"
 #include "noveltea/devtools_debug_report.hpp"
 #include "noveltea/devtools_snapshot.hpp"
 #include "noveltea/devtools_console.hpp"
@@ -30,11 +31,12 @@
 
 namespace noveltea {
 
-#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
 namespace core {
+struct SpeechSignalFrame;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
 struct StageAcousticFrame;
-}
 #endif
+} // namespace core
 
 namespace core::editor {
 struct FocusedSimulationRequest;
@@ -198,7 +200,33 @@ public:
     [[nodiscard]] static bool
     set_continuous_capture_orbit(Engine& engine, std::optional<Vec3> target, double yaw_radians);
     [[nodiscard]] static core::Diagnostics
-    advance_continuous_capture(Engine& engine, std::chrono::microseconds time);
+    advance_continuous_capture(Engine& engine, std::chrono::microseconds time,
+                               const core::SpeechSignalFrame* speech = nullptr,
+                               const core::CharacterId* speech_target = nullptr);
+    struct CapturedSpeechVisemeBinding {
+        std::string tier;
+        std::vector<std::string> morphs;
+        std::vector<std::string> expressions;
+    };
+    struct CapturedSpeechTelemetry {
+        std::string projection_tier;
+        bool plays_visemes = false;
+        std::array<CapturedSpeechVisemeBinding, core::viseme_count> viseme_targets = {};
+        std::string fallback_target_kind;
+        std::vector<std::string> fallback_targets;
+        bool auto_mouth_mask = true;
+        bool explicit_mouth_morphs = false;
+        std::string mouth_policy;
+        std::size_t mouth_channel_count = 0;
+        core::VisemeWeights sampled_visemes = {};
+        float closure = 0.0f;
+        float speaking_presence = 0.0f;
+        float mouth_override = 0.0f;
+        double blink_weight = 0.0;
+        std::optional<double> rms = std::nullopt;
+    };
+    [[nodiscard]] static core::DiagnosticResult<CapturedSpeechTelemetry>
+    capture_focused_speech_telemetry(const Engine& engine, const core::CharacterId& character);
     struct CapturedModelNodePose {
         std::uint32_t index = 0;
         std::string name;

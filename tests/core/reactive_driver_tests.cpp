@@ -316,6 +316,7 @@ TEST_CASE("Viseme rigs fall back per viseme from bindings to detected shapes to 
     compiled::CharacterModelSpeaking speaking;
     const auto stock = resolve_character_viseme_rig(speaking, {}, catalog, &vrm);
     CHECK(stock.plays_visemes);
+    CHECK(stock.resolved_tier_name() == "vrm5-fallback");
     const std::pair<Viseme, std::map<std::string, float>> table[]{
         {Viseme::sil, {}},
         {Viseme::PP, {}},
@@ -342,6 +343,15 @@ TEST_CASE("Viseme rigs fall back per viseme from bindings to detected shapes to 
     speaking.visemes[Viseme::ou].morph_weights["custom"] = .5;
     speaking.visemes[Viseme::ou].expression_weights["oh"] = .25;
     const auto partial = resolve_character_viseme_rig(speaking, {}, catalog, &vrm);
+    CHECK(partial.resolved_tier_name() == "explicit");
+    CHECK(partial.target_tiers[static_cast<std::size_t>(Viseme::ou)] ==
+          CharacterVisemeTier::Explicit);
+    CHECK(partial.target_tiers[static_cast<std::size_t>(Viseme::aa)] ==
+          CharacterVisemeTier::Auto15Viseme);
+    CHECK(partial.target_tiers[static_cast<std::size_t>(Viseme::E)] ==
+          CharacterVisemeTier::Vrm5Fallback);
+    CHECK(partial.target_morph_names[static_cast<std::size_t>(Viseme::aa)] ==
+          std::vector<std::string>{"Face.vrc.v_aa"});
     CHECK(target(partial, Viseme::ou) ==
           CharacterVisemeTarget{{{{0, 12}, .5f}, {{1, 0}, .5f}}, {{"oh", .25f}}});
     CHECK(target(partial, Viseme::aa) == CharacterVisemeTarget{{{{0, 10}, 1.f}}, {}});
@@ -359,11 +369,17 @@ TEST_CASE("Viseme rigs fall back per viseme from bindings to detected shapes to 
     catalog.morph_keys = {
         {"jawOpen", {{0, 0}}}, {"mouthClose", {{0, 1}}}, {"mouthFunnel", {{0, 2}}}};
     speaking.visemes.clear();
+    const auto auto15 = resolve_character_viseme_rig(
+        speaking, {}, ModelPlaybackCatalog{.morph_keys = {{"Face.vrc.v_aa", {{0, 10}}}}}, nullptr);
+    CHECK(auto15.resolved_tier_name() == "auto-15-viseme");
     const auto arkit = resolve_character_viseme_rig(speaking, {}, catalog, nullptr);
+    CHECK(arkit.resolved_tier_name() == "arkit-recipe");
     CHECK(target(arkit, Viseme::PP).morphs == ModelMorphPose{{{0, 1}, .75f}});
     CHECK(target(arkit, Viseme::oh).morphs == ModelMorphPose{{{0, 0}, .55f}, {{0, 2}, .65f}});
     catalog.morph_keys.erase("jawOpen");
-    CHECK_FALSE(resolve_character_viseme_rig(speaking, {}, catalog, nullptr).plays_visemes);
+    const auto rms_only = resolve_character_viseme_rig(speaking, {}, catalog, nullptr);
+    CHECK_FALSE(rms_only.plays_visemes);
+    CHECK(rms_only.resolved_tier_name() == "rms");
 }
 
 TEST_CASE("Mouth steps share open visemes and close exactly on PP", "[character][viseme]")

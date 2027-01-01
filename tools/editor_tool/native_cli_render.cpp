@@ -8,9 +8,13 @@
 #include "native_compiled_project.hpp"
 #include "native_focused_preview_preparation.hpp"
 #include "native_runtime_media.hpp"
+#include "speech_semantics.hpp"
 #include "tooling_native_project_create.hpp"
+#include "viseme_generator.hpp"
 
 #include <noveltea/core/player_bootstrap.hpp>
+#include <noveltea/core/prepared_speech.hpp>
+#include <noveltea/core/viseme_track.hpp>
 #include <noveltea/core/json_access.hpp>
 #include <fast_float/fast_float.h>
 #include <miniz/miniz.h>
@@ -68,6 +72,11 @@ struct Options {
     std::optional<CaptureOptions> capture;
     std::optional<LocalFile> avatar_file;
     std::optional<LocalFile> motion_file;
+    std::optional<LocalFile> audio_file;
+    std::optional<std::string> audio_asset_id;
+    std::optional<LocalFile> viseme_track_file;
+    std::optional<LocalFile> motion_track_file;
+    std::optional<std::string> motion_track_id;
     // Private folder that holds the copies and the temporary Project.
     fs::path workspace;
     bool status = false;
@@ -79,8 +88,16 @@ struct Options {
     std::set<std::string> input_owners;
     std::string inputs_digest;
 
-    bool local() const { return avatar_file || motion_file; }
-    bool uses_project() const { return !avatar_file || (stage.vrma && !motion_file); }
+    bool local() const
+    {
+        return avatar_file || motion_file || audio_file || viseme_track_file || motion_track_file;
+    }
+    bool has_local_model() const { return avatar_file || motion_file; }
+    bool uses_project() const
+    {
+        return stage.subject == "stage" || !avatar_file || (stage.vrma && !motion_file) ||
+               audio_asset_id.has_value() || motion_track_id.has_value();
+    }
 };
 
 [[noreturn]] void usage(std::string message) { fail(2, "CLI_USAGE", std::move(message)); }
@@ -128,14 +145,38 @@ bool has_extension(std::string_view value, std::string_view extension)
                [](char c) { return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c; });
 }
 
-bool is_path_argument(std::string_view value)
+bool has_path_separator(std::string_view value)
 {
 #if defined(_WIN32)
-    const bool separator = value.find_first_of("/\\") != value.npos;
+    return value.find_first_of("/\\") != value.npos;
 #else
-    const bool separator = value.find('/') != value.npos;
+    return value.find('/') != value.npos;
 #endif
-    return separator || has_extension(value, ".vrm") || has_extension(value, ".vrma");
+}
+
+bool is_path_argument(std::string_view value)
+{
+    return has_path_separator(value) || has_extension(value, ".vrm") ||
+           has_extension(value, ".vrma");
+}
+
+std::string local_audio_extension(std::string_view value)
+{
+    for (const auto* ext : {".wav", ".ogg", ".mp3", ".flac"})
+        if (has_extension(value, ext))
+            return ext;
+    return {};
+}
+
+bool is_audio_path_argument(std::string_view value)
+{
+    return has_path_separator(value) || !local_audio_extension(value).empty();
+}
+
+bool is_motion_track_path_argument(std::string_view value)
+{
+    return has_path_separator(value) || has_extension(value, ".yaml") ||
+           has_extension(value, ".yml");
 }
 
 LocalFile local_file(const std::string& argument, std::string_view extension)
@@ -144,6 +185,44 @@ LocalFile local_file(const std::string& argument, std::string_view extension)
         usage("Unsupported local file: " + argument + ". Expected a " + std::string(extension) +
               " file.");
     return {argument, {}};
+}
+
+void select_capture_audio(Options& options, const std::string& value)
+{
+    if (is_audio_path_argument(value)) {
+        if (local_audio_extension(value).empty())
+            usage("Unsupported local audio file: " + value +
+                  ". Expected .wav, .ogg, .mp3 or .flac.");
+        options.audio_file = LocalFile{value, {}};
+    } else {
+        if (!core::AssetId::create(value))
+            usage("Expected --audio <asset-id-or-path>.");
+        options.audio_asset_id = value;
+        options.input_owners.insert("assets/" + value);
+    }
+    options.stage.capture_speech = true;
+}
+
+void select_capture_viseme_track(Options& options, const std::string& value)
+{
+    options.viseme_track_file = local_file(value, ".json");
+    options.stage.capture_speech = true;
+}
+
+void select_capture_motion_track(Options& options, const std::string& value)
+{
+    if (is_motion_track_path_argument(value)) {
+        if (!has_extension(value, ".yaml") && !has_extension(value, ".yml"))
+            usage("Unsupported local Motion Track file: " + value + ". Expected .yaml or .yml.");
+        options.motion_track_file = LocalFile{value, {}};
+        options.stage.capture_motion_track_label = value;
+    } else {
+        if (!core::MotionTrackId::create(value))
+            usage("Expected --motion-track <track-id-or-file.yaml>.");
+        options.motion_track_id = value;
+        options.stage.capture_motion_track_id = value;
+        options.input_owners.insert("motion-tracks/" + value);
+    }
 }
 
 void select_capture_vrma(Options& options, const std::string& value)
@@ -174,17 +253,23 @@ void select_capture_vrma(Options& options, const std::string& value)
 
 Options parse_capture_options(const std::vector<std::string>& args)
 {
-    if (args.size() < 3 || args[1] != "model" || args[2].empty() || args[2].starts_with("--"))
-        usage("Expected capture model <asset-or-path> --output-dir <folder>.");
+    if (args.size() < 3 || (args[1] != "model" && args[1] != "stage") || args[2].empty() ||
+        args[2].starts_with("--"))
+        usage("Expected capture model <asset-or-path> or capture stage <id> --output-dir "
+              "<folder>.");
+    const bool is_stage = args[1] == "stage";
     Options result;
     auto& capture = result.capture.emplace();
-    auto& camera = result.stage.capture_camera.emplace();
     result.timeout_ms = 600'000;
-    result.stage.subject = "model";
+    result.stage.subject = args[1];
     result.stage.id = args[2];
-    if (is_path_argument(args[2])) {
-        result.avatar_file = local_file(args[2], ".vrm");
-        result.stage.id = local_avatar_id;
+    result.stage.capture_stage_mode = is_stage;
+    if (!is_stage) {
+        result.stage.capture_camera.emplace();
+        if (is_path_argument(args[2])) {
+            result.avatar_file = local_file(args[2], ".vrm");
+            result.stage.id = local_avatar_id;
+        }
     }
     result.stage.spring_bone_preview = "live";
     std::set<std::string> seen;
@@ -201,6 +286,8 @@ Options parse_capture_options(const std::vector<std::string>& args)
             continue;
         }
         if (flag == "--dump-pose") {
+            if (is_stage)
+                usage("--dump-pose is supported only on capture model.");
             capture.dump_pose = true;
             continue;
         }
@@ -220,6 +307,12 @@ Options parse_capture_options(const std::vector<std::string>& args)
             result.output = native_path_from_utf8(value);
         else if (flag == "--vrma")
             select_capture_vrma(result, value);
+        else if (flag == "--audio")
+            select_capture_audio(result, value);
+        else if (flag == "--viseme-track")
+            select_capture_viseme_track(result, value);
+        else if (flag == "--motion-track")
+            select_capture_motion_track(result, value);
         else if (flag == "--duration-ms")
             capture.duration_ms = number(1, capture_max_duration_ms);
         else if (flag == "--fps") {
@@ -246,7 +339,14 @@ Options parse_capture_options(const std::vector<std::string>& args)
             result.timeout_ms = number(1, capture_max_timeout_ms);
         else if (flag == "--gaze-target")
             result.stage.gaze_target = value;
-        else {
+        else if (is_stage && flag == "--camera")
+            result.stage.camera = value;
+        else if (is_stage && flag == "--target-node")
+            result.stage.target_node = value;
+        else if (is_stage && flag == "--locale")
+            result.stage.locale = value;
+        else if (!is_stage) {
+            auto& camera = *result.stage.capture_camera;
             if (flag == "--view") {
                 constexpr std::string_view views[] = {"front", "back", "left", "right",
                                                       "three-quarter"};
@@ -281,26 +381,42 @@ Options parse_capture_options(const std::vector<std::string>& args)
             } else
                 usage("Unknown capture option: " + flag);
             capture.overrides.insert(capture.overrides.end(), {flag, value});
+        } else {
+            usage("Unknown capture option: " + flag);
         }
     }
-    if (camera.position || seen.contains("--camera-target") || seen.contains("--camera-fov")) {
-        if (seen.contains("--view") || seen.contains("--margin"))
-            usage("--view and --margin cannot be combined with an exact camera.");
-        if (!camera.position || !seen.contains("--camera-target") || !seen.contains("--camera-fov"))
-            usage("An exact camera requires --camera-position, --camera-target and --camera-fov.");
-        if (*camera.position == camera.target)
-            usage("--camera-position and --camera-target must differ.");
+    if (!is_stage) {
+        const auto& camera = *result.stage.capture_camera;
+        if (camera.position || seen.contains("--camera-target") || seen.contains("--camera-fov")) {
+            if (seen.contains("--view") || seen.contains("--margin"))
+                usage("--view and --margin cannot be combined with an exact camera.");
+            if (!camera.position || !seen.contains("--camera-target") ||
+                !seen.contains("--camera-fov"))
+                usage("An exact camera requires --camera-position, --camera-target and "
+                      "--camera-fov.");
+            if (*camera.position == camera.target)
+                usage("--camera-position and --camera-target must differ.");
+        }
+        if (!result.stage.width && !result.stage.height) {
+            result.stage.width = 1280;
+            result.stage.height = 720;
+        }
+    } else if (result.stage.target_node && !result.stage.gaze_target && !result.stage.vrma &&
+               !result.stage.capture_speech && !result.motion_track_file &&
+               !result.motion_track_id) {
+        usage("--target-node requires --gaze-target, --vrma, --audio, --viseme-track or "
+              "--motion-track.");
     }
     if (result.output.empty())
         usage("capture requires --output-dir <folder>.");
     if (result.stage.vrma_loop && !result.stage.vrma)
         usage("--loop requires --vrma.");
-    if (!result.stage.vrma && !capture.duration_ms)
-        usage("capture requires --duration-ms when there is no --vrma clip.");
-    if (!result.stage.width && !result.stage.height) {
-        result.stage.width = 1280;
-        result.stage.height = 720;
-    }
+    const bool has_timed_input = result.stage.vrma || result.audio_file || result.audio_asset_id ||
+                                 result.viseme_track_file || result.motion_track_file ||
+                                 result.motion_track_id;
+    if (!has_timed_input && !capture.duration_ms)
+        usage("capture requires --duration-ms when no --vrma, --audio, --viseme-track or "
+              "--motion-track is supplied.");
     return result;
 }
 
@@ -479,10 +595,15 @@ std::string read_local_file(const LocalFile& file, int code)
     }
 }
 
+std::string local_audio_copy_name(const LocalFile& file)
+{
+    return "audio" + local_audio_extension(file.argument);
+}
+
 // Pins each local file once. Preparation only ever sees these private copies.
 void copy_local_files(Options& options)
 {
-    const auto copy = [&](std::optional<LocalFile>& file, const char* name) {
+    const auto copy = [&](std::optional<LocalFile>& file, const std::string& name) {
         if (!file)
             return;
         const auto bytes = read_local_file(*file, 4);
@@ -491,11 +612,16 @@ void copy_local_files(Options& options)
     };
     copy(options.avatar_file, "avatar.vrm");
     copy(options.motion_file, "movement.vrma");
+    if (options.audio_file)
+        copy(options.audio_file, local_audio_copy_name(*options.audio_file));
+    copy(options.viseme_track_file, "viseme-track.json");
+    copy(options.motion_track_file, "motion-track.yaml");
 }
 
 void verify_local_files(const Options& options)
 {
-    for (const auto* file : {&options.avatar_file, &options.motion_file})
+    for (const auto* file : {&options.avatar_file, &options.motion_file, &options.audio_file,
+                             &options.viseme_track_file, &options.motion_track_file})
         if (*file && digest(read_local_file(**file, 5)) != (*file)->digest)
             fail(5, "render.source_drift",
                  "Local file changed during the capture: " + (*file)->argument);
@@ -505,7 +631,8 @@ void verify_local_files(const Options& options)
 template<typename Target> void reject_local_files(const Target& destination, const Options& options)
 {
     std::vector<std::string> local_args;
-    for (const auto* file : {&options.avatar_file, &options.motion_file})
+    for (const auto* file : {&options.avatar_file, &options.motion_file, &options.audio_file,
+                             &options.viseme_track_file, &options.motion_track_file})
         if (*file)
             local_args.push_back((*file)->argument);
     render_fence::reject_destination_local_files(destination, local_args);
@@ -830,9 +957,306 @@ void save_focused_admission_cache(
 }
 #endif
 
+struct ResolvedCaptureSpeech {
+    Json worker_speech;
+    Json source_metadata;
+    std::optional<double> audio_duration_seconds;
+    std::optional<double> viseme_duration_seconds;
+    std::optional<std::string> audio_mux_file;
+};
+
+constexpr std::uint32_t capture_speech_sample_rate = 16'000;
+
+Json viseme_keyframes_to_wire(const std::vector<authoring::SpeechVisemeKeyframe>& keyframes)
+{
+    Json wire = Json::array();
+    for (const auto& kf : keyframes) {
+        Json weights = Json::object();
+        for (std::size_t i = 0; i < core::viseme_count; ++i)
+            if (kf.weights[i] > 0.0)
+                weights[std::string(core::viseme_names[i])] =
+                    std::clamp(kf.weights[i], 0.0, 1.0);
+        wire.push_back(Json::object({{"timeMs", kf.time_ms}, {"weights", std::move(weights)}}));
+    }
+    return wire;
+}
+
+Json prepared_viseme_track_to_wire(const core::VisemeTrack& track)
+{
+    Json wire = Json::array();
+    for (const auto& kf : track.keyframes) {
+        Json weights = Json::object();
+        for (std::uint32_t offset = 0; offset < kf.weight_count; ++offset) {
+            const auto& entry = track.weights[kf.first_weight + offset];
+            weights[std::string(core::viseme_names[static_cast<std::size_t>(entry.viseme)])] =
+                static_cast<double>(entry.weight) / 255.0;
+        }
+        wire.push_back(Json::object({{"timeMs", kf.time_ms}, {"weights", std::move(weights)}}));
+    }
+    return wire;
+}
+
+std::pair<Json, std::uint64_t> parse_viseme_track_override(std::string_view bytes,
+                                                           std::string_view label)
+{
+    const auto fail_track = [&](std::string message) -> void {
+        fail(4, "speech.viseme_track.invalid", std::string(label) + ": " + std::move(message));
+    };
+    const auto decoded = decode_unique_object(bytes);
+    if (!decoded)
+        fail_track("Expected a JSON object without duplicate keys.");
+    const Json* container = &*decoded;
+    if (decoded->contains("visemeTrack")) {
+        const auto& nested = decoded->at("visemeTrack");
+        if (!nested.is_object())
+            fail_track("Expected visemeTrack to be a JSON object.");
+        container = &nested;
+    }
+    if (!container->contains("keyframes") || !container->at("keyframes").is_array())
+        fail_track("Expected a keyframes array.");
+    const auto& keyframes = container->at("keyframes");
+    if (keyframes.empty() || keyframes.size() > core::viseme_track_max_keyframes)
+        fail_track("Expected between 1 and " + std::to_string(core::viseme_track_max_keyframes) +
+                   " keyframes.");
+    Json wire = Json::array();
+    std::optional<std::uint64_t> previous_time;
+    for (const auto& entry : keyframes.array_range()) {
+        if (!entry.is_object() || !entry.contains("timeMs") || !entry.contains("weights"))
+            fail_track("Each keyframe must be an object with timeMs and weights.");
+        const auto& time_val = entry.at("timeMs");
+        if (!time_val.is_uint64() || time_val.as<std::uint64_t>() >
+                                         std::numeric_limits<std::uint32_t>::max())
+            fail_track("Keyframe timeMs must be a non-negative 32-bit integer.");
+        const auto time_ms = time_val.as<std::uint64_t>();
+        if (previous_time && time_ms <= *previous_time)
+            fail_track("Keyframe timeMs values must be strictly increasing.");
+        previous_time = time_ms;
+        const auto& raw_weights = entry.at("weights");
+        if (!raw_weights.is_object())
+            fail_track("Keyframe weights must be a JSON object.");
+        Json weights = Json::object();
+        for (const auto& [name, weight] : raw_weights.object_range()) {
+            if (!core::viseme_from_name(name))
+                fail_track("Unknown viseme name '" + std::string(name) + "'.");
+            if (!weight.is_number())
+                fail_track("Viseme weight for '" + std::string(name) + "' must be a number.");
+            const double w = weight.as<double>();
+            if (!std::isfinite(w) || w < 0.0 || w > 1.0)
+                fail_track("Viseme weight for '" + std::string(name) + "' must be in [0, 1].");
+            if (w > 0.0)
+                weights[std::string(name)] = w;
+        }
+        wire.push_back(Json::object({{"timeMs", time_ms}, {"weights", std::move(weights)}}));
+    }
+    return {std::move(wire), previous_time.value_or(0)};
+}
+
+ResolvedCaptureSpeech resolve_capture_speech(
+    const Options& options, const authoring::ProjectSession::FocusedWorkingPreparation& snapshot,
+    const fs::path& source_root, const fs::path& staging, const std::string& target_character,
+    Json& diagnostics)
+{
+    ResolvedCaptureSpeech resolved;
+    Json viseme_wire = Json::array();
+    Json rms_wire = Json::array();
+    std::string viseme_source;
+    Json audio_meta = Json::null();
+    Json viseme_meta = Json::null();
+
+    if (options.viseme_track_file) {
+        const auto bytes = read_bounded(options.workspace / "viseme-track.json", wire_limit, 4);
+        auto [wire, duration_ms] =
+            parse_viseme_track_override(bytes, options.viseme_track_file->argument);
+        viseme_wire = std::move(wire);
+        resolved.viseme_duration_seconds = static_cast<double>(duration_ms) / 1000.0;
+        viseme_source = "override";
+        viseme_meta = Json::object(
+            {{"file",
+              path_text(native_path_from_utf8(options.viseme_track_file->argument).filename())},
+             {"sourceRevision", options.viseme_track_file->digest},
+             {"durationMs", duration_ms}});
+    }
+
+    if (options.audio_file || options.audio_asset_id) {
+        fs::path staged_audio;
+        std::string audio_ext;
+        std::string audio_label;
+        std::string recording_fingerprint;
+        bool declares_sidecar = false;
+        if (options.audio_file) {
+            audio_label = options.audio_file->argument;
+            audio_ext = local_audio_extension(audio_label);
+            staged_audio = staging / ("audio-source" + audio_ext);
+            fs::copy_file(options.workspace / local_audio_copy_name(*options.audio_file),
+                          staged_audio, fs::copy_options::overwrite_existing);
+            audio_meta = Json::object(
+                {{"file", path_text(native_path_from_utf8(audio_label).filename())},
+                 {"sourceRevision", options.audio_file->digest}});
+        } else {
+            const auto& id = *options.audio_asset_id;
+            audio_label = id;
+            const auto project = json_access::parse(snapshot.project_json).value();
+            if (!project.contains("assets") || !project.at("assets").contains(id))
+                fail(4, "capture.audio_invalid", "Unknown Audio Asset: " + id);
+            const auto& asset_data = project.at("assets").at(id).at("data");
+            if (json_access::value_or(asset_data, "kind", std::string{}) != "audio")
+                fail(4, "capture.audio_invalid", "Asset '" + id + "' is not an Audio Asset.");
+            const auto relative = asset_data.at("source").at("path").as<std::string>();
+            const auto rev_it = snapshot.source_revisions.find(relative);
+            if (rev_it == snapshot.source_revisions.end() || rev_it->second == "absent")
+                fail(4, "capture.audio_invalid", "Missing Audio Asset source file: " + relative);
+            recording_fingerprint = rev_it->second;
+            declares_sidecar = asset_data.contains("speechSidecar");
+            audio_ext = native_path_from_utf8(relative).extension().string();
+            if (audio_ext.empty())
+                audio_ext = ".audio";
+            staged_audio = staging / ("audio-source" + audio_ext);
+            const auto bytes =
+                read_bounded(source_root / native_path_from_utf8(relative),
+                             core::model_limits::source_bytes, 4);
+            if (!authoring::source_revision_matches(bytes, recording_fingerprint))
+                fail(5, "render.source_drift", "Audio Asset source changed during preparation.");
+            write_private(staged_audio, bytes);
+            audio_meta =
+                Json::object({{"assetId", id}, {"sourceRevision", recording_fingerprint}});
+        }
+        resolved.audio_mux_file = path_text(staged_audio.filename());
+
+        std::vector<float> pcm;
+        try {
+            pcm = decode_mono_audio(staged_audio, capture_speech_sample_rate);
+        } catch (const MediaPreparationError& error) {
+            fail(error.kind == MediaFailureKind::Infrastructure ? 6 : 4,
+                 error.kind == MediaFailureKind::Infrastructure ? "capture.ffmpeg"
+                                                                : "capture.audio_invalid",
+                 audio_label + ": " + error.what());
+        } catch (const std::exception& error) {
+            fail(6, "capture.ffmpeg", audio_label + ": " + error.what());
+        }
+        if (pcm.empty())
+            fail(4, "capture.audio_invalid", audio_label + ": Audio stream has no samples.");
+        const double audio_seconds =
+            static_cast<double>(pcm.size()) / static_cast<double>(capture_speech_sample_rate);
+        resolved.audio_duration_seconds = audio_seconds;
+        audio_meta["durationMs"] = static_cast<std::uint64_t>(std::llround(audio_seconds * 1000.0));
+        if (!options.capture->duration_ms &&
+            audio_seconds > static_cast<double>(capture_max_duration_ms) / 1000.0 + 1e-9)
+            fail(4, "capture.size_limit",
+                 "Audio is longer than 60000 ms. Use --duration-ms to trim it to 60000 ms or "
+                 "less.");
+
+        const auto max_ticks = static_cast<std::uint64_t>(
+            std::min<double>(static_cast<double>(capture_max_duration_ms * capture_tick_rate) /
+                                 1000.0,
+                             std::ceil(audio_seconds * static_cast<double>(capture_tick_rate))));
+        for (std::uint64_t tick = 0; tick < max_ticks; ++tick) {
+            const auto begin = std::min<std::size_t>(
+                pcm.size(), static_cast<std::size_t>((tick * capture_speech_sample_rate) /
+                                                     capture_tick_rate));
+            const auto end = std::min<std::size_t>(
+                pcm.size(), static_cast<std::size_t>(((tick + 1) * capture_speech_sample_rate) /
+                                                     capture_tick_rate));
+            double rms = 0.0;
+            if (begin < end) {
+                double sum = 0.0;
+                for (std::size_t i = begin; i < end; ++i)
+                    sum += static_cast<double>(pcm[i]) * static_cast<double>(pcm[i]);
+                rms = std::clamp(std::sqrt(sum / static_cast<double>(end - begin)), 0.0, 1.0);
+            }
+            rms_wire.push_back(rms);
+        }
+
+        if (!options.viseme_track_file) {
+            bool loaded_prepared = false;
+            const auto generate_acoustic = [&](std::optional<std::string> warning_message) {
+                if (warning_message)
+                    diagnostics.push_back(diagnostic("capture.speech_viseme_fallback",
+                                                     std::move(*warning_message), "warning"));
+                const auto generator = authoring::make_acoustic_viseme_generator();
+                const authoring::SpeechAudio audio{capture_speech_sample_rate, pcm};
+                const auto generated = generator->generate({audio});
+                viseme_wire = viseme_keyframes_to_wire(generated);
+                viseme_source = "acoustic-generated";
+            };
+            if (options.audio_asset_id) {
+                const auto& id = *options.audio_asset_id;
+                const auto sidecar_rel = authoring::speech_sidecar_path(id);
+                const auto sidecar_path = source_root / native_path_from_utf8(sidecar_rel);
+                const auto ntsp_rel = core::prepared_speech_path(id);
+                const auto ntsp_path = source_root / native_path_from_utf8(ntsp_rel);
+                std::error_code ec;
+                if (declares_sidecar && fs::is_regular_file(sidecar_path, ec)) {
+                    const auto bytes = read_bounded(sidecar_path, wire_limit, 4);
+                    const auto parsed = authoring::parse_speech_sidecar(bytes);
+                    if (!parsed.sidecar) {
+                        const auto msg = parsed.diagnostics.empty()
+                                             ? "Invalid Speech Sidecar."
+                                             : parsed.diagnostics.front().message;
+                        fail(4, "speech.sidecar.invalid", sidecar_rel + ": " + msg);
+                    }
+                    if (authoring::current_viseme_track(*parsed.sidecar, recording_fingerprint) &&
+                        !parsed.sidecar->visemes->keyframes.empty()) {
+                        viseme_wire = viseme_keyframes_to_wire(parsed.sidecar->visemes->keyframes);
+                        viseme_source = "sidecar";
+                        loaded_prepared = true;
+                    } else {
+                        generate_acoustic("Speech Sidecar '" + sidecar_rel +
+                                          "' has no current Viseme Track for this recording; "
+                                          "generated deterministic acoustic visemes in memory.");
+                        loaded_prepared = true;
+                    }
+                } else if (fs::is_regular_file(ntsp_path, ec)) {
+                    const auto bytes = read_bounded(ntsp_path, wire_limit, 4);
+                    const auto decoded = core::decode_prepared_speech(
+                        std::as_bytes(std::span(bytes.data(), bytes.size())));
+                    if (!decoded)
+                        fail(4, "speech.prepared_invalid",
+                             ntsp_rel + ": " + decoded.error().message);
+                    const auto expected_digest = authoring::speech_digest(recording_fingerprint);
+                    if (expected_digest && decoded.value().recording() == *expected_digest &&
+                        decoded.value().viseme_track() &&
+                        !decoded.value().viseme_track()->keyframes.empty()) {
+                        viseme_wire =
+                            prepared_viseme_track_to_wire(*decoded.value().viseme_track());
+                        viseme_source = "prepared-speech";
+                        loaded_prepared = true;
+                    } else {
+                        generate_acoustic("Prepared speech '" + ntsp_rel +
+                                          "' is stale or has no Viseme Track; generated "
+                                          "deterministic acoustic visemes in memory.");
+                        loaded_prepared = true;
+                    }
+                }
+                if (!loaded_prepared)
+                    generate_acoustic("Audio Asset '" + id +
+                                      "' has no prepared Viseme Track; generated deterministic "
+                                      "acoustic visemes in memory.");
+            } else {
+                generate_acoustic(std::nullopt);
+            }
+        }
+    }
+
+    const double active_seconds = std::max(resolved.audio_duration_seconds.value_or(0.0),
+                                           resolved.viseme_duration_seconds.value_or(0.0));
+    const auto active_ticks = std::max<std::uint64_t>(
+        1,
+        static_cast<std::uint64_t>(
+            std::ceil(active_seconds * static_cast<double>(capture_tick_rate))) +
+            1);
+    resolved.worker_speech = Json::object({{"targetCharacter", target_character},
+                                           {"visemeTrack", std::move(viseme_wire)},
+                                           {"rmsPerTick", std::move(rms_wire)},
+                                           {"activeTicks", active_ticks}});
+    resolved.source_metadata = Json::object({{"audio", std::move(audio_meta)},
+                                             {"visemeTrack", std::move(viseme_meta)},
+                                             {"visemeSource", std::move(viseme_source)}});
+    return resolved;
+}
+
 // Turns the prepared frame request into a capture request, or reports why it is too large.
 std::optional<Json> plan_capture(const Options& options, const PreparedFocusedStage& prepared,
-                                 Json& result)
+                                 const std::optional<ResolvedCaptureSpeech>& speech, Json& result)
 {
     const auto reject = [&](std::string message) {
         result["exitCode"] = 4;
@@ -840,26 +1264,42 @@ std::optional<Json> plan_capture(const Options& options, const PreparedFocusedSt
         return std::nullopt;
     };
     const auto& capture = *options.capture;
-    const auto& clip = prepared.model_sample.at("clip");
+    const bool is_stage = options.stage.subject == "stage";
+    const Json& clip =
+        is_stage ? prepared.stage_sample.at("clip") : prepared.model_sample.at("clip");
     Json duration_json = 0;
     std::uint64_t frames = 0;
+    if (prepared.width > capture_max_extent || prepared.height > capture_max_extent)
+        return reject("A capture is at most 1920x1920. Use a smaller --width or --height.");
     if (capture.duration_ms) {
         const auto duration = *capture.duration_ms;
         if (duration > capture_max_duration_ms)
-            return reject("The clip plus 1000 ms is longer than 60000 ms. Use --duration-ms.");
-        if (prepared.width > capture_max_extent || prepared.height > capture_max_extent)
-            return reject("A capture is at most 1920x1920. Use a smaller --width or --height.");
+            return reject("Capture duration exceeds 60000 ms.");
         frames = (duration * capture.fps + 999) / 1000;
         duration_json = duration;
     } else {
-        const double total_seconds =
-            (clip.contains("durationSeconds") ? clip.at("durationSeconds").as<double>()
-                                              : clip.at("durationMs").as<double>() / 1000.0) +
-            1.0;
+        double total_seconds = 0.0;
+        if (clip.is_object()) {
+            const double clip_s =
+                clip.contains("durationSeconds") ? clip.at("durationSeconds").as<double>()
+                                                 : clip.at("durationMs").as<double>() / 1000.0;
+            total_seconds = std::max(total_seconds, clip_s + 1.0);
+        }
+        if (speech) {
+            if (speech->audio_duration_seconds)
+                total_seconds = std::max(total_seconds, *speech->audio_duration_seconds + 0.5);
+            if (speech->viseme_duration_seconds)
+                total_seconds = std::max(total_seconds, *speech->viseme_duration_seconds + 0.5);
+        }
+        if (prepared.capture_motion_track_sample.is_object()) {
+            const double motion_s =
+                prepared.capture_motion_track_sample.at("durationMs").as<double>() / 1000.0;
+            total_seconds = std::max(total_seconds, motion_s);
+        }
+        if (!(total_seconds > 0.0))
+            return reject("Timed inputs have zero duration; specify --duration-ms.");
         if (total_seconds > static_cast<double>(capture_max_duration_ms) / 1000.0 + 1e-9)
-            return reject("The clip plus 1000 ms is longer than 60000 ms. Use --duration-ms.");
-        if (prepared.width > capture_max_extent || prepared.height > capture_max_extent)
-            return reject("A capture is at most 1920x1920. Use a smaller --width or --height.");
+            return reject("Derived capture duration exceeds 60000 ms. Use --duration-ms.");
         frames = capture_frame_count_for_seconds(total_seconds, capture.fps);
         const double total_ms = total_seconds * 1000.0;
         const double nearest_ms = std::round(total_ms);
@@ -872,8 +1312,23 @@ std::optional<Json> plan_capture(const Options& options, const PreparedFocusedSt
         return reject("The capture needs " + std::to_string(frames) +
                       " frames, but the limit is 3600. Use a lower --fps or --duration-ms.");
     const auto warmup_ticks = (capture.warmup_ms * capture_tick_rate + 999) / 1000;
-    auto sample = prepared.model_sample;
-    sample["durationMs"] = std::move(duration_json);
+    Json sample = is_stage ? prepared.stage_sample : prepared.model_sample;
+    sample["durationMs"] = duration_json;
+    if (prepared.capture_motion_track_sample.is_object()) {
+        auto mt = prepared.capture_motion_track_sample;
+        if (options.motion_track_file) {
+            mt.erase("id");
+            mt["file"] =
+                path_text(native_path_from_utf8(options.motion_track_file->argument).filename());
+            mt["sourceRevision"] = options.motion_track_file->digest;
+        }
+        sample["motionTrack"] = std::move(mt);
+    }
+    if (speech) {
+        sample["speechSource"] = speech->source_metadata;
+        if (speech->audio_mux_file)
+            result["audioMuxFile"] = *speech->audio_mux_file;
+    }
     result["modelSample"] = std::move(sample);
     return Json::object({{"fps", capture.fps},
                          {"frameCount", frames},
@@ -881,7 +1336,8 @@ std::optional<Json> plan_capture(const Options& options, const PreparedFocusedSt
                          {"maxBytes", capture_max_bytes},
                          {"dumpPose", capture.dump_pose},
                          {"lockHipsHorizontal", false},
-                         {"orbitTarget", Json::null()}});
+                         {"orbitTarget", Json::null()},
+                         {"speech", speech ? speech->worker_speech : Json::null()}});
 }
 
 // The part of a capture with local files that still comes from the selected Project.
@@ -890,9 +1346,35 @@ Options project_side(const Options& options)
     auto result = options;
     if (!options.local() || !options.uses_project())
         return result;
-    if (options.avatar_file)
-        result.stage.id = options.stage.vrma->substr(0, options.stage.vrma->find(':'));
-    result.input_owners.clear();
+    if (options.avatar_file) {
+        result.input_owners.clear();
+        bool primary_set = false;
+        if (options.stage.vrma && !options.motion_file) {
+            result.stage.subject = "model";
+            result.stage.id = options.stage.vrma->substr(0, options.stage.vrma->find(':'));
+            primary_set = true;
+        }
+        if (options.audio_asset_id) {
+            if (!primary_set) {
+                result.stage.subject = "model";
+                result.stage.id = *options.audio_asset_id;
+                primary_set = true;
+            } else {
+                result.input_owners.insert("assets/" + *options.audio_asset_id);
+            }
+        }
+        if (options.motion_track_id) {
+            if (!primary_set) {
+                result.stage.subject = "motion-track";
+                result.stage.id = *options.motion_track_id;
+                primary_set = true;
+            } else {
+                result.input_owners.insert("motion-tracks/" + *options.motion_track_id);
+            }
+        }
+    } else if (options.motion_file) {
+        result.input_owners.erase("assets/" + std::string(local_motion_id));
+    }
     return result;
 }
 
@@ -959,8 +1441,10 @@ fs::path build_local_project(const Options& options, const fs::path& project_roo
         fs::create_directory(root);
     std::map<std::string, std::string> copied;
     for (const auto& [path, revision] : project_sources) {
-        if (revision == "absent" || (options.avatar_file && !path.starts_with("assets/") &&
-                                     !path.starts_with("records/assets/")))
+        if (revision == "absent" ||
+            (options.avatar_file && !path.starts_with("assets/") &&
+             !path.starts_with("records/assets/") && !path.starts_with("speech/") &&
+             !path.starts_with("records/motion-tracks/")))
             continue;
         const auto relative = native_path_from_utf8(path);
         fs::create_directories((root / relative).parent_path());
@@ -1023,7 +1507,8 @@ int prepare_body(const Options& options, const fs::path& root, const fs::path& s
     // The proof covers the selected Project. The parent checks local files itself.
     auto proven = snapshot;
     auto source_root = root;
-    if (options.local() && !workspace_error && (!options.uses_project() || snapshot.accepted)) {
+    if (options.has_local_model() && !workspace_error &&
+        (!options.uses_project() || snapshot.accepted)) {
         try {
             source_root = build_local_project(options, root, proven.source_revisions);
         } catch (const Failure& error) {
@@ -1044,7 +1529,19 @@ int prepare_body(const Options& options, const fs::path& root, const fs::path& s
                     result["diagnostics"].push_back(std::move(entry));
                 }
         } else {
-            auto prepared = prepare_focused_stage(snapshot, source_root, staging, options.stage);
+            auto stage_options = options.stage;
+            if (options.motion_track_file) {
+                try {
+                    stage_options.capture_motion_track_yaml =
+                        read_bounded(options.workspace / "motion-track.yaml", wire_limit, 4);
+                } catch (const Failure& error) {
+                    result["exitCode"] = error.code;
+                    result["diagnostics"].push_back(diagnostic(error.category, error.what()));
+                    write_json(staging / "preparation.json", result);
+                    return 0;
+                }
+            }
+            auto prepared = prepare_focused_stage(snapshot, source_root, staging, stage_options);
             result["exitCode"] = prepared.exit_code;
             for (const auto& item : prepared.diagnostics)
                 result["diagnostics"].push_back(diagnostic(
@@ -1056,6 +1553,27 @@ int prepare_body(const Options& options, const fs::path& root, const fs::path& s
                     save_focused_admission_cache(admitted, root, proven, fence);
 #endif
                 const auto& value = *prepared.prepared;
+                std::optional<ResolvedCaptureSpeech> resolved_speech;
+                if (options.capture && options.stage.capture_speech) {
+                    if (!value.capture_speech_target_character) {
+                        result["exitCode"] = 4;
+                        result["diagnostics"].push_back(
+                            diagnostic("speech.target_missing",
+                                       "Could not resolve a target Character for speech capture."));
+                        write_json(staging / "preparation.json", result);
+                        return 0;
+                    }
+                    try {
+                        resolved_speech = resolve_capture_speech(
+                            options, snapshot, source_root, staging,
+                            *value.capture_speech_target_character, result["diagnostics"]);
+                    } catch (const Failure& error) {
+                        result["exitCode"] = error.code;
+                        result["diagnostics"].push_back(diagnostic(error.category, error.what()));
+                        write_json(staging / "preparation.json", result);
+                        return 0;
+                    }
+                }
                 result["proof"] = source_proof(proven);
                 result["fence"] = std::move(fence);
                 result["request"] = Json::object(
@@ -1066,7 +1584,8 @@ int prepare_body(const Options& options, const fs::path& root, const fs::path& s
                      {"backend", options.backend},
                      {"timeoutMs", options.timeout_ms},
                      {"sourceRevision", value.source_revision},
-                     {"subject", options.stage.subject == "stage" &&
+                     {"subject", (options.stage.subject == "stage" ||
+                                  options.stage.subject == "model") &&
                                          value.request_wire.at("kind") == "room-preview"
                                      ? "room"
                                  : options.stage.subject == "model" ? "stage"
@@ -1080,7 +1599,7 @@ int prepare_body(const Options& options, const fs::path& root, const fs::path& s
                      {"resourceRoot", path_text(value.resource_root)}});
                 if (options.capture) {
                     result["request"]["operation"] = "capture-frames";
-                    if (const auto plan = plan_capture(options, value, result))
+                    if (const auto plan = plan_capture(options, value, resolved_speech, result))
                         result["request"].merge(*plan);
                 }
             }
@@ -1138,6 +1657,16 @@ ProcessResult run_preparation(const Options& options, const fs::path& root, cons
             args.emplace_back("--loop");
         if (options.capture->dump_pose)
             args.emplace_back("--dump-pose");
+        if (options.audio_file)
+            add("--audio", options.audio_file->argument);
+        else if (options.audio_asset_id)
+            add("--audio", *options.audio_asset_id);
+        if (options.viseme_track_file)
+            add("--viseme-track", options.viseme_track_file->argument);
+        if (options.motion_track_file)
+            add("--motion-track", options.motion_track_file->argument);
+        else if (options.motion_track_id)
+            add("--motion-track", *options.motion_track_id);
         args.insert(args.end(), options.capture->overrides.begin(),
                     options.capture->overrides.end());
     }
@@ -1184,7 +1713,10 @@ ProcessResult run_preparation(const Options& options, const fs::path& root, cons
     const Json local = options.local()
                            ? Json(Json::object({{"workspace", path_text(options.workspace)},
                                                 {"avatar", file(options.avatar_file)},
-                                                {"movement", file(options.motion_file)}}))
+                                                {"movement", file(options.motion_file)},
+                                                {"audio", file(options.audio_file)},
+                                                {"visemeTrack", file(options.viseme_track_file)},
+                                                {"motionTrack", file(options.motion_track_file)}}))
                            : Json(nullptr);
     write_json(
         input,
@@ -1236,21 +1768,24 @@ void enforce_capture_size(std::uint64_t bytes)
 
 void encode_capture_video(const fs::path& staging, DirectoryDestination& destination,
                           const Deadline& deadline, std::uint64_t fps, std::size_t frame_count,
-                          std::uint64_t remaining_bytes)
+                          std::uint64_t remaining_bytes,
+                          const std::optional<CaptureAudioMux>& audio = std::nullopt)
 {
     encode_webm_to_destination(staging, staging / "frames", capture_video_file, destination,
-                               deadline, fps, frame_count, remaining_bytes);
+                               deadline, fps, frame_count, remaining_bytes, audio);
 }
 
 // Copies the verified private frames beside the output, then describes them.
 Json publish_capture(const Options& options, const Json& request, const Json& response,
-                     const Json& proof, const Json& sample, const fs::path& staging,
+                     const Json& proof, const Json& sample,
+                     const std::optional<std::string>& audio_mux_file, const fs::path& staging,
                      DirectoryDestination& destination, const Deadline& deadline,
                      const std::function<void()>& recheck)
 {
     const auto width = request.at("width").as<std::uint32_t>();
     const auto height = request.at("height").as<std::uint32_t>();
     const auto fps = request.at("fps").as<std::uint64_t>();
+    const bool is_stage = options.stage.subject == "stage";
     // A local file has no Asset ID. Name the file instead, without its folder.
     const auto source = [](Json value, const std::optional<LocalFile>& file) {
         if (value.is_object())
@@ -1295,39 +1830,95 @@ Json publish_capture(const Options& options, const Json& request, const Json& re
         fs::remove(staging / capture_pose_file);
         pose_file = capture_pose_file;
     }
-    const Json manifest = Json::object(
-        {{"schema", "noveltea.capture-manifest"},
-         {"version", 1},
-         {"model", source(Json::object({{"assetId", sample.at("assetId")},
-                                        {"sourceRevision", sample.at("sourceRevision")}}),
-                          options.avatar_file)},
-         {"clip", source(sample.at("clip"), options.motion_file)},
-         {"camera", sample.at("camera")},
-         {"width", width},
-         {"height", height},
-         {"fps", fps},
-         {"durationMs", sample.at("durationMs")},
-         {"simulation", Json::object({{"ticksPerSecond", capture_tick_rate},
-                                      {"warmupTicks", request.at("warmupTicks")},
-                                      {"springs", *options.stage.spring_bone_preview},
-                                      {"wind", sample.at("wind")}})},
-         {"expressions", sample.at("expressions")},
-         {"gazeTarget", sample.at("gazeTarget")},
-         {"pose", pose_file},
-         {"requestedBackend", options.backend},
-         {"renderer", response.at("renderer")},
-         {"sourceRevision", request.at("sourceRevision")},
-         {"sources", proof.at("sourceRevisions")},
-         {"frames", frames}});
+    const bool has_speech = request.contains("speech") && !request.at("speech").is_null();
+    Json speech_manifest = Json::null();
+    if (has_speech) {
+        deadline.check();
+        const auto speech_bytes =
+            read_bounded(staging / capture_speech_file, capture_speech_limit, 70);
+        if (Json(digest(speech_bytes)) != response.at("speechSha256"))
+            fail(70, "render.invalid_speech", "Worker speech JSONL digest mismatch.");
+        bytes += speech_bytes.size();
+        enforce_capture_size(bytes);
+        destination.add(capture_speech_file, speech_bytes);
+        fs::remove(staging / capture_speech_file);
+        speech_manifest = response.at("speechTelemetry");
+        speech_manifest["log"] = capture_speech_file;
+        if (sample.contains("speechSource"))
+            speech_manifest["source"] = sample.at("speechSource");
+    }
+    Json manifest;
+    if (is_stage) {
+        Json stage_info = Json::object(
+            {{"id", sample.at("id")},
+             {"camera", sample.at("camera")},
+             {"locale", sample.at("locale")},
+             {"targetNode", sample.at("targetNode")},
+             {"clip", source(sample.at("clip"), options.motion_file)},
+             {"gazeTarget", sample.at("gazeTarget")}});
+        manifest = Json::object(
+            {{"schema", "noveltea.capture-manifest"},
+             {"version", 1},
+             {"subject", "stage"},
+             {"stage", std::move(stage_info)},
+             {"width", width},
+             {"height", height},
+             {"fps", fps},
+             {"durationMs", sample.at("durationMs")},
+             {"simulation", Json::object({{"ticksPerSecond", capture_tick_rate},
+                                          {"warmupTicks", request.at("warmupTicks")},
+                                          {"springs", *options.stage.spring_bone_preview}})},
+             {"requestedBackend", options.backend},
+             {"renderer", response.at("renderer")},
+             {"sourceRevision", request.at("sourceRevision")},
+             {"sources", proof.at("sourceRevisions")},
+             {"frames", frames}});
+    } else {
+        manifest = Json::object(
+            {{"schema", "noveltea.capture-manifest"},
+             {"version", 1},
+             {"model", source(Json::object({{"assetId", sample.at("assetId")},
+                                            {"sourceRevision", sample.at("sourceRevision")}}),
+                              options.avatar_file)},
+             {"clip", source(sample.at("clip"), options.motion_file)},
+             {"camera", sample.at("camera")},
+             {"width", width},
+             {"height", height},
+             {"fps", fps},
+             {"durationMs", sample.at("durationMs")},
+             {"simulation", Json::object({{"ticksPerSecond", capture_tick_rate},
+                                          {"warmupTicks", request.at("warmupTicks")},
+                                          {"springs", *options.stage.spring_bone_preview},
+                                          {"wind", sample.at("wind")}})},
+             {"expressions", sample.at("expressions")},
+             {"gazeTarget", sample.at("gazeTarget")},
+             {"pose", pose_file},
+             {"requestedBackend", options.backend},
+             {"renderer", response.at("renderer")},
+             {"sourceRevision", request.at("sourceRevision")},
+             {"sources", proof.at("sourceRevisions")},
+             {"frames", frames}});
+    }
+    if (sample.contains("motionTrack"))
+        manifest["motionTrack"] = sample.at("motionTrack");
+    if (has_speech) {
+        manifest["speech"] = std::move(speech_manifest);
+        manifest["speechLog"] = capture_speech_file;
+    }
     std::string text;
     manifest.dump(text, jsoncons::indenting::indent);
     text += '\n';
     bytes += text.size();
     enforce_capture_size(bytes);
     destination.add("capture.json", text);
-    if (options.capture->video)
+    if (options.capture->video) {
+        std::optional<CaptureAudioMux> audio_mux;
+        if (audio_mux_file)
+            audio_mux = CaptureAudioMux{staging / native_path_from_utf8(*audio_mux_file),
+                                        sample.at("durationMs").as<double>() / 1000.0};
         encode_capture_video(staging, destination, deadline, fps, frames.size(),
-                             capture_max_bytes - bytes);
+                             capture_max_bytes - bytes, audio_mux);
+    }
     recheck();
     destination.publish(deadline);
     Json result = Json::object(
@@ -1343,6 +1934,8 @@ Json publish_capture(const Options& options, const Json& request, const Json& re
          {"renderer", response.at("renderer")}});
     if (dump_pose)
         result["pose"] = path_text(destination.path / capture_pose_file);
+    if (has_speech)
+        result["speech"] = path_text(destination.path / capture_speech_file);
     if (options.capture->video)
         result["video"] = path_text(destination.path / capture_video_file);
     return result;
@@ -1395,7 +1988,9 @@ int run_native_render_preparation(const fs::path& input)
         options.stage.shader_variant = "metal";
 #endif
         if (const auto& local = request["local"]; local.is_object()) {
-            if (!options.capture || !exact_keys(local, {"workspace", "avatar", "movement"}))
+            if (!options.capture ||
+                !exact_keys(local, {"workspace", "avatar", "movement", "audio", "visemeTrack",
+                                    "motionTrack"}))
                 return 2;
             options.workspace = native_path_from_utf8(local.at("workspace").as<std::string>());
             if (!private_directory(options.workspace) || options.workspace == staging ||
@@ -1409,6 +2004,9 @@ int run_native_render_preparation(const fs::path& input)
             };
             options.avatar_file = file(local.at("avatar"));
             options.motion_file = file(local.at("movement"));
+            options.audio_file = file(local.at("audio"));
+            options.viseme_track_file = file(local.at("visemeTrack"));
+            options.motion_track_file = file(local.at("motionTrack"));
         }
         options.stage.inputs = request["inputs"];
         if (request["inputsPath"].is_string()) {
@@ -1463,11 +2061,16 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
         Deadline deadline(options->timeout_ms);
         establish_supervision();
         if (!options->status && options->uses_project() && project_root.empty()) {
-            if (options->capture)
+            if (options->capture) {
+                if (options->stage.subject == "stage")
+                    fail(3, "render.workspace",
+                         "Stage ID '" + options->stage.id +
+                             "' needs a Project, and none was found. Use --project.");
                 fail(3, "render.workspace",
                      "Asset ID '" + project_side(*options).stage.id +
                          "' needs a Project, and none was found. Use --project, or give the path "
                          "of a .vrm or .vrma file, such as ./avatar.vrm.");
+            }
             fail(3, "render.workspace", "Cannot find a saved Project Workspace.");
         }
         const auto worker = worker_path();
@@ -1477,6 +2080,7 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
         std::optional<PrivateRoot> workspace;
         options->stage.request_id = path_text(staging.path.filename());
         Json request, proof, fence, model_sample;
+        std::optional<std::string> audio_mux_file;
         std::optional<Destination> destination;
         std::optional<DirectoryDestination> folder;
         fs::path root;
@@ -1492,10 +2096,11 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
             if (!project_root.empty())
                 root = fs::canonical(project_root);
             if (options->local()) {
-                // Media work then lives in the private Project and goes away with it.
+                // Local copies live in this private workspace and go away with it.
                 options->workspace = workspace.emplace().path;
                 copy_local_files(*options);
-            } else {
+            }
+            if (!options->has_local_model() && !root.empty()) {
                 const auto media_work = focused_media_work_directory(root, staging.path);
                 if (fs::exists(fs::symlink_status(media_work)))
                     fail(6, "render.private_root", "Focused media work directory already exists.");
@@ -1527,6 +2132,9 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
                 if (!root.empty())
                     reject_sources(*folder, root, proof.at("sourceRevisions"));
                 model_sample = std::move(preparation.at("modelSample"));
+                if (preparation.contains("audioMuxFile") &&
+                    preparation.at("audioMuxFile").is_string())
+                    audio_mux_file = preparation.at("audioMuxFile").as<std::string>();
             } else
                 reject_sources(*destination, root, proof.at("sourceRevisions"));
         }
@@ -1543,8 +2151,8 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
                           " (" + renderer.at("acceleration").as<std::string>() + ").";
             } else if (folder) {
                 envelope["capture"] = publish_capture(
-                    *options, request, response, proof, model_sample, staging.path, *folder,
-                    deadline, [&] {
+                    *options, request, response, proof, model_sample, audio_mux_file, staging.path,
+                    *folder, deadline, [&] {
                         reprove(*options, root, staging.path, proof, fence, deadline);
                         reject_local_files(*folder, *options);
                         if (!root.empty())

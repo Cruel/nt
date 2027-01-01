@@ -3724,7 +3724,7 @@ decode_editor_stage_preview_document_json(const jsoncons::json& document,
                 result.spring_bone_preview = FocusedSpringBonePreview::Live;
         }
         const auto audition_size = inputs->size() - (spring ? 1u : 0u);
-        if (room_stack ||
+        if ((room_stack && !(spring && audition_size == 0)) ||
             !exact_fields(*inputs, {"modelLayers", "modelTarget", "character", "springBonePreview"},
                           diagnostics, path) ||
             (!(spring && audition_size == 0) &&

@@ -473,7 +473,8 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
     RealizedStageFrame::CharacterModelPlayback& state, const core::Model& model,
     const core::StageNodeKey& key, core::ModelPoseInputs& inputs,
     const core::RuntimeClockUpdate& clock, const core::SpeechSignalFrame& speech, bool reset,
-    const std::optional<Vec3>& authoritative_gaze_dir, bool speech_audition)
+    const std::optional<Vec3>& authoritative_gaze_dir, bool speech_audition,
+    bool continuous_capture_speech)
 {
     using R = core::DiagnosticResult<bool>;
     const auto fail = [] {
@@ -547,6 +548,9 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
         }
         return true;
     };
+    state.last_blink_weight = 0.0;
+    state.last_mouth_override = 0.0f;
+    state.last_speech_rms.reset();
     if (const auto& blink = state.semantic.blink; blink && !speech_audition) {
         if (state.semantic.blink_policy == core::CharacterExpressionBlinkPolicy::Block) {
             state.blink = {};
@@ -574,6 +578,7 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
                 } else {
                     const auto weight = core::character_blink_weight(
                         sample, blink->close_ms, blink->hold_ms, blink->open_ms);
+                    state.last_blink_weight = weight;
                     if (const auto* weights =
                             std::get_if<core::compiled::CharacterModelMorphWeights>(
                                 &blink->target)) {
@@ -597,23 +602,24 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
     }
     const core::compiled::CharacterModelSpeaking auto_detect{};
     const auto* speaking = state.semantic.speaking ? &*state.semantic.speaking
-                           : speech_audition       ? &auto_detect
-                                                   : nullptr;
+                           : (speech_audition || continuous_capture_speech) ? &auto_detect
+                                                                            : nullptr;
     if (speaking) {
         using namespace core::compiled;
         const auto mode = speaking->sync_mode;
         core::SpeechSignalSample signal;
         const core::SpeechVoiceSample* voice = nullptr;
-        if (state.semantic.speaker_sync || speech_audition) {
+        if (state.semantic.speaker_sync || speech_audition || continuous_capture_speech) {
             signal = speech.sample(state.semantic.character);
-            if (speech_audition || mode == core::SpeechSyncMode::Auto ||
-                mode == core::SpeechSyncMode::Voice)
+            if (speech_audition || continuous_capture_speech ||
+                mode == core::SpeechSyncMode::Auto || mode == core::SpeechSyncMode::Voice)
                 if (const auto found = speech.voices.find(state.semantic.character);
                     found != speech.voices.end()) {
                     voice = &found->second;
                     // The selected Voice speaks alone, even while its position is unknown.
                     signal.voice_active = true;
                     signal.voice_rms = std::clamp(voice->rms.value_or(0), 0.0, 1.0);
+                    state.last_speech_rms = voice->rms;
                 }
         }
         signal.hard_reset |= speech.reset_all;
@@ -693,6 +699,7 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
             state.semantic.mouth_policy == core::CharacterExpressionMouthPolicy::Override
                 ? std::max(mouth.speaking_presence, mouth.closure)
                 : mouth.closure;
+        state.last_mouth_override = mouth_override.amount;
         if (mouth_override.amount > 0) {
             mouth_override.auto_mask = state.semantic.auto_mouth_mask;
             const auto* channels = &rig().mouth_channels;

@@ -529,6 +529,11 @@ if(BUILD_TESTING)
                     --cli "$<TARGET_FILE:noveltea-native-cli>")
             set_tests_properties(native_cli_render_model_capture PROPERTIES TIMEOUT 300
                 LABELS "presentation;model;vrm")
+            add_test(NAME native_cli_render_stage_capture
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/stage_capture.py"
+                    --cli "$<TARGET_FILE:noveltea-native-cli>")
+            set_tests_properties(native_cli_render_stage_capture PROPERTIES TIMEOUT 300
+                LABELS "presentation;model;vrm")
             add_test(NAME native_cli_render_avatar_review
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/avatar_review.py"
                     --cli "$<TARGET_FILE:noveltea-native-cli>" --suite single)

@@ -480,10 +480,10 @@ const core::Model* character_model(const core::StageSnapshot& snapshot,
     return nullptr;
 }
 
-core::Result<void, core::Diagnostics>
-evaluate_frame_ambient_samples(RealizedStageFrame& frame,
-                               const std::optional<core::RuntimeClockUpdate>& clock,
-                               bool initialize_epochs, bool focused)
+core::Result<void, core::Diagnostics> evaluate_frame_ambient_samples(
+    RealizedStageFrame& frame, const std::optional<core::RuntimeClockUpdate>& clock,
+    bool initialize_epochs, bool focused,
+    std::optional<std::chrono::microseconds> capture_clip_start = std::nullopt)
 {
     using Result = core::Result<void, core::Diagnostics>;
     auto& samples = frame.pending_ambient_samples;
@@ -498,8 +498,10 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
         if (input == samples.eval.model_pose_inputs.end() || !input->second)
             return Result::failure(
                 {{"model.character_pose_invalid", "Missing Character Model pose inputs."}});
-        if (character.reset ||
-            (clock && character.sampled_at && clock->gameplay_time < *character.sampled_at)) {
+        const bool capture_holding =
+            capture_clip_start && clock && clock->gameplay_time <= *capture_clip_start;
+        if (character.reset || (!capture_holding && clock && character.sampled_at &&
+                                clock->gameplay_time < *character.sampled_at)) {
             character.playback = character.initial;
             character.sampled_at.reset();
             character.blink = {};
@@ -507,6 +509,9 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
             character.speech_clip = {};
             character.mouth = {};
             character.automatic_sampled_at.reset();
+            character.last_blink_weight = 0.0;
+            character.last_mouth_override = 0.0f;
+            character.last_speech_rms.reset();
             character.settle_expression();
             character.reset = false;
         }
@@ -515,7 +520,7 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
             character.playback = character.initial;
             character.sampled_at.reset();
             character.settle_expression();
-        } else if (clock) {
+        } else if (clock && !capture_holding) {
             const auto dt = std::chrono::duration<double>(
                                 elapsed_since(clock->gameplay_time, character.sampled_at))
                                 .count();
@@ -530,6 +535,9 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
             }
             if (initialize_epochs || character.sampled_at)
                 character.sampled_at = clock->gameplay_time;
+        } else if (capture_holding) {
+            // Warmup holds clips and authored tracks at t = 0 while 120 Hz springs settle.
+            character.sampled_at = *capture_clip_start;
         }
         auto sampled = std::make_shared<core::ModelPoseInputs>(*input->second);
         if (character.preview_gesture) {
@@ -2598,6 +2606,7 @@ void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool s
                 frame.ambient_samples.eval.controllers.empty()
             ? nullptr
             : &frame.ambient_samples;
+    m_capture_clip_start.reset();
     for (auto& output : frame.outputs) {
         output.material_readback.reset();
         if (controllers)
@@ -3257,6 +3266,7 @@ bool StagePresentationBackend::set_focused_preview_sample_time(
     frame.model_damping.clear();
     frame.ambient_samples.eval.model_damping.clear();
     m_fixed_sample = false;
+    m_capture_clip_start.reset();
     for (auto& output : frame.outputs)
         if (output.world) {
             auto& batch = std::get<WorldMeshBatch>(output.world->pass.content);
@@ -3302,6 +3312,7 @@ bool StagePresentationBackend::set_focused_preview_sample_time(
         motion.started_at = epoch;
     for (auto& [_, clock] : frame.output_clocks)
         clock.gameplay_start = clock.unscaled_start = epoch;
+    m_capture_clip_start.reset();
     for (auto& output : frame.outputs)
         for (auto& group : output.groups)
             group.started_at = epoch;
@@ -3396,11 +3407,12 @@ void StagePresentationBackend::set_focused_model_live(bool live)
     auto& frame = *found->second;
     frame.neutral_model_springs = !live || !m_live_spring_preview || m_fixed_sample;
     if (!live)
-        for (auto& output : frame.outputs)
-            if (output.world) {
-                auto& batch = std::get<WorldMeshBatch>(output.world->pass.content);
-                batch.reset_mtoon_clock();
-            }
+        m_capture_clip_start.reset();
+    for (auto& output : frame.outputs)
+        if (output.world) {
+            auto& batch = std::get<WorldMeshBatch>(output.world->pass.content);
+            batch.reset_mtoon_clock();
+        }
     frame.focused_model_sample_clips =
         live || m_fixed_sample || m_character_audition || m_model_preview_fades;
     for (auto& [_, playback] : frame.focused_model_playbacks)
@@ -3419,11 +3431,26 @@ bool StagePresentationBackend::begin_continuous_capture(std::chrono::microsecond
     m_capture_orbit.reset();
     m_capture_orbit_base_cameras.clear();
     m_capture_visual_model_poses = retain_visual_model_poses;
+    m_capture_clip_start = clip_start;
     frame->second->lock_focused_hips_horizontal = lock_hips_horizontal;
     set_focused_model_live(true);
     reset_model_springs();
+    for (auto& [_, entries] : frame->second->ambient_motions)
+        for (auto& motion : entries)
+            motion.started_at = clip_start;
     for (auto& [_, playback] : frame->second->focused_model_playbacks)
         playback.gameplay_start = playback.ambient_start = clip_start;
+    for (auto& [_, playback] : frame->second->character_model_playbacks) {
+        playback.sampled_at = clip_start;
+        playback.automatic_sampled_at = clip_start;
+        playback.blink = {};
+        playback.speech_morph = {};
+        playback.speech_clip = {};
+        playback.mouth = {};
+        playback.last_blink_weight = 0.0;
+        playback.last_mouth_override = 0.0f;
+        playback.last_speech_rms.reset();
+    }
     return true;
 }
 
@@ -3930,6 +3957,96 @@ void StagePresentationBackend::retain_only(
     retire_unreferenced_streams(retired);
 }
 
+core::DiagnosticResult<StagePresentationBackend::CapturedSpeechTelemetry>
+StagePresentationBackend::focused_speech_telemetry(const core::CharacterId& character) const
+{
+    using R = core::DiagnosticResult<CapturedSpeechTelemetry>;
+    if (!m_revision)
+        return R::failure({"speech.telemetry_unavailable", "No realized focused Stage frame."});
+    const auto found = m_frames.find(*m_revision);
+    if (found == m_frames.end() || !found->second || !found->second->snapshot)
+        return R::failure({"speech.telemetry_unavailable", "No realized focused Stage frame."});
+    const auto& frame = *found->second;
+    const RealizedStageFrame::CharacterModelPlayback* playback = nullptr;
+    const core::Model* model = nullptr;
+    const core::ModelPoseInputs* pose_inputs = nullptr;
+    for (const auto& stage : frame.snapshot->stages) {
+        for (const auto& node : stage.nodes) {
+            const auto it = frame.character_model_playbacks.find(node.occurrence);
+            if (it == frame.character_model_playbacks.end() ||
+                it->second.semantic.character != character)
+                continue;
+            const auto attachment = std::ranges::find_if(node.attachments, [](const auto& item) {
+                const auto* m = std::get_if<core::Model>(&item);
+                return m && m->character;
+            });
+            if (attachment == node.attachments.end())
+                continue;
+            playback = &it->second;
+            model = &std::get<core::Model>(*attachment);
+            if (const auto input =
+                    frame.ambient_samples.eval.model_pose_inputs.find(node.occurrence);
+                input != frame.ambient_samples.eval.model_pose_inputs.end())
+                pose_inputs = input->second.get();
+            break;
+        }
+        if (playback)
+            break;
+    }
+    if (!playback || !model || !model->playback_catalog)
+        return R::failure({"speech.telemetry_unavailable",
+                           "Target Character Model is unavailable for speech telemetry."});
+    const core::compiled::CharacterModelSpeaking auto_detect{};
+    const auto& speaking = playback->semantic.speaking ? *playback->semantic.speaking : auto_detect;
+    core::CharacterVisemeRig resolved_rig;
+    const core::CharacterVisemeRig* rig = playback->viseme_rig.get();
+    if (!rig) {
+        resolved_rig = core::resolve_character_viseme_rig(
+            speaking, playback->semantic.mouth_morphs, *model->playback_catalog,
+            pose_inputs && pose_inputs->model && pose_inputs->model->vrm ? &*pose_inputs->model->vrm
+                                                                         : nullptr);
+        rig = &resolved_rig;
+    }
+    CapturedSpeechTelemetry telemetry;
+    telemetry.projection_tier = std::string(rig->resolved_tier_name());
+    telemetry.plays_visemes = rig->plays_visemes;
+    for (std::size_t i = 0; i < core::viseme_count; ++i) {
+        telemetry.viseme_targets[i].tier =
+            std::string(core::character_viseme_tier_name(rig->target_tiers[i]));
+        telemetry.viseme_targets[i].morphs = rig->target_morph_names[i];
+        for (const auto& [name, _] : rig->targets[i].expressions)
+            telemetry.viseme_targets[i].expressions.push_back(name);
+    }
+    using namespace core::compiled;
+    if (const auto* weights = std::get_if<CharacterModelSpeechMorphs>(&speaking.target)) {
+        telemetry.fallback_target_kind = "morphs";
+        for (const auto& [name, _] : weights->weights)
+            telemetry.fallback_targets.push_back(name);
+    } else if (const auto* clip = std::get_if<CharacterModelClip>(&speaking.target)) {
+        telemetry.fallback_target_kind = "clip";
+        telemetry.fallback_targets.push_back(clip->clip);
+    } else if (std::holds_alternative<CharacterModelSpeaking::VrmDefault>(speaking.target)) {
+        telemetry.fallback_target_kind = "vrm-default";
+        telemetry.fallback_targets.emplace_back("aa");
+    } else {
+        telemetry.fallback_target_kind = "none";
+    }
+    telemetry.auto_mouth_mask = playback->semantic.auto_mouth_mask;
+    telemetry.explicit_mouth_morphs = playback->semantic.mouth_morphs.has_value();
+    telemetry.mouth_policy =
+        playback->semantic.mouth_policy == core::CharacterExpressionMouthPolicy::Override
+            ? "override"
+            : "blend";
+    telemetry.mouth_channel_count = rig->mouth_channels.size();
+    telemetry.sampled_visemes = playback->mouth.sample.visemes;
+    telemetry.closure = playback->mouth.sample.closure;
+    telemetry.speaking_presence = playback->mouth.sample.speaking_presence;
+    telemetry.mouth_override = playback->last_mouth_override;
+    telemetry.blink_weight = playback->last_blink_weight;
+    telemetry.rms = playback->last_speech_rms;
+    return R::success(std::move(telemetry));
+}
+
 void StagePresentationBackend::reset() noexcept
 {
     reset_reactive();
@@ -3950,6 +4067,7 @@ void StagePresentationBackend::reset() noexcept
     m_focused_model_live = false;
     m_live_spring_preview = false;
     m_focused_live_mode = false;
+    m_capture_clip_start.reset();
     m_model_preview_fades.reset();
     m_character_audition.reset();
     m_character_audition_live = false;
@@ -4216,8 +4334,8 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
             !frame->character_model_playbacks.empty() ||
             previous_controllers != controller_samples || spring_tick || pointer_changed ||
             damping_tick) {
-            auto sampled =
-                evaluate_frame_ambient_samples(*frame, m_clock, true, m_focused_replacement);
+            auto sampled = evaluate_frame_ambient_samples(
+                *frame, m_clock, true, m_focused_replacement, m_capture_clip_start);
             if (!sampled) {
                 core::append_diagnostics(m_diagnostics, std::move(sampled).error());
             } else {
@@ -4327,12 +4445,13 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
     }
 }
 
-void StagePresentationBackend::sample_character_speech(const core::RuntimeClockUpdate& clock,
-                                                       const core::SpeechSignalFrame& speech,
-                                                       bool audition)
+void StagePresentationBackend::sample_character_speech(
+    const core::RuntimeClockUpdate& clock, const core::SpeechSignalFrame& speech, bool audition,
+    const core::CharacterId* continuous_capture_target)
 {
     if (!m_revision || m_fixed_sample ||
-        (m_focused_replacement && !m_character_audition_live && !audition))
+        (m_focused_replacement && !m_character_audition_live && !audition &&
+         !continuous_capture_target))
         return;
     const auto current = m_frames.find(*m_revision);
     if (current == m_frames.end())
@@ -4363,7 +4482,11 @@ void StagePresentationBackend::sample_character_speech(const core::RuntimeClockU
                 const auto state = frame->character_model_playbacks.find(node.occurrence);
                 if (state == frame->character_model_playbacks.end())
                     continue;
-                if (!audition && !state->second.semantic.blink && !state->second.semantic.speaking)
+                const bool capture_target =
+                    continuous_capture_target &&
+                    state->second.semantic.character == *continuous_capture_target;
+                if (!audition && !capture_target && !state->second.semantic.blink &&
+                    !state->second.semantic.speaking)
                     continue;
                 const auto input = evaluation.model_pose_inputs.find(node.occurrence);
                 const auto attachment =
@@ -4390,7 +4513,7 @@ void StagePresentationBackend::sample_character_speech(const core::RuntimeClockU
                 auto result = sample_character_model_automatic(
                     state->second, std::get<core::Model>(*attachment), node.key, *sampled, clock,
                     speech, !current->second->character_model_playbacks.contains(node.occurrence),
-                    authoritative_gaze_dir, audition);
+                    authoritative_gaze_dir, audition, capture_target);
                 if (!result) {
                     m_diagnostics.push_back(result.error());
                     valid = false;

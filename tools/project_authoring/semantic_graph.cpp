@@ -3122,21 +3122,22 @@ ProjectSession::FocusedWorkingPreparation ProjectSession::prepare_focused_workin
             source_id = std::string(id.substr(5, separator - 5));
             inline_local = std::string(id.substr(separator + 1));
         }
-        const std::string collection = text_style                 ? "typography"
-                                       : inline_stage             ? "rooms"
-                                       : subject == "model"       ? "assets"
-                                       : subject == "character"   ? "characters"
-                                       : dialogue_speech          ? "dialogues"
-                                       : subject == "material"    ? "materials"
-                                       : subject == "stage"       ? "stages"
-                                       : subject == "animation"   ? "animations"
-                                       : subject == "composition" ? "compositions"
-                                       : subject == "layout"      ? "layouts"
-                                       : subject == "room"        ? "rooms"
-                                                                  : "";
+        const std::string collection = text_style                  ? "typography"
+                                       : inline_stage              ? "rooms"
+                                       : subject == "model"        ? "assets"
+                                       : subject == "character"    ? "characters"
+                                       : dialogue_speech           ? "dialogues"
+                                       : subject == "material"     ? "materials"
+                                       : subject == "stage"        ? "stages"
+                                       : subject == "animation"    ? "animations"
+                                       : subject == "composition"  ? "compositions"
+                                       : subject == "layout"       ? "layouts"
+                                       : subject == "room"         ? "rooms"
+                                       : subject == "motion-track" ? "motion-tracks"
+                                                                   : "";
         if (collection.empty() || id.empty() ||
             (subject != "composition" && subject != "stage" && subject != "model" &&
-             subject != "character" && !input_owners.empty()))
+             subject != "character" && subject != "motion-track" && !input_owners.empty()))
             return reject("Unsupported focused Project subject or empty ID.");
         const auto proof = semantic_graph_proof(expected_revision);
         if (!proof.generation)
@@ -3330,8 +3331,9 @@ ProjectSession::FocusedWorkingPreparation ProjectSession::prepare_focused_workin
             const auto family = owner.substr(0, split);
             if (split == owner.npos ||
                 (family != "assets" && family != "materials" &&
-                 (subject != "composition" ||
-                  (family != "animations" && family != "motion-tracks")) &&
+                 (family != "motion-tracks" ||
+                  (subject != "composition" && subject != "stage" && subject != "model")) &&
+                 (subject != "composition" || family != "animations") &&
                  (subject != "stage" || inline_stage || family != "rooms")) ||
                 !graph.nodes.contains(record_key(family, owner.substr(split + 1)).to_string()))
                 return reject("Missing focused preview input dependency: " + owner);
@@ -4056,10 +4058,13 @@ ProjectSession::FocusedWorkingPreparation ProjectSession::prepare_focused_workin
                 paths.insert(path);
         std::set<std::string> required_paths;
         // External glTF buffers and images belong to the pinned Model snapshot,
-        // even when they have no independent Asset record.
+        // even when they have no independent Asset record. Audio Assets that
+        // declare a Speech Sidecar also pin `speech/<id>.json`.
         if (project.contains("assets"))
             for (const auto& asset : project.at("assets").object_range()) {
                 const auto& data = asset.value().at("data");
+                if (data.contains("speechSidecar"))
+                    paths.insert("speech/" + std::string(asset.key()) + ".json");
                 if (!data.contains("modelDependencies"))
                     continue;
                 for (const auto& dependency : data.at("modelDependencies").array_range()) {

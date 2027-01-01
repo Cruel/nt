@@ -14,7 +14,9 @@ inline constexpr std::uint64_t capture_max_warmup_ms = 60'000;
 inline constexpr std::uint64_t capture_max_timeout_ms = 3'600'000;
 inline constexpr std::uint64_t capture_max_frames = 3600;
 inline constexpr std::uint64_t capture_max_bytes = 4ULL * 1024 * 1024 * 1024;
+inline constexpr std::uint64_t capture_speech_limit = 256ULL * 1024 * 1024;
 inline constexpr const char* capture_pose_file = "poses.jsonl";
+inline constexpr const char* capture_speech_file = "speech.jsonl";
 
 inline std::uint64_t capture_frame_count_for_seconds(double duration_seconds, std::uint64_t fps)
 {

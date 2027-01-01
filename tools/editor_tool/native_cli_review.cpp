@@ -1744,7 +1744,8 @@ Json make_capture_request(const ReviewOptions& options, const PreparedFocusedSta
                          {"maxBytes", capture_max_bytes},
                          {"dumpPose", false},
                          {"lockHipsHorizontal", lock_hips_horizontal},
-                         {"orbitTarget", orbit_target}});
+                         {"orbitTarget", orbit_target},
+                         {"speech", Json::null()}});
 }
 
 struct PreparedMotionInfo {

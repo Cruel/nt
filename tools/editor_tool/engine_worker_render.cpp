@@ -4,6 +4,8 @@
 
 #include <noveltea/core/editor_runtime_protocol.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
+#include <noveltea/core/reactive_driver.hpp>
+#include <noveltea/core/viseme_track.hpp>
 #include <noveltea/engine.hpp>
 #include <noveltea/engine_tooling.hpp>
 #include <noveltea/platform.hpp>
@@ -282,7 +284,7 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
                                "timeoutMs", "sourceRevision", "subject", "id", "locale", "timeMs",
                                "width", "height", "document", "resourceRoot", "fps", "frameCount",
                                "warmupTicks", "maxBytes", "dumpPose", "lockHipsHorizontal",
-                               "orbitTarget"})) ||
+                               "orbitTarget", "speech"})) ||
         (frame &&
          !exact_keys(request, {"schema", "version", "operation", "requestId", "backend",
                                "timeoutMs", "sourceRevision", "subject", "id", "locale", "timeMs",
@@ -338,6 +340,13 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
     bool dump_pose = false;
     bool lock_hips_horizontal = false;
     std::optional<Vec3> orbit_target;
+    struct CaptureSpeechInput {
+        core::CharacterId target_character;
+        core::VisemeTrack visemes;
+        std::vector<double> rms_per_tick;
+        std::uint64_t active_ticks = 0;
+    };
+    std::optional<CaptureSpeechInput> speech_input;
     if (capture) {
         const auto fps = uint_field(request, "fps"), count = uint_field(request, "frameCount"),
                    warmup = uint_field(request, "warmupTicks"),
@@ -345,13 +354,68 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
         const auto* dump_pose_field = field(request, "dumpPose");
         const auto* lock_hips_field = field(request, "lockHipsHorizontal");
         const auto* orbit_field = field(request, "orbitTarget");
+        const auto* speech_field = field(request, "speech");
         if (!fps || *fps == 0 || *fps > capture_tick_rate || capture_tick_rate % *fps || !count ||
             *count == 0 || *count > capture_max_frames || !warmup ||
             *warmup > capture_max_warmup_ms * capture_tick_rate / 1000 || !bytes ||
             *bytes > capture_max_bytes || uint_field(request, "timeMs") != 0 || !dump_pose_field ||
             !dump_pose_field->is_bool() || !lock_hips_field || !lock_hips_field->is_bool() ||
-            !orbit_field)
+            !orbit_field || !speech_field)
             return 2;
+        if (!speech_field->is_null()) {
+            if (!exact_keys(*speech_field,
+                            {"targetCharacter", "visemeTrack", "rmsPerTick", "activeTicks"}))
+                return 2;
+            const auto target_name = string_field(*speech_field, "targetCharacter");
+            const auto active_ticks = uint_field(*speech_field, "activeTicks");
+            const auto* viseme_wire = field(*speech_field, "visemeTrack");
+            const auto* rms_wire = field(*speech_field, "rmsPerTick");
+            if (!target_name || !active_ticks || !viseme_wire || !rms_wire ||
+                !rms_wire->is_array() ||
+                !(viseme_wire->is_null() || viseme_wire->is_array()))
+                return 2;
+            auto target_id = core::CharacterId::create(*target_name);
+            if (!target_id)
+                return 2;
+            CaptureSpeechInput parsed{std::move(target_id).value(), {}, {}, *active_ticks};
+            if (viseme_wire->is_array()) {
+                for (const auto& entry : viseme_wire->array_range()) {
+                    if (!exact_keys(entry, {"timeMs", "weights"}))
+                        return 2;
+                    const auto kf_time = uint_field(entry, "timeMs");
+                    const auto* kf_weights = field(entry, "weights");
+                    if (!kf_time || *kf_time > std::numeric_limits<std::uint32_t>::max() ||
+                        !kf_weights || !kf_weights->is_object())
+                        return 2;
+                    std::array<std::uint8_t, core::viseme_count> quantized{};
+                    for (const auto& [name, weight] : kf_weights->object_range()) {
+                        const auto viseme = core::viseme_from_name(name);
+                        if (!viseme || !weight.is_number())
+                            return 2;
+                        const double w = weight.as<double>();
+                        if (!std::isfinite(w) || w < 0.0 || w > 1.0)
+                            return 2;
+                        quantized[static_cast<std::size_t>(*viseme)] =
+                            core::quantize_viseme_weight(w);
+                    }
+                    std::vector<core::VisemeWeight> ordered;
+                    for (std::size_t i = 0; i < core::viseme_count; ++i)
+                        if (quantized[i] != 0)
+                            ordered.push_back({static_cast<core::Viseme>(i), quantized[i]});
+                    parsed.visemes.append(static_cast<std::uint32_t>(*kf_time), ordered);
+                }
+            }
+            parsed.rms_per_tick.reserve(rms_wire->size());
+            for (const auto& sample : rms_wire->array_range()) {
+                if (!sample.is_number())
+                    return 2;
+                const double value = sample.as<double>();
+                if (!std::isfinite(value) || value < 0.0 || value > 1.0)
+                    return 2;
+                parsed.rms_per_tick.push_back(value);
+            }
+            speech_input = std::move(parsed);
+        }
         if (!orbit_field->is_null()) {
             if (!orbit_field->is_array() || orbit_field->size() != 3)
                 return 2;
@@ -650,6 +714,8 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
             return fail(70, "render.capture_invariant", "Could not start continuous time.");
         Json hashes = Json::array();
         std::string pose_jsonl;
+        std::string speech_jsonl;
+        Json speech_telemetry_summary = Json::null();
         const auto fps = uint_field(request, "fps").value();
         const auto encode_transform = [](const core::Mat4& matrix,
                                          const std::optional<core::Transform>& trs) {
@@ -675,8 +741,28 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
                  ++simulated) {
                 if (expired())
                     return fail(6, "render.timeout", "Worker did not complete the simulation.");
-                auto advanced =
-                    EngineTooling::advance_continuous_capture(engine, tick_time(simulated));
+                std::optional<core::SpeechSignalFrame> speech_frame;
+                if (speech_input && simulated >= warmup_ticks) {
+                    speech_frame.emplace();
+                    const auto speech_tick = simulated - warmup_ticks;
+                    if (speech_tick < speech_input->active_ticks) {
+                        const double speech_time_ms =
+                            static_cast<double>(speech_tick) * 1000.0 /
+                            static_cast<double>(capture_tick_rate);
+                        core::SpeechVoiceSample voice;
+                        if (!speech_input->visemes.keyframes.empty())
+                            voice.visemes =
+                                core::sample_viseme_track(speech_input->visemes, speech_time_ms);
+                        if (speech_tick < speech_input->rms_per_tick.size())
+                            voice.rms = speech_input->rms_per_tick[speech_tick];
+                        speech_frame->voices.insert_or_assign(speech_input->target_character,
+                                                              std::move(voice));
+                    }
+                }
+                auto advanced = EngineTooling::advance_continuous_capture(
+                    engine, tick_time(simulated),
+                    speech_frame ? &*speech_frame : nullptr,
+                    speech_frame ? &speech_input->target_character : nullptr);
                 if (std::ranges::any_of(advanced, [](const auto& item) {
                         return item.severity == core::ErrorSeverity::Error;
                     }))
@@ -731,12 +817,82 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
                                 "The capture pose dump exceeds its byte limit.");
                 pose_jsonl.append(line);
             }
+            if (speech_input) {
+                auto telemetry = EngineTooling::capture_focused_speech_telemetry(
+                    engine, speech_input->target_character);
+                if (!telemetry)
+                    return finish(4, {std::move(telemetry).error()});
+                const auto& t = telemetry.value();
+                if (speech_telemetry_summary.is_null()) {
+                    Json viseme_targets = Json::object();
+                    for (std::size_t i = 0; i < core::viseme_count; ++i) {
+                        if (t.viseme_targets[i].morphs.empty() &&
+                            t.viseme_targets[i].expressions.empty())
+                            continue;
+                        Json morphs = Json::array();
+                        for (const auto& name : t.viseme_targets[i].morphs)
+                            morphs.push_back(name);
+                        Json exprs = Json::array();
+                        for (const auto& name : t.viseme_targets[i].expressions)
+                            exprs.push_back(name);
+                        viseme_targets[std::string(core::viseme_names[i])] =
+                            Json::object({{"tier", t.viseme_targets[i].tier},
+                                          {"morphs", std::move(morphs)},
+                                          {"expressions", std::move(exprs)}});
+                    }
+                    Json fallback_targets = Json::array();
+                    for (const auto& name : t.fallback_targets)
+                        fallback_targets.push_back(name);
+                    speech_telemetry_summary = Json::object(
+                        {{"projectionTier", t.projection_tier},
+                         {"playsVisemes", t.plays_visemes},
+                         {"visemeTargets", std::move(viseme_targets)},
+                         {"fallbackTarget",
+                          Json::object({{"kind", t.fallback_target_kind},
+                                        {"targets", std::move(fallback_targets)}})},
+                         {"mouthMask",
+                          Json::object({{"autoMouthMask", t.auto_mouth_mask},
+                                        {"explicitMouthMorphs", t.explicit_mouth_morphs},
+                                        {"mouthPolicy", t.mouth_policy},
+                                        {"mouthChannelCount", t.mouth_channel_count}})}});
+                }
+                Json visemes = Json::object();
+                for (std::size_t i = 0; i < core::viseme_count; ++i)
+                    visemes[std::string(core::viseme_names[i])] = t.sampled_visemes[i];
+                const Json record = Json::object(
+                    {{"schema", "noveltea.capture-speech"},
+                     {"version", 1},
+                     {"frame", index},
+                     {"tick", index * ticks_per_frame},
+                     {"timeMs", static_cast<double>(index * 1000) / static_cast<double>(fps)},
+                     {"visemes", std::move(visemes)},
+                     {"closure", t.closure},
+                     {"speakingPresence", t.speaking_presence},
+                     {"mouthOverride", t.mouth_override},
+                     {"blinkWeight", t.blink_weight},
+                     {"rms", t.rms ? Json(*t.rms) : Json::null()}});
+                std::string line;
+                record.dump(line);
+                line.push_back('\n');
+                total_bytes += line.size();
+                if (total_bytes > max_bytes ||
+                    speech_jsonl.size() + line.size() > capture_speech_limit)
+                    return fail(4, "capture.size_limit",
+                                "The capture speech log exceeds its byte limit.");
+                speech_jsonl.append(line);
+            }
         }
         response["frames"] = std::move(hashes);
         if (dump_pose) {
             if (!write_private_file(private_root / capture_pose_file, pose_jsonl))
                 return fail(6, "render.private_write", "Cannot write private pose JSONL.");
             response["poseSha256"] = digest(pose_jsonl);
+        }
+        if (speech_input) {
+            if (!write_private_file(private_root / capture_speech_file, speech_jsonl))
+                return fail(6, "render.private_write", "Cannot write private speech JSONL.");
+            response["speechSha256"] = digest(speech_jsonl);
+            response["speechTelemetry"] = std::move(speech_telemetry_summary);
         }
     } else {
         if (const auto failed = draw())

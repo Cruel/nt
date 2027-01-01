@@ -328,6 +328,9 @@ struct RealizedStageFrame {
         // Resolved when the Character first speaks.
         std::shared_ptr<const core::CharacterVisemeRig> viseme_rig = {};
         std::optional<std::chrono::microseconds> automatic_sampled_at = std::nullopt;
+        double last_blink_weight = 0.0;
+        float last_mouth_override = 0.0f;
+        std::optional<double> last_speech_rms = std::nullopt;
         struct MaterialSmoothingChannel {
             core::MaterialId material;
             core::compiled::MaterialParameterValue from;
@@ -578,6 +581,30 @@ public:
     // and model space, ordered by glTF node index.
     [[nodiscard]] core::DiagnosticResult<std::vector<CapturedModelNodePose>>
     focused_model_pose() const;
+    struct CapturedSpeechVisemeBinding {
+        std::string tier;
+        std::vector<std::string> morphs;
+        std::vector<std::string> expressions;
+    };
+    struct CapturedSpeechTelemetry {
+        std::string projection_tier;
+        bool plays_visemes = false;
+        std::array<CapturedSpeechVisemeBinding, core::viseme_count> viseme_targets = {};
+        std::string fallback_target_kind;
+        std::vector<std::string> fallback_targets;
+        bool auto_mouth_mask = true;
+        bool explicit_mouth_morphs = false;
+        std::string mouth_policy;
+        std::size_t mouth_channel_count = 0;
+        core::VisemeWeights sampled_visemes = {};
+        float closure = 0.0f;
+        float speaking_presence = 0.0f;
+        float mouth_override = 0.0f;
+        double blink_weight = 0.0;
+        std::optional<double> rms = std::nullopt;
+    };
+    [[nodiscard]] core::DiagnosticResult<CapturedSpeechTelemetry>
+    focused_speech_telemetry(const core::CharacterId& character) const;
     [[nodiscard]] bool sample_focused_text_playback(std::uint64_t time_ms, bool seek, bool click,
                                                     bool reveal_complete = false);
     [[nodiscard]] bool set_focused_text_graphemes(std::size_t revealed);
@@ -611,7 +638,8 @@ public:
     // One live host sample, after ActiveText advances. Never publishes a new
     // Stage snapshot or changes occurrence identity.
     void sample_character_speech(const core::RuntimeClockUpdate& clock,
-                                 const core::SpeechSignalFrame& speech, bool audition = false);
+                                 const core::SpeechSignalFrame& speech, bool audition = false,
+                                 const core::CharacterId* continuous_capture_target = nullptr);
     void set_controller_samples(
         const std::map<core::StageOccurrenceId, core::StageControllerSample>& samples)
     {
@@ -787,6 +815,7 @@ private:
     bool m_live_spring_preview = false;
     bool m_focused_live_mode = false;
     bool m_capture_visual_model_poses = false;
+    std::optional<std::chrono::microseconds> m_capture_clip_start;
     struct ContinuousCaptureOrbit {
         Vec3 target{};
         double yaw_radians = 0.0;

@@ -43,63 +43,105 @@ errors.
 
 ## Continuous Capture
 
-`noveltea capture model <asset-or-path> --output-dir <folder>` records a Model as numbered PNGs from one
-uninterrupted simulation, with a Capture Manifest. Backends, exit codes and publishing follow `render`.
+`noveltea capture model <asset-or-path> --output-dir <folder>` and
+`noveltea capture stage <id> --output-dir <folder>` record numbered PNGs from one uninterrupted
+`1/120 s` simulation, with a Capture Manifest (`capture.json`), optional VP9/Opus `capture.webm`,
+automatic `speech.jsonl` when speech is active, and optional `poses.jsonl` on `capture model`.
+Backends, exit codes and publishing follow `render`.
 
 - **Time.** The worker prepares once and always simulates in ticks of 1/120 s. Loading, readback and disk
   speed never advance it, so a moment looks the same at every `--fps`. Frame *k* is at *k*/fps. Frames
   start at zero and stop before the duration.
+- **Duration defaults.** When `--duration-ms` is omitted, the duration is the maximum of the active timed
+  inputs with fixed tails: `--vrma` (`clipDurationMs + 1000 ms`), `--audio` / `--viseme-track`
+  (`sourceDurationMs + 500 ms`), and `--motion-track` (`track.durationMs + 0 ms`). Without any timed
+  input, `--duration-ms` is required.
 - **Clip.** `--vrma` plays once and then holds its last pose. `--loop` repeats it without resetting
-  springs. The default duration is the clip plus 1000 ms. Without `--vrma` the Model stays in its rest pose,
-  embedded clips do not play, and `--duration-ms` is required.
-- **Warmup.** `--warmup-ms` (default 1000) holds the first pose while springs run. Material clocks run
-  during warmup too. It is rounded up to a whole tick.
+  springs. Without `--vrma`, `capture model` stays in its rest pose and embedded clips do not play.
+- **Warmup.** `--warmup-ms` (default 1000) holds ambient `Motion Track`s, clips and speech/audio clocks
+  at `t = 0` while 120 Hz springs and damping settle, so `frame-000000.png` lands at `0 ms` with settled
+  hair/cloth and exact audio alignment. Material clocks run during warmup too. It is rounded up to a
+  whole tick.
+- **Stage capture (`capture stage`).** Evaluates live Stage lighting (strictly the Stage's own lights),
+  mounted `Character`s (`Stage.cast`), ambient `Motion Track`s, Camera node animation, and 120 Hz spring
+  bones. Reuses `render stage` selectors (`--camera`, `--target-node`, `--vrma`, `--gaze-target`,
+  `--locale`). `Stage Controller`s stay disabled (`static_only = true`); Scene/Dialogue playback and
+  `--dump-pose` are excluded. Default size follows the Project reference resolution (up to 1920×1920).
 - **Springs.** `--springs live` (default) uses the game's solver. `neutral` leaves them out.
-  `--wind x,y,z` sets the world-space spring input and has no effect with neutral springs.
-- **Camera.** `--view front|back|left|right|three-quarter` frames the rest pose and stays fixed
-  throughout the capture. The default is `front`. For a VRM facing +Z, left is +X and right
+  On `capture model`, `--wind x,y,z` sets the world-space spring input and has no effect with neutral
+  springs.
+- **Camera (`capture model`).** `--view front|back|left|right|three-quarter` frames the rest pose and
+  stays fixed throughout the capture. The default is `front`. For a VRM facing +Z, left is +X and right
   is −X, from the avatar's point of view. Three-quarter is halfway between front and left.
   `--margin` increases the framing distance by a nonnegative fraction (default 0).
   For an exact camera, supply all three of `--camera-position x,y,z`, `--camera-target x,y,z`
   (world coordinates in metres), and `--camera-fov` (vertical degrees between 0 and 180).
   Combining either automatic framing option with an exact camera is a usage error.
-- **Expressions and gaze.** Repeat `--expression name=weight` to set VRM expression weights
-  from 0 to 1. The last value for a name wins. Unknown expression names are refused.
+- **Expressions and gaze.** On `capture model`, repeat `--expression name=weight` to set VRM expression
+  weights from 0 to 1. The last value for a name wins. Unknown expression names are refused.
   `--gaze-target none|camera|world:x,y,z|node:path|anchor:id` uses the same target syntax as
-  `render`. Node and anchor targets must resolve in the generated Model preview.
-- **Size.** `--width` and `--height` are bounds, as in `render`. The default bounds are 1280×720.
+  `render`.
+- **Lip-sync & speech (`--audio`, `--viseme-track`).** Both `capture model` and `capture stage` drive
+  the engine's ADR 0029 Speech Layer (4-tier rig projection with automatic RMS fallback, open-viseme
+  normalization, `15/30 ms` `SmoothDamp`, `loudnessEmphasis`, post-smoothing `PP` forced closure,
+  `35/150 ms` `speakingPresence`, `mouthPolicy`, and `mouth_mask`). Bare `Model` targets are wrapped
+  through an ephemeral `Character` / `Stage.cast` (`autoMouthMask: true`, `mouthPolicy: override`).
+  - `--audio <asset-id-or-path>` accepts a Project Audio Asset ID (using its current `speech/<id>.json`
+    or prepared `speech.ntsp` Viseme Track when present, failing closed on malformed sidecars, and
+    emitting a warning with in-memory `make_acoustic_viseme_generator()` fallback when absent or stale)
+    or a local `.wav`/`.ogg`/`.mp3`/`.flac` file (supported zero-Project on `capture model`). Audio
+    longer than 60 s is refused unless `--duration-ms` trims it to `<= 60000`.
+  - `--viseme-track <file.json>` accepts either a full ADR 0029 Speech Sidecar object
+    (`{ "visemeTrack": { "keyframes": [...] } }`) or a bare `{ "keyframes": [...] }` object in the
+    canonical 15-viseme vocabulary, standalone or as an override for `--audio`.
+  - Whenever `--audio` or `--viseme-track` is active, `capture.json` records the resolved projection
+    tier (`explicit` / `auto-15-viseme` / `arkit-recipe` / `vrm5-fallback` / `rms`), bound/fallback
+    targets, and `mouth_mask` status, and `speech.jsonl` is emitted automatically beside `capture.json`.
+- **Motion Tracks (`--motion-track`).** `--motion-track <track-id-or-file.yaml>` injects a Project
+  `motion-tracks` record ID or a local scratch `.yaml` file (standalone record envelope or bare track
+  `data`) as a synthetic ambient entry without modifying Project files on disk. `self`-targeted tracks
+  bind to `--target-node` (or the sole Model/Character on `capture stage`, or `object` on `capture model`);
+  path-targeted tracks address public Stage nodes (or `[object]` and `[camera]` on `capture model`).
+- **Size.** `--width` and `--height` are bounds, as in `render`. The default bounds are 1280×720 on
+  `capture model`, and the Project reference resolution on `capture stage`.
 - **Not run:** gameplay, Controllers and saves.
 
 ### Local files
 
 `noveltea capture model ./avatar.vrm --vrma ./turn.vrma --output-dir out` works in any folder, without a
-Project.
+Project (including local `--audio`, `--viseme-track` and `--motion-track` files).
 
-- An argument is a path if it contains a path separator (`/`, and also `\` on Windows) or ends in `.vrm` or
-  `.vrma`. Anything else is an Asset ID and needs a Project; without one the command exits with 3.
-- Only a `.vrm` avatar and a `.vrma` movement are accepted. Any other path exits with 2. A missing, invalid
-  or unsupported file exits with 4, and the message names it.
-- Avatar and movement are independent: a Project avatar can play a local movement, and a local avatar can
-  play a Project movement.
+- An argument is a path if it contains a path separator (`/`, and also `\` on Windows) or ends in a
+  supported local extension (`.vrm`, `.vrma`, `.wav`/`.ogg`/`.mp3`/`.flac`, `.json`, `.yaml`/`.yml`).
+  Anything else is a Project record/Asset ID and needs a Project; without one the command exits with 3.
+- Unsupported local extensions exit with 2. A missing, invalid or unsupported file exits with 4, and the
+  message names it.
+- Local and Project inputs can be mixed: a Project avatar or Stage can use local scratch `.vrma`, audio,
+  viseme-track or motion-track files, and a local avatar can reference Project Assets or Motion Tracks.
 - A local avatar never uses the settings of a Project around it. Its frame has the aspect ratio of a new
   Project. The files of such a Project are still protected from being replaced.
-- Local files are read once at the start and compared again before publishing. If one changed, the command
-  exits with 5 and keeps the earlier capture. They are never written to.
+- All local files (avatar, movement, audio, viseme track and motion track) are copied and hashed once at
+  the start and compared again before publishing. If any changed, the command exits with 5 and keeps the
+  earlier capture. They are never written to.
 
 A capture is limited to 60 s, 3,600 frames, 4 GiB of total output and 1920×1920. `--timeout-ms`
 defaults to 600000 and may be at most 3600000. A single option outside its range exits with 2.
 A combination that is too large exits with 4.
 
-The size of the PNGs is checked before each frame is written. The manifest, optional pose data and
-optional video all count toward the total.
+The size of the PNGs is checked before each frame is written. The manifest, optional pose data, automatic
+speech log and optional video all count toward the total.
 With software rendering, long captures at the largest size need a higher `--timeout-ms` than the default.
 
 ### Video
 
-`--video` adds a silent VP9 `capture.webm` beside the PNGs. The video includes every frame at the
-capture's resolution and fps. Its playback duration is the frame count divided by fps, to WebM's
-time precision. A requested duration that ends between frames still gives the last frame a full
-display interval. JSON output includes the absolute path in `capture.video`.
+`--video` adds a VP9 `capture.webm` beside the PNGs. When `--audio` is also set, the source audio is
+muxed aligned to output frame 0 (`t = 0 ms`, post-warmup) using the bundled FFmpeg's built-in Opus
+encoder (`-c:a opus -strict -2 -ar 48000 -ac 2`); audio longer than `durationMs` is trimmed to
+`durationMs`, and a longer `durationMs` leaves trailing silence after audio EOF so final mouth release
+and spring settle remain visible. The video includes every frame at the capture's resolution and fps.
+Its playback duration is the frame count divided by fps, to WebM's time precision. A requested duration
+that ends between frames still gives the last frame a full display interval. JSON output includes the
+absolute path in `capture.video`.
 
 The bundled [FFmpeg](MEDIA_TOOLS.md#ffmpeg) encodes the video within the capture's timeout.
 If encoding fails or the tool is missing, the command fails and keeps the previous output.
@@ -133,12 +175,15 @@ Windows, one of them may be the earlier capture.
 
 | Field | Content |
 | --- | --- |
-| `model`, `clip` | `assetId`, or `file` with the name of a local file, and the hash of its source. `clip` adds its name, own duration and `loop`, or is `null` |
-| `camera` | `mode` (`automatic` or `exact`), world `position` and `target` in metres, `rotationDeg` (XYZ components applied in Y-X-Z matrix order), `verticalFovDeg`, and `near` and `far` clip distances in metres. Automatic framing also records `view` and `margin` |
+| `subject`, `stage` | On `capture stage`, `"subject": "stage"` and `stage` (`id`, `camera`, `locale`, `targetNode`, `clip`, `gazeTarget`) instead of `model`/`clip` |
+| `model`, `clip` | On `capture model`: `assetId`, or `file` with the name of a local file, and the hash of its source. `clip` adds its name, own duration and `loop`, or is `null` |
+| `camera` | On `capture model`: `mode` (`automatic` or `exact`), world `position` and `target` in metres, `rotationDeg` (XYZ components applied in Y-X-Z matrix order), `verticalFovDeg`, and `near` and `far` clip distances in metres. Automatic framing also records `view` and `margin` |
 | `width`, `height`, `fps`, `durationMs` | What was recorded |
-| `simulation` | `ticksPerSecond`, `warmupTicks`, `springs` and world-space `wind` (zero by default) |
-| `expressions`, `gazeTarget` | Requested expression weights by name, and the gaze target string or `null` when omitted |
-| `pose` | `"poses.jsonl"` when `--dump-pose` was passed, otherwise `null` |
+| `simulation` | `ticksPerSecond`, `warmupTicks`, `springs` and (on `capture model`) world-space `wind` |
+| `expressions`, `gazeTarget` | On `capture model`: requested expression weights by name, and the gaze target string or `null` when omitted |
+| `pose` | On `capture model`: `"poses.jsonl"` when `--dump-pose` was passed, otherwise `null` |
+| `speech`, `speechLog` | Present when `--audio` or `--viseme-track` is active: resolved `projectionTier`, `playsVisemes`, bound `visemeTargets`, `fallbackTarget`, `mouthMask` status, `source`, and `"speech.jsonl"` |
+| `motionTrack` | Present when `--motion-track` is active: `id` or local `file` + `sourceRevision`, `durationMs` and `loop` |
 | `requestedBackend`, `renderer` | The option, and the actual backend and device |
 | `sourceRevision`, `sources` | The prepared revision, and the hash of every Project file it used (empty if it used none) |
 | `frames` | `file`, `tick`, `timeMs` and `sha256` of each PNG. `tick` / `ticksPerSecond` is the exact time in seconds, counted from the end of warmup |
@@ -349,7 +394,9 @@ Keep these rules when changing it:
 ## Testing
 
 `ctest --test-dir build/linux-debug -R '^native_cli_(render|focused)' --output-on-failure` runs the main cases.
-`native_cli_render_model_capture` (`tests/native_cli/model_capture.py`) covers `capture`.
+`native_cli_render_model_capture` (`tests/native_cli/model_capture.py`) covers `capture model`, and
+`native_cli_render_stage_capture` (`tests/native_cli/stage_capture.py`) covers `capture stage`,
+`--audio`, `--viseme-track`, and `--motion-track`.
 `native_cli_render_transport` (`tests/tooling/native_cli_render_transport_tests.cpp`) covers publishing, and
 starting, cancelling and cleaning up processes.
 The installed gates without a display or GPU are in [the native CLI test guide](../../tests/native_cli/README.md).
