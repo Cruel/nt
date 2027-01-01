@@ -104,8 +104,6 @@ static core::TransformOverride saved(const Fixture& fixture)
 }
 
 using Channel = core::StageNodeChannel;
-} // namespace stage_transform_tests
-using namespace stage_transform_tests;
 
 TEST_CASE("A Scene transform commits at the start and eases, waits and pins", "[spatial][runtime]")
 {
@@ -242,7 +240,6 @@ TEST_CASE("A transform change keeps pivot, billboard and unnamed channels", "[sp
             "spatial.invalid_canvas_rotation");
 }
 
-namespace stage_transform_tests {
 static jsoncons::json camera_cue(const char* id, const char* kind, const char* slot,
                                  const char* node, const char* fields)
 {
@@ -272,7 +269,6 @@ static core::CameraLens shown(const Fixture& fixture, const char* name)
     return core::camera_lens(core::stage_camera(mounted(fixture, name).attachments)->projection);
 }
 using Lens = core::CameraLensKind;
-} // namespace stage_transform_tests
 
 TEST_CASE("Scenes set, clear and ease Camera lenses alone and with a transform",
           "[spatial][camera][save][runtime]")
@@ -637,4 +633,5 @@ TEST_CASE("Loading warns when an ambient track covers an eased transform",
         CHECK(warnings[0].message.find(part) != std::string::npos);
 }
 
+} // namespace stage_transform_tests
 } // namespace noveltea::script::test

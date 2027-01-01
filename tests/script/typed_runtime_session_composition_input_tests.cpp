@@ -104,8 +104,6 @@ static const core::CompositionInputs& shown_inputs(const Fixture& fixture, const
 }
 
 inline const core::AdvanceTimeInput tick{std::chrono::milliseconds{1}};
-} // namespace composition_input_tests
-using namespace composition_input_tests;
 
 TEST_CASE("Lua input changes keep their order, ease and wait like a Scene",
           "[composition][runtime][lua]")
@@ -597,4 +595,5 @@ TEST_CASE("A mount input rejects Properties it cannot read", "[composition][comp
     });
 }
 
+} // namespace composition_input_tests
 } // namespace noveltea::script::test

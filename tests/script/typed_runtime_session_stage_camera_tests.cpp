@@ -198,9 +198,6 @@ void Player::play(const char* scene)
         send(core::AdvanceTimeInput{std::chrono::milliseconds{1}});
 }
 
-} // namespace stage_camera_tests
-using namespace stage_camera_tests;
-
 TEST_CASE("Camera Selection layers resolve per output from the innermost owner outwards",
           "[spatial][camera]")
 {
@@ -716,7 +713,6 @@ TEST_CASE("A Scene Camera cue commits at the start and blends only a picture tha
     CHECK(can_save());
 }
 
-namespace stage_camera_tests {
 static constexpr const char* query_helpers = R"lua(
     local stages = noveltea.stages
     local room = {owner='active-room', slot_id='shared'}
@@ -750,7 +746,6 @@ static void controlled(jsoncons::json& document)
     document["resources"]["scripts"].push_back(parse(
         R"json({"id":"rig-controller","source":{"kind":"inline-lua","source":"return {}"}})json"));
 }
-} // namespace stage_camera_tests
 
 TEST_CASE("The Lua Stage mount selector is a closed union", "[spatial][runtime][lua]")
 {
@@ -919,7 +914,6 @@ TEST_CASE("Lua Stage queries never leave an isolated Scene", "[spatial][runtime]
     }
 }
 
-namespace stage_camera_tests {
 static jsoncons::json lua_step(const char* id, const std::string& source)
 {
     return jsoncons::json::object({{"id", id},
@@ -965,7 +959,6 @@ static void canvas(jsoncons::json& document)
     document["sessionStages"].push_back(
         parse(R"json({"slotId":"flat","stage":{"kind":"stage","id":"flat"}})json"));
 }
-} // namespace stage_camera_tests
 
 TEST_CASE("Lua Stage setters reject every malformed or unreachable change",
           "[spatial][runtime][lua]")
@@ -1435,4 +1428,5 @@ TEST_CASE("A running Camera blend survives Save and is never restored half done"
     CHECK(player.fixture.presentation.presentation_operations.empty());
 }
 
+} // namespace stage_camera_tests
 } // namespace noveltea::script::test
