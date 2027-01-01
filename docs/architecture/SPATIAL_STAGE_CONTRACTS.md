@@ -711,7 +711,16 @@ caller's mounted Stage. It shares the raycast's mount, `layers`, `exclude`, logi
 never moves a Node. `collider_footprint()` turns a Collider into a planar footprint and
 `engine/src/core/planar_movement.cpp` solves the movement in double precision.
 
-- Only solids obstruct. Triggers and `containment` are ignored, and there is no `roles` option.
+- Solids obstruct and `containment` holds the mover inside. Triggers are ignored, and there is no `roles` option.
+- Without selected containment, only solids count. Otherwise only polygons that admit the mover's whole span take
+  part, with closed ends. If none does, or the mover starts outside them, the result is `invalid_start`. A mover
+  without height that stands exactly between two stacked floors is admitted by both, so give it a `y_max`.
+- `planar_union_boundary()` merges those polygons before the radius applies, so shared and partly shared edges are
+  open, while holes, separate rooms and corner-only contacts stay closed. Each piece keeps its source Collider, and
+  the sweep treats it as a wall. Flush walls report the first Collider in Stage order.
+- Slits up to the seam tolerance (0.0001 m in World, 0.01 reference pixels on Canvas) are closed, plus the
+  single-precision error of their position, at most one more tolerance. Isolated specks of outline up to four tolerances
+  across are dropped, since slits leave them where several rooms meet. Wider gaps stay.
 - World `y_min` and `y_max` are offsets from `origin.y` and default to 0. Spans that only touch do not obstruct, so
   a mover at floor height needs a `y_max` to meet walls that start at the floor.
 - Spheres and upright capsules obstruct with their largest section inside the mover's span.
@@ -723,9 +732,10 @@ never moves a Node. `collider_footprint()` turns a Collider into a planar footpr
 - A mover resting closer than one tolerance is eased back to the full distance, so rounding between calls does not
   add up. This step never crosses an outline or brings it closer to another solid.
 - `max_slides` is 4 by default and 8 at most. An acute corner stops the mover.
-- Work is counted in outline edges visited, never in time. Passing `max_planar_work` fails with
+- Work is counted in outline edges visited, never in time. Near the path, each containment edge visits every
+  polygon it might touch. Passing `max_planar_work` fails with
   `spatial.query_budget_exceeded`. That limit is provisional until it is benchmarked.
-- `planar_clearance()` is the one distance calculation for valid starts. Containment and recovery should use it too.
+- `planar_clearance()` and `planar_union_boundary()` decide valid starts. Recovery should use them too.
 
 ### Controller output queries
 

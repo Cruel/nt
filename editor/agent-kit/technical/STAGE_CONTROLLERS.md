@@ -97,7 +97,7 @@ return controller
 
 ## Walking with collisions
 
-`ctx:move_and_slide(origin, delta, radius, options)` moves a circle past `solid` Colliders and returns where it ends. It does not move a Node. `origin` is in Stage space, so this works as written for a Node whose parents have no transform:
+`ctx:move_and_slide(origin, delta, radius, options)` moves a circle past `solid` Colliders, keeps it inside `containment` polygons and returns where it ends. It does not move a Node. `origin` is in Stage space, so this works as written for a Node whose parents have no transform:
 
 ```lua
 function controller.on_update(ctx, dt)
@@ -112,10 +112,12 @@ end
 ```
 
 - It moves in XZ on a World Stage (`delta.y` must be 0) and in XY on a Canvas Stage (leave `z` out or 0).
-- On a World Stage pass `y_min` and `y_max`, offsets from `origin.y`, for the mover's height. Without them only solids at exactly that height block, and a wall that starts at floor level does not block a mover at floor level.
-- Exclude the mover's own Colliders, or it starts inside itself. `invalid_start` means it overlaps a solid and stayed put.
-- `contacts` lists the solids it met, with the fields of other Collider hits. `blocked` is true if there were any.
-- Triggers and `containment` polygons do not block. Keep solid World shapes upright, or filter them out: a tilted box, capsule, cylinder or polygon returns `spatial.nonplanar_collider`.
+- On a World Stage pass `y_min` and `y_max`, offsets from `origin.y`, for the mover's height. Without them only Colliders at exactly that height count, and a wall that starts at floor level does not block a mover at floor level.
+- Exclude the mover's own Colliders, or it starts inside itself. `invalid_start` means it overlaps a solid, or is not inside the containment, and stayed put.
+- `contacts` lists the solids and containment edges it met, with the fields of other Collider hits. `blocked` is true if there were any.
+- Draw walkable rooms as `containment` polygons. They act as one area, so a mover passes between rooms that overlap or share an edge, but not where they only touch at a corner. A courtyard they surround stays closed. With none selected, only solids block.
+- On stacked floors give each `containment` polygon `yMin` and `yMax`. Only polygons spanning the mover's whole height count, and if none does the start is invalid.
+- Triggers do not block. Keep solid World shapes upright, or filter them out: a tilted box, capsule, cylinder or polygon returns `spatial.nonplanar_collider`.
 
 ## Opening doors and temporary barriers
 

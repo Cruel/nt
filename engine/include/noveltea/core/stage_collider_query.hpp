@@ -98,8 +98,8 @@ public:
     [[nodiscard]] StageColliderOverlapResult overlap(const ColliderVolume& volume,
                                                      const ColliderFilter& filter,
                                                      const WorldTransform& transform);
-    // Where the mover would end up; nothing is moved. Only solids obstruct, whatever
-    // `filter.roles`.
+    // Where the mover would end up; nothing is moved. Solids obstruct and containment holds the
+    // mover inside, whatever `filter.roles`.
     [[nodiscard]] StageMovementResult move_and_slide(const StageMovement& movement,
                                                      ColliderFilter filter,
                                                      const WorldTransform& transform);

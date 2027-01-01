@@ -129,8 +129,8 @@ using ColliderFootprintResult =
     std::variant<std::monostate, PlanarFootprint, IncompatibleColliderTransform, NonplanarCollider>;
 
 // What a mover within `span` has to walk around: for spheres and upright capsules, their largest
-// section inside it. Empty when the shape is above or below. `elevation` is the preferred height of
-// contacts.
+// section inside it. Empty when the shape is above or below, or when a containment polygon does not
+// admit the whole span. `elevation` is the preferred height of contacts.
 [[nodiscard]] ColliderFootprintResult collider_footprint(const Collider& collider,
                                                          ColliderSpace space, const Mat4& world,
                                                          VerticalSpan span, double elevation);

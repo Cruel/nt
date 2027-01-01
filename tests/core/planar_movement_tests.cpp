@@ -311,12 +311,9 @@ TEST_CASE("Movement filters before it rejects a Collider", "[spatial][collider][
     const auto wall = box({2, 2, 2});
     const auto far = Vec3{0, 0, 500};
 
-    // Triggers and containment do not stop a mover, even when asked for.
+    // Triggers do not stop a mover, even when asked for.
     const auto passable =
-        Scene{}
-            .add(wall, {}, ColliderRole::Trigger)
-            .add(polygon({{-1, -1}, {1, -1}, {1, 1}}), {}, ColliderRole::Containment)
-            .add(wall, {}, ColliderRole::Solid, 1, false);
+        Scene{}.add(wall, {}, ColliderRole::Trigger).add(wall, {}, ColliderRole::Solid, 1, false);
     CHECK_FALSE(passable.go(world, movement, {.roles = 0xff}).blocked);
 
     const auto layered = Scene{}.add(wall, {}, ColliderRole::Solid, 0x80000000u);
@@ -441,18 +438,401 @@ TEST_CASE("Repeated movement never sinks into or crosses a solid", "[spatial][co
     CHECK(position.x == Approx(200).margin(.1));
 }
 
+TEST_CASE("Containment holds movers inside the union of rooms", "[spatial][collider][movement]")
+{
+    const auto area = [](float left, float top, float right, float bottom,
+                         std::optional<float> y_min = std::nullopt,
+                         std::optional<float> y_max = std::nullopt) {
+        return polygon({{left, top}, {right, top}, {right, bottom}, {left, bottom}}, y_min, y_max);
+    };
+    const auto rooms = [&](std::vector<ColliderShape> shapes) {
+        Scene scene;
+        for (auto& shape : shapes)
+            scene.add(std::move(shape), {}, ColliderRole::Containment);
+        return scene;
+    };
+    const float tol = canvas_seam_tolerance;
+    const auto courtyard =
+        rooms({area(-9, -9, 9, -5), area(5, -9, 9, 9), area(-9, 5, 9, 9), area(-9, -9, -5, 9)});
+    const auto l_room = rooms({polygon({{0, 0}, {10, 0}, {10, 4}, {4, 4}, {4, 10}, {0, 10}})});
+    auto pillar = rooms({area(-5, -5, 0, 5), area(0, -5, 5, 5)});
+    pillar.add(box({1, 2, 1}));
+    constexpr auto invalid = "invalid";
+    struct Case {
+        std::string name;
+        Scene scene;
+        ColliderSpace space;
+        StageMovement movement;
+        double x, second;
+        std::string contacts;
+    };
+    const double wide = 2 * canvas_seam_tolerance;
+    const std::vector<Case> cases{
+        {"one room, seen from inside",
+         rooms({area(-5, -5, 5, 5)}),
+         world,
+         {{0, 0, 0}, {100, 0, 0}, .5f},
+         4.5 - gap,
+         0,
+         "c0 "},
+        {"either winding",
+         rooms({polygon({{-5, 5}, {5, 5}, {5, -5}, {-5, -5}})}),
+         world,
+         {{0, 0, 0}, {100, 0, 0}, .5f},
+         4.5 - gap,
+         0,
+         "c0 "},
+        {"full shared edge",
+         rooms({area(-5, -5, 0, 5), area(0, -5, 5, 5)}),
+         world,
+         {{-3, 0, 0}, {100, 0, 0}, 1},
+         4 - gap,
+         0,
+         "c1 "},
+        {"along a wall that changes rooms",
+         rooms({area(-5, -5, 0, 5), area(0, -5, 5, 5)}),
+         world,
+         {{-3, 0, 4.f - float(gap)}, {6, 0, 0}, 1},
+         3,
+         4 - gap,
+         ""},
+        {"partly shared edge as a doorway",
+         rooms({area(-5, -5, 0, 5), area(0, -1, 5, 1)}),
+         world,
+         {{-3, 0, 0}, {100, 0, 0}, .9f},
+         4.1 - gap,
+         0,
+         "c1 "},
+        {"jamb beside a doorway",
+         rooms({area(-5, -5, 0, 5), area(0, -1, 5, 1)}),
+         world,
+         {{-3, 0, 3}, {100, 0, 0}, .9f},
+         -.9 - gap,
+         3,
+         "c0 "},
+        {"doorway shared by two rooms behind it",
+         rooms({area(-5, -5, 0, 5), area(0, -5, 5, 0), area(0, 0, 5, 5)}),
+         world,
+         {{-3, 0, 0}, {100, 0, 0}, 1},
+         4 - gap,
+         0,
+         "c1 "},
+        {"overlap",
+         rooms({area(-5, -5, 2, 5), area(-2, -5, 5, 5)}),
+         world,
+         {{-3, 0, 0}, {100, 0, 0}, 1},
+         4 - gap,
+         0,
+         "c1 "},
+        {"one room inside another",
+         rooms({area(-5, -5, 5, 5), area(-1, -1, 1, 1)}),
+         world,
+         {{0, 0, 0}, {100, 0, 0}, 1},
+         4 - gap,
+         0,
+         "c0 "},
+        {"slit as wide as the tolerance",
+         rooms({area(-5, -5, 0, 5), area(tol, -5, 5, 5)}),
+         canvas,
+         {{-3, 0, 0}, {100, 0, 0}, 1},
+         4 - wide,
+         0,
+         "c1 "},
+        {"slits meeting at a staggered junction",
+         rooms({area(-5, -5, 0, 0), area(tol, -5, 5, -tol / 4), area(-5, tol, 0, 5),
+                area(tol, tol / 2, 5, 5)}),
+         canvas,
+         {{-3, -3, 0}, {6, 6, 0}, 1},
+         3,
+         3,
+         ""},
+        {"deliberate gap",
+         rooms({area(-5, -5, 0, 5), area(3 * tol, -5, 5, 5)}),
+         canvas,
+         {{-3, 0, 0}, {100, 0, 0}, 1},
+         -1 - wide,
+         0,
+         "c0 "},
+        {"corner contact does not admit a circle",
+         rooms({area(-5, -5, 0, 0), area(0, 0, 5, 5)}),
+         world,
+         {{-2, 0, -2}, {4, 0, 4}, .01f},
+         -.01 - gap,
+         -.01 - gap,
+         "c0 c0 "},
+        {"disconnected rooms",
+         rooms({area(-5, -5, 0, 5), area(2, -5, 7, 5)}),
+         world,
+         {{-3, 0, 0}, {8, 0, 0}, .5f},
+         -.5 - gap,
+         0,
+         "c0 "},
+        {"around an emergent courtyard", courtyard, world, {{-7, 0, -7}, {14, 0, 0}, 1}, 7, -7, ""},
+        {"into an emergent courtyard",
+         courtyard,
+         world,
+         {{0, 0, -7}, {0, 0, 7}, 1},
+         0,
+         -6 - gap,
+         "c0 "},
+        {"concave room", l_room, world, {{2, 0, 8}, {8, 0, 0}, 1}, 3 - gap, 8, "c0 "},
+        {"solid inside the union", pillar, world, {{-3, 0, 0}, {6, 0, 0}, 1}, -1.5 - gap, 0, "c2 "},
+        {"outside", rooms({area(-5, -5, 5, 5)}), world, {{8, 0, 0}, {-8, 0, 0}, 1}, 8, 0, invalid},
+        {"in the courtyard", courtyard, world, {{0, 0, 0}, {9, 0, 0}, 1}, 0, 0, invalid},
+        {"too close to the edge",
+         rooms({area(-5, -5, 5, 5)}),
+         world,
+         {{4.5f, 0, 0}, {-8, 0, 0}, 1},
+         4.5,
+         0,
+         invalid},
+        {"just behind a wall",
+         rooms({area(-5, -5, 5, 5)}),
+         world,
+         {{5.00005f, 0, 0}, {-8, 0, 0}, .00001f},
+         5.00005f,
+         0,
+         invalid},
+        {"center in a closed slit",
+         rooms({area(-5, -5, 0, 5), area(tol, -5, 5, 5)}),
+         canvas,
+         {{tol / 2, 0, 0}, {1, 0, 0}, 1},
+         1 + tol / 2,
+         0,
+         ""},
+    };
+    for (const auto& item : cases) {
+        CAPTURE(item.name);
+        const auto outcome = item.scene.go(item.space, item.movement);
+        const auto second = item.space == canvas ? outcome.position.y : outcome.position.z;
+        CHECK(outcome.position.x == Approx(item.x).margin(5e-6));
+        CHECK(second == Approx(item.second).margin(5e-6));
+        CHECK(outcome.invalid_start == (item.contacts == invalid));
+        CHECK(outcome.blocked == !item.contacts.empty());
+        if (outcome.invalid_start) {
+            CHECK(outcome.contacts.empty());
+            CHECK(outcome.position == item.movement.origin);
+        } else {
+            CHECK(names(outcome) == item.contacts);
+            // The result is a valid start that stays where it is.
+            const auto again =
+                item.scene.go(item.space, {outcome.position, {}, item.movement.radius});
+            CHECK_FALSE(again.invalid_start);
+            CHECK(again.position == outcome.position);
+        }
+    }
+
+    const auto wall = rooms({area(-5, -5, 5, 5)}).go(world, {{0, 0, 0}, {100, 0, 0}, .5f});
+    CHECK(wall.contacts.at(0).collider->role == ColliderRole::Containment);
+    CHECK(wall.contacts[0].geometry.normal == Vec3{-1, 0, 0});
+    CHECK(wall.contacts[0].geometry.point.x == 5);
+
+    // Rotated, mirrored and sheared rooms meet along the same line on Canvas.
+    Scene turned;
+    const Transform left{.rotation = about({0, 0, 1}, 30)};
+    const Transform right{.rotation = about({0, 0, 1}, 30), .scale = {-1, 1, 1}};
+    turned.add(polygon({{-50, -50}, {0, -50}, {0, 50}, {-80, 50}}), left,
+               ColliderRole::Containment);
+    turned.add(polygon({{-50, -50}, {0, -50}, {0, 50}, {-20, 50}}), right,
+               ColliderRole::Containment);
+    const float cosine = std::cos(3.14159265f / 6);
+    const auto through = turned.go(canvas, {{-30 * cosine, -15, 0}, {50 * cosine, 25, 0}, 10});
+    CHECK_FALSE(through.blocked);
+    CHECK(turned.go(canvas, {{0, 0, 0}, {500, 0, 0}, 10}).contacts.at(0).collider->id.text() ==
+          "c1");
+}
+
+TEST_CASE("Containment is selected by filters, height and transform",
+          "[spatial][collider][movement]")
+{
+    const auto square = [](std::optional<float> y_min = std::nullopt,
+                           std::optional<float> y_max = std::nullopt) {
+        return polygon({{-2, -2}, {2, -2}, {2, 2}, {-2, 2}}, y_min, y_max);
+    };
+    constexpr auto role = ColliderRole::Containment;
+    // Two floors; the upper one is shifted so that only its own outline may count.
+    const auto floors =
+        Scene{}.add(square(0, 3), {}, role).add(square(3, 6), {.position = {3, 0, 0}}, role);
+    const auto at = [&](float x, float y, float low, float high) {
+        return floors.go(world, {{x, y, 0}, {10, 0, 0}, .5f, low, high});
+    };
+    CHECK(at(0, 0, 0, 1.8f).position.x == Approx(1.5 - gap));
+    CHECK(at(2.5f, 3, 0, 1.8f).position.x == Approx(4.5 - gap));
+    CHECK(at(2.5f, 3, 0, 1.8f).contacts.at(0).geometry.point.y == 3);
+    CHECK(at(0, 3, 0, 1.8f).invalid_start);    // Above the lower floor only.
+    CHECK(at(1.5f, 2, 0, 1.8f).invalid_start); // Each floor holds just a part of the mover.
+    CHECK(at(0, 7, 0, 1).invalid_start);       // No selected floor admits this height.
+    CHECK(at(0, 7, 0, 1).blocked);
+    CHECK(at(0, 7, 0, 1).remainder == Vec3{10, 0, 0});
+    CHECK(Scene{}
+              .add(square(-1, 1), {.scale = {1, -1, 1}}, role)
+              .go(world, {{0, .5f, 0}, {10, 0, 0}, .5f})
+              .position.x == Approx(1.5 - gap));
+
+    const StageColliderKey lower{StageOccurrenceId::from_number(1),
+                                 ColliderId::create("c0").value()};
+    const StageMovement movement{{0, 0, 0}, {10, 0, 0}, .5f};
+    const auto masked =
+        Scene{}.add(square(), {}, role, 2).add(box({1, 1, 1}), {.position = {6, 0, 0}});
+    CHECK(names(masked.go(world, movement)) == "c0 ");
+    CHECK(names(masked.go(world, movement, {.layers = 1})) == "c1 ");
+    CHECK(names(masked.go(world, movement, {.excluded = {lower}})) == "c1 ");
+    CHECK_FALSE(Scene{}.add(square(), {}, role, 1, false).go(world, movement).blocked);
+    CHECK_FALSE(Scene{}.add(square(), {}, ColliderRole::Trigger).go(world, movement).blocked);
+
+    // A bad boundary is an error even where its height would not admit the mover.
+    const auto fails = [&](Transform transform) {
+        const auto scene = Scene{}.add(square(50, 51), transform, role);
+        CHECK_FALSE(scene.go(world, movement, {.excluded = {lower}}).blocked);
+        return scene.move(world, movement);
+    };
+    CHECK(
+        std::holds_alternative<NonplanarStageCollider>(fails({.rotation = about({1, 0, 0}, 20)})));
+    CHECK(std::holds_alternative<InvalidColliderTransform>(fails({.scale = {1, 0, 1}})));
+}
+
+TEST_CASE("Repeated moves stay inside random unions", "[spatial][collider][movement]")
+{
+    std::mt19937 random(7);
+    const auto pick = [&](double low, double high) {
+        return std::uniform_real_distribution<double>(low, high)(random);
+    };
+    std::size_t contacts = 0, frames = 0;
+    for (int layout = 0; layout < 60; ++layout) {
+        CAPTURE(layout);
+        const double tolerance = layout % 2 ? canvas_seam_tolerance : world_seam_tolerance;
+        const double scale = layout % 2 ? 100 : 1;
+        // Grid rooms whose shared edges miss each other by less than the tolerance, turned as a
+        // whole, and concave rooms thrown over them.
+        const double turn = layout % 3 ? pick(0, 6.28) : 0;
+        const auto at = [&](double x, double y) {
+            return PlanarPoint{(x * std::cos(turn) - y * std::sin(turn)) * scale,
+                               (x * std::sin(turn) + y * std::cos(turn)) * scale};
+        };
+        std::vector<PlanarFootprint> rooms;
+        const double jitter = layout % 4 < 2 ? 0 : .45 * tolerance / scale;
+        for (int x = -2; x <= 2; ++x)
+            for (int y = -2; y <= 2; ++y) {
+                if ((x || y) && pick(0, 1) < .35)
+                    continue;
+                const double l = 2 * x - 1 + pick(-jitter, jitter),
+                             r = 2 * x + 1 + pick(-jitter, jitter),
+                             t = 2 * y - 1 + pick(-jitter, jitter),
+                             b = 2 * y + 1 + pick(-jitter, jitter);
+                rooms.push_back(
+                    {.points = {at(l, t), at(r, t), at(r, b), at(l, b)}, .containment = true});
+            }
+        for (int i = 0; i < layout % 5; ++i) {
+            const double x = pick(-4, 4), y = pick(-4, 4);
+            PlanarFootprint star{.points = {}, .containment = true};
+            for (int k = 0; k < 9; ++k) {
+                const double angle = (i % 2 ? -1 : 1) * k * 6.28318 / 9, out = pick(.3, 2.5);
+                star.points.push_back(at(x + out * std::cos(angle), y + out * std::sin(angle)));
+            }
+            rooms.push_back(star);
+        }
+        // Distance to the nearest room, negative inside one.
+        const auto outside = [&](PlanarPoint point) {
+            double nearest = 1e9;
+            for (const auto& room : rooms)
+                nearest = std::min(nearest, planar_clearance(room, point).distance);
+            return nearest;
+        };
+        const auto around = [](PlanarPoint center, double distance, int step) {
+            const double angle = step * 6.28318 / 24;
+            return PlanarPoint{center.x + distance * std::cos(angle),
+                               center.y + distance * std::sin(angle)};
+        };
+        const double radius = (layout % 6 ? pick(.05, .9) : 1e-3) * scale;
+        PlanarPoint position;
+        double heading = 0;
+        for (int frame = 0; frame < 200; ++frame, ++frames) {
+            CAPTURE(frame, position.x, position.y, radius);
+            if (frame % 25 == 0)
+                heading = pick(0, 6.28);
+            const double speed = (frame % 7 == 0 ? 20 : .15) * scale;
+            std::size_t work = 0;
+            const auto moved =
+                planar_move_and_slide(rooms,
+                                      {position,
+                                       {speed * std::cos(heading), speed * std::sin(heading)},
+                                       radius,
+                                       tolerance},
+                                      work);
+            REQUIRE(moved);
+            REQUIRE_FALSE(moved->invalid_start);
+            position = {float(moved->position.x), float(moved->position.y)};
+            double escaped = -1e9;
+            for (int step = 0; step < 24; ++step)
+                escaped = std::max(escaped, outside(around(position, radius, step)));
+            REQUIRE(escaped < tolerance);
+            // Every contact is at the edge of space that no room covers.
+            for (const auto& contact : moved->contacts) {
+                ++contacts;
+                bool open = false;
+                for (int step = 0; step < 24 * 12 && !open; ++step)
+                    open = outside(around(contact.point, (1 + step / 24) * .5 * tolerance, step)) >
+                           .45 * tolerance;
+                REQUIRE(open);
+            }
+        }
+    }
+    CHECK(contacts > frames / 10);
+}
+
+TEST_CASE("Slits that meet leave no outline in the open", "[spatial][collider][movement]")
+{
+    // Four rooms with slits between them, and a wall of a fifth that ends in the junction. Lengths
+    // are in tolerances.
+    const auto room = [](std::vector<PlanarPoint> points) {
+        return PlanarFootprint{.points = std::move(points), .containment = true};
+    };
+    const double far = 20000;
+    const std::vector<PlanarFootprint> junction{
+        room({{-far, -far}, {2.26, -far}, {2.26, -.38}, {-far, -.38}}),
+        room({{-far, .28}, {1.64, .28}, {1.64, far}, {-far, far}}),
+        room({{2.26, -far}, {far, -far}, {far, -.14}, {2.26, -.14}}),
+        room({{2.13, -.25}, {far, -.25}, {far, far}, {2.13, far}}),
+        room({{4067.58, 10077.78}, {-1737.43, -4304.63}, {-far, far / 2}}),
+    };
+    std::size_t work = 0;
+    const auto boundary = planar_union_boundary(junction, 1, {-100, -100}, {100, 100}, work);
+    REQUIRE(boundary);
+    CHECK(boundary->empty());
+}
+
 TEST_CASE("Movement reports exhausted work instead of a partial result",
           "[spatial][collider][movement]")
 {
-    const std::vector<PlanarFootprint> solid{{{{1, -1}, {2, -1}, {2, 1}, {1, 1}}}};
-    const PlanarMove move{{}, {5, 0}, .5};
+    const std::vector<PlanarPoint> square{{1, -1}, {2, -1}, {2, 1}, {1, 1}};
+    const std::vector<PlanarPoint> room{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+    for (const auto& geometry : std::vector<std::vector<PlanarFootprint>>{
+             {{.points = square}},
+             {{.points = room, .containment = true}, {.points = square, .containment = true}}}) {
+        const PlanarMove move{{}, {5, 0}, .5};
+        std::size_t work = 0;
+        REQUIRE(planar_move_and_slide(geometry, move, work));
+        const auto needed = work;
+        CHECK(needed > 0);
+        work = max_planar_work - needed;
+        CHECK(planar_move_and_slide(geometry, move, work));
+        CHECK(work == max_planar_work);
+        for (std::size_t missing = 1; missing <= needed; ++missing) {
+            work = max_planar_work - needed + missing;
+            CHECK_FALSE(planar_move_and_slide(geometry, move, work));
+        }
+    }
+
+    // Overlapping polygons at the vertex limit end in an error, not in a long search.
+    std::vector<PlanarFootprint> crowd;
+    for (int i = 0; i < 100; ++i) {
+        PlanarFootprint ring{.points = {}, .containment = true};
+        for (int k = 0; k < 128; ++k)
+            ring.points.push_back(
+                {i * .01 + 5 * std::cos(k * 6.28318 / 128), 5 * std::sin(k * 6.28318 / 128)});
+        crowd.push_back(ring);
+    }
     std::size_t work = 0;
-    REQUIRE(planar_move_and_slide(solid, move, work));
-    const auto needed = work;
-    CHECK(needed > 0);
-    work = max_planar_work - needed;
-    CHECK(planar_move_and_slide(solid, move, work));
-    CHECK(work == max_planar_work);
-    work = max_planar_work - needed + 1;
-    CHECK_FALSE(planar_move_and_slide(solid, move, work));
+    CHECK_FALSE(planar_move_and_slide(crowd, {{}, {20, 0}, .5}, work));
+    CHECK(work <= max_planar_work);
 }

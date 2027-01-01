@@ -844,6 +844,7 @@ ColliderFootprintResult collider_footprint(const Collider& collider, ColliderSpa
     const auto flat = [canvas](Vec3d at) { return PlanarPoint{at.x, canvas ? at.y : at.z}; };
     const double stretch = length(basis->y);
     PlanarFootprint result;
+    result.containment = collider.role == ColliderRole::Containment;
     result.radius = shape.radius * length(basis->x);
 
     // Vertical extent. Capsules and spheres also have a core without their rounded ends.
@@ -869,12 +870,20 @@ ColliderFootprintResult collider_footprint(const Collider& collider, ColliderSpa
         else if (shape.y_min)
             extend(*shape.y_min * basis->y.y, *shape.y_max * basis->y.y);
 
+        if (result.containment) {
+            if (low > span.low + world_seam_tolerance || high < span.high - world_seam_tolerance)
+                return std::monostate{};
+            low = span.low;
+            high = span.high;
+        }
+
         // Spans that only touch do not obstruct, and composed heights carry rounding.
         const double mover = span.high - span.low;
         const double thinnest = mover > 0 ? std::min(mover, high - low) : high - low;
         const double slack = std::min(world_seam_tolerance, thinnest / 4);
-        if (mover > 0 ? std::min(high, span.high) - std::max(low, span.low) <= slack
-                      : span.low - low <= slack || high - span.low <= slack)
+        if (!result.containment &&
+            (mover > 0 ? std::min(high, span.high) - std::max(low, span.low) <= slack
+                       : span.low - low <= slack || high - span.low <= slack))
             return std::monostate{};
         result.level = std::clamp(elevation, std::max(low, span.low), std::min(high, span.high));
         if (rounded) {

@@ -477,7 +477,7 @@
           ],
           "returnConvention": "query",
           "authority": "any",
-          "description": "Sweeps a circle from `origin` by `delta` against the solid Colliders of the caller's mounted Stage, slides along what it meets and returns a `MovementResult`. It never moves a Node; pass `position` to `set_position` yourself. The circle moves in XY on a Canvas Stage, where `z` is optional and must be 0, and in XZ on a World Stage, where `delta.y` must be 0. Triggers and containment do not stop it. Errors: `spatial.invalid_movement`, `spatial.invalid_query_options`, `spatial.invalid_controller_context`, `spatial.invalid_collider_transform`, `spatial.nonplanar_collider` when a selected World box, capsule, cylinder or prism is not upright, and `spatial.query_budget_exceeded` when the geometry needs too much work."
+          "description": "Sweeps a circle from `origin` by `delta` against the solid and containment Colliders of the caller's mounted Stage, slides along what it meets and returns a `MovementResult`. It never moves a Node; pass `position` to `set_position` yourself. The circle moves in XY on a Canvas Stage, where `z` is optional and must be 0, and in XZ on a World Stage, where `delta.y` must be 0. Solids block it. Selected containment polygons that span its whole height, `y_min` to `y_max`, form one area that it cannot leave, and it may cross from one into another where they overlap or share an edge. Triggers do not stop it. Errors: `spatial.invalid_movement`, `spatial.invalid_query_options`, `spatial.invalid_controller_context`, `spatial.invalid_collider_transform`, `spatial.nonplanar_collider` when a selected World box, capsule, cylinder or prism is not upright, and `spatial.query_budget_exceeded` when the geometry needs too much work."
         },
         {
           "name": "viewport",
@@ -2496,7 +2496,7 @@
         {
           "name": "y_max",
           "type": "number",
-          "description": "World Stages only. Top of the mover as an offset from `origin.y`, not below `y_min`. Defaults to 0. Without both, only solids at the height of `origin` obstruct."
+          "description": "World Stages only. Top of the mover as an offset from `origin.y`, not below `y_min`. Defaults to 0. Without both, only the height of `origin` counts."
         },
         {
           "name": "max_slides",
@@ -2516,7 +2516,7 @@
         {
           "name": "travel",
           "type": "table",
-          "description": "`position` minus `origin`. A mover that started touching a solid is also eased out to the resting gap."
+          "description": "`position` minus `origin`. A mover that started touching a surface is also eased out to the resting gap."
         },
         {
           "name": "remainder",
@@ -2526,17 +2526,17 @@
         {
           "name": "blocked",
           "type": "boolean",
-          "description": "Whether a solid stopped or redirected the move, or the start is invalid."
+          "description": "Whether a Collider stopped or redirected the move, or the start is invalid."
         },
         {
           "name": "invalid_start",
           "type": "boolean",
-          "description": "Whether the mover already overlaps a solid. It then stays at `origin` and `contacts` is empty."
+          "description": "Whether the mover already overlaps a solid, or is not wholly inside the selected containment. It then stays at `origin` and `contacts` is empty."
         },
         {
           "name": "contacts",
           "type": "MovementContact[]",
-          "description": "Solids met, in order."
+          "description": "Solids and containment edges met, in order."
         }
       ]
     },
@@ -2566,7 +2566,7 @@
         {
           "name": "role",
           "type": "string",
-          "description": "Always `solid`."
+          "description": "`solid` or `containment`."
         },
         {
           "name": "point",
@@ -2576,7 +2576,7 @@
         {
           "name": "normal",
           "type": "table",
-          "description": "Unit `{x, y, z}` from the Collider toward the mover, in the plane of movement."
+          "description": "Unit `{x, y, z}` from the touched surface toward the mover, in the plane of movement."
         },
         {
           "name": "distance",

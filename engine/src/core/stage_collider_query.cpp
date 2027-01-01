@@ -183,15 +183,18 @@ StageMovementResult StageColliderQuery::move_and_slide(const StageMovement& move
     const auto flat = [canvas](Vec3 at) { return PlanarPoint{at.x, canvas ? at.y : at.z}; };
     const double elevation = movement.origin.y;
     const VerticalSpan span{elevation + movement.y_min, elevation + movement.y_max};
-    filter.roles = collider_role_bit(ColliderRole::Solid);
+    filter.roles =
+        collider_role_bit(ColliderRole::Solid) | collider_role_bit(ColliderRole::Containment);
 
     std::vector<PlanarFootprint> footprints;
-    std::vector<StageColliderHit> solids; // Beside `footprints`.
+    std::vector<StageColliderHit> sources; // Beside `footprints`.
+    bool contained = false, admitted = false;
     std::optional<StageMovementResult> failure;
     select(
         filter, transform,
         [&](const Entry& entry, StageOccurrenceId occurrence, const std::optional<Mat4>& matrix) {
             const StageColliderKey key{occurrence, entry.collider->id};
+            contained = contained || entry.collider->role == ColliderRole::Containment;
             auto shape =
                 matrix ? collider_footprint(*entry.collider, m_space, *matrix, span, elevation)
                        : ColliderFootprintResult{IncompatibleColliderTransform{}};
@@ -200,8 +203,9 @@ StageMovementResult StageColliderQuery::move_and_slide(const StageMovement& move
             else if (std::holds_alternative<NonplanarCollider>(shape))
                 failure = NonplanarStageCollider{key};
             else if (auto* footprint = std::get_if<PlanarFootprint>(&shape)) {
+                admitted = admitted || footprint->containment;
                 footprints.push_back(std::move(*footprint));
-                solids.push_back({occurrence, entry.collider, entry.layers, {}});
+                sources.push_back({occurrence, entry.collider, entry.layers, {}});
             }
             return !failure;
         });
@@ -210,6 +214,10 @@ StageMovementResult StageColliderQuery::move_and_slide(const StageMovement& move
 
     StageMovementOutcome outcome{
         .position = movement.origin, .travel = {}, .remainder = movement.delta};
+    if (contained && !admitted) {
+        outcome.blocked = outcome.invalid_start = true;
+        return outcome;
+    }
     const auto moved =
         planar_move_and_slide(footprints,
                               {.origin = flat(movement.origin),
@@ -234,7 +242,7 @@ StageMovementResult StageColliderQuery::move_and_slide(const StageMovement& move
     outcome.travel = less(outcome.position, movement.origin);
     outcome.remainder = outcome.blocked ? less(movement.delta, outcome.travel) : Vec3{};
     for (const auto& contact : moved->contacts) {
-        auto hit = solids[contact.footprint];
+        auto hit = sources[contact.footprint];
         hit.geometry = {raise(contact.point, footprints[contact.footprint].level),
                         raise(contact.normal, 0), contact.distance};
         outcome.contacts.push_back(hit);

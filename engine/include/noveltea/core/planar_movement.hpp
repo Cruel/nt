@@ -14,12 +14,13 @@ struct PlanarPoint {
     double x = 0, y = 0;
 };
 
-// One solid as the mover meets it: a point, a segment or a filled simple polygon of either winding,
-// grown by `radius`.
+// One Collider as the mover meets it: a point, a segment or a filled simple polygon of either
+// winding, grown by `radius`.
 struct PlanarFootprint {
     std::vector<PlanarPoint> points;
     double radius = 0;
-    double level = 0; // World height at which contacts are reported.
+    double level = 0;         // World height at which contacts are reported.
+    bool containment = false; // Keeps the mover inside. A polygon without `radius`.
 };
 
 struct PlanarClearance {
@@ -35,6 +36,19 @@ inline constexpr unsigned default_movement_slides = 4;
 inline constexpr unsigned max_movement_slides = 8;
 // Counted in outline edges visited. Provisional: no benchmark has set it yet.
 inline constexpr std::size_t max_planar_work = std::size_t{1} << 20;
+
+struct PlanarBoundary {
+    PlanarPoint a, b;
+    std::size_t footprint = 0;
+};
+// The outline of the union of all containment footprints, in footprint order. Edges inside the
+// union are gone, and so are slits up to `tolerance` wide and isolated specks up to four times
+// that. Pieces meet only to within the tolerance, which no mover that keeps its separation fits
+// through. Complete between `low` and `high`, give or take eight tolerances. Counts work like
+// `planar_move_and_slide`.
+[[nodiscard]] std::optional<std::vector<PlanarBoundary>>
+planar_union_boundary(std::span<const PlanarFootprint> footprints, double tolerance,
+                      PlanarPoint low, PlanarPoint high, std::size_t& work);
 
 struct PlanarMove {
     PlanarPoint origin;
@@ -57,8 +71,9 @@ struct PlanarMoveResult {
     bool invalid_start = false;
 };
 
-// Sweeps a circle and slides it along what it meets. Adds its work to `work` and returns nullopt
-// once that would pass `max_planar_work`.
+// Sweeps a circle and slides it along what it meets. With any containment footprint the mover has
+// to start inside their union. Adds its work to `work` and returns nullopt once that would pass
+// `max_planar_work`.
 [[nodiscard]] std::optional<PlanarMoveResult>
 planar_move_and_slide(std::span<const PlanarFootprint> footprints, const PlanarMove& move,
                       std::size_t& work);

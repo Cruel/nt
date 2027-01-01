@@ -589,6 +589,23 @@ assert(value == nil and reason == "spatial.invalid_query_options")
 value, reason = ctx:move_and_slide({x = 0, y = 0}, {x = 1, y = 0, z = 1}, 0.5)
 assert(value == nil and reason == "spatial.invalid_movement")
 )lua"));
+
+    // The wall becomes a room around the rig: x from -2 to 12.
+    auto& room = std::get<core::Collider>(yard.nodes[2].attachments[0]);
+    room.role = core::ColliderRole::Containment;
+    room.shape = {.kind = core::ColliderShapeKind::Polygon,
+                  .points = {{-12, -3}, {2, -3}, {2, 3}, {-12, 3}}};
+    CHECK(run(R"lua(
+local ctx = __nt_controller_ctx
+local options = {layers = 0x80000000}
+local move = ctx:move_and_slide({x = 0, y = 0}, {x = 20, y = 0}, 0.5, options)
+local contact = move.contacts[1]
+assert(move.blocked and #move.contacts == 1 and math.abs(move.position.x - 11.48) < 1e-4)
+assert(contact.role == "containment" and contact.collider_id == "panel" and contact.tag == "door")
+assert(contact.identity and contact.normal.x == -1 and contact.point.x == 12)
+move = ctx:move_and_slide({x = 20, y = 0}, {x = -9, y = 0}, 0.5, options)
+assert(move.invalid_start and move.position.x == 20 and #move.contacts == 0)
+)lua"));
 }
 
 TEST_CASE("Stage Controller Nodes read world transforms and aim once",
