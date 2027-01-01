@@ -6,18 +6,19 @@ import {
 
 export class AudioWaveformResources {
   private reservedBytes = 0;
-  private decoding = false;
+  private isDecoding = false;
+  private idle: Array<() => void> = [];
   private readonly peaks = new Map<string, Float32Array>();
 
   reserve(bytes: number) {
     if (
-      this.decoding ||
+      this.isDecoding ||
       !Number.isSafeInteger(bytes) ||
       bytes <= 0 ||
       bytes > AUDIO_PCM_BUDGET_BYTES - this.reservedBytes
     )
       return null;
-    this.decoding = true;
+    this.isDecoding = true;
     this.reservedBytes += bytes;
     let pending = true;
     let released = false;
@@ -26,9 +27,10 @@ export class AudioWaveformResources {
       settle: (retainBuffer: boolean) => {
         if (!pending) return;
         pending = false;
-        this.decoding = false;
+        this.isDecoding = false;
         if (!retainBuffer || released) this.reservedBytes -= bytes;
         if (!retainBuffer) released = true;
+        for (const resume of this.idle.splice(0)) resume();
       },
       release: () => {
         if (released) return;
@@ -36,6 +38,15 @@ export class AudioWaveformResources {
         if (!pending) this.reservedBytes -= bytes;
       },
     };
+  }
+
+  get decoding() {
+    return this.isDecoding;
+  }
+
+  /** Resolves once no decode is running, so a second view of an Asset can take its turn. */
+  whenIdle(): Promise<void> {
+    return this.isDecoding ? new Promise((resolve) => this.idle.push(resolve)) : Promise.resolve();
   }
 
   getPeaks(hash: string) {

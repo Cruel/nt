@@ -402,6 +402,11 @@ export function SpeechWaveformEditor({
           return;
         }
         reservation = audioWaveformResources.reserve(estimate);
+        while (!reservation && audioWaveformResources.decoding) {
+          await audioWaveformResources.whenIdle();
+          if (canceled) return;
+          reservation = audioWaveformResources.reserve(estimate);
+        }
         if (!reservation) {
           setAudioStatus('busy');
           return;

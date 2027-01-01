@@ -124,6 +124,11 @@ export function AudioLoopEditor({
           return;
         }
         reservation = audioWaveformResources.reserve(estimate);
+        while (!reservation && audioWaveformResources.decoding) {
+          await audioWaveformResources.whenIdle();
+          if (canceled) return;
+          reservation = audioWaveformResources.reserve(estimate);
+        }
         if (!reservation) {
           setStatus('busy');
           return;

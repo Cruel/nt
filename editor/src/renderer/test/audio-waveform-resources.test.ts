@@ -38,6 +38,18 @@ describe('audio waveform admission', () => {
     expect(resources.reserve(AUDIO_PCM_BUDGET_BYTES)).not.toBeNull();
   });
 
+  it('wakes a waiting view when the running decode settles', async () => {
+    const resources = new AudioWaveformResources();
+    const first = resources.reserve(4)!;
+    let woke = false;
+    const waiting = resources.whenIdle().then(() => (woke = true));
+    await Promise.resolve();
+    expect(woke).toBe(false);
+    first.settle(true);
+    await waiting;
+    expect(resources.reserve(4)).not.toBeNull();
+  });
+
   it('evicts least recently used peaks and never caches PCM buffers', () => {
     const resources = new AudioWaveformResources();
     const peaks = new Float32Array(AUDIO_PEAK_BUCKETS * 2);
