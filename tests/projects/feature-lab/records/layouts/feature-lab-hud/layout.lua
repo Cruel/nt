@@ -240,6 +240,9 @@ function feature_lab.on_show(event, element, document)
   local scenario_id = scenario and context.feature_lab.scenario_id or nil
   local story = document:GetElementById('feature-lab-text-panel')
   if story then story:SetClass('hidden', scenario_id == 'menus-and-input' or scenario_id == 'hotspots-and-cursors' or scenario_id == 'stress-content') end
+  -- Other stations list exits that only automation uses.
+  local exits = document:GetElementById('feature-lab-exits')
+  if exits then exits:SetClass('hidden', scenario_id ~= 'camera-choreography') end
   feature_lab.render(document)
   feature_lab.sync_scenario_guide(document)
 end

@@ -6,6 +6,10 @@
     <button id="feature-lab-restart" onclick="feature_lab.restart_current(event, element, document)">Restart</button>
     <button id="lab-shell-pause" data-event-click="shell_pause()">Pause / menus</button>
   </div>
+  <div id="feature-lab-exits" class="hidden" data-model="noveltea">
+    <button data-for="exit : gameplay.room.exits" data-if="exit.enabled"
+            data-event-click="ui_navigate_room(exit.id)">{{ exit.label }}</button>
+  </div>
   <div id="feature-lab-notification" data-model="noveltea" data-if="gameplay.notification != ''">{{ gameplay.notification }}</div>
   <div id="feature-lab-scenario-guide" class="hidden"></div>
   <div id="feature-lab-text-panel"

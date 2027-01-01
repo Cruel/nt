@@ -120,3 +120,27 @@ data:
               kind: scene,
               flowId: camera-choreography
             }
+    - id: own
+      label: Open the ownership menu
+      input: scene-choice
+      sceneChoice: {
+          optionId: ownership
+        }
+    - id: stage
+      label: Keep the shot on the shared Stage
+      input: scene-choice
+      sceneChoice: {
+          optionId: stage
+        }
+    - id: stage-explore
+      label: The shared shot replaces the visit shot of the evidence step
+      input: continue
+      expectations:
+        - id: camera-lab-shot
+          type: property
+          operator: eq
+          property: {
+              scope: global,
+              propertyId: camera-lab-shot,
+              value: "witness-camera"
+            }

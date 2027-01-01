@@ -409,6 +409,17 @@ data:
       durationMs: 1200
       easing: ease-in-out
       await: true
+    - id: own-stage-uncover
+      type: set-stage-camera
+      owner: active-room
+      target: {
+          slotId: court
+        }
+      selectionOwner: active-room
+      clear: true
+      durationMs: 1200
+      easing: ease-in-out
+      await: true
     - id: own-stage-release
       type: conditional-branch
       branches: []
