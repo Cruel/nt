@@ -62,7 +62,11 @@ async function cp(source: string, destination: string, options: { recursive: tru
 }
 
 function fixture(projectRoot = '/trusted/project') {
-  const saved = createAuthoringProject({ id: 'native-open', name: 'Open Project' });
+  // Native admission always returns the Speech Sidecar container, even when it is empty.
+  const saved = {
+    ...createAuthoringProject({ id: 'native-open', name: 'Open Project' }),
+    speech: {},
+  };
   let active = 'one';
   let fail: ((error: Error) => void) | undefined;
   const authority = {

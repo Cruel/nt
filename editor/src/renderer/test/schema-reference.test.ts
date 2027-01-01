@@ -352,7 +352,7 @@ describe('compact schema reference', () => {
       );
       const unquotedNotation = notation.replace(/"(?:\\.|[^"\\])*"/g, '');
       const referencedTypes = new Set(
-        [...unquotedNotation.matchAll(/\b[A-Z][A-Za-z0-9_$]*\b/g)].map((match) => match[0]),
+        [...unquotedNotation.matchAll(/\b[A-Z][A-Za-z0-9_$]*\b(?!\??:)/g)].map((match) => match[0]),
       );
       const unresolved = [...referencedTypes].filter(
         (name) => name !== 'JSON' && !localDefinitions.has(name) && !sharedDefinitions.has(name),

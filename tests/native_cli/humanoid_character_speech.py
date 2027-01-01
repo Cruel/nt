@@ -131,10 +131,10 @@ def run(cli, player, directory, voiced):
             fields = dict(item.split("=", 1) for item in line.split()[1:])
             text_progress[int(fields["frame"])] = float(fields["reveal"])
     # The fixture maps aa and binary blink onto a 0.1 face morph; neutral
-    # contributes 0.02. Two simultaneous mouth blends attenuate aa by .4,
+    # contributes 0.02. Speech replaces an Expression's mouth and ignores its VRM overrideMouth,
     # and the angry expression blocks blink altogether.
     for frame, weights in samples.items():
-        equal(weights["mixed"], .02 + .6 * weights["voice"], 2e-6)
+        equal(weights["mixed"], weights["voice"] if voiced else .02, 2e-6)
         equal(weights["binary"], .02, 2e-6)
         assert min(abs(weights["blink"]), abs(weights["blink"] - .1)) < 2e-6
     assert max(v["blink"] for v in samples.values()) > .09

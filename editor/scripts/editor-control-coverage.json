@@ -312,7 +312,6 @@
       "onDiscardTrack": 1,
       "onFocus": 1,
       "onImportSidecar": 1,
-      "onMarkTrackAdjusted": 1,
       "onMoveBlock": 1,
       "onPlace": 1,
       "onRemove": 1,

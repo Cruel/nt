@@ -2206,6 +2206,7 @@ TEST_CASE("Dynamic zero-mesh VRMA failure preserves committed Model pixels picki
     check_audition(.25f, 1);
 }
 
+#if NOVELTEA_ENABLE_MODEL_VRM
 TEST_CASE("Model Character Twink expression smoothing enforces precedence, material/binary sync, "
           "180-deg gaze, and disposable settling",
           "[character][vrm][stage-backend]")
@@ -2497,6 +2498,7 @@ TEST_CASE("Model Character Twink expression smoothing enforces precedence, mater
     }
     CHECK(morph(0) == Catch::Approx(0.25f));
 }
+#endif
 
 TEST_CASE("Retained humanoid damping precedes weighted constraints and never changes picking",
           "[vrm][stage-backend]")

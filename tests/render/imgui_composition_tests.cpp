@@ -5580,7 +5580,9 @@ TEST_CASE("World planes bend, wave and shift out of their plane like a moved pla
         // A turned plane moves the other way.
         plane_case.x = -plane_case.x;
 #else
-        SKIP("MToon is not built");
+        // SKIP throws, which ends this no-exceptions program.
+        SUCCEED("MToon is not built");
+        return;
 #endif
     }
     CAPTURE(side, pass);

@@ -254,7 +254,12 @@ int main(int argc, char** argv)
             const auto compiled =
                 admitted.contains("admittedProject")
                     ? noveltea::cli::compile_native_compiled_project(
-                          admitted.at("admittedProject"), &admitted.at("sourceRevisions"), {},
+                          admitted.at("admittedProject"), &admitted.at("sourceRevisions"),
+                          admitted.contains("projectRoot")
+                              ? noveltea::cli::pinned_controller_source_reader(
+                                    admitted.at("projectRoot").as<std::string>(),
+                                    admitted.at("sourceRevisions"))
+                              : noveltea::cli::ControllerSourceReader{},
                           admitted.contains("projectRoot")
                               ? noveltea::cli::pinned_model_attachment_lowerer(
                                     admitted.at("admittedProject"),
@@ -520,7 +525,9 @@ int main(int argc, char** argv)
                               source.at("project"), source.at("sourceRevisions"),
                               source.at("materialEffectiveInputs"), source.at("profile"), fixture)
                         : noveltea::cli::compile_native_compiled_project(
-                              source.at("project"), &source.at("sourceRevisions"), {},
+                              source.at("project"), &source.at("sourceRevisions"),
+                              noveltea::cli::pinned_controller_source_reader(
+                                  fixture, source.at("sourceRevisions")),
                               noveltea::cli::pinned_model_attachment_lowerer(
                                   source.at("project"), fixture, source.at("sourceRevisions")));
                 if (semantic) {
@@ -754,7 +761,8 @@ int main(int argc, char** argv)
                 "Small cache-publish fixture runtime-package-preparation failed.");
         noveltea::cli::NativeMessageWorkflowEvidence workflow;
         const auto compiled = noveltea::cli::compile_native_compiled_project(
-            source.at("project"), &source.at("sourceRevisions"), {},
+            source.at("project"), &source.at("sourceRevisions"),
+            noveltea::cli::pinned_controller_source_reader(root, source.at("sourceRevisions")),
             noveltea::cli::pinned_model_attachment_lowerer(source.at("project"), root,
                                                            source.at("sourceRevisions")),
             nullptr, nullptr, nullptr, {}, &workflow);

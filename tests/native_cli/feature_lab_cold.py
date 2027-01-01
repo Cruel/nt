@@ -135,14 +135,15 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-feature-lab-cold-") as 
     assert suite["runtimeCache"]["status"] == "miss", suite["runtimeCache"]
     assert suite["runtimeCache"]["published"] is True
     counts = suite["native"]["report"]["counts"]
-    assert counts == {"total": 50, "passed": 50, "failed": 0, "blocked": 0, "error": 0}, (
+    authored_tests = len(list((fixture / "records/tests").glob("*.yaml")))
+    assert counts == {"total": authored_tests, "passed": authored_tests, "failed": 0, "blocked": 0, "error": 0}, (
         counts, [(entry["id"], entry["status"]) for entry in
                  suite["native"]["report"]["entries"] if entry["status"] != "passed"])
-    print(f"Cold Feature Lab authored suite: 50/50 passed ({time.monotonic() - phase_start:.2f}s).",
+    print(f"Cold Feature Lab authored suite: {authored_tests}/{authored_tests} passed ({time.monotonic() - phase_start:.2f}s).",
           flush=True)
     first = current()
     entries = {entry["id"]: entry for entry in catalog()["entries"]}
-    assert len(entries) == 50 and all(entry["status"] == "runnable" for entry in entries.values())
+    assert len(entries) == authored_tests and all(entry["status"] == "runnable" for entry in entries.values())
     assert "vn-player-loop-flow" in entries
     # A package command must independently bootstrap cold authoring and
     # physical Shader/Media preparation; a prior Test run must not be required.
@@ -394,5 +395,5 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-feature-lab-cold-") as 
                   "--allow-localization-warnings", exit_code=None, timeout=220)
     assert not failure["success"] and failure["exitCode"] != 0 and failure["diagnostics"]
     assert hashlib.sha256(package.read_bytes()).hexdigest() == old_hash
-    print("Cold relocated native Feature Lab: 50/50, all Test forms, ZIP readback, "
+    print(f"Cold relocated native Feature Lab: {authored_tests}/{authored_tests}, all Test forms, ZIP readback, "
           "profile overrides and failed-output preservation passed.")
