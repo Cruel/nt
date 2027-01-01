@@ -1538,8 +1538,11 @@ TEST_CASE("focused Layout Shader and Stage envelopes preserve kind-specific nati
     REQUIRE(spring_data);
     CHECK(spring_data.value().spring_bone_preview == FocusedSpringBonePreview::Live);
     CHECK_FALSE(spring_data.value().model_preview_fades);
-    CHECK_FALSE(decode_editor_stage_preview_document_text(noveltea::core::json_access::dump(spring),
-                                                          {}, false, true));
+    const auto room_spring_data = decode_editor_stage_preview_document_text(
+        noveltea::core::json_access::dump(spring), {}, false, true);
+    REQUIRE(room_spring_data);
+    CHECK(room_spring_data.value().spring_bone_preview == FocusedSpringBonePreview::Live);
+    CHECK_FALSE(room_spring_data.value().model_preview_fades);
     for (const auto& invalid :
          {jsoncons::json("automatic"), jsoncons::json(1), jsoncons::json(nullptr)}) {
         spring["previewInputs"]["springBonePreview"] = invalid;
