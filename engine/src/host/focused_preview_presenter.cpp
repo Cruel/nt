@@ -4761,15 +4761,16 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                     stage->second.space != core::StageSpace::World3D ||
                     stage->second.cast.size() != 1 ||
                     stage->second.cast.front().character != audition->character ||
-                    stage->second.nodes.size() != 2)
+                    stage->second.nodes.size() < 2 || stage->second.nodes.size() > 4)
                     return invalid();
-                // Admit only the private camera/anchor topology, never arbitrary
+                // Admit only the private camera, anchor and lights, never arbitrary
                 // gameplay attachments, script Controllers or nested Compositions.
                 for (const auto& node : stage->second.nodes)
                     if (!node.children.empty() || node.composition || !node.motion.empty() ||
                         node.attachments.size() > 1 ||
                         (!node.attachments.empty() &&
-                         !std::holds_alternative<core::Camera>(node.attachments.front())))
+                         !std::holds_alternative<core::Camera>(node.attachments.front()) &&
+                         !std::holds_alternative<core::Light>(node.attachments.front())))
                         return invalid();
                 auto session = core::SessionState::create(project);
                 if (!session)
