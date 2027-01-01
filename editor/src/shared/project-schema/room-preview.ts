@@ -412,13 +412,7 @@ const focusedLayoutStateShapeSchema: z.ZodType<unknown> = z.lazy(() =>
     }),
   ]),
 );
-const focusedLayoutHudShapeTypeSchema = z.enum([
-  'boolean',
-  'integer',
-  'number',
-  'string',
-  'any',
-]);
+const focusedLayoutHudShapeTypeSchema = z.enum(['boolean', 'integer', 'number', 'string', 'any']);
 const focusedLayoutHudShapeSchema: z.ZodType<unknown> = z.lazy(() =>
   z.discriminatedUnion('type', [
     strict({

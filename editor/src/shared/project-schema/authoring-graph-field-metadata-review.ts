@@ -324,7 +324,7 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   // Hook kind, stable module reference, and named export all contribute runtime dependencies.
   [/^\/rooms\/\*\/data\/scriptHooks\//, OWNER],
   // #80/#81 add the reusable Layout Mount contract at the preserved authoring schema version.
-  // Inputs, signals, and recursive State Shapes change the Layout runtime/save contribution and preview.
+  // Inputs, signals, recursive State Shapes, and HUD contracts (#1101) change the Layout runtime/save contribution and preview.
   [/^\/layouts\/\*\/data\/contract\//, OWNER],
   // #86 adds the replaceable Command Builder System Layout at the preserved authoring schema
   // version. Its Layout reference contributes to runtime/UI dependency and preview invalidation.
@@ -2000,7 +2000,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     interactables: '585e15f9',
     interactions: '054a7182',
     inventories: 'a8c38dae',
-    layouts: '33d0beca',
+    layouts: '1b545924',
     localization: '3cedd4cb',
     maps: '59135af0',
     materials: '8b139328',

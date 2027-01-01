@@ -100,12 +100,26 @@ file(READ "${NOVELTEA_MATERIAL_REGISTRY}" NOVELTEA_MATERIAL_REGISTRY_JSON)
 # Keep the embedded literal below the portable C++ string length limit.
 string(REGEX REPLACE "\n[ 	]*" "" NOVELTEA_MATERIAL_REGISTRY_JSON "${NOVELTEA_MATERIAL_REGISTRY_JSON}")
 configure_file(embedded_material_registry.hpp.in embedded_material_registry.hpp @ONLY)
+# Contract validation shares the engine's spatial math and collider rules. The standalone build has
+# no engine targets, so it compiles only those core sources.
+if(TARGET noveltea_domain)
+    set(NOVELTEA_AUTHORING_SPATIAL_CORE noveltea_domain)
+else()
+    add_library(noveltea_authoring_spatial_core STATIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../engine/src/core/spatial_math.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../engine/src/core/spatial_collider.cpp")
+    set_target_properties(noveltea_authoring_spatial_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_compile_features(noveltea_authoring_spatial_core PUBLIC cxx_std_20)
+    target_include_directories(noveltea_authoring_spatial_core PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../engine/include")
+    set(NOVELTEA_AUTHORING_SPATIAL_CORE noveltea_authoring_spatial_core)
+endif()
 add_library(noveltea_project_authoring_contracts STATIC contracts.cpp room_map_semantics.cpp localization_operations.cpp)
 set_target_properties(noveltea_project_authoring_contracts PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_features(noveltea_project_authoring_contracts PUBLIC cxx_std_20)
 target_include_directories(noveltea_project_authoring_contracts PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_include_directories(noveltea_project_authoring_contracts PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(noveltea_project_authoring_contracts PRIVATE noveltea_authoring_jsoncons)
+target_link_libraries(noveltea_project_authoring_contracts PRIVATE noveltea_authoring_jsoncons ${NOVELTEA_AUTHORING_SPATIAL_CORE})
 target_include_directories(noveltea_project_authoring_contracts PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../engine/include)
 # Keep the new parser off the engine/player graph and outside the JSON schema library.
 add_library(noveltea_project_authoring_yaml STATIC yaml_codec.cpp diagnostic_location_index.cpp)

@@ -3388,13 +3388,7 @@ const compiledLayoutStateShapeSchema: z.ZodType<unknown> = z.lazy(() =>
     }),
   ]),
 );
-const compiledLayoutHudShapeTypeSchema = z.enum([
-  'boolean',
-  'integer',
-  'number',
-  'string',
-  'any',
-]);
+const compiledLayoutHudShapeTypeSchema = z.enum(['boolean', 'integer', 'number', 'string', 'any']);
 const compiledLayoutHudShapeSchema: z.ZodType<unknown> = z.lazy(() =>
   z.discriminatedUnion('type', [
     strict({

@@ -434,7 +434,10 @@ describe('authoring layouts schema', () => {
         contract: {
           inputs: {},
           signals: {},
-          hud: { fields: { too_deep: { ...nestedShape(MAX_HUD_SHAPE_DEPTH + 1), defaultValue: [] } }, events: {} },
+          hud: {
+            fields: { too_deep: { ...nestedShape(MAX_HUD_SHAPE_DEPTH + 1), defaultValue: [] } },
+            events: {},
+          },
         },
       },
     });
@@ -451,7 +454,10 @@ describe('authoring layouts schema', () => {
       validateLayoutData(project, 'minimap', {
         id: 'minimap',
         label: 'Minimap HUD',
-        data: { ...baseData, contract: { inputs: {}, signals: {}, hud: { fields: fields64, events: events64 } } },
+        data: {
+          ...baseData,
+          contract: { inputs: {}, signals: {}, hud: { fields: fields64, events: events64 } },
+        },
       }),
     ).toEqual([]);
     expect(
@@ -464,7 +470,10 @@ describe('authoring layouts schema', () => {
             inputs: {},
             signals: {},
             hud: {
-              fields: { ...fields64, f_extra: { type: 'integer', nullable: false, defaultValue: 0 } },
+              fields: {
+                ...fields64,
+                f_extra: { type: 'integer', nullable: false, defaultValue: 0 },
+              },
               events: { ...events64, e_extra: { fields: {} } },
             },
           },
