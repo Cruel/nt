@@ -6,6 +6,7 @@
 #include "noveltea/core/feature_contract_graph.hpp"
 #include "noveltea/core/player_bootstrap.hpp"
 #include "noveltea/core/package_export.hpp"
+#include "noveltea/core/prepared_speech.hpp"
 #include "noveltea/presentation/runtime_presentation_model.hpp"
 #include "noveltea/runtime/runtime_ports.hpp"
 
@@ -448,9 +449,13 @@ make_loose_project_load_input(core::CompiledProject project,
         manifest.entries.push_back({package_path, 0, std::nullopt});
         files.push_back({std::move(package_path), 0, std::nullopt});
     };
-    for (const auto& asset : project.assets())
-        if (asset.kind != core::compiled::AssetKind::Video)
-            add_file(loose_runtime_package_path(asset.path));
+    for (const auto& asset : project.assets()) {
+        if (asset.kind == core::compiled::AssetKind::Video)
+            continue;
+        add_file(loose_runtime_package_path(asset.path));
+        if (asset.kind == core::compiled::AssetKind::Audio && asset.speech_timing)
+            add_file(core::prepared_speech_path(asset.id.text()));
+    }
     for (const auto& locale : project.localization().locales) {
         if (locale.catalog_path)
             add_file(loose_runtime_package_path(*locale.catalog_path));

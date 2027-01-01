@@ -575,7 +575,8 @@ Engine::Impl::Impl()
           .load_game =
               [this](host::GameHostLoadRequest request) {
                   return load_compiled_project(request.logical_path, request.load_title_screen,
-                                               request.stop_runtime_after_load);
+                                               request.stop_runtime_after_load,
+                                               request.allow_deferred_videos);
               },
           .apply_authored_environment =
               [this](const core::editor::TypedEditorAuthoredPreviewEnvironment& environment) {
@@ -1395,7 +1396,7 @@ void Engine::Impl::configure_assets(const EngineConfig& engine_config)
 }
 
 bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool load_title_screen,
-                                         bool stop_runtime_after_load)
+                                         bool stop_runtime_after_load, bool allow_deferred_videos)
 {
     // Detach the previous session's gate while the candidate is prepared. The candidate gate is
     // rebound inside the commit hook before GameHost activates the candidate presentation port, so
@@ -1815,7 +1816,8 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
     host::GameHostLoadRequest load_request{.logical_path = logical_path,
                                            .runtime_locale = {},
                                            .load_title_screen = load_title_screen,
-                                           .stop_runtime_after_load = stop_runtime_after_load};
+                                           .stop_runtime_after_load = stop_runtime_after_load,
+                                           .allow_deferred_videos = allow_deferred_videos};
     auto loaded = logical_path == m_runtime_package_logical_path && m_runtime_package_source
                       ? m_game_host.load_compiled_project(std::move(load_request),
                                                           m_runtime_package_source, hooks)

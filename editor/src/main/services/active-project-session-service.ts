@@ -46,6 +46,7 @@ interface ActiveProjectAssetAuthorization {
   sourcePath: string;
   byteSize?: number;
   contentHash?: string;
+  sourceRevision?: string;
   videoEncoding?: VideoEncodingSettings;
   videoSubtitles?: AssetData['videoSubtitles'];
 }
@@ -72,20 +73,34 @@ interface StagedNativeProjectSession {
  * Asset authorizations must not run another whole-Project TypeScript validator. */
 function admittedAssetsFromProject(
   parsed: AuthoringProject,
+  sourceRevisions?: Readonly<Record<string, string>>,
+  previousAssets?: ReadonlyMap<string, ActiveProjectAssetAuthorization>,
 ): ReadonlyMap<string, ActiveProjectAssetAuthorization> {
   const assets = new Map<string, ActiveProjectAssetAuthorization>();
   for (const [assetId, record] of Object.entries(parsed.assets)) {
     const data = record.data as AssetData;
-    if (data)
+    if (data) {
+      const candidateRevision = sourceRevisions?.[data.source.path];
+      const previous = previousAssets?.get(assetId);
+      const sourceRevision =
+        sourceRevisions !== undefined
+          ? candidateRevision && candidateRevision !== 'absent'
+            ? candidateRevision
+            : undefined
+          : previous?.sourcePath === data.source.path
+            ? previous.sourceRevision
+            : undefined;
       assets.set(assetId, {
         assetId,
         kind: data.kind,
         sourcePath: data.source.path,
         byteSize: data.byteSize,
         contentHash: data.contentHash,
+        sourceRevision,
         videoEncoding: data.videoEncoding,
         videoSubtitles: data.videoSubtitles,
       });
+    }
   }
   return assets;
 }
@@ -220,8 +235,9 @@ export class ActiveProjectSessionService {
   ): { assetId: string; revision: string } | null {
     if (!this.active || this.active.id !== session) return null;
     for (const [assetId, asset] of this.active.assets.entries()) {
-      if (asset.kind === 'video' && asset.sourcePath === sourcePath && asset.contentHash) {
-        return { assetId, revision: asset.contentHash };
+      const revision = asset.contentHash ?? asset.sourceRevision;
+      if (asset.kind === 'video' && asset.sourcePath === sourcePath && revision) {
+        return { assetId, revision };
       }
     }
     return null;
@@ -267,16 +283,16 @@ export class ActiveProjectSessionService {
   async acceptNativeProject(
     projectSessionId: string,
     nativeProject: AuthoringProject,
-    sourceRevisions: Readonly<Record<string, string>> = {},
+    sourceRevisions?: Readonly<Record<string, string>>,
   ): Promise<void> {
     const staged = this.stagedNative?.session.id === projectSessionId;
     const active = staged ? this.stagedNative!.session : this.active;
     if (!active || active.id !== projectSessionId)
       throw new Error('Project session is stale or unknown.');
-    const assets = admittedAssetsFromProject(nativeProject);
+    const assets = admittedAssetsFromProject(nativeProject, sourceRevisions, active.assets);
     const collections = nativeProject as unknown as Record<string, unknown>;
     const rawRecords = new Set<string>();
-    for (const [relative, revision] of Object.entries(sourceRevisions)) {
+    for (const [relative, revision] of Object.entries(sourceRevisions ?? {})) {
       if (!revision.startsWith('xxh3-128:')) continue;
       const match = /^records\/([a-z]+)\/([a-z0-9_-]+)\.yaml$/u.exec(relative);
       const layout = /^records\/layouts\/([a-z0-9_-]+)\/layout\.yaml$/u.exec(relative);

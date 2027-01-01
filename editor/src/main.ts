@@ -535,10 +535,17 @@ videoQueue.subscribe((snapshot) => {
   }
 });
 let workingHeight: number | undefined;
+function videoAssetRevision(asset: {
+  contentHash?: string;
+  sourceRevision?: string;
+}): string | null {
+  return asset.contentHash ?? asset.sourceRevision ?? null;
+}
 function videoJob(session: string, assetId: string) {
   const { root, asset, referenceResolution, videoSettings } =
     activeProjectSessions.requireActiveAsset(session, assetId);
-  if (asset.kind !== 'video' || !asset.contentHash) return null;
+  const revision = videoAssetRevision(asset);
+  if (asset.kind !== 'video' || !revision) return null;
   const effective = resolveEffectiveVideoEncoding({
     projectSettings: videoSettings,
     assetEncoding: asset.videoEncoding,
@@ -549,7 +556,7 @@ function videoJob(session: string, assetId: string) {
     session,
     projectRoot: root,
     sourcePath: asset.sourcePath,
-    revision: asset.contentHash,
+    revision,
     assetId,
     clipLabel: path.basename(asset.sourcePath),
     maxWidth: effective.workingBounds.width,
@@ -587,10 +594,11 @@ async function refreshNativeCandidateCapabilities(projectSessionId: string): Pro
   const controller = nativeEditorHandoff.current();
   if (!controller?.isAdmitted(projectSessionId))
     throw new Error('Native Asset and source inventory requires the admitted Project.');
-  const current = await controller.currentWorkingProject(projectSessionId);
+  const { project: current, sourceRevisions } =
+    await controller.currentWorkingProjectWithRevisions(projectSessionId);
   if (!controller.isAdmitted(projectSessionId))
     throw new Error('Native Project changed during source authority refresh.');
-  await activeProjectSessions.acceptNativeProject(projectSessionId, current);
+  await activeProjectSessions.acceptNativeProject(projectSessionId, current, sourceRevisions);
 }
 let nativeEditorAdmission: NativeEditorSessionController | null = null;
 const terminalService = new TerminalService({
@@ -2344,7 +2352,8 @@ void app.whenReady().then(async () => {
     async (projectSessionId, assetId, profileId?) => {
       const { root, asset, referenceResolution, videoSettings, platformVideoOverrides } =
         activeProjectSessions.requireActiveAsset(projectSessionId, assetId);
-      if (asset.kind !== 'video' || !asset.contentHash) {
+      const revision = videoAssetRevision(asset);
+      if (asset.kind !== 'video' || !revision) {
         return {
           ok: false,
           failureKind: 'invalid-content' as const,
@@ -2366,7 +2375,7 @@ void app.whenReady().then(async () => {
         const raw = (await invokeNovelTeaNativeOperation('prepare-export-video', {
           projectRoot: root,
           sourcePath: asset.sourcePath,
-          revision: asset.contentHash,
+          revision,
           quality: effective.quality.value,
           maxWidth: effective.distributionBounds?.width ?? 0,
           maxHeight: effective.distributionBounds?.height ?? 0,
@@ -2415,7 +2424,8 @@ void app.whenReady().then(async () => {
     async (projectSessionId, assetId, profileIds?) => {
       const { root, asset, referenceResolution, videoSettings, platformVideoOverrides } =
         activeProjectSessions.requireActiveAsset(projectSessionId, assetId);
-      if (asset.kind !== 'video' || !asset.contentHash) {
+      const revision = videoAssetRevision(asset);
+      if (asset.kind !== 'video' || !revision) {
         return { ok: false, entries: {}, error: 'Asset is not a valid Video Asset.' };
       }
       const requested = profileIds && profileIds.length > 0 ? profileIds : [null];
@@ -2441,7 +2451,7 @@ void app.whenReady().then(async () => {
         const raw = (await invokeNovelTeaNativeOperation('inspect-export-video-cache', {
           projectRoot: root,
           sourcePath: asset.sourcePath,
-          revision: asset.contentHash,
+          revision,
           targets,
         })) as import('./shared/prepared-media-contracts').ExportVideoCacheInspectResult;
         return raw.ok ? raw : { ok: false, entries: {}, error: raw.error };

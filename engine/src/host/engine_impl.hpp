@@ -137,7 +137,8 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     void configure_assets(const EngineConfig& engine_config);
     bool load_project_shader_materials();
     bool load_compiled_project(const std::string& logical_path, bool load_title_screen = true,
-                               bool stop_runtime_after_load = true);
+                               bool stop_runtime_after_load = true,
+                               bool allow_deferred_videos = false);
     [[nodiscard]] core::Result<void, core::Diagnostics> apply_authored_preview_environment(
         const core::editor::TypedEditorAuthoredPreviewEnvironment& environment);
     [[nodiscard]] PresentationSettings authored_preview_settings(

@@ -1954,6 +1954,13 @@ export class NativeEditorSessionController {
    * native working generation as commands and source editing, even when a
    * different Save unit remains dirty. */
   async currentWorkingProject(projectSessionId: string): Promise<AuthoringProject> {
+    return (await this.currentWorkingProjectWithRevisions(projectSessionId)).project;
+  }
+
+  async currentWorkingProjectWithRevisions(projectSessionId: string): Promise<{
+    project: AuthoringProject;
+    sourceRevisions: Readonly<Record<string, string>>;
+  }> {
     const generation = this.generation;
     // Field commands can advance the working revision while a read-only
     // capability refresh awaits the native worker. Retry the latest same-session
@@ -1970,7 +1977,10 @@ export class NativeEditorSessionController {
         continue;
       if (!prepared.accepted || !prepared.completeProject)
         throw new Error(prepared.error || 'Native working Project is unavailable.');
-      return projectFromNativeCompletePreparation(prepared);
+      return {
+        project: projectFromNativeCompletePreparation(prepared),
+        sourceRevisions: prepared.sourceRevisions ?? {},
+      };
     }
     throw new Error('Native working Project changed repeatedly during Asset discovery.');
   }
