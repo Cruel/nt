@@ -474,7 +474,7 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
     const core::StageNodeKey& key, core::ModelPoseInputs& inputs,
     const core::RuntimeClockUpdate& clock, const core::SpeechSignalFrame& speech, bool reset,
     const std::optional<Vec3>& authoritative_gaze_dir, bool speech_audition,
-    bool continuous_capture_speech)
+    bool continuous_capture_speech, const core::StageEvaluationSamples::AvatarMotion* avatar_motion)
 {
     using R = core::DiagnosticResult<bool>;
     const auto fail = [] {
@@ -552,7 +552,8 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
     state.last_mouth_override = 0.0f;
     state.last_speech_rms.reset();
     if (const auto& blink = state.semantic.blink; blink && !speech_audition) {
-        if (state.semantic.blink_policy == core::CharacterExpressionBlinkPolicy::Block) {
+        if (core::motion_expression_blink_policy(state.semantic, avatar_motion) ==
+            core::CharacterExpressionBlinkPolicy::Block) {
             state.blink = {};
         } else {
             const auto* name = std::get_if<std::string>(&blink->target);
@@ -695,19 +696,23 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
                 value = std::min(value + amplitude * weight, 1.f);
             }
         }
-        mouth_override.amount =
-            state.semantic.mouth_policy == core::CharacterExpressionMouthPolicy::Override
-                ? std::max(mouth.speaking_presence, mouth.closure)
-                : mouth.closure;
+        mouth_override.amount = core::motion_expression_mouth_policy(model, avatar_motion) ==
+                                        core::CharacterExpressionMouthPolicy::Override
+                                    ? std::max(mouth.speaking_presence, mouth.closure)
+                                    : mouth.closure;
         state.last_mouth_override = mouth_override.amount;
-        if (mouth_override.amount > 0) {
+        mouth_override.speech_presence = mouth.speaking_presence;
+        mouth_override.closure = mouth.closure;
+        if (mouth.speaking_presence > 0 || mouth.closure > 0) {
             mouth_override.auto_mask = state.semantic.auto_mouth_mask;
             const auto* channels = &rig().mouth_channels;
             mouth_override.channels = {state.viseme_rig, channels};
-            auto offsets = character_expression_morph_offsets(state, inputs);
-            if (!offsets)
-                return fail();
-            mouth_override.expression_morphs = std::move(*offsets);
+            if (mouth_override.amount > 0) {
+                auto offsets = character_expression_morph_offsets(state, inputs);
+                if (!offsets)
+                    return fail();
+                mouth_override.expression_morphs = std::move(*offsets);
+            }
         }
     }
     const bool changed = inputs.speech_morphs != speech_morphs ||

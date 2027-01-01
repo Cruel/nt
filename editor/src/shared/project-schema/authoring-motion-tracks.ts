@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { entityIdSchema } from './authoring-common';
+import { assetRefSchema } from './authoring-flow';
 import { compositionSchemas, compiledCompositionSchemas } from './authoring-composition-contract';
 
 const strict = <Shape extends z.ZodRawShape>(shape: Shape) => z.object(shape).strict();
@@ -74,20 +75,27 @@ const keyframeShape = strict({
     'lightInnerConeAngle',
     'lightOuterConeAngle',
     'model-morph-weight',
+    'characterExpression',
+    'gazeEyeOffset',
   ]),
   parameter: z.string().min(1).optional(),
   modelNode: z.string().min(1).optional(),
   modelMorph: z.string().min(1).optional(),
+  expression: z.string().min(1).optional(),
   frames: z
     .array(strict({ timeMs, value, easing: easing.optional() }))
     .min(1)
     .max(256),
 });
 const keyframes: z.ZodType<z.infer<typeof keyframeShape>> = z.union([
-  keyframeShape.omit({ modelMorph: true }).extend({
-    property: keyframeShape.shape.property.exclude(['model-morph-weight']),
+  keyframeShape.omit({ modelMorph: true, expression: true }).extend({
+    property: keyframeShape.shape.property.exclude([
+      'model-morph-weight',
+      'characterExpression',
+      'gazeEyeOffset',
+    ]),
   }),
-  keyframeShape.omit({ modelNode: true, parameter: true }).extend({
+  keyframeShape.omit({ modelNode: true, parameter: true, expression: true }).extend({
     property: z.literal('model-morph-weight'),
     modelMorph: z.string().min(1),
     frames: z
@@ -95,6 +103,23 @@ const keyframes: z.ZodType<z.infer<typeof keyframeShape>> = z.union([
       .min(1)
       .max(256),
   }),
+  keyframeShape.omit({ modelNode: true, modelMorph: true, parameter: true }).extend({
+    property: z.literal('characterExpression'),
+    expression: z.string().min(1),
+    frames: z
+      .array(strict({ timeMs, value: finite.min(0).max(1), easing: easing.optional() }))
+      .min(1)
+      .max(256),
+  }),
+  keyframeShape
+    .omit({ modelNode: true, modelMorph: true, parameter: true, expression: true })
+    .extend({
+      property: z.literal('gazeEyeOffset'),
+      frames: z
+        .array(strict({ timeMs, value: z.tuple([finite, finite]), easing: easing.optional() }))
+        .min(1)
+        .max(256),
+    }),
 ]);
 const oscillate = strict({
   type: z.literal('oscillate'),
@@ -109,37 +134,74 @@ const oscillate = strict({
   space: z.enum(['local', 'viewport']).optional(),
   clock: clock.optional(),
 });
-export type MotionSegmentData =
+const wait = strict({ type: z.literal('wait'), durationMs: timeMs });
+const modelClipFields = {
+  type: z.literal('modelClip'),
+  durationMs: timeMs.min(1),
+  target,
+  clip: z.string().min(1).optional(),
+  layer: z.number().int().min(0).max(7).optional(),
+  mode: z.enum(['override', 'additive']).optional(),
+  layerMask: z.string().min(1).optional(),
+  loop: z.enum(['once', 'loop']).optional(),
+  playbackRate: finite.positive().optional(),
+  weight: finite.min(0).max(1).optional(),
+  fadeInMs: timeMs.optional(),
+  fadeOutMs: timeMs.optional(),
+};
+type ModelClipSegment<Asset> = z.infer<z.ZodObject<typeof modelClipFields>> & { clipAsset: Asset };
+export type MotionSegmentData<Asset = z.infer<typeof assetRefSchema>> =
   | z.infer<typeof keyframes>
   | z.infer<typeof oscillate>
-  | { type: 'sequence' | 'parallel'; durationMs: number; children: MotionSegmentData[] }
+  | z.infer<typeof wait>
+  | ModelClipSegment<Asset>
+  | { type: 'sequence' | 'parallel'; durationMs: number; children: MotionSegmentData<Asset>[] }
   | {
       type: 'stagger';
       durationMs: number;
       stepMs: number;
-      children: MotionSegmentData[];
+      children: MotionSegmentData<Asset>[];
       targets?: z.infer<typeof target>[];
     };
-export const motionSegmentSchema: z.ZodType<MotionSegmentData> = z
-  .lazy(() =>
-    z.union([
-      keyframes,
-      oscillate,
-      strict({
-        type: z.enum(['sequence', 'parallel']),
-        durationMs: timeMs,
-        children: z.array(motionSegmentSchema).min(1).max(64),
-      }),
-      strict({
-        type: z.literal('stagger'),
-        durationMs: timeMs,
-        stepMs: timeMs,
-        children: z.array(motionSegmentSchema).min(1).max(64),
-        targets: z.array(target).min(1).max(64).optional(),
-      }),
-    ]),
-  )
-  .meta({ title: 'MotionSegment' });
+function segmentSchema<Asset>(modelClip: z.ZodType<ModelClipSegment<Asset>>, title: string) {
+  const segment: z.ZodType<MotionSegmentData<Asset>> = z
+    .lazy(() =>
+      z.union([
+        keyframes,
+        oscillate,
+        wait,
+        modelClip,
+        strict({
+          type: z.enum(['sequence', 'parallel']),
+          durationMs: timeMs,
+          children: z.array(segment).min(1).max(64),
+        }),
+        strict({
+          type: z.literal('stagger'),
+          durationMs: timeMs,
+          stepMs: timeMs,
+          children: z.array(segment).min(1).max(64),
+          targets: z.array(target).min(1).max(64).optional(),
+        }),
+      ]),
+    )
+    .meta({ title });
+  return segment;
+}
+export const motionSegmentSchema = segmentSchema(
+  strict({
+    ...modelClipFields,
+    clipAsset: assetRefSchema,
+  }),
+  'MotionSegment',
+);
+const compiledMotionSegmentSchema = segmentSchema(
+  strict({
+    ...modelClipFields,
+    clipAsset: strict({ kind: z.literal('asset'), id: entityIdSchema }),
+  }),
+  'CompiledMotionSegment',
+);
 
 /** A marker-only track has an empty root group. Native validation requires its markers. */
 const markerOnlyRoot = strict({
@@ -178,6 +240,7 @@ export const motionTrackSchema = strict({
 export const compiledMotionTrackSchema = strict({
   id: entityIdSchema,
   ...trackFields,
+  root: compiledMotionSegmentSchema,
   markers: markers(compiledCompositionSchemas.emission),
 });
 export const motionTrackDataSchema = strict({

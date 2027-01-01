@@ -683,6 +683,7 @@ core::Result<void, core::Diagnostics> evaluate_frame_ambient_samples(
         samples.eval.model_morph_motion_replace.clear();
         samples.eval.model_morph_motion_additive.clear();
         samples.eval.model_morph_motion_finite.clear();
+        samples.eval.avatar_motion.clear();
     }
     std::swap(frame.ambient_samples, samples);
     return Result::success();
@@ -978,6 +979,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
     std::multimap<core::MotionTrackId, const RealizedStageFrame::AmbientMotion*> prepared_tracks;
     std::map<StageSpriteKey, const ControlledStagePlayback*> playback_by_sprite;
     for (const auto& stage : candidate->snapshot->stages) {
+        const auto motion_libraries = core::mounted_motion_clip_assets(*candidate->snapshot, stage);
         std::set<core::AssetId> controller_models;
         for (const auto& node : stage.nodes)
             for (const auto& attachment : node.attachments)
@@ -1077,6 +1079,9 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                             "model.morph_defaults_invalid", "Invalid Model morph defaults.");
                     inputs->morph_defaults = *defaults;
                     std::set<core::AssetId> animation_assets;
+                    if (const auto motion = motion_libraries.find(node.occurrence);
+                        motion != motion_libraries.end())
+                        animation_assets.insert(motion->second.begin(), motion->second.end());
                     if (model->playback_catalog)
                         for (const auto& id : controller_models)
                             if (model->playback_catalog->external_clips.contains(id))
@@ -4510,10 +4515,12 @@ void StagePresentationBackend::sample_character_speech(
                     }
                 }
                 auto sampled = std::make_shared<core::ModelPoseInputs>(*input->second);
+                const auto avatar = evaluation.avatar_motion.find(node.occurrence);
                 auto result = sample_character_model_automatic(
                     state->second, std::get<core::Model>(*attachment), node.key, *sampled, clock,
                     speech, !current->second->character_model_playbacks.contains(node.occurrence),
-                    authoritative_gaze_dir, audition, capture_target);
+                    authoritative_gaze_dir, audition, capture_target,
+                    avatar == evaluation.avatar_motion.end() ? nullptr : &avatar->second);
                 if (!result) {
                     m_diagnostics.push_back(result.error());
                     valid = false;

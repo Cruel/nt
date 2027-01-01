@@ -1599,6 +1599,9 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
     core::Diagnostics current_diagnostics;
 
     DescriptorAccumulator current(&seen);
+    for (const auto& asset : context.motion_clip_assets)
+        m_index.m_impl->append_asset(current, asset, core::compiled::AssetKind::Model,
+                                     current_diagnostics, "Model Clip Motion Track");
     if (context.transition_material) {
         const auto& impl = *m_index.m_impl;
         if (const auto* graph = impl.package->project().feature_contract()) {

@@ -1382,6 +1382,15 @@ private:
         if (!m_input.spatial)
             return;
         std::map<AssetId, std::pair<std::uint32_t, std::string>> model_metadata;
+        const auto check_motion_assets = [&](const MotionTrack& track, const std::string& path) {
+            for (const auto& clip : motion_track_clips(track)) {
+                const auto* source = asset(clip.asset);
+                if (!source || source->kind != AssetKind::Model ||
+                    (source->model_vrm && !source->model_vrm->animation_only))
+                    error("motion.clip_asset",
+                          "Unknown VRM Animation Asset '" + clip.asset.text() + "'.", path);
+            }
+        };
         const auto image = [&](const AssetId& id, const std::string& path) {
             require(m_assets, id, "asset", path);
             if (const auto* source = asset(id); source && source->kind != AssetKind::Image)
@@ -1805,6 +1814,8 @@ private:
         std::size_t index = 0;
         for (const auto& entry : m_input.spatial->stages) {
             const auto path = item("/stages", index++);
+            for (std::size_t i = 0; i < entry.second.motion_tracks.size(); ++i)
+                check_motion_assets(entry.second.motion_tracks[i], item(path + "/motionTracks", i));
             nodes(nodes, entry.second.nodes, path + "/nodes", 0);
             property_inputs(property_inputs, entry.second.nodes, path + "/nodes", false);
             for (std::size_t i = 0; i < entry.second.outputs.size(); ++i) {
@@ -2012,10 +2023,15 @@ private:
         }
         index = 0;
         for (const auto& entry : m_input.spatial->compositions) {
-            const auto path = item("/compositions", index++) + "/nodes";
-            nodes(nodes, entry.second.nodes, path, 0);
-            property_inputs(property_inputs, entry.second.nodes, path, true);
+            const auto path = item("/compositions", index++);
+            for (std::size_t i = 0; i < entry.second.motion_tracks.size(); ++i)
+                check_motion_assets(entry.second.motion_tracks[i], item(path + "/motionTracks", i));
+            nodes(nodes, entry.second.nodes, path + "/nodes", 0);
+            property_inputs(property_inputs, entry.second.nodes, path + "/nodes", true);
         }
+        index = 0;
+        for (const auto& [id, track] : m_input.spatial->motion_tracks)
+            check_motion_assets(track, item("/motionTracks", index++));
         const auto validate_bindings = [&](const compiled::RoomDefinition& room,
                                            const std::vector<RoomStageMount>& mounts,
                                            const std::string& base) {
@@ -6894,81 +6910,104 @@ private:
                                 error("compiled_project.invalid_stage_motion_entry",
                                       "Only ambient stage-motion names an entry, and set must.",
                                       instruction_path + "/entry");
-                            if (instruction.track &&
-                                instruction.track->kind == MotionTrackRefKind::Record) {
-                                const auto* spatial = m_input.spatial.get();
-                                const auto found_track =
-                                    spatial
-                                        ? spatial->motion_tracks.find(instruction.track->id)
-                                        : std::map<MotionTrackId, MotionTrack>::const_iterator{};
-                                if (!spatial || found_track == spatial->motion_tracks.end())
+                            if (!instruction.track)
+                                return;
+                            const auto* spatial = m_input.spatial.get();
+                            const auto& ref = *instruction.track;
+                            const StageMountKey mount{
+                                ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                                instruction.target.slot};
+                            std::optional<StageOccurrences> occurrences;
+                            const auto expand_known_stage = [&] {
+                                if (!spatial)
+                                    return false;
+                                // Inherited and dynamically mounted Stages are checked at runtime.
+                                std::optional<StageId> stage_id;
+                                if (instruction.owner == ScenePresentationOwner::Invocation) {
+                                    if (const auto* staged =
+                                            std::get_if<StagedRoomSceneStage>(&scene.stage))
+                                        if (const auto* mounts = room_configuration_mounts(
+                                                *spatial, staged->room, room(staged->room))) {
+                                            const auto found =
+                                                std::ranges::find(*mounts, instruction.target.slot,
+                                                                  &RoomStageMount::slot);
+                                            if (found != mounts->end())
+                                                stage_id = found->stage;
+                                        }
+                                } else if (instruction.owner ==
+                                           ScenePresentationOwner::RuntimeSession) {
+                                    const auto found = std::ranges::find(
+                                        spatial->session_stages, instruction.target.slot,
+                                        &StageMountDeclaration::slot);
+                                    if (found != spatial->session_stages.end())
+                                        stage_id = found->stage;
+                                }
+                                return stage_id && occurrences.emplace().recompose(
+                                                       *spatial, {{mount, *stage_id}});
+                            };
+                            const auto binding = [&] {
+                                return occurrences->resolve({mount, instruction.target.address});
+                            };
+                            const MotionTrack* track = nullptr;
+                            if (ref.kind == MotionTrackRefKind::Record) {
+                                if (spatial)
+                                    if (const auto found = spatial->motion_tracks.find(ref.id);
+                                        found != spatial->motion_tracks.end())
+                                        track = &found->second;
+                                if (!track) {
                                     error("compiled_project.unresolved_motion_track",
                                           "Stage motion instruction references a missing "
                                           "standalone Motion Track.",
                                           instruction_path + "/track");
-                                else if (instruction.mode == StageMotionMode::Once &&
-                                         found_track->second.loop != MotionTrackLoop::Once)
-                                    error("compiled_project.invalid_stage_motion_loop",
-                                          "Finite stage-motion requires a once-mode Motion Track.",
-                                          instruction_path + "/track");
-                                else {
-                                    const auto channels =
-                                        motion_track_channels(found_track->second);
-                                    if (channels &&
-                                        std::ranges::any_of(channels.value(), [](const auto& c) {
-                                            return is_attachment_motion_property(c.property);
-                                        })) {
-                                        // A staged Room has a statically known foreground stack.
-                                        // Inherited/active Room and dynamically mounted targets
-                                        // still require mounted-occurrence validation at runtime.
-                                        std::optional<StageId> stage_id;
-                                        if (instruction.owner ==
-                                            ScenePresentationOwner::Invocation) {
-                                            if (const auto* staged =
-                                                    std::get_if<StagedRoomSceneStage>(
-                                                        &scene.stage)) {
-                                                const auto* mounts = room_configuration_mounts(
-                                                    *spatial, staged->room, room(staged->room));
-                                                if (mounts) {
-                                                    const auto mount = std::ranges::find(
-                                                        *mounts, instruction.target.slot,
-                                                        &RoomStageMount::slot);
-                                                    if (mount != mounts->end())
-                                                        stage_id = mount->stage;
-                                                }
-                                            }
-                                        } else if (instruction.owner ==
-                                                   ScenePresentationOwner::RuntimeSession) {
-                                            const auto mount = std::ranges::find(
-                                                spatial->session_stages, instruction.target.slot,
-                                                &StageMountDeclaration::slot);
-                                            if (mount != spatial->session_stages.end())
-                                                stage_id = mount->stage;
-                                        }
-                                        if (stage_id) {
-                                            StageOccurrences occurrences;
-                                            const StageMountKey mount{
-                                                ShellPresentationOwner{
-                                                    ShellPresentationScopeId::from_number(1)},
-                                                instruction.target.slot};
-                                            const auto expanded = occurrences.recompose(
-                                                *spatial, {{mount, *stage_id}});
-                                            if (expanded) {
-                                                const auto* node = occurrences.resolve(
-                                                    {mount, instruction.target.address});
-                                                if (!node ||
-                                                    !validate_attachment_motion_targets(
-                                                        occurrences.snapshot().stages.front(),
-                                                        node->occurrence, instruction.track->kind,
-                                                        found_track->second))
-                                                    error("motion.attachment_target",
-                                                          "Motion Track requires a target with "
-                                                          "the matching attachment.",
-                                                          instruction_path + "/target");
-                                            }
-                                        }
-                                    }
+                                    return;
                                 }
+                            } else if (instruction.mode == StageMotionMode::Once &&
+                                       instruction.persistence == StageMotionPersistence::Commit &&
+                                       expand_known_stage()) {
+                                if (const auto* node = binding()) {
+                                    const auto tracks = inline_motion_tracks(
+                                        occurrences->snapshot().stages.front(), *node);
+                                    if (const auto found =
+                                            std::ranges::find(tracks, ref.id, &MotionTrack::id);
+                                        found != tracks.end())
+                                        track = &*found;
+                                }
+                            }
+                            if (!track)
+                                return;
+                            if (instruction.mode == StageMotionMode::Once &&
+                                track->loop != MotionTrackLoop::Once) {
+                                error("compiled_project.invalid_stage_motion_loop",
+                                      "Finite stage-motion requires a once-mode Motion Track.",
+                                      instruction_path + "/track");
+                                return;
+                            }
+                            const auto channels = motion_track_channels(*track);
+                            if (!channels)
+                                return;
+                            if (instruction.mode == StageMotionMode::Once &&
+                                instruction.persistence == StageMotionPersistence::Commit &&
+                                std::ranges::any_of(channels.value(), [](const auto& channel) {
+                                    return is_avatar_motion_property(channel.property);
+                                }))
+                                error("motion.avatar_commit",
+                                      "Avatar Motion Tracks require transient persistence.",
+                                      instruction_path + "/persistence");
+                            if (ref.kind == MotionTrackRefKind::Record &&
+                                std::ranges::any_of(channels.value(),
+                                                    [](const auto& channel) {
+                                                        return is_attachment_motion_property(
+                                                            channel.property);
+                                                    }) &&
+                                expand_known_stage()) {
+                                const auto* node = binding();
+                                if (!node || !validate_attachment_motion_targets(
+                                                 occurrences->snapshot().stages.front(),
+                                                 node->occurrence, ref.kind, *track))
+                                    error("motion.attachment_target",
+                                          "Motion Track requires a target with the matching "
+                                          "attachment.",
+                                          instruction_path + "/target");
                             }
                         } else if constexpr (std::is_same_v<T, PostprocessEffectInstruction>) {
                             if (instruction.action == PostprocessEffectAction::Upsert &&

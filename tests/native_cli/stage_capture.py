@@ -74,11 +74,14 @@ def resolve_ffmpeg_env(cli, scratch):
     return str(shim), False
 
 
-def run_capture(cli, subject, target, output, *args, project=None, code=0, env=None):
+def run_capture(cli, subject, target, output, *args, project=None, code=0, env=None, spec=False):
     cmd = [str(cli), "--json"]
     if project is not None:
         cmd.extend(["--project", str(project)])
-    cmd.extend(["capture", subject, str(target), "--output-dir", str(output), *map(str, args)])
+    cmd.extend(["capture", subject])
+    if spec:
+        cmd.append("--spec")
+    cmd.extend([str(target), "--output-dir", str(output), *map(str, args)])
     merged_env = {**os.environ, "NOVELTEA_NO_DAEMON": "1", **(env or {})}
     result = subprocess.run(cmd, env=merged_env, capture_output=True, text=True, timeout=300)
     assert result.returncode == code and not result.stderr, (cmd, result.returncode, result.stdout,
@@ -271,6 +274,61 @@ data:
                 {"timeMs": 500, "weights": {"sil": 1.0}},
             ]
         }))
+        local_clip = root / "turn.vrma"
+        shutil.copy2(project / "assets/models/reference.vrma", local_clip)
+        reel = {
+            "durationMs": 500,
+            "root": {"type": "parallel", "durationMs": 500, "children": [
+                {"type": "modelClip", "durationMs": 300, "target": "self", "clipAsset": "idle",
+                 "fadeOutMs": 100},
+                {"type": "sequence", "durationMs": 500, "children": [
+                    {"type": "wait", "durationMs": 200},
+                    {"type": "modelClip", "durationMs": 300, "target": "self", "clipAsset": "turn",
+                     "playbackRate": 2, "fadeInMs": 100},
+                ]},
+                {"type": "keyframes", "durationMs": 500, "target": "self",
+                 "property": "characterExpression", "expression": "happy",
+                 "frames": [{"timeMs": 0, "value": 0}, {"timeMs": 500, "value": 1}]},
+                {"type": "keyframes", "durationMs": 500, "target": "self",
+                 "property": "gazeEyeOffset",
+                 "frames": [{"timeMs": 0, "value": [0, 0]}, {"timeMs": 500, "value": [30, 5]}]},
+            ]},
+        }
+        spec_path = root / "avatar-reel.yaml"
+        spec_document = {
+            "avatar": local_vrm.name,
+            "clips": {"idle": local_clip.name, "turn": f"{local_clip.name}:Retarget"},
+            "springs": "neutral", "warmupMs": 0, "track": reel,
+        }
+        spec_path.write_text(json.dumps(spec_document))
+        _, bare_reel = run_capture(
+            cli, "model", spec_path, root / "bare-reel", "--fps", 10, *SIZE, spec=True)
+        assert bare_reel["motionTrack"]["durationMs"] == 500
+        assert len({frame["sha256"] for frame in bare_reel["frames"]}) > 1
+
+        spec_document["visemeTrack"] = bare_visemes.name
+        spec_path.write_text(json.dumps(spec_document))
+        reel_out = root / "model-reel"
+        _, reel_manifest = run_capture(
+            cli, "model", spec_path, reel_out, "--duration-ms", 500, "--fps", 20,
+            "--dump-pose", *SIZE, spec=True)
+        assert reel_manifest["motionTrack"]["durationMs"] == 500
+        assert load_speech_jsonl(reel_out)[3]["visemes"]["aa"] > .5
+        poses = [json.loads(row)["nodes"] for row in (reel_out / "poses.jsonl").read_text().splitlines()]
+        assert poses[0] != poses[5] != poses[-1]
+
+        # A Project track uses canonical Asset references and resolves self at the cast anchor.
+        reel_path = root / "stage-reel.yaml"
+        for leaf in (reel["root"]["children"][0],
+                     reel["root"]["children"][1]["children"][1]):
+            leaf["clipAsset"] = "motion"
+        reel_path.write_text(json.dumps(reel))
+        _, stage_reel = run_capture(
+            cli, "stage", "humanoid", root / "stage-reel", "--motion-track", reel_path,
+            "--target-node", "semantic", "--duration-ms", 500, "--fps", 20, "--warmup-ms", 0,
+            *SIZE, project=project)
+        assert stage_reel["motionTrack"]["durationMs"] == 500
+        assert len({frame["sha256"] for frame in stage_reel["frames"]}) > 1
         # Zero-Project capture model with --viseme-track + --expression (tests ephemeral Character,
         # mouth_mask, mouthPolicy: override, PP closure, settle tail default 500 + 500 = 1000 ms).
         out_vis_model = root / "model-visemes"
@@ -438,10 +496,12 @@ data:
             resp_abs, m_abs = run_capture(
                 cli, "stage", "humanoid", root / "stage-audio-absent",
                 "--target-node", "semantic", "--audio", "voice-line",
+                "--motion-track", reel_path,
                 "--fps", 10, "--warmup-ms", 0, *SIZE, project=project, env=ff_env)
             assert any(d["code"] == "capture.speech_viseme_fallback" and d["severity"] == "warning"
                        for d in resp_abs["diagnostics"]), resp_abs["diagnostics"]
             assert m_abs["speech"]["source"]["visemeSource"] == "acoustic-generated"
+            assert m_abs["motionTrack"]["durationMs"] == 500
 
             # Generate a canonical Speech Sidecar using `noveltea speech generate-visemes`, then
             # customize its visemeTrack keyframes while preserving its exact xxh3-128 fingerprint.
@@ -523,6 +583,14 @@ data:
                      "CAPTURE_DRIFT_FILE": str(copy_src)})
             assert any(d["code"] == "render.source_drift" for d in resp_drift["diagnostics"])
             assert not drift_out.exists()
+
+        previous_reel = (reel_out / "capture.json").read_bytes()
+        resp_drift, _ = run_capture(
+            cli, "model", spec_path, reel_out, "--duration-ms", 200, "--fps", 10,
+            *SIZE, spec=True, code=5,
+            env={"NOVELTEA_ENGINE_WORKER": str(drift_worker), "CAPTURE_DRIFT_FILE": str(local_clip)})
+        assert any(d["code"] == "render.source_drift" for d in resp_drift["diagnostics"])
+        assert (reel_out / "capture.json").read_bytes() == previous_reel
 
     print("stage_capture OK")
 

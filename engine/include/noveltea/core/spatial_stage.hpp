@@ -234,6 +234,9 @@ struct CharacterModelPresentation {
     // VRM channels that blend over the lower layers instead of replacing them.
     std::map<std::string, double> expression_blends = {};
     std::optional<ExpressionChannel> expression_channel = std::nullopt;
+    double expression_weight = 1;
+    std::map<std::string, compiled::CharacterProfileLayerOverrides::ModelOverrides, std::less<>>
+        motion_expressions = {};
     bool operator==(const CharacterModelPresentation&) const = default;
 };
 
@@ -362,6 +365,9 @@ struct Model {
     }
     bool operator==(const Model&) const = default;
 };
+
+[[nodiscard]] DiagnosticResult<ModelClipRequest>
+resolve_motion_model_clip(const Model& model, const MotionModelClip& clip, double weight);
 
 // Immutable per-Asset spawn metadata, prepared against the same pinned source
 // as the geometry artifact. No physical source parsing is performed in Lua.
@@ -1392,6 +1398,7 @@ struct MountedStage {
     std::vector<MountedStageNode> nodes;
     std::vector<StageOutput> outputs;
     std::vector<MotionTrack> motion_tracks = {};
+    std::map<StageNodePath, std::vector<StageNodeAddress>> cast_motion_targets = {};
     std::map<CompositionId, std::vector<MotionTrack>> composition_motion_tracks = {};
     std::optional<RoomVisitInstanceId> reset = std::nullopt;
     ToneMapping tone_mapping = default_stage_tone_mapping(space);
@@ -1864,6 +1871,8 @@ struct CharacterMouthOverride {
     ModelMorphPose expression_morphs = {};
     // Channels that yield as a whole instead of per vertex.
     std::shared_ptr<const std::set<ModelMorphChannel>> channels = {};
+    float speech_presence = 0;
+    float closure = 0;
     bool operator==(const CharacterMouthOverride&) const = default;
 };
 
@@ -2028,6 +2037,24 @@ struct StageEvaluationSamples {
     ModelMorphMotionSamples model_morph_motion_replace = {};
     ModelMorphMotionSamples model_morph_motion_finite = {};
     ModelMorphMotionSamples model_morph_motion_additive = {};
+    struct AvatarMotion {
+        struct Expression {
+            std::optional<double> replace;
+            std::optional<double> finite;
+            double additive = 0;
+            [[nodiscard]] double weight(double rest) const;
+        };
+        std::map<std::string, Expression> expressions;
+        struct Clip {
+            MotionTrackSample::Clip sample;
+            bool finite;
+        };
+        std::vector<Clip> clips;
+        ModelGazeEyeOffset eyes;
+        bool has_eyes = false;
+    };
+    std::map<StageOccurrenceId, AvatarMotion> avatar_motion = {};
+    ModelAnimationLibraries finite_motion_libraries = {};
     std::map<StageOccurrenceId, TransformOverride> motion_replace = {};
     // Commit predecessors. They stand in for MountedStageNode::inherited_camera_offset, which an
     // admitted position commit has already consumed.
@@ -2047,6 +2074,13 @@ struct StageEvaluationSamples {
     // Pointer gaze is a render-only world point sampled from a live viewport.
     std::map<StageMountKey, Vec3> model_pointer_targets = {};
 };
+
+[[nodiscard]] CharacterExpressionBlinkPolicy
+motion_expression_blink_policy(const CharacterModelPresentation& character,
+                               const StageEvaluationSamples::AvatarMotion* motion);
+[[nodiscard]] CharacterExpressionMouthPolicy
+motion_expression_mouth_policy(const Model& model,
+                               const StageEvaluationSamples::AvatarMotion* motion);
 
 // Absolute values of every parameter that something overrides, after the desired, replace, finite
 // and additive layers. Each result is inside its domain.
@@ -2080,7 +2114,7 @@ evaluate_sampled_model_pose(const Model& model, StageOccurrenceId occurrence,
     const Model& model, StageOccurrenceId occurrence, const StageEvaluationSamples& samples,
     bool visual = false, const ModelHumanoidChannels* humanoid = nullptr,
     std::map<std::uint32_t, ModelMaterialExpressionSample>* materials = nullptr,
-    ModelMorphPose* masked = nullptr);
+    ModelMorphPose* masked = nullptr, float* mouth_override = nullptr);
 
 [[nodiscard]] Result<std::vector<EvaluatedStageNode>, Diagnostics>
 evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,

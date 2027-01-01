@@ -199,7 +199,15 @@ function normalizeSegment(segment: MotionSegmentData): MotionSegmentData {
                 child.durationMs + (segment.type === 'stagger' ? i * segment.stepMs : 0),
             ),
           );
-  return { ...segment, children, durationMs: Math.max(segment.durationMs, duration) };
+  const hasClipTiming = (child: MotionSegmentData): boolean =>
+    'children' in child
+      ? child.children.some(hasClipTiming)
+      : child.type === 'wait' || child.type === 'modelClip';
+  const durationMs =
+    segment.type === 'sequence' && children.some(hasClipTiming)
+      ? duration
+      : Math.max(segment.durationMs, duration);
+  return { ...segment, children, durationMs };
 }
 
 export function normalizeTrack(track: InlineTrack): InlineTrack {
@@ -273,12 +281,21 @@ function validateTimeline(track: InlineTrack, validTargets?: readonly Target[]) 
       }
       return;
     }
+    if (segment.type === 'wait') return;
     const target = override ?? segment.target;
     if (
       validTargets &&
       !validTargets.some((candidate) => JSON.stringify(candidate) === JSON.stringify(target))
     )
       throw new Error('Motion Track must target an authored local node.');
+    if (segment.type === 'modelClip') {
+      if (
+        (segment.fadeInMs ?? 0) > segment.durationMs ||
+        (segment.fadeOutMs ?? 0) > segment.durationMs
+      )
+        throw new Error('Clip fade must fit within the clip segment.');
+      return;
+    }
     let property: string;
     let parameter = '';
     if (segment.type === 'oscillate') {
@@ -362,6 +379,7 @@ function validateTimeline(track: InlineTrack, validTargets?: readonly Target[]) 
               ? typeof frame.value !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(frame.value)
               : property === 'opacity' ||
                   property === 'textReveal' ||
+                  property === 'characterExpression' ||
                   property === 'model-morph-weight' ||
                   property.startsWith('light')
                 ? kind !== 'number'
@@ -369,7 +387,7 @@ function validateTimeline(track: InlineTrack, validTargets?: readonly Target[]) 
                   ? kind === 'boolean' || kind === 'string'
                   : property === 'compositionInput'
                     ? !['number', 'vec2', 'vec3', 'object'].includes(kind)
-                    : kind !== 'vec3'
+                    : kind !== (property === 'gazeEyeOffset' ? 'vec2' : 'vec3')
         )
           throw new Error('Keyframe value does not match its property.');
         if (
@@ -388,7 +406,9 @@ function validateTimeline(track: InlineTrack, validTargets?: readonly Target[]) 
     }
     const channel = JSON.stringify([
       target,
-      segment.type === 'keyframes' ? (segment.modelNode ?? segment.modelMorph ?? null) : null,
+      segment.type === 'keyframes'
+        ? (segment.modelNode ?? segment.modelMorph ?? segment.expression ?? null)
+        : null,
       property,
       parameter,
     ]);
@@ -442,7 +462,8 @@ export const easingPresets = [
 ] as NonNullable<Extract<Frame['easing'], string>>[];
 
 export function initialFrameValue(property: KeyframeSegment['property']): Frame['value'] {
-  if (property === 'model-morph-weight') return 0;
+  if (property === 'model-morph-weight' || property === 'characterExpression') return 0;
+  if (property === 'gazeEyeOffset') return [0, 0];
   if (property === 'visible') return true;
   if (property === 'lightColor' || property === 'lightGroundColor') return '#ffffff';
   if (property.startsWith('light')) return property === 'lightRange' ? 10 : 1;
@@ -564,7 +585,7 @@ export type MotionLane = {
   target: Target;
   editable: boolean;
   readOnlyReason?: 'shared' | 'stagger' | 'oscillate';
-  segment: KeyframeSegment | Extract<MotionSegmentData, { type: 'oscillate' }>;
+  segment: Extract<MotionSegmentData, { target: Target }>;
 };
 
 export const keyRefId = (ref: KeyRef) => `${JSON.stringify(ref.path)}@${ref.timeMs}`;
@@ -574,14 +595,12 @@ function resolveTargetLabel(_nodes: readonly StageNodeData[], target: Target): s
 }
 
 function laneFieldLabel(segment: MotionLane['segment']): string {
+  if (segment.type === 'modelClip') return segment.clip ?? segment.clipAsset.$ref.id;
   if (segment.type === 'oscillate') {
     return `${segment.parameter ?? segment.kind} oscillation`;
   }
-  const suffix = segment.modelMorph
-    ? ` / ${segment.modelMorph}`
-    : segment.modelNode
-      ? ` / ${segment.modelNode}`
-      : '';
+  const selector = segment.expression ?? segment.modelMorph ?? segment.modelNode;
+  const suffix = selector ? ` / ${selector}` : '';
   return `${segment.property}${suffix}${segment.parameter ? ` / ${segment.parameter}` : ''}`;
 }
 
@@ -622,6 +641,7 @@ export function extractTrackLanes(
       });
       return;
     }
+    if (segment.type === 'wait') return;
     const target = targetOverride ?? segment.target;
     const reason = readOnlyReason ?? (segment.type === 'oscillate' ? 'oscillate' : undefined);
     lanes.push({

@@ -205,7 +205,16 @@ function ScheduledLane({
   const label =
     segment.type === 'oscillate'
       ? `${targetName(target)} · ${segment.parameter ?? segment.kind} oscillation`
-      : `${targetName(target)}${segment.modelMorph || segment.modelNode ? ` / ${segment.modelMorph ?? segment.modelNode}` : ''} · ${segment.property}${segment.parameter ? ` / ${segment.parameter}` : ''}`;
+      : segment.type === 'modelClip'
+        ? `${targetName(target)} · ${segment.clip ?? segment.clipAsset.$ref.id}`
+        : `${targetName(target)} · ${segment.property}${[
+            segment.expression,
+            segment.modelMorph ?? segment.modelNode,
+            segment.parameter,
+          ]
+            .filter(Boolean)
+            .map((part) => ` / ${part}`)
+            .join('')}`;
   return (
     <div className="grid grid-cols-[minmax(100px,1fr)_3fr] items-center gap-3" title={label}>
       <span className="truncate text-xs">{label}</span>
@@ -569,6 +578,8 @@ function SegmentRows({
   const inputs = mountInputs(project, nodes, displayTarget ?? target);
   const changeKind = (kind: string) =>
     change((old) => {
+      if (kind === old.type) return old;
+      if (kind === 'wait') return { type: 'wait', durationMs: old.durationMs };
       if (kind === 'keyframes') return { ...leaf(target), durationMs: old.durationMs };
       if (kind === 'oscillate')
         return {
@@ -603,7 +614,15 @@ function SegmentRows({
         <Choice
           label="Segment"
           value={segment.type}
-          options={['keyframes', 'oscillate', 'sequence', 'parallel', 'stagger']}
+          options={[
+            'keyframes',
+            'oscillate',
+            'sequence',
+            'parallel',
+            'stagger',
+            'wait',
+            ...(segment.type === 'modelClip' ? ['modelClip'] : []),
+          ]}
           disabled={disabled}
           onValue={changeKind}
         />
@@ -643,7 +662,9 @@ function SegmentRows({
         )}
         {segment.type === 'keyframes' && (
           <>
-            {segment.property !== 'model-morph-weight' && (
+            {!['model-morph-weight', 'characterExpression', 'gazeEyeOffset'].includes(
+              segment.property,
+            ) && (
               <Field
                 label="Model Node binding or name"
                 value={segment.modelNode ?? ''}
@@ -658,26 +679,33 @@ function SegmentRows({
                 }
               />
             )}
-            <Field
-              label="Model morph binding or name"
-              value={segment.modelMorph ?? ''}
-              disabled={disabled}
-              onValue={(value) =>
-                change((old) => {
-                  if (old.type !== 'keyframes') return old;
-                  const modelMorph = value.trim();
-                  if (!modelMorph) throw new Error('Enter a Model morph binding or name.');
-                  if (old.property === 'model-morph-weight') return { ...old, modelMorph };
-                  const { modelNode: _node, parameter: _parameter, ...rest } = old;
-                  return {
-                    ...rest,
-                    property: 'model-morph-weight',
-                    modelMorph,
-                    frames: old.frames.map((item) => ({ ...item, value: 0 })),
-                  };
-                })
-              }
-            />
+            {segment.property !== 'characterExpression' && segment.property !== 'gazeEyeOffset' && (
+              <Field
+                label="Model morph binding or name"
+                value={segment.modelMorph ?? ''}
+                disabled={disabled}
+                onValue={(value) =>
+                  change((old) => {
+                    if (old.type !== 'keyframes') return old;
+                    const modelMorph = value.trim();
+                    if (!modelMorph) throw new Error('Enter a Model morph binding or name.');
+                    if (old.property === 'model-morph-weight') return { ...old, modelMorph };
+                    const {
+                      modelNode: _node,
+                      parameter: _parameter,
+                      expression: _expression,
+                      ...rest
+                    } = old;
+                    return {
+                      ...rest,
+                      property: 'model-morph-weight',
+                      modelMorph,
+                      frames: old.frames.map((item) => ({ ...item, value: 0 })),
+                    };
+                  })
+                }
+              />
+            )}
             <Choice
               label="Property"
               value={segment.property}
@@ -686,7 +714,10 @@ function SegmentRows({
                   ? ['position', 'rotationDeg', 'scale']
                   : segment.property === 'model-morph-weight'
                     ? [...properties, 'model-morph-weight']
-                    : properties
+                    : segment.property === 'characterExpression' ||
+                        segment.property === 'gazeEyeOffset'
+                      ? [...properties, segment.property]
+                      : properties
               }
               disabled={disabled}
               onValue={(value) =>
@@ -703,11 +734,17 @@ function SegmentRows({
                     property === 'compositionInput'
                       ? requireInput(mountInputs(project, nodes, displayTarget ?? old.target))
                       : undefined;
-                  const { parameter: _parameter, modelMorph: _morph, ...rest } = old;
+                  const {
+                    parameter: _parameter,
+                    modelMorph: _morph,
+                    expression: _expression,
+                    ...rest
+                  } = old;
                   return {
                     ...rest,
                     property,
                     ...(property === 'model-morph-weight' ? { modelMorph: old.modelMorph } : {}),
+                    ...(property === 'characterExpression' ? { expression: old.expression } : {}),
                     ...(property === 'materialParameter' ? { parameter: 'value' } : {}),
                     ...(stageParameter ? { parameter: stageParameter } : {}),
                     ...(input ? { parameter: input.name } : {}),
@@ -841,8 +878,8 @@ function SegmentRows({
           <div className="grid grid-cols-[minmax(100px,1fr)_3fr] items-center gap-3">
             <span className="truncate">
               {targetName(displayTarget ?? segment.target)}
-              {segment.modelMorph || segment.modelNode
-                ? ' / ' + (segment.modelMorph ?? segment.modelNode)
+              {segment.expression || segment.modelMorph || segment.modelNode
+                ? ' / ' + (segment.expression ?? segment.modelMorph ?? segment.modelNode)
                 : ''}{' '}
               · {segment.property}
               {segment.parameter ? ` / ${segment.parameter}` : ''}
@@ -942,6 +979,9 @@ function SegmentRows({
             )}
           </div>
         </>
+      )}
+      {segment.type === 'modelClip' && (
+        <ScheduledLane segment={segment} target={displayTarget ?? segment.target} offset={offset} />
       )}
       {segment.type === 'oscillate' && (
         <div className="flex flex-wrap items-center gap-2">

@@ -1900,6 +1900,9 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
 {
     const auto* navigation = operation.get_if<core::RoomNavigationTransitionOperation>();
     const auto* play_video = operation.get_if<core::PlayVideoOperation>();
+    const auto* stage_motion = operation.get_if<core::StageMotionOperation>();
+    const auto stage_clips = stage_motion ? core::motion_track_clips(stage_motion->track)
+                                          : std::vector<core::MotionModelClip>{};
     const bool transition_material = navigation && navigation->material;
     const core::MotionOperationTarget* target = nullptr;
     const core::AnimationMotionId* motion = nullptr;
@@ -1921,7 +1924,9 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
         common = &navigation->common;
     if (play_video)
         common = &play_video->common;
-    if (!target && !transition_material && !play_video)
+    if (!stage_clips.empty())
+        common = &stage_motion->common;
+    if (!target && !transition_material && !play_video && stage_clips.empty())
         return core::Result<void, core::Diagnostics>::success();
     if (m_impl->package == nullptr || !m_impl->collector || !m_impl->latest_snapshot) {
         return core::Result<void, core::Diagnostics>::failure(
@@ -2058,6 +2063,8 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
     auto context = m_impl->context_for(operation_snapshot);
     if (transition_material)
         context.transition_material = navigation->material;
+    for (const auto& clip : stage_clips)
+        context.motion_clip_assets.push_back(clip.asset);
     auto operation_dependencies = m_impl->collector->collect(context);
     if (!operation_dependencies.diagnostics.empty())
         return core::Result<void, core::Diagnostics>::failure(

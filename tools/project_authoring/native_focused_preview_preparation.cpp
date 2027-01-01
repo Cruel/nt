@@ -1500,7 +1500,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                               {"playbackRate", 1.0}}));
         };
         const auto synthesize_capture_character = [&](Json& stage_data, const Json& node_path,
-                                                      Json& target_node) -> std::string {
+                                                      Json& target_node,
+                                                      Json* capture_track) -> std::string {
             if (!project.contains("characters") || !project.at("characters").is_object())
                 project["characters"] = Json::object();
             std::string char_id = "capture-speaker";
@@ -1545,7 +1546,41 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 expr_profile["morphWeights"] = model_attachment.at("morphWeights");
             if (model_attachment.contains("nodeVisibility"))
                 expr_profile["nodeVisibility"] = model_attachment.at("nodeVisibility");
-            const Json raw_character = Json::object(
+            std::map<std::string, std::string> aliases;
+            const auto bind_vrm_expressions = [&](const auto& self, Json& segment,
+                                                  const Json* forced_target) -> void {
+                const auto& target =
+                    forced_target
+                        ? *forced_target
+                        : (segment.contains("target") ? segment.at("target") : Json::null());
+                if (segment.contains("property") &&
+                    segment.at("property") == "characterExpression" &&
+                    segment.contains("expression") && (target == "self" || target == node_path)) {
+                    auto name = segment.at("expression").as<std::string>();
+                    const auto alias = aliases
+                                           .try_emplace(name, "motion-expression-" +
+                                                                  std::to_string(aliases.size()))
+                                           .first;
+                    segment["expression"] = alias->second;
+                }
+                if (segment.contains("children")) {
+                    auto& children = segment["children"];
+                    if (segment.contains("targets") && children.size() == 1 &&
+                        std::ranges::any_of(
+                            segment.at("targets").array_range(),
+                            [&](const auto& target) { return target == node_path; }))
+                        self(self, children[0], &node_path);
+                    else
+                        for (auto& child : children.array_range())
+                            self(self, child, nullptr);
+                }
+            };
+            if (capture_track)
+                bind_vrm_expressions(bind_vrm_expressions, (*capture_track)["root"], nullptr);
+            if (stage_data.contains("motionTracks"))
+                for (auto& track : stage_data["motionTracks"].array_range())
+                    bind_vrm_expressions(bind_vrm_expressions, track["root"], nullptr);
+            Json raw_character = Json::object(
                 {{"id", char_id},
                  {"label", "Capture Speaker"},
                  {"data", Json::object(
@@ -1558,6 +1593,14 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                     {{"id", "default"},
                                      {"label", "Default"},
                                      {"profiles", Json::array({std::move(expr_profile)})}})})}})}});
+            for (const auto& [name, id] : aliases)
+                raw_character["data"]["expressions"].push_back(Json::object(
+                    {{"id", id},
+                     {"label", name},
+                     {"profiles",
+                      Json::array({Json::object({{"profileId", "default"},
+                                                 {"expressionWeights", Json::object({{name, 1.}})},
+                                                 {"mouthPolicy", "override"}})})}}));
             const auto validated =
                 authoring::validate_character_source(json_access::dump(raw_character));
             if (!validated.accepted) {
@@ -1802,7 +1845,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             auto& synthetic_object = model_stage["nodes"][1];
             if (options.capture_speech) {
                 capture_speech_target_character = synthesize_capture_character(
-                    model_stage, Json::array({"object"}), synthetic_object);
+                    model_stage, Json::array({"object"}), synthetic_object,
+                    injected_motion_track ? &*injected_motion_track : nullptr);
             }
             if (injected_motion_track) {
                 append_inline_motion(model_stage, Json::array({"object"}), synthetic_object,
@@ -1969,8 +2013,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                             throw Failure(4, "Speech capture on a Composition-nested bare Model is "
                                              "not supported; mount a Character or top-level Model "
                                              "node.");
-                        capture_speech_target_character =
-                            synthesize_capture_character(stage, candidate.path, *target_node);
+                        capture_speech_target_character = synthesize_capture_character(
+                            stage, candidate.path, *target_node,
+                            injected_motion_track ? &*injected_motion_track : nullptr);
                     }
                 }
             }

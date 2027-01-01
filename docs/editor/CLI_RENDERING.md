@@ -106,6 +106,40 @@ Backends, exit codes and publishing follow `render`.
   `capture model`, and the Project reference resolution on `capture stage`.
 - **Not run:** gameplay, Controllers and saves.
 
+### Declarative model capture
+
+Run `noveltea capture model --spec reel.yaml --output-dir out` to use a local avatar and several
+VRM Animation clips from one file. Paths resolve relative to the spec file. The `avatar` and
+`audio` fields can also name Project Assets. Optional settings include `visemeTrack`, `springs`,
+`warmupMs`, `wind`, and `camera` with either `view` and `margin`, or `position`, `target`, and
+`verticalFov`. Output and timing flags such as `--dump-pose` and `--fps` remain available.
+
+```yaml
+avatar: avatar.vrm
+clips:
+  idle: idle.vrma
+  wave: movement.vrma:Wave
+springs: neutral
+warmupMs: 0
+camera: { view: three-quarter }
+track:
+  durationMs: 1800
+  root:
+    type: parallel
+    durationMs: 1800
+    children:
+      - { type: modelClip, target: self, durationMs: 1000, clipAsset: idle, fadeOutMs: 200 }
+      - type: sequence
+        durationMs: 1800
+        children:
+          - { type: wait, durationMs: 800 }
+          - { type: modelClip, target: self, durationMs: 1000, clipAsset: wave, fadeInMs: 200 }
+```
+
+Inside a capture spec, a plain `clipAsset` string names an alias in `clips`. It becomes a standard
+Asset reference in the [Motion Track](../engine/MOTION_TRACK.md). A per-segment `clip` overrides the
+alias's optional clip name. Local spec inputs are pinned and checked again before publication.
+
 ### Local files
 
 `noveltea capture model ./avatar.vrm --vrma ./turn.vrma --output-dir out` works in any folder, without a

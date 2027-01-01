@@ -119,6 +119,9 @@ export function rewriteMotionSegment(
   newPrefix: readonly string[],
 ): MotionSegmentData {
   switch (segment.type) {
+    case 'wait':
+      return segment;
+    case 'modelClip':
     case 'keyframes':
     case 'oscillate':
       if (!Array.isArray(segment.target) || !pathStartsWith(segment.target, oldPrefix)) {

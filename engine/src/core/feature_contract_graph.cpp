@@ -334,7 +334,8 @@ const StageNode* local_target(const std::vector<StageNode>& roots, const StageNo
 }
 
 Result<void, Diagnostics> validate_inline_tracks(const std::vector<MotionTrack>& tracks,
-                                                 const std::vector<StageNode>& nodes)
+                                                 const std::vector<StageNode>& nodes,
+                                                 std::span<const StageCastEntry> cast = {})
 {
     std::set<MotionTrackId> ids;
     for (const auto& track : tracks) {
@@ -348,6 +349,24 @@ Result<void, Diagnostics> validate_inline_tracks(const std::vector<MotionTrack>&
             if (!target)
                 return graph_error<void>("motion.missing_target",
                                          "Unknown local Motion Track target");
+            if (is_avatar_motion_property(channel.property) &&
+                std::ranges::none_of(
+                    cast, [&](const auto& entry) { return entry.node == channel.target; })) {
+                const Model* avatar = nullptr;
+                for (const auto& attachment : target->attachments)
+                    if (const auto* model = std::get_if<Model>(&attachment);
+                        model && model->playback_catalog &&
+                        model->playback_catalog->vrm_expression_keys)
+                        avatar = model;
+                if (!avatar)
+                    return graph_error<void>(
+                        "motion.avatar_target",
+                        "Avatar Motion Track requires a VRM Model or a Stage cast anchor");
+                if (channel.property == MotionProperty::CharacterExpression &&
+                    !avatar->playback_catalog->vrm_expression_keys->contains(channel.parameter))
+                    return graph_error<void>("motion.expression_target",
+                                             "Unknown VRM Expression '" + channel.parameter + "'");
+            }
             if (channel.property == MotionProperty::TextReveal &&
                 std::ranges::none_of(target->attachments, [](const auto& attachment) {
                     return std::holds_alternative<StageText>(attachment);
@@ -376,6 +395,20 @@ Result<void, Diagnostics> validate_inline_tracks(const std::vector<MotionTrack>&
             });
         if (!resolved)
             return resolved;
+        for (const auto& clip : motion_track_clips(track)) {
+            if (std::ranges::any_of(cast,
+                                    [&](const auto& entry) { return entry.node == clip.target; }))
+                continue;
+            const auto* target = local_target(nodes, clip.target);
+            if (!target)
+                continue;
+            for (const auto& attachment : target->attachments)
+                if (const auto* model = std::get_if<Model>(&attachment)) {
+                    const auto request = resolve_motion_model_clip(*model, clip, clip.weight);
+                    if (!request)
+                        return Result<void, Diagnostics>::failure({request.error()});
+                }
+        }
     }
     return Result<void, Diagnostics>::success();
 }
@@ -632,6 +665,21 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
             }
     if (assets)
         graph.m_asset_kinds = *assets;
+    const auto add_track_assets = [&](Node& node,
+                                      const MotionTrack& track) -> Result<void, Diagnostics> {
+        for (const auto& clip : motion_track_clips(track)) {
+            if (assets) {
+                const auto asset = assets->find(clip.asset);
+                if (asset == assets->end() || asset->second != compiled::AssetKind::Model)
+                    return graph_error<void>("motion.clip_asset",
+                                             "Model Clip requires a Model Asset: " +
+                                                 clip.asset.text());
+            }
+            node.edges.insert(clip.asset);
+            node.requires_model_vrm = node.requires_model_ozz = true;
+        }
+        return Result<void, Diagnostics>::success();
+    };
     std::vector<FeatureDependency> declared;
     for (const auto& [key, edges] : resources) {
         auto& node = graph.m_nodes[dependency(key)];
@@ -888,14 +936,17 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
             collect(collect, entry, stage.nodes, 0, "Stage " + id.text(), "spatial.invalid_stage");
         if (!collected)
             return Result<FeatureContractGraph, Diagnostics>::failure(std::move(collected.error()));
-        const auto tracks = validate_inline_tracks(stage.motion_tracks, stage.nodes);
+        const auto tracks = validate_inline_tracks(stage.motion_tracks, stage.nodes, stage.cast);
         if (!tracks)
             return Result<FeatureContractGraph, Diagnostics>::failure(tracks.error());
-        for (const auto& track : stage.motion_tracks)
+        for (const auto& track : stage.motion_tracks) {
+            if (auto added = add_track_assets(entry, track); !added)
+                return Result<FeatureContractGraph, Diagnostics>::failure(added.error());
             for (const auto& marker : track.markers)
                 if (marker.composition_signal)
                     return graph_error<FeatureContractGraph>(
                         "composition.signal_owner", "Signal markers must have a Composition owner");
+        }
     }
     std::size_t composition_index = 0;
     for (const auto& [id, composition] : definitions.compositions) {
@@ -930,6 +981,9 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         const auto tracks = validate_inline_tracks(composition.motion_tracks, composition.nodes);
         if (!tracks)
             return Result<FeatureContractGraph, Diagnostics>::failure(tracks.error());
+        for (const auto& track : composition.motion_tracks)
+            if (auto added = add_track_assets(entry, track); !added)
+                return Result<FeatureContractGraph, Diagnostics>::failure(added.error());
         const auto defaults =
             resolve_composition_inputs(composition.contract, {}, {}, path + "/inputs", assets);
         if (!defaults)
@@ -959,6 +1013,8 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         if (!checked)
             return Result<FeatureContractGraph, Diagnostics>::failure(checked.error());
         auto& entry = graph.m_nodes[id];
+        if (auto added = add_track_assets(entry, track); !added)
+            return Result<FeatureContractGraph, Diagnostics>::failure(added.error());
         for (const auto& marker : track.markers)
             if (marker.composition_signal)
                 append_signal_values(entry.edges, *marker.composition_signal);
@@ -1515,6 +1571,10 @@ FeatureContractGraph::mounted_readiness(const StageSnapshot& snapshot) const
         }
     }
     for (const auto& stage : snapshot.stages) {
+        for (const auto& [occurrence, libraries] : mounted_motion_clip_assets(snapshot, stage)) {
+            effective.edges.insert(libraries.begin(), libraries.end());
+            effective.requires_model_vrm = effective.requires_model_ozz = true;
+        }
         // Legacy Room lowering is not an authored Stage root.
         if (!m_effective_stages.contains(stage.stage)) {
             // Only the additive region attachments participate in this

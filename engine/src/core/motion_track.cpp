@@ -133,6 +133,7 @@ bool valid_channel_value(const MotionChannel& channel, const MotionValue& value)
 {
     if ((channel.property == MotionProperty::MaterialParameter ||
          channel.property == MotionProperty::StageParameter ||
+         channel.property == MotionProperty::CharacterExpression ||
          channel.property == MotionProperty::CompositionInput) != !channel.parameter.empty())
         return false;
     switch (channel.property) {
@@ -157,6 +158,11 @@ bool valid_channel_value(const MotionChannel& channel, const MotionValue& value)
     case MotionProperty::LightColor:
     case MotionProperty::LightGroundColor:
         return std::holds_alternative<std::array<double, 3>>(value);
+    case MotionProperty::GazeEyeOffset:
+        return std::holds_alternative<std::array<double, 2>>(value);
+    case MotionProperty::ModelClip:
+        return false;
+    case MotionProperty::CharacterExpression:
     case MotionProperty::TextReveal:
         if (const auto* reveal = std::get_if<double>(&value))
             return *reveal >= 0 && *reveal <= 1;
@@ -208,11 +214,16 @@ struct ScheduledChannel {
     const MotionKeyframes* frames;
     const MotionOscillate* oscillation;
 };
+struct ScheduledClip {
+    MotionModelClip clip;
+    std::int64_t start, end;
+};
 
 struct Schedule {
     std::vector<ScheduledChannel> channels;
+    std::vector<ScheduledClip> clips = {};
     Diagnostics errors;
-    std::size_t segments = 0, keyframes = 0;
+    std::size_t segments = 0, keyframes = 0, waits = 0;
     MotionBlend blend;
     bool has_markers = false;
 
@@ -334,6 +345,44 @@ struct Schedule {
                                         "Scale oscillation must remain nondegenerate");
                     }
                     return add({channel, start, end, nullptr, &body});
+                } else if constexpr (std::is_same_v<T, MotionWait>) {
+                    ++waits;
+                    return true;
+                } else if constexpr (std::is_same_v<T, MotionModelClip>) {
+                    if (clips.size() >= 256 || segment.duration_ms == 0 || body.layer >= 8 ||
+                        (body.clip && body.clip->empty()) ||
+                        (body.layer_mask && body.layer_mask->empty()) ||
+                        (body.loop != MotionTrackLoop::Once &&
+                         body.loop != MotionTrackLoop::Loop) ||
+                        body.playback_rate <= 0 || !std::isfinite(body.playback_rate) ||
+                        !std::isfinite(static_cast<double>(segment.duration_ms) / 1000 *
+                                       body.playback_rate) ||
+                        !std::isfinite(body.weight) || body.weight < 0 || body.weight > 1 ||
+                        body.fade_in_ms < 0 || body.fade_in_ms > segment.duration_ms ||
+                        body.fade_out_ms < 0 || body.fade_out_ms > segment.duration_ms)
+                        return fail("motion.invalid_clip", "Invalid Model Clip segment");
+                    auto clip = body;
+                    if (target)
+                        clip.target = *target;
+                    if (clip.target.size() > 128)
+                        return fail("motion.invalid_target", "Invalid Model Clip target");
+                    for (const auto& other : clips) {
+                        if (other.clip.target != clip.target || other.clip.layer != clip.layer ||
+                            other.end <= start || end <= other.start ||
+                            (other.clip.additive && clip.additive))
+                            continue;
+                        const auto earlier = other.start < start;
+                        const auto overlap =
+                            std::min(end, other.end) - std::max(start, other.start);
+                        if (other.start == start || earlier != (other.end < end) ||
+                            overlap > (earlier ? other.clip.fade_out_ms : clip.fade_out_ms) ||
+                            overlap > (earlier ? clip.fade_in_ms : other.clip.fade_in_ms))
+                            return fail("motion.clip_overlap",
+                                        "Overlapping Model Clips on one layer require matching "
+                                        "fade windows");
+                    }
+                    clips.push_back({std::move(clip), start, end});
+                    return true;
                 } else {
                     if (body.children.empty()) {
                         if (!std::is_same_v<T, MotionStagger> && depth == 1 && has_markers)
@@ -343,13 +392,21 @@ struct Schedule {
                                     "with markers may omit children");
                     }
                     std::int64_t offset = 0;
+                    const auto waits_before = waits;
+                    const auto clips_before = clips.size();
                     if constexpr (std::is_same_v<T, MotionStagger>) {
                         if (!valid_time(body.step_ms) || body.targets.size() > 64 ||
                             body.children.size() > 64)
                             return fail("motion.complexity_limit",
                                         "Invalid stagger step or target count");
                         if (!body.targets.empty()) {
-                            if (body.children.size() != 1 || body.children.front().body.index() > 1)
+                            if (body.children.size() != 1 ||
+                                !(std::holds_alternative<MotionKeyframes>(
+                                      body.children.front().body) ||
+                                  std::holds_alternative<MotionOscillate>(
+                                      body.children.front().body) ||
+                                  std::holds_alternative<MotionModelClip>(
+                                      body.children.front().body)))
                                 return fail("motion.invalid_group",
                                             "Target-list stagger requires one leaf");
                             const auto& leaf = body.children.front();
@@ -377,6 +434,12 @@ struct Schedule {
                         else if constexpr (std::is_same_v<T, MotionStagger>)
                             offset += body.step_ms;
                     }
+                    if constexpr (std::is_same_v<T, MotionSequence>)
+                        if ((waits != waits_before || clips.size() != clips_before) &&
+                            offset != segment.duration_ms)
+                            return fail(
+                                "motion.invalid_duration",
+                                "Clip and wait sequences must equal their children's duration");
                     return true;
                 }
             },
@@ -513,6 +576,11 @@ LeafSample checked_sample(MotionChannelSample sample, MotionProperty property,
                           MotionBlend blend) noexcept
 {
     auto& value = sample.value;
+    if (property == MotionProperty::CharacterExpression)
+        value = std::clamp(std::get<double>(value), 0., 1.);
+    if (property == MotionProperty::GazeEyeOffset)
+        for (auto& axis : std::get<std::array<double, 2>>(value))
+            axis = std::clamp(axis, -60., 60.);
     if ((property == MotionProperty::Opacity || property == MotionProperty::TextReveal) &&
         blend == MotionBlend::Replace)
         value = std::clamp(std::get<double>(value), 0., 1.);
@@ -700,7 +768,33 @@ Result<std::set<MotionChannel>, Diagnostics> motion_track_channels(const MotionT
     std::set<MotionChannel> channels;
     for (const auto& entry : schedule.channels)
         channels.insert(entry.channel);
+    for (const auto& entry : schedule.clips)
+        channels.insert(
+            {entry.clip.target, MotionProperty::ModelClip, std::to_string(entry.clip.layer)});
     return Result<std::set<MotionChannel>, Diagnostics>::success(std::move(channels));
+}
+
+std::vector<MotionModelClip> motion_track_clips(const MotionTrack& track)
+{
+    const auto has_clips = [](const auto& self, const MotionSegment& segment) -> bool {
+        return std::visit(
+            [&](const auto& body) {
+                if constexpr (requires { body.children; })
+                    return std::ranges::any_of(
+                        body.children, [&](const auto& child) { return self(self, child); });
+                else
+                    return std::is_same_v<std::decay_t<decltype(body)>, MotionModelClip>;
+            },
+            segment.body);
+    };
+    if (!has_clips(has_clips, track.root))
+        return {};
+    auto schedule = schedule_track(track);
+    std::vector<MotionModelClip> clips;
+    clips.reserve(schedule.clips.size());
+    for (auto& entry : schedule.clips)
+        clips.push_back(std::move(entry.clip));
+    return clips;
 }
 
 Result<std::vector<MotionInputWriter>, Diagnostics>
@@ -805,6 +899,7 @@ struct PreparedMotionTrack::Definition {
     double rate;
     std::int64_t duration_ms;
     std::vector<MotionMarker> markers;
+    std::vector<ScheduledClip> clips;
     // Earlier invalid terminal holds still fail even when a later writer wins.
     std::optional<twink::Time> first_invalid_hold;
 };
@@ -812,6 +907,7 @@ struct PreparedMotionTrack::Definition {
 struct PreparedMotionTrack::Scratch {
     twink::EvaluationBuffer buffer;
     std::vector<MotionTrackContribution> channels;
+    std::vector<MotionTrackSampleView::Clip> clips;
     twink::MarkerCrossings crossings{32};
 };
 
@@ -846,6 +942,8 @@ prepare_motion_track(const MotionTrack& track, const ModelMotionTargetResolver& 
     definition->rate = track.playback_rate;
     definition->duration_ms = track.duration_ms;
     definition->markers = track.markers;
+    std::ranges::stable_sort(schedule.clips, {}, &ScheduledClip::start);
+    definition->clips = std::move(schedule.clips);
     const auto failed = [](const twink::Error& error) {
         return R::failure({{"motion.preparation_failed", error.message}});
     };
@@ -915,6 +1013,7 @@ Result<MotionTrackSampleView, Diagnostics> PreparedMotionTrack::sample_at(double
             return R::failure({{"motion.preparation_failed", buffer.error().message}});
         m_scratch->buffer = std::move(buffer).value();
         m_scratch->channels.reserve(definition.channels.size());
+        m_scratch->clips.reserve(definition.clips.size());
     }
     auto& scratch = *m_scratch;
     auto evaluated = definition.timeline.evaluate(phase.value(), scratch.buffer);
@@ -933,7 +1032,27 @@ Result<MotionTrackSampleView, Diagnostics> PreparedMotionTrack::sample_at(double
         if (value.is_present())
             scratch.channels.push_back({&channel, value.value()});
     }
-    return R::success({definition.blend, scratch.channels});
+    scratch.clips.clear();
+    if (!definition.clips.empty()) {
+        const auto ms = static_cast<double>(phase.value().nanoseconds()) / 1'000'000.;
+        for (const auto& entry : definition.clips) {
+            if (ms < entry.start || ms > entry.end ||
+                (ms == entry.end && entry.end != definition.duration_ms))
+                continue;
+            const auto local = ms - static_cast<double>(entry.start);
+            const auto remaining = static_cast<double>(entry.end) - ms;
+            const auto in =
+                entry.clip.fade_in_ms ? local / static_cast<double>(entry.clip.fade_in_ms) : 1.;
+            const auto out = entry.clip.fade_out_ms
+                                 ? remaining / static_cast<double>(entry.clip.fade_out_ms)
+                                 : 1.;
+            const auto weight = entry.clip.weight * std::min({in, out, 1.});
+            if (weight > 0)
+                scratch.clips.push_back(
+                    {&entry.clip, local / 1000. * entry.clip.playback_rate, weight});
+        }
+    }
+    return R::success({definition.blend, scratch.channels, scratch.clips});
 }
 
 Result<MotionTrackSample, Diagnostics> evaluate_motion_track_at(const MotionTrack& track,
@@ -951,6 +1070,8 @@ Result<MotionTrackSample, Diagnostics> evaluate_motion_track_at(const MotionTrac
     MotionTrackSample owned{sample.value().blend, {}};
     for (const auto& [channel, contribution] : sample.value().channels)
         owned.channels.emplace(*channel, contribution);
+    for (const auto& clip : sample.value().clips)
+        owned.clips.push_back({*clip.clip, clip.seconds, clip.weight});
     return R::success(std::move(owned));
 }
 

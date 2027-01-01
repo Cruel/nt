@@ -11,6 +11,7 @@
 #include "speech_semantics.hpp"
 #include "tooling_native_project_create.hpp"
 #include "viseme_generator.hpp"
+#include "yaml_codec.hpp"
 
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/core/prepared_speech.hpp>
@@ -76,6 +77,9 @@ struct Options {
     std::optional<std::string> audio_asset_id;
     std::optional<LocalFile> viseme_track_file;
     std::optional<LocalFile> motion_track_file;
+    std::optional<std::string> motion_track_text;
+    std::map<std::string, LocalFile> clip_files;
+    std::set<std::string> track_assets;
     std::optional<std::string> motion_track_id;
     // Private folder that holds the copies and the temporary Project.
     fs::path workspace;
@@ -92,11 +96,12 @@ struct Options {
     {
         return avatar_file || motion_file || audio_file || viseme_track_file || motion_track_file;
     }
-    bool has_local_model() const { return avatar_file || motion_file; }
+    bool has_local_model() const { return avatar_file || motion_file || !clip_files.empty(); }
     bool uses_project() const
     {
         return stage.subject == "stage" || !avatar_file || (stage.vrma && !motion_file) ||
-               audio_asset_id.has_value() || motion_track_id.has_value();
+               audio_asset_id.has_value() || motion_track_id.has_value() ||
+               std::ranges::any_of(track_assets, [&](const auto& id) { return !clip_files.contains(id); });
     }
 };
 
@@ -595,6 +600,173 @@ std::string read_local_file(const LocalFile& file, int code)
     }
 }
 
+void collect_motion_track_assets(Options& options, const Json& track)
+{
+    const auto visit = [&](const auto& self, const Json& segment, unsigned depth) -> void {
+        if (!segment.is_object() || depth > 16)
+            return;
+        if (segment.contains("clipAsset")) {
+            const auto& ref = segment.at("clipAsset");
+            std::string id;
+            if (ref.is_string()) {
+                id = ref.as<std::string>();
+            } else if (ref.is_object() && ref.contains("$ref")) {
+                const auto& target = ref.at("$ref");
+                if (target.is_object() && target.contains("collection") &&
+                    target.at("collection") == "assets" && target.contains("id") &&
+                    target.at("id").is_string())
+                    id = target.at("id").as<std::string>();
+            }
+            if (core::AssetId::create(id)) {
+                options.track_assets.insert(id);
+                options.input_owners.insert("assets/" + id);
+            }
+        }
+        if (segment.contains("children") && segment.at("children").is_array())
+            for (const auto& child : segment.at("children").array_range())
+                self(self, child, depth + 1);
+    };
+    if (!track.is_object())
+        return;
+    const auto& data = track.contains("data") ? track.at("data") : track;
+    if (data.is_object() && data.contains("root"))
+        visit(visit, data.at("root"), 0);
+}
+
+Json capture_yaml_object(std::string_view bytes, std::string_view label)
+{
+    const auto parsed = authoring::open_yaml_source(bytes);
+    const auto data = parsed.accepted ? json_access::parse(parsed.source_json) : std::nullopt;
+    if (!data || !data->is_object())
+        fail(4, "capture.invalid_yaml", std::string(label) + ": Expected a YAML object.");
+    return *data;
+}
+
+Options parse_model_capture_spec(const std::vector<std::string>& args, const std::string& project)
+{
+    if (args.size() < 4 || args[1] != "model" || args[3].starts_with("--"))
+        usage("Expected capture model --spec <file.yaml> --output-dir <folder>.");
+    auto spec_file = LocalFile{path_text(fs::absolute(native_path_from_utf8(args[3]))), {}};
+    if (!is_motion_track_path_argument(spec_file.argument) ||
+        (!has_extension(spec_file.argument, ".yaml") && !has_extension(spec_file.argument, ".yml")))
+        usage("Capture spec must be a .yaml or .yml file.");
+    const auto bytes = read_bounded(native_path_from_utf8(spec_file.argument), wire_limit, 4);
+    spec_file.digest = digest(bytes);
+    const auto spec = capture_yaml_object(bytes, spec_file.argument);
+    const auto invalid = [](std::string reason) {
+        fail(4, "capture.invalid_spec", std::move(reason));
+    };
+    for (const auto& [key, value] : spec.object_range())
+        if (key != "avatar" && key != "clips" && key != "audio" && key != "visemeTrack" &&
+            key != "camera" && key != "springs" && key != "warmupMs" && key != "wind" &&
+            key != "track")
+            invalid("Unknown capture spec field: " + key);
+    const auto required_string = [&](const Json& object, std::string_view key) {
+        if (!object.contains(key) || !object.at(key).is_string() || object.at(key).as<std::string>().empty())
+            invalid("Capture spec requires a nonempty string for " + std::string(key) + ".");
+        return object.at(key).as<std::string>();
+    };
+    const auto relative = [&](const std::string& value) {
+        const auto parent = native_path_from_utf8(spec_file.argument).parent_path();
+        return path_text(parent / native_path_from_utf8(value));
+    };
+    auto avatar = required_string(spec, "avatar");
+    if (is_path_argument(avatar))
+        avatar = relative(avatar);
+    else if (!core::AssetId::create(avatar))
+        invalid("Capture spec avatar must be a VRM file or an Asset ID.");
+    if (!spec.contains("track") || !spec.at("track").is_object())
+        invalid("Capture spec requires an inline Motion Track object.");
+    auto track = spec.at("track");
+    std::vector<std::string> expanded{"capture", "model", std::move(avatar)};
+    expanded.insert(expanded.end(), args.begin() + 4, args.end());
+    const auto option = [&](const char* flag, const std::string& value) {
+        expanded.emplace_back(flag);
+        expanded.push_back(value);
+    };
+    option("--motion-track", spec_file.argument);
+    if (spec.contains("audio")) {
+        const auto value = required_string(spec, "audio");
+        option("--audio", is_audio_path_argument(value) ? relative(value) : value);
+    }
+    if (spec.contains("visemeTrack"))
+        option("--viseme-track", relative(required_string(spec, "visemeTrack")));
+    if (spec.contains("springs"))
+        option("--springs", required_string(spec, "springs"));
+    if (spec.contains("warmupMs"))
+        option("--warmup-ms", json_access::dump(spec.at("warmupMs")));
+    const auto vector = [&](const Json& value) {
+        if (!value.is_array() || value.size() != 3 ||
+            !std::ranges::all_of(value.array_range(), [](const auto& component) { return component.is_number(); }))
+            invalid("Capture camera and wind vectors require three numbers.");
+        return json_access::dump(value[0]) + "," + json_access::dump(value[1]) + "," +
+               json_access::dump(value[2]);
+    };
+    if (spec.contains("wind"))
+        option("--wind", vector(spec.at("wind")));
+    if (spec.contains("camera")) {
+        const auto& camera = spec.at("camera");
+        if (!camera.is_object())
+            invalid("Capture camera settings must be an object.");
+        for (const auto& [key, value] : camera.object_range()) {
+            if (key == "view")
+                option("--view", required_string(camera, key));
+            else if (key == "margin")
+                option("--margin", json_access::dump(value));
+            else if (key == "position")
+                option("--camera-position", vector(value));
+            else if (key == "target")
+                option("--camera-target", vector(value));
+            else if (key == "verticalFov")
+                option("--camera-fov", json_access::dump(value));
+            else
+                invalid("Unknown capture camera field: " + key);
+        }
+    }
+    auto result = parse_options(expanded, project);
+    std::map<std::string, std::string> default_clips;
+    if (spec.contains("clips")) {
+        const auto& clips = spec.at("clips");
+        if (!clips.is_object() || clips.size() > 64)
+            invalid("Capture clips must be a map of at most 64 aliases.");
+        for (const auto& [id, value] : clips.object_range()) {
+            if (!core::AssetId::create(id) || id == local_avatar_id || id == local_motion_id ||
+                !value.is_string())
+                invalid("Invalid capture clip alias: " + id);
+            const auto source = value.as<std::string>();
+            Options clip_options;
+            select_capture_vrma(clip_options, relative(source));
+            if (!clip_options.motion_file)
+                invalid("Capture clip alias must name a local .vrma file.");
+            result.clip_files.emplace(id, std::move(*clip_options.motion_file));
+            if (const auto colon = clip_options.stage.vrma->find(':'); colon != std::string::npos)
+                default_clips.emplace(id, clip_options.stage.vrma->substr(colon + 1));
+        }
+    }
+    const auto bind_aliases = [&](const auto& self, Json& segment, unsigned depth) -> void {
+        if (!segment.is_object() || depth > 16)
+            return;
+        if (segment.contains("clipAsset") && segment.at("clipAsset").is_string()) {
+            const auto alias = segment.at("clipAsset").as<std::string>();
+            if (!result.clip_files.contains(alias))
+                invalid("Unknown capture clip alias: " + alias);
+            if (!segment.contains("clip"))
+                if (const auto name = default_clips.find(alias); name != default_clips.end())
+                    segment["clip"] = name->second;
+        }
+        if (segment.contains("children") && segment.at("children").is_array())
+            for (auto& child : segment["children"].array_range())
+                self(self, child, depth + 1);
+    };
+    auto& data = track.contains("data") ? track["data"] : track;
+    if (data.is_object() && data.contains("root"))
+        bind_aliases(bind_aliases, data["root"], 0);
+    collect_motion_track_assets(result, track);
+    result.motion_track_file = std::move(spec_file);
+    result.motion_track_text = json_access::dump(track);
+    return result;
+}
+
 std::string local_audio_copy_name(const LocalFile& file)
 {
     return "audio" + local_audio_extension(file.argument);
@@ -615,7 +787,15 @@ void copy_local_files(Options& options)
     if (options.audio_file)
         copy(options.audio_file, local_audio_copy_name(*options.audio_file));
     copy(options.viseme_track_file, "viseme-track.json");
-    copy(options.motion_track_file, "motion-track.yaml");
+    if (options.motion_track_text)
+        write_private(options.workspace / "motion-track.yaml", *options.motion_track_text);
+    else
+        copy(options.motion_track_file, "motion-track.yaml");
+    for (auto& [id, source] : options.clip_files) {
+        const auto bytes = read_local_file(source, 4);
+        source.digest = digest(bytes);
+        write_private(options.workspace / ("clip-" + id + ".vrma"), bytes);
+    }
 }
 
 void verify_local_files(const Options& options)
@@ -625,6 +805,9 @@ void verify_local_files(const Options& options)
         if (*file && digest(read_local_file(**file, 5)) != (*file)->digest)
             fail(5, "render.source_drift",
                  "Local file changed during the capture: " + (*file)->argument);
+    for (const auto& [id, file] : options.clip_files)
+        if (digest(read_local_file(file, 5)) != file.digest)
+            fail(5, "render.source_drift", "Local file changed during the capture: " + file.argument);
 }
 
 // Replacing a folder deletes everything in it, so it must not contain a local input.
@@ -635,6 +818,8 @@ template<typename Target> void reject_local_files(const Target& destination, con
                              &options.viseme_track_file, &options.motion_track_file})
         if (*file)
             local_args.push_back((*file)->argument);
+    for (const auto& [id, file] : options.clip_files)
+        local_args.push_back(file.argument);
     render_fence::reject_destination_local_files(destination, local_args);
 }
 
@@ -1372,22 +1557,38 @@ Options project_side(const Options& options)
                 result.input_owners.insert("motion-tracks/" + *options.motion_track_id);
             }
         }
+        for (const auto& id : options.track_assets) {
+            if (options.clip_files.contains(id))
+                continue;
+            if (!primary_set) {
+                result.stage.subject = "model";
+                result.stage.id = id;
+                primary_set = true;
+            } else
+                result.input_owners.insert("assets/" + id);
+        }
     } else if (options.motion_file) {
         result.input_owners.erase("assets/" + std::string(local_motion_id));
     }
+    for (const auto& [id, file] : options.clip_files)
+        result.input_owners.erase("assets/" + id);
     return result;
 }
 
 // Adds a local file to the private Project as a Model Asset and checks it on its own, so that an
 // invalid file is reported by name. The capture reuses the prepared result from the private cache.
 void add_local_model(const Options& options, const fs::path& root, const LocalFile& file,
-                     std::string_view id, bool movement)
+                     std::string_view id, bool movement, const std::string& copy_name)
 {
     const std::string extension = movement ? ".vrma" : ".vrm";
     const auto relative = "assets/" + std::string(id) + extension;
     fs::create_directories(root / "assets");
     fs::create_directories(root / "records/assets");
-    fs::rename(options.workspace / (movement ? "movement.vrma" : "avatar.vrm"), root / relative);
+    if (fs::exists(root / "records/assets" / (std::string(id) + ".yaml")) ||
+        fs::exists(root / relative))
+        fail(4, "capture.local_asset_conflict", "Local capture Asset ID conflicts with the Project: " +
+                                                  std::string(id));
+    fs::rename(options.workspace / copy_name, root / relative);
     const Json data =
         Json::object({{"kind", "model"},
                       {"source", Json::object({{"type", "project-file"}, {"path", relative}})},
@@ -1465,9 +1666,11 @@ fs::path build_local_project(const Options& options, const fs::path& project_roo
     if (!verify_focused_source_revision_map(copied, root))
         fail(5, "render.source_drift", "Focused Project source or dependency closure changed.");
     if (options.avatar_file)
-        add_local_model(options, root, *options.avatar_file, local_avatar_id, false);
+        add_local_model(options, root, *options.avatar_file, local_avatar_id, false, "avatar.vrm");
     if (options.motion_file)
-        add_local_model(options, root, *options.motion_file, local_motion_id, true);
+        add_local_model(options, root, *options.motion_file, local_motion_id, true, "movement.vrma");
+    for (const auto& [id, file] : options.clip_files)
+        add_local_model(options, root, file, id, true, "clip-" + id + ".vrma");
     return root;
 }
 
@@ -1710,13 +1913,17 @@ ProcessResult run_preparation(const Options& options, const fs::path& root, cons
                    ? Json(Json::object({{"argument", value->argument}, {"digest", value->digest}}))
                    : Json(nullptr);
     };
+    Json clips = Json::object();
+    for (const auto& [id, source] : options.clip_files)
+        clips[id] = file(source);
     const Json local = options.local()
                            ? Json(Json::object({{"workspace", path_text(options.workspace)},
                                                 {"avatar", file(options.avatar_file)},
                                                 {"movement", file(options.motion_file)},
                                                 {"audio", file(options.audio_file)},
                                                 {"visemeTrack", file(options.viseme_track_file)},
-                                                {"motionTrack", file(options.motion_track_file)}}))
+                                                {"motionTrack", file(options.motion_track_file)},
+                                                {"clips", std::move(clips)}}))
                            : Json(nullptr);
     write_json(
         input,
@@ -1990,7 +2197,8 @@ int run_native_render_preparation(const fs::path& input)
         if (const auto& local = request["local"]; local.is_object()) {
             if (!options.capture ||
                 !exact_keys(local, {"workspace", "avatar", "movement", "audio", "visemeTrack",
-                                    "motionTrack"}))
+                                    "motionTrack", "clips"}) ||
+                !local.at("clips").is_object() || local.at("clips").size() > 64)
                 return 2;
             options.workspace = native_path_from_utf8(local.at("workspace").as<std::string>());
             if (!private_directory(options.workspace) || options.workspace == staging ||
@@ -2007,6 +2215,17 @@ int run_native_render_preparation(const fs::path& input)
             options.audio_file = file(local.at("audio"));
             options.viseme_track_file = file(local.at("visemeTrack"));
             options.motion_track_file = file(local.at("motionTrack"));
+            for (const auto& [id, value] : local.at("clips").object_range()) {
+                const auto source = file(value);
+                if (!core::AssetId::create(id) || !source)
+                    return 2;
+                options.clip_files.emplace(id, *source);
+            }
+            if (options.motion_track_file) {
+                const auto bytes = read_bounded(options.workspace / "motion-track.yaml", wire_limit, 4);
+                collect_motion_track_assets(options,
+                                            capture_yaml_object(bytes, options.motion_track_file->argument));
+            }
         }
         options.stage.inputs = request["inputs"];
         if (request["inputsPath"].is_string()) {
@@ -2052,7 +2271,16 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
     Json renderer = nullptr;
     (void)project_root;
     try {
-        options = parse_options(command, selected_project);
+        options = command.size() >= 3 && command[0] == "capture" && command[2] == "--spec"
+                      ? parse_model_capture_spec(command, selected_project)
+                      : parse_options(command, selected_project);
+        if (options->motion_track_file && !options->motion_track_text) {
+            const auto& file = *options->motion_track_file;
+            auto bytes = read_bounded(native_path_from_utf8(file.argument), wire_limit, 4);
+            collect_motion_track_assets(*options, capture_yaml_object(bytes, file.argument));
+            options->motion_track_file->digest = digest(bytes);
+            options->motion_track_text = std::move(bytes);
+        }
 #if !defined(__linux__) && !defined(_WIN32) && !defined(__APPLE__)
         fail(6, "render.unsupported_platform",
              "Windowless rendering is supported on Linux, Windows and macOS only.");

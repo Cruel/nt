@@ -85,6 +85,8 @@ ambient_motion_conflicts(const StageSnapshot& snapshot, const MountedStage& stag
 [[nodiscard]] Result<std::vector<ResolvedAmbientMotion>, Diagnostics>
 resolve_node_ambient_motions(const StageSnapshot& snapshot, const MountedStage& stage,
                              const MountedStageNode& node);
+[[nodiscard]] std::map<StageOccurrenceId, std::set<AssetId>>
+mounted_motion_clip_assets(const StageSnapshot& snapshot, const MountedStage& stage);
 
 std::optional<StageOccurrenceId> resolve_motion_target_occurrence(const MountedStage& stage,
                                                                   StageOccurrenceId binding_node,

@@ -76,6 +76,7 @@ define the typed domain boundary.
   to reject invalid shadow configurations.
 - `sequence` and `parallel` contain ordered `children`; `stagger` additionally
   requires `stepMs` and may supply an ordered `targets` list with a single leaf.
+- `wait` contributes its `durationMs` without writing a channel.
 - `oscillate` has `kind` (`horizontal`, `vertical`, `scale`, `compositionInput`, or `parameter` with a numeric
   Compositing or Deformation path in `parameter`), `amplitude`, `periodMs`, optional `phaseOffsetMs`,
   `space` and `clock`. Viewport-relative units are preserved in sampled channels
@@ -94,6 +95,35 @@ space, zero phase offset, and linear easing. The domain rejects invalid time, ra
 complexity, conflicting writers, invalid local node paths, and degenerate transform
 samples. Additive opacity is an offset clamped after addition to the preceding layer;
 numeric material channels add componentwise. Pivot and visibility are replace-only.
+
+## Avatar choreography
+
+- `characterExpression` keyframes name a Character Expression in `expression` and take weights
+  in `[0, 1]`. Each Expression ID has its own channel. Replace sets that ID's weight, including
+  clearing it with zero. Additive adds to its existing weight and clamps the result. At a bare
+  VRM Model attachment, the selector is a preset or custom VRM expression name.
+- `gazeEyeOffset` keyframes take `[yawDeg, pitchDeg]`. These offsets add to the eyes over the
+  current gaze or VRMA `lookAt`. Each axis is limited to 60 degrees in either direction before
+  VRM LookAt applies its RangeMap. Live playback uses the result for gaze-shift blinks.
+- Both lanes use the keyed curve directly. Character Expression smoothing stays on the underlying
+  resting expression. The keyed weights compose with Speech and blink in the visual pose, including
+  mouth masks, VRM overrides, and binary VRM expressions.
+- Avatar lanes can address a Model attachment directly or the authored Node that anchors a unique
+  active `Stage.cast` entry. A mounted anchor with more than one active Character is an error.
+  Scene `stage-motion` cues with avatar lanes require `persistence: transient`.
+
+A `modelClip` segment takes `target`, `durationMs` and a `clipAsset` reference to a VRM Animation
+Asset. It accepts a `clip` name (the first clip is used when omitted), `layer` 0 through 7,
+`mode: override | additive`, `layerMask`, `loop: once | loop`, positive `playbackRate`, `weight` in
+`[0, 1]`, and `fadeInMs` and `fadeOutMs` inside the segment duration. Defaults are layer 0, override,
+once, rate and weight 1, and zero fade times. A Character resolves a named profile mask. A bare VRM
+Model resolves a humanoid bone or Model Node name as the root of its mask.
+
+Model Clips sample the timeline's local time. A once clip holds its final pose for the remainder of
+its segment. For an overlapping crossfade, put the outgoing clip and a sequence containing the
+incoming clip in parallel. Put a wait at the start of that sequence to place the incoming clip, and
+give both clips fades that cover their overlap. Each sequence's duration is the sum of its children.
+For a portable reel with local files, see [declarative model capture](../editor/CLI_RENDERING.md#declarative-model-capture).
 
 ### Prepared evaluation
 

@@ -80,6 +80,7 @@ struct MandatoryAssetDependencyContext {
     const core::RuntimePresentationSnapshot* current_presentation = nullptr;
     std::vector<core::compiled::SystemLayoutRole> required_system_layouts;
     std::optional<core::MaterialId> transition_material = std::nullopt;
+    std::vector<core::AssetId> motion_clip_assets = {};
 };
 
 // Immutable lookup data over one loaded package and one renderer-selected shader variant. The

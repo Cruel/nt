@@ -1218,6 +1218,7 @@ public:
                                                           std::size_t initial_depth = 0)
     {
         m_stage_tracks = m_root_tracks = stage.motion_tracks;
+        m_stage_cast = stage.cast;
         if (stage.tone_mapping > ToneMapping::None)
             return fail<std::vector<ExpandedNode>>("spatial.invalid_tone_mapping",
                                                    "Unknown Stage tone mapping curve.");
@@ -1735,6 +1736,36 @@ private:
                     }
                 }
                 for (const auto& channel : found->second) {
+                    if (is_avatar_motion_property(channel.property)) {
+                        const auto target = target_index(channel);
+                        if (!target)
+                            return error("motion.avatar_target",
+                                         "Avatar Motion Track target is missing.");
+                        const auto& node = m_nodes[*target];
+                        if (node.address.composition_instances.empty() &&
+                            std::ranges::any_of(m_stage_cast, [&](const auto& entry) {
+                                return entry.node == node.address.terminal;
+                            }))
+                            continue;
+                        const Model* avatar = nullptr;
+                        for (const auto& attachment : node.effective().attachments)
+                            if (const auto* model = std::get_if<Model>(&attachment);
+                                model && model->playback_catalog &&
+                                model->playback_catalog->vrm_expression_keys)
+                                avatar = model;
+                        if (!avatar)
+                            return error("motion.avatar_target",
+                                         "Avatar Motion Track needs a VRM Model.");
+                        if (channel.property == MotionProperty::CharacterExpression &&
+                            !(avatar->character
+                                  ? avatar->character->motion_expressions.contains(
+                                        channel.parameter)
+                                  : avatar->playback_catalog->vrm_expression_keys->contains(
+                                        channel.parameter)))
+                            return error("motion.expression_target",
+                                         "Unknown Expression '" + channel.parameter + "'.");
+                        continue;
+                    }
                     if (channel.model_node &&
                         channel.property != MotionProperty::ModelMorphWeight &&
                         track->clock != LayoutClockDomain::Gameplay) {
@@ -2016,6 +2047,7 @@ private:
 
     const SpatialDefinitions& m_definitions;
     std::span<const MotionTrack> m_stage_tracks;
+    std::span<const StageCastEntry> m_stage_cast;
     // Inline tracks of the expanded record.
     std::span<const MotionTrack> m_root_tracks;
     std::optional<StageSpace> m_space;
@@ -4104,13 +4136,16 @@ Result<void, Diagnostics> validate_ambient_conflicts(const SpatialDefinitions& d
                 const auto* track = enabled && ref ? find_motion_track(definitions.motion_tracks,
                                                                        inline_tracks, *ref)
                                                    : nullptr;
-                if (!track || track->blend != MotionBlend::Replace)
+                if (!track)
                     continue;
                 const auto channels = motion_track_channels(*track);
                 if (!channels)
                     continue;
                 const auto entry_path = node_path + "/motion/" + std::to_string(j);
                 for (auto channel : channels.value()) {
+                    if (track->blend != MotionBlend::Replace &&
+                        channel.property != MotionProperty::ModelClip)
+                        continue;
                     if (ref->kind == MotionTrackRefKind::Record || channel.target.empty())
                         channel.target.insert(channel.target.begin(), address.begin(),
                                               address.end());
@@ -5539,6 +5574,10 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
         MountedStage mounted(mount.key, stage.id, stage.space);
         mounted.outputs = stage.outputs;
         mounted.motion_tracks = stage.motion_tracks;
+        if (stage.space == StageSpace::World3D)
+            for (const auto& cast : stage.cast)
+                mounted.cast_motion_targets[cast.node].push_back(
+                    stage_cast_model_address(stage.id, cast));
         mounted.reset = mount.reset;
         mounted.tone_mapping = stage.tone_mapping;
         mounted.spring_wind = stage.spring_wind;
@@ -7668,6 +7707,7 @@ Result<WorldStageOutputFrame, Diagnostics> evaluate_world_output(
                 std::map<std::uint32_t, std::shared_ptr<const std::vector<Mat4>>> skin_palettes;
                 std::set<std::uint32_t> hidden_model_nodes;
                 ModelMorphPose visual_morphs, masked_morphs;
+                float mouth_override = 0;
                 if (const auto input = samples.model_pose_inputs.find(node.occurrence);
                     input != samples.model_pose_inputs.end()) {
                     if (!input->second || !input->second->model || !input->second->mesh_bounds)
@@ -7795,7 +7835,8 @@ Result<WorldStageOutputFrame, Diagnostics> evaluate_world_output(
                         !source.automatic_nodes.empty() || !source.blink_morphs.empty() ||
                         !source.automatic_morphs.empty() || !source.speech_morphs.empty() ||
                         !source.speech_fallback_morphs.empty() ||
-                        !source.automatic_expressions.empty() || source.mouth.amount > 0) {
+                        !source.automatic_expressions.empty() || source.mouth.amount > 0 ||
+                        samples.avatar_motion.contains(node.occurrence)) {
                         auto evaluated = evaluate_sampled_model_pose(
                             *model, node.occurrence, samples, identity_matrix, disposable, true,
                             &targets, &gaze_channels);
@@ -7803,9 +7844,9 @@ Result<WorldStageOutputFrame, Diagnostics> evaluate_world_output(
                             return Result::failure({evaluated.error()});
                         visual_pose = std::move(evaluated).value();
                     }
-                    auto morphs = evaluate_sampled_model_morphs(*model, node.occurrence, samples,
-                                                                true, &gaze_channels,
-                                                                &visual_materials, &masked_morphs);
+                    auto morphs = evaluate_sampled_model_morphs(
+                        *model, node.occurrence, samples, true, &gaze_channels, &visual_materials,
+                        &masked_morphs, &mouth_override);
                     if (!morphs)
                         return Result::failure({morphs.error()});
                     visual_morphs = std::move(morphs).value();
@@ -7918,10 +7959,8 @@ Result<WorldStageOutputFrame, Diagnostics> evaluate_world_output(
                         if (splits)
                             part.masked_morph_weights.emplace(channel.target, yielding->second);
                     }
-                    if (const auto input = samples.model_pose_inputs.find(node.occurrence);
-                        !part.masked_morph_weights.empty() &&
-                        input != samples.model_pose_inputs.end())
-                        part.mouth_override = std::min(input->second->mouth.amount, 1.f);
+                    if (!part.masked_morph_weights.empty())
+                        part.mouth_override = mouth_override;
                     if (prepared_model && !part.skin_matrices) {
                         // Primitive bounds remain mesh-local until draw.world is applied.
                         // Use the immutable per-primitive envelope, not a shared mesh center.
@@ -8141,6 +8180,53 @@ std::optional<std::vector<Transform>> dense_constraint_pose(const PreparedModel&
     return result;
 }
 
+template<class Apply>
+bool compose_motion_clips(const Model& model, const ModelPoseInputs& source,
+                          const StageEvaluationSamples& samples, StageOccurrenceId occurrence,
+                          Apply&& apply)
+{
+    const auto avatar = samples.avatar_motion.find(occurrence);
+    if (avatar == samples.avatar_motion.end() || avatar->second.clips.empty())
+        return true;
+    constexpr auto layers = model_layer_count;
+    const auto& clips = avatar->second.clips;
+    for (std::uint8_t layer = 0; layer < layers; ++layer) {
+        const bool finite = std::ranges::any_of(clips, [&](const auto& clip) {
+            return clip.finite && clip.sample.clip.layer == layer;
+        });
+        for (bool additive : {false, true}) {
+            for (std::size_t i = 0; i < clips.size(); ++i) {
+                const auto& [sample, is_finite] = clips[i];
+                if (sample.clip.layer != layer || sample.clip.additive != additive ||
+                    is_finite != finite)
+                    continue;
+                double remaining = 1.;
+                if (!additive)
+                    for (std::size_t j = i + 1; j < clips.size(); ++j) {
+                        const auto& next = clips[j];
+                        if (next.finite == finite && next.sample.clip.layer == layer &&
+                            !next.sample.clip.additive)
+                            remaining -= next.sample.weight;
+                    }
+                const double weight = remaining > 0 ? std::min(1., sample.weight / remaining) : 0.;
+                if (weight == 0)
+                    continue;
+                const auto& libraries =
+                    is_finite ? samples.finite_motion_libraries : source.animation_libraries;
+                auto request = resolve_motion_model_clip(model, sample.clip, weight);
+                if (!request || !libraries.contains(sample.clip.asset))
+                    return false;
+                ModelPlayback playback;
+                auto id = playback.play(*model.playback_catalog, std::move(request).value());
+                if (!id || !playback.seek(id.value(), sample.seconds) ||
+                    !apply(playback, layer, libraries))
+                    return false;
+            }
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
@@ -8205,8 +8291,33 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
     const bool apply_springs =
         visual && prepared.spring_bones &&
         ((targets && targets->springs) || spring_sample != samples.model_spring_rotations.end());
-    const auto& clips = visual && source.visual_clips ? *source.visual_clips : source.clips;
+    const auto& base_clips = visual && source.visual_clips ? *source.visual_clips : source.clips;
+    std::optional<ModelClipPose> motion_clips;
     auto channels = visual && source.visual_humanoid ? *source.visual_humanoid : source.humanoid;
+    if ((visual || authoritative_gaze_dir) &&
+        !compose_motion_clips(
+            model, source, samples, occurrence,
+            [&](const auto& playback, auto layer, const auto& libraries) {
+                if (visual) {
+                    auto lower = motion_clips          ? std::move(*motion_clips)
+                                 : !base_clips.empty() ? base_clips
+                                                       : ModelClipPose(prepared.nodes.size());
+                    auto pose = playback.compose_clip_layer(prepared, source.evaluator, layer,
+                                                            std::move(lower), false, libraries);
+                    if (!pose)
+                        return false;
+                    motion_clips = std::move(pose);
+                }
+                auto animated = playback.sample_humanoid(prepared, libraries, false, layer,
+                                                         std::move(channels));
+                if (!animated)
+                    return false;
+                channels = std::move(*animated);
+                return true;
+            }))
+        return DiagnosticResult<PreparedModelStaticPose>::failure(
+            {"motion.clip_sample", "Cannot sample Motion Track Model Clip."});
+    const auto& clips = motion_clips ? *motion_clips : base_clips;
     const auto controller =
         visual ? samples.controllers.find(occurrence) : samples.controllers.end();
     const auto* visual_controller =
@@ -8243,6 +8354,17 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
         gaze_smooth = active_pointer.smooth_ms;
         gaze_settings = active_pointer.settings();
     }
+    const auto avatar_motion = samples.avatar_motion.find(occurrence);
+    const bool animated_eyes =
+        avatar_motion != samples.avatar_motion.end() && avatar_motion->second.has_eyes;
+    if (animated_eyes) {
+        const auto base = gaze_settings.effective_eye_offset();
+        gaze_settings.eye_offset_deg =
+            ModelGazeEyeOffset{base.yaw_deg + avatar_motion->second.eyes.yaw_deg,
+                               base.pitch_deg + avatar_motion->second.eyes.pitch_deg};
+        if (!gaze && !channels.look_at)
+            gaze = ModelGazeNone{};
+    }
     const bool none_with_eye_offset = !pointer && gaze &&
                                       std::holds_alternative<ModelGazeNone>(*gaze) &&
                                       gaze_settings.eye_offset_deg.has_value();
@@ -8252,7 +8374,8 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
                                             gaze_settings.effective_head_weight()};
     const auto damp = [&](ModelDampingKey key, ModelDampingValue value,
                           std::optional<std::uint32_t> smooth) -> ModelDampingValue {
-        if (!visual)
+        if (!visual || (animated_eyes && (key.first == ModelDampingPhase::Eye ||
+                                          key.first == ModelDampingPhase::Expression)))
             return value;
         if (targets && targets->damping)
             return (*targets->damping)(occurrence, key, value, smooth);
@@ -8882,12 +9005,75 @@ DiagnosticResult<std::shared_ptr<const ModelPoseInputs>> sample_model_pose_input
     return R::success(std::make_shared<const ModelPoseInputs>(std::move(inputs)));
 }
 
+double StageEvaluationSamples::AvatarMotion::Expression::weight(double rest) const
+{
+    return std::clamp(finite.value_or(replace.value_or(rest)) + additive, 0., 1.);
+}
+
+CharacterExpressionBlinkPolicy
+motion_expression_blink_policy(const CharacterModelPresentation& character,
+                               const StageEvaluationSamples::AvatarMotion* motion)
+{
+    if (!motion || motion->expressions.empty())
+        return character.blink_policy;
+    auto policy = character.blink_policy;
+    if (character.expression_id)
+        if (const auto rest = motion->expressions.find(character.expression_id->text());
+            rest != motion->expressions.end() &&
+            rest->second.weight(character.expression_weight) == 0)
+            policy = CharacterExpressionBlinkPolicy::Inherit;
+    for (const auto& [id, lane] : motion->expressions) {
+        const auto mapping = character.motion_expressions.find(id);
+        const auto rest = character.expression_id && character.expression_id->text() == id
+                              ? character.expression_weight
+                              : 0.;
+        if (mapping == character.motion_expressions.end() || lane.weight(rest) <= 0)
+            continue;
+        if (mapping->second.blink_policy == CharacterExpressionBlinkPolicy::Block)
+            return CharacterExpressionBlinkPolicy::Block;
+        if (policy == CharacterExpressionBlinkPolicy::Inherit)
+            policy = mapping->second.blink_policy;
+    }
+    return policy;
+}
+
+CharacterExpressionMouthPolicy
+motion_expression_mouth_policy(const Model& model,
+                               const StageEvaluationSamples::AvatarMotion* motion)
+{
+    using Policy = CharacterExpressionMouthPolicy;
+    if (!model.character)
+        return Policy::Override;
+    const auto& character = *model.character;
+    if (!motion || motion->expressions.empty())
+        return character.mouth_policy;
+    const auto resting = character.expression_id
+                             ? motion->expressions.find(character.expression_id->text())
+                             : motion->expressions.end();
+    if (character.mouth_policy == Policy::Override &&
+        (!model.expression_weights.empty() || !character.expression.morphs.empty() ||
+         std::ranges::any_of(character.clips, [](const auto& clip) { return clip.layer == 3; })) &&
+        (resting == motion->expressions.end() ||
+         resting->second.weight(character.expression_weight) > 0))
+        return Policy::Override;
+    for (const auto& [id, lane] : motion->expressions) {
+        const auto mapping = character.motion_expressions.find(id);
+        const auto rest = character.expression_id && character.expression_id->text() == id
+                              ? character.expression_weight
+                              : 0.;
+        if (mapping != character.motion_expressions.end() &&
+            mapping->second.mouth_policy == Policy::Override && lane.weight(rest) > 0)
+            return Policy::Override;
+    }
+    return Policy::Blend;
+}
+
 DiagnosticResult<ModelMorphPose>
 evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
                               const StageEvaluationSamples& samples, bool visual,
                               const ModelHumanoidChannels* humanoid,
                               std::map<std::uint32_t, ModelMaterialExpressionSample>* materials,
-                              ModelMorphPose* masked_output)
+                              ModelMorphPose* masked_output, float* mouth_override)
 {
     using R = DiagnosticResult<ModelMorphPose>;
     const auto found = samples.model_pose_inputs.find(occurrence);
@@ -8904,7 +9090,22 @@ evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
         weight = std::clamp(weight, -4.0f, 4.0f);
     }
     // The Expression's share of `pose`. A later absolute write takes the channel over.
-    const bool yields = visual && input.mouth.amount > 0;
+    const auto avatar =
+        visual ? samples.avatar_motion.find(occurrence) : samples.avatar_motion.end();
+    auto mouth_amount = input.mouth.amount;
+    auto blink_policy =
+        model.character ? model.character->blink_policy : CharacterExpressionBlinkPolicy::Inherit;
+    if (avatar != samples.avatar_motion.end() && model.character) {
+        blink_policy = motion_expression_blink_policy(*model.character, &avatar->second);
+        const bool overrides = motion_expression_mouth_policy(model, &avatar->second) ==
+                               CharacterExpressionMouthPolicy::Override;
+        if (!avatar->second.expressions.empty())
+            mouth_amount = overrides ? std::max(input.mouth.speech_presence, input.mouth.closure)
+                                     : input.mouth.closure;
+    }
+    const bool yields = visual && mouth_amount > 0;
+    if (mouth_override)
+        *mouth_override = std::clamp(mouth_amount, 0.f, 1.f);
     auto masked = yields ? input.mouth.expression_morphs : ModelMorphPose{};
     bool above_expression = false;
     const auto apply_channels = [&](const ModelMorphPose& channels) {
@@ -8986,12 +9187,29 @@ evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
         if (!apply_channels(input.automatic_morphs))
             return R::failure({"model.pose_invalid", "Invalid automatic Model morph pose."});
         if (input.model && input.model->vrm) {
-            const auto& clip_expressions =
-                (input.visual_humanoid ? *input.visual_humanoid : input.humanoid).expressions;
+            auto clip_channels = input.visual_humanoid ? *input.visual_humanoid : input.humanoid;
+            if (avatar != samples.avatar_motion.end() &&
+                !compose_motion_clips(model, input, samples, occurrence,
+                                      [&](const auto& playback, auto layer, const auto& libraries) {
+                                          auto animated = playback.sample_humanoid(
+                                              *input.model, libraries, false, layer,
+                                              std::move(clip_channels));
+                                          if (!animated)
+                                              return false;
+                                          clip_channels = std::move(*animated);
+                                          return true;
+                                      }))
+                return R::failure({"motion.clip_sample", "Cannot sample Model Clip Expressions."});
+            const auto& clip_expressions = clip_channels.expressions;
             auto desired = clip_expressions;
-            for (const auto& [name, weight] : character_expression_weights(
-                     clip_expressions, model, input.character_expression_fade))
-                desired.insert_or_assign(name, weight);
+            const bool replaces_rest =
+                avatar != samples.avatar_motion.end() && model.character &&
+                model.character->expression_id &&
+                avatar->second.expressions.contains(model.character->expression_id->text());
+            if (!replaces_rest)
+                for (const auto& [name, weight] : character_expression_weights(
+                         clip_expressions, model, input.character_expression_fade))
+                    desired.insert_or_assign(name, weight);
             if (model.character)
                 for (const auto& name : input.character_facial_expression_keys)
                     if (const auto sample = clip_expressions.find(name);
@@ -9010,13 +9228,43 @@ evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
             if (humanoid)
                 for (const auto& [name, weight] : humanoid->expressions)
                     desired.insert_or_assign(name, weight);
+            if (avatar != samples.avatar_motion.end()) {
+                for (const auto& [id, lane] : avatar->second.expressions) {
+                    if (!model.character) {
+                        const auto prior = desired.find(id);
+                        const auto rest = prior != desired.end() ? prior->second : 0.f;
+                        desired[id] = static_cast<float>(lane.weight(rest));
+                        continue;
+                    }
+                    const auto& character = *model.character;
+                    const auto mapping = character.motion_expressions.find(id);
+                    if (mapping == character.motion_expressions.end())
+                        continue;
+                    const bool is_rest =
+                        character.expression_id && character.expression_id->text() == id;
+                    const auto weight = lane.weight(is_rest ? character.expression_weight : 0.);
+                    for (const auto& [name, value] : mapping->second.expression_weights)
+                        desired[name] = std::clamp(
+                            desired[name] + static_cast<float>(weight * value), 0.f, 1.f);
+                    for (const auto& [name, value] : mapping->second.morph_weights)
+                        if (const auto keys = model.playback_catalog->morph_keys.find(name);
+                            keys != model.playback_catalog->morph_keys.end())
+                            for (const auto channel : keys->second) {
+                                const auto prior = is_rest ? character.expression_weight : 0.;
+                                const auto delta = static_cast<float>((weight - prior) * value);
+                                if (accumulate(channel, delta) && yields)
+                                    masked[channel] += delta;
+                            }
+                }
+            }
             for (const auto& [name, weight] : input.automatic_expressions)
                 desired[name] = std::max(desired[name], weight);
             const auto expressions =
-                vrm::evaluate_expressions(*input.model->vrm, desired,
-                                          model.character ? model.character->blink_policy
-                                                          : CharacterExpressionBlinkPolicy::Inherit,
+                vrm::evaluate_expressions(*input.model->vrm, desired, blink_policy,
                                           model.character.has_value(), input.automatic_expressions);
+            if (avatar != samples.avatar_motion.end() &&
+                vrm::blink_blocked(*input.model->vrm, desired, blink_policy))
+                blink_policy = CharacterExpressionBlinkPolicy::Block;
             if (materials) {
                 auto sampled = vrm::sample_expression_materials(*input.model, expressions);
                 if (!sampled)
@@ -9088,14 +9336,15 @@ evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
         };
         if (!raise(input.speech_fallback_morphs, true))
             return R::failure({"model.pose_invalid", "Invalid automatic speech morph."});
-        if (!raise(input.blink_morphs, false))
+        if (blink_policy != CharacterExpressionBlinkPolicy::Block &&
+            !raise(input.blink_morphs, false))
             return R::failure({"model.pose_invalid", "Invalid automatic blink morph."});
         const auto whole = [&](ModelMorphChannel channel) {
             return input.mouth.channels && input.mouth.channels->contains(channel);
         };
         for (auto entry = masked.begin(); entry != masked.end();) {
             if (whole(entry->first)) {
-                pose[entry->first] -= entry->second * std::min(input.mouth.amount, 1.f);
+                pose[entry->first] -= entry->second * std::min(mouth_amount, 1.f);
                 entry = masked.erase(entry);
             } else if (!input.mouth.auto_mask || entry->second == 0) {
                 entry = masked.erase(entry);
@@ -9279,11 +9528,14 @@ Result<void, Diagnostics> validate_room_camera_track(const MotionTrack& track)
                 using T = std::decay_t<decltype(value)>;
                 if constexpr (std::is_same_v<T, MotionOscillate>)
                     return value.space == MotionSpace::Local;
-                else if constexpr (std::is_same_v<T, MotionKeyframes>)
+                else if constexpr (std::is_same_v<T, MotionKeyframes> ||
+                                   std::is_same_v<T, MotionWait>)
                     return true;
-                else
+                else if constexpr (requires { value.children; })
                     return std::ranges::all_of(
                         value.children, [&](const auto& child) { return self(self, child); });
+                else
+                    return false;
             },
             segment.body);
     };

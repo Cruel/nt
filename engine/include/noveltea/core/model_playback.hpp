@@ -263,7 +263,8 @@ public:
                   const ModelMorphPose& defaults, bool visual = false) const;
     [[nodiscard]] std::optional<ModelHumanoidChannels>
     sample_humanoid(const PreparedModel& model, const ModelAnimationLibraries& libraries,
-                    bool visual = false, std::uint8_t last_layer = model_layer_count - 1) const;
+                    bool visual = false, std::uint8_t last_layer = model_layer_count - 1,
+                    ModelHumanoidChannels lower = {}) const;
     // Apply durable logical weights after clip layers, resolving every node target.
     [[nodiscard]] std::optional<ModelMorphPose>
     compose_morph_overrides(const ModelPlaybackCatalog& catalog, ModelMorphPose lower) const;

@@ -32,6 +32,65 @@ import {
 } from '@/editors/stages/motion-track-editing';
 
 describe('canonical Motion Track edits', () => {
+  it('preserves avatar keyframes, clip settings, and wait timing through timeline edits', () => {
+    const track = normalizeTrack({
+      ...createInlineTrack('reel', ['hero']),
+      root: {
+        type: 'parallel',
+        durationMs: 400,
+        children: [
+          {
+            type: 'sequence',
+            durationMs: 400,
+            children: [
+              { type: 'wait', durationMs: 150 },
+              {
+                type: 'modelClip',
+                target: ['hero'],
+                durationMs: 250,
+                clipAsset: { $ref: { collection: 'assets', id: 'walk' } },
+                clip: 'Walk',
+                layer: 2,
+                fadeInMs: 100,
+                layerMask: 'upper-body',
+              },
+            ],
+          },
+          {
+            type: 'keyframes',
+            durationMs: 400,
+            target: ['hero'],
+            property: 'characterExpression',
+            expression: 'smile',
+            frames: [
+              { timeMs: 0, value: 0 },
+              { timeMs: 400, value: 1 },
+            ],
+          },
+          {
+            type: 'keyframes',
+            durationMs: 400,
+            target: ['hero'],
+            property: 'gazeEyeOffset',
+            frames: [
+              { timeMs: 0, value: [0, 0] },
+              { timeMs: 400, value: [30, 5] },
+            ],
+          },
+        ],
+      },
+    });
+    const lanes = extractTrackLanes(track.root);
+    expect(lanes.map(({ startOffsetMs, editable }) => [startOffsetMs, editable])).toEqual([
+      [150, false],
+      [0, true],
+      [0, true],
+    ]);
+    expect(lanes[0]?.segment).toMatchObject({ layer: 2, fadeInMs: 100, layerMask: 'upper-body' });
+    expect(lanes[1]?.label).toContain('characterExpression / smile');
+    expect(normalizeTrack(track)).toEqual(track);
+  });
+
   it('accepts light hex colors and unclamped numeric channels but rejects mismatched value types', () => {
     const track = createInlineTrack('light', ['lamp']);
     const root = track.root;

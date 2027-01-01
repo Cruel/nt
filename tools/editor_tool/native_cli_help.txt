@@ -115,6 +115,7 @@ Commands:
                Camera options (choose one form):
                  [--view <front|back|left|right|three-quarter>] [--margin <fraction>]
                  --camera-position <x,y,z> --camera-target <x,y,z> --camera-fov <degrees>
+  capture model --spec <file.yaml> --output-dir <folder> [same output and timing options]
   capture stage <id> --output-dir <folder> [--camera <node-path>] [--target-node <stage-node-path>]
                [--vrma <asset-or-path>[:<clip-name>]] [--loop] [--gaze-target <target>]
                [--audio <asset-id-or-path>] [--viseme-track <file.json>]

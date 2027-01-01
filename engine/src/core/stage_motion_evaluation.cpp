@@ -518,6 +518,43 @@ Result<void, Diagnostics> validate_text_reveal_targets(const MountedStage& stage
 }
 
 namespace {
+const MountedStageNode* avatar_motion_target(const MountedStage& stage, StageOccurrenceId target)
+{
+    const auto anchor = std::ranges::find(stage.nodes, target, &MountedStageNode::occurrence);
+    if (anchor == stage.nodes.end())
+        return nullptr;
+    const MountedStageNode* lowered = nullptr;
+    if (anchor->key.address.composition_instances.empty())
+        if (const auto cast = stage.cast_motion_targets.find(anchor->key.address.terminal);
+            cast != stage.cast_motion_targets.end())
+            for (const auto& address : cast->second) {
+                const auto found = std::ranges::find_if(stage.nodes, [&](const auto& node) {
+                    return node.parent == target && node.key.address == address;
+                });
+                if (found != stage.nodes.end()) {
+                    if (lowered)
+                        return nullptr;
+                    lowered = &*found;
+                }
+            }
+    return lowered ? lowered : &*anchor;
+}
+
+const Model* avatar_motion_model(const MountedStageNode& node)
+{
+    for (const auto& attachment : node.attachments)
+        if (const auto* model = std::get_if<Model>(&attachment); model && model->playback_catalog)
+            return model;
+    return nullptr;
+}
+
+bool dormant_cast_anchor(const MountedStage& stage, const MountedStageNode* node,
+                         std::optional<StageOccurrenceId> anchor)
+{
+    return node && node->occurrence == anchor && node->key.address.composition_instances.empty() &&
+           stage.cast_motion_targets.contains(node->key.address.terminal);
+}
+
 std::optional<std::pair<std::size_t, std::uint32_t>>
 resolve_model_channel(const MountedStage& stage, StageOccurrenceId binding_node,
                       MotionTrackRefKind track_kind, const MotionChannel& channel)
@@ -536,6 +573,58 @@ resolve_model_channel(const MountedStage& stage, StageOccurrenceId binding_node,
     return std::nullopt;
 }
 } // namespace
+
+DiagnosticResult<ModelClipRequest>
+resolve_motion_model_clip(const Model& model, const MotionModelClip& clip, double weight)
+{
+    using R = DiagnosticResult<ModelClipRequest>;
+    const auto index =
+        clip.clip ? model.resolve_clip(*clip.clip, clip.asset) : std::optional<std::uint32_t>{0};
+    if (!index || !model.clip_definition(*index, clip.asset))
+        return R::failure({"motion.clip_target", "Unknown or incompatible VRMA clip in Asset '" +
+                                                     clip.asset.text() + "'."});
+    ModelLayerSettings layer{clip.additive ? ModelLayerMode::Additive : ModelLayerMode::Override,
+                             weight};
+    if (clip.layer_mask) {
+        if (model.character) {
+            const auto mask = model.character->masks.find(*clip.layer_mask);
+            if (mask == model.character->masks.end())
+                return R::failure({"motion.clip_mask", "Unknown Character Model layer mask."});
+            layer.mask = mask->second;
+        } else if (const auto node = model.resolve_character_mask_node(*clip.layer_mask)) {
+            layer.mask.insert(*node);
+        } else {
+            return R::failure({"motion.clip_mask", "Unknown Model layer mask node."});
+        }
+    }
+    return R::success({*index, clip.loop, ModelClock::Ambient, 1., false, clip.layer,
+                       std::move(layer), clip.asset});
+}
+
+std::map<StageOccurrenceId, std::set<AssetId>>
+mounted_motion_clip_assets(const StageSnapshot& snapshot, const MountedStage& stage)
+{
+    std::map<StageOccurrenceId, std::set<AssetId>> assets;
+    if (stage.space != StageSpace::World3D)
+        return assets;
+    for (const auto& node : stage.nodes) {
+        if (node.motion.empty() && !snapshot.desired_motion.contains(node.key))
+            continue;
+        const auto tracks = resolve_node_ambient_motions(snapshot, stage, node);
+        if (!tracks)
+            continue;
+        for (const auto& [id, track, kind] : tracks.value())
+            for (const auto& clip : motion_track_clips(track)) {
+                const auto occurrence =
+                    resolve_motion_target_occurrence(stage, node.occurrence, kind, clip.target);
+                if (const auto* avatar =
+                        occurrence ? avatar_motion_target(stage, *occurrence) : nullptr;
+                    avatar && avatar_motion_model(*avatar))
+                    assets[avatar->occurrence].insert(clip.asset);
+            }
+    }
+    return assets;
+}
 
 std::pair<std::string, std::string> attachment_motion_error(MotionProperty property)
 {
@@ -557,6 +646,28 @@ Result<void, Diagnostics> validate_attachment_motion_targets(const MountedStage&
     for (const auto& channel : channels.value()) {
         if (channel.property == MotionProperty::CompositionInput)
             has_inputs = true;
+        if (is_avatar_motion_property(channel.property)) {
+            const auto occurrence =
+                resolve_motion_target_occurrence(stage, binding_node, track_kind, channel.target);
+            const auto* node = occurrence ? avatar_motion_target(stage, *occurrence) : nullptr;
+            const auto* model = node ? avatar_motion_model(*node) : nullptr;
+            if (!model && dormant_cast_anchor(stage, node, occurrence))
+                continue;
+            if (!model || !model->playback_catalog->vrm_expression_keys)
+                return Result<void, Diagnostics>::failure(
+                    {{.code = "motion.avatar_target",
+                      .message = "Avatar Motion Track needs a VRM Model or a unique active Stage "
+                                 "cast Character."}});
+            if (channel.property == MotionProperty::CharacterExpression &&
+                !(model->character
+                      ? model->character->motion_expressions.contains(channel.parameter)
+                      : model->playback_catalog->vrm_expression_keys->contains(channel.parameter)))
+                return Result<void, Diagnostics>::failure(
+                    {{.code = "motion.expression_target",
+                      .message = "Unknown Expression '" + channel.parameter +
+                                 "' for Motion Track target."}});
+            continue;
+        }
         if (!is_attachment_motion_property(channel.property))
             continue;
         const auto target =
@@ -587,6 +698,27 @@ Result<void, Diagnostics> validate_attachment_motion_targets(const MountedStage&
                 return checked;
         }
     }
+    if (std::ranges::any_of(channels.value(), [](const auto& channel) {
+            return channel.property == MotionProperty::ModelClip;
+        }))
+        for (const auto& clip : motion_track_clips(track)) {
+            const auto target =
+                resolve_motion_target_occurrence(stage, binding_node, track_kind, clip.target);
+            const auto* avatar = target ? avatar_motion_target(stage, *target) : nullptr;
+            const auto* model = avatar ? avatar_motion_model(*avatar) : nullptr;
+            if (!model && dormant_cast_anchor(stage, avatar, target))
+                continue;
+            if (!model)
+                return Result<void, Diagnostics>::failure(
+                    {{"motion.clip_target", "Model Clip requires a mounted VRM Model."}});
+            auto request = resolve_motion_model_clip(*model, clip, clip.weight);
+            if (!request)
+                return Result<void, Diagnostics>::failure({request.error()});
+            ModelPlayback probe;
+            if (auto checked = probe.play(*model->playback_catalog, std::move(request).value());
+                !checked)
+                return Result<void, Diagnostics>::failure({checked.error()});
+        }
     return Result<void, Diagnostics>::success();
 }
 
@@ -623,16 +755,23 @@ std::vector<AmbientMotionConflict> ambient_motion_conflicts(const StageSnapshot&
         if (!resolved)
             continue;
         for (const auto& [entry, track, kind] : resolved.value()) {
-            if (track.blend != MotionBlend::Replace)
-                continue;
             const auto channels = motion_track_channels(track);
             if (!channels)
                 continue;
             for (const auto& channel : channels.value()) {
-                const auto target =
+                if (track.blend != MotionBlend::Replace &&
+                    channel.property != MotionProperty::ModelClip)
+                    continue;
+                auto target =
                     resolve_motion_target_occurrence(stage, node.occurrence, kind, channel.target);
                 if (!target)
                     continue;
+                if (is_avatar_motion_property(channel.property)) {
+                    const auto* avatar = avatar_motion_target(stage, *target);
+                    if (!avatar)
+                        continue;
+                    target = avatar->occurrence;
+                }
                 std::optional<std::uint32_t> index;
                 if (channel.model_node) {
                     const auto model = resolve_model_channel(stage, node.occurrence, kind, channel);
@@ -746,6 +885,27 @@ void accumulate_motion_track_sample(const MountedStage& stage, StageOccurrenceId
                                     const MotionTrackSampleView& sample, bool as_finite,
                                     StageMotionNodeSamples& out, std::uint64_t serial)
 {
+    if (!sample.clips.empty()) {
+        std::map<StageOccurrenceId, unsigned> seen_layers;
+        for (const auto& [clip, seconds, weight] : sample.clips) {
+            const auto occurrence =
+                resolve_motion_target_occurrence(stage, binding_node, track_kind, clip->target);
+            const auto* target = occurrence ? avatar_motion_target(stage, *occurrence) : nullptr;
+            if (!target)
+                continue;
+            auto& clips = out.eval.avatar_motion[target->occurrence].clips;
+            auto& seen = seen_layers[target->occurrence];
+            const auto bit = 1u << clip->layer;
+            if (!(seen & bit)) {
+                std::erase_if(clips, [&](const auto& previous) {
+                    return previous.finite == as_finite &&
+                           previous.sample.clip.layer == clip->layer;
+                });
+                seen |= bit;
+            }
+            clips.push_back({{*clip, seconds, weight}, as_finite});
+        }
+    }
     for (const auto& [channel_ptr, ch_sample] : sample.channels) {
         const auto& channel = *channel_ptr;
         const auto resolved =
@@ -755,6 +915,28 @@ void accumulate_motion_track_sample(const MountedStage& stage, StageOccurrenceId
         const auto occ = *resolved;
         if (motion_channel_superseded(stage, occ, channel, serial))
             continue;
+        if (is_avatar_motion_property(channel.property)) {
+            const auto* target = avatar_motion_target(stage, occ);
+            if (!target)
+                continue;
+            auto& avatar = out.eval.avatar_motion[target->occurrence];
+            if (channel.property == MotionProperty::CharacterExpression) {
+                auto& expression = avatar.expressions[channel.parameter];
+                const auto weight = std::get<double>(ch_sample.value);
+                if (sample.blend == MotionBlend::Additive)
+                    expression.additive += weight;
+                else if (as_finite)
+                    expression.finite = weight;
+                else
+                    expression.replace = weight;
+            } else {
+                const auto& offset = std::get<std::array<double, 2>>(ch_sample.value);
+                avatar.eyes.yaw_deg += static_cast<float>(offset[0]);
+                avatar.eyes.pitch_deg += static_cast<float>(offset[1]);
+                avatar.has_eyes = true;
+            }
+            continue;
+        }
         if (channel.model_node) {
             const auto model = resolve_model_channel(stage, binding_node, track_kind, channel);
             if (!model)

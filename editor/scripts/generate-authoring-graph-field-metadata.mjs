@@ -99,7 +99,12 @@ const rawOutput = [
 const formatResult = spawnSync(
   process.execPath,
   [path.join(editorRoot, 'node_modules/vite-plus/bin/vp'), 'fmt', `--stdin-filepath=${outputPath}`],
-  { cwd: editorRoot, input: rawOutput, encoding: 'utf8' },
+  {
+    cwd: editorRoot,
+    input: rawOutput,
+    encoding: 'utf8',
+    maxBuffer: Buffer.byteLength(rawOutput) * 2,
+  },
 );
 if (formatResult.error || formatResult.status !== 0)
   throw new Error(formatResult.stderr || String(formatResult.error));

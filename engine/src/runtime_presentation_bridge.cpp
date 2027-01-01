@@ -169,6 +169,8 @@ RuntimePresentationBridge::accept(const core::PresentationOperation& operation)
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, core::RoomNavigationTransitionOperation>)
                 return value.material.has_value();
+            else if constexpr (std::is_same_v<T, core::StageMotionOperation>)
+                return !core::motion_track_clips(value.track).empty();
             else
                 return std::is_same_v<T, core::PlayMotionOperation> ||
                        std::is_same_v<T, core::TransitionMotionOperation> ||

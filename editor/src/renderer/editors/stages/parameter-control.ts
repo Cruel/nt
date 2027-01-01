@@ -329,7 +329,8 @@ export function segmentWrites(
     const childAims = targets?.length ? () => targets.some(aims) : aims;
     return segment.children.some((child) => segmentWrites(child, path, childAims));
   }
-  if (!aims(segment.target)) return false;
+  if (segment.type === 'wait' || segment.type === 'modelClip' || !aims(segment.target))
+    return false;
   const channel = fieldChannel(path);
   if (segment.type === 'keyframes')
     return (

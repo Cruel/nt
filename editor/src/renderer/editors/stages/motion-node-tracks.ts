@@ -30,6 +30,14 @@ function delay(segment: MotionSegmentData, ms: number): MotionSegmentData {
       const phase = ((((segment.phaseOffsetMs ?? 0) - ms) % periodMs) + periodMs) % periodMs;
       return { ...segment, durationMs, phaseOffsetMs: phase };
     }
+    case 'wait':
+      return { ...segment, durationMs };
+    case 'modelClip':
+      return {
+        type: 'sequence',
+        durationMs,
+        children: [{ type: 'wait', durationMs: ms }, segment],
+      };
     case 'sequence':
       return {
         ...segment,
@@ -47,6 +55,7 @@ function delay(segment: MotionSegmentData, ms: number): MotionSegmentData {
 
 /** Removes the lanes that `keep` refuses. The other lanes keep their times. */
 function keepLanes(segment: MotionSegmentData, keep: Keep): MotionSegmentData | null {
+  if (segment.type === 'wait') return segment;
   if (!('children' in segment)) return keep(segment.target) ? segment : null;
   if (segment.type === 'stagger') {
     const { stepMs, targets, durationMs } = segment;
@@ -164,6 +173,7 @@ export function removeNodeTracks(
 }
 
 function mentions(segment: MotionSegmentData, wanted: Keep): boolean {
+  if (segment.type === 'wait') return false;
   if (!('children' in segment)) return wanted(segment.target);
   return segment.type === 'stagger' && segment.targets?.length
     ? segment.targets.some(wanted)

@@ -725,6 +725,13 @@ std::optional<PresentationActorModel> resolve_actor_model(
                   mapping->additive, mapping->weight, mapping->clip.clip_asset))
             return fail("Model Character Idle clip is unresolved.");
     }
+    semantic.expression_weight = expression_weight;
+    for (const auto& expression : character.expressions)
+        if (const auto mapping =
+                std::ranges::find(expression.profiles, profile.id,
+                                  &compiled::CharacterProfileLayerOverrides::profile_id);
+            mapping != expression.profiles.end() && mapping->model)
+            semantic.motion_expressions.emplace(expression.id.text(), *mapping->model);
     if (expr && expr->model) {
         const auto& patch = *expr->model;
         semantic.expression_fade_ms = patch.fade_ms;

@@ -416,7 +416,8 @@ function lanes(
   segment: MotionSegmentData,
   target?: 'self' | readonly string[],
 ): { target: 'self' | readonly string[]; property: string }[] {
-  if (!('children' in segment))
+  if (!('children' in segment)) {
+    if (segment.type === 'wait' || segment.type === 'modelClip') return [];
     return [
       {
         target: target ?? segment.target,
@@ -428,6 +429,7 @@ function lanes(
               : segment.kind,
       },
     ];
+  }
   if (segment.type === 'stagger' && segment.targets?.length)
     return segment.targets.flatMap((item) => lanes(segment.children[0]!, item));
   return segment.children.flatMap((child) => lanes(child, target));

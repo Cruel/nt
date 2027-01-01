@@ -1175,6 +1175,8 @@ core::Result<bool, core::Diagnostics> StageTransitionBackend::accumulate_stage_m
         return Result::failure(std::move(sampled).error());
     stage_detail::accumulate_motion_track_sample(stage, bound->occurrence, motion.track_kind,
                                                  sampled.value(), true, samples, motion.serial);
+    samples.eval.finite_motion_libraries.insert(motion.clip_libraries.begin(),
+                                                motion.clip_libraries.end());
     return Result::success(true);
 }
 
@@ -1813,8 +1815,18 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
                     preparation_failure = channels.error();
                     return std::nullopt;
                 }
+                if (value.persistence == core::compiled::StageMotionPersistence::Commit &&
+                    std::ranges::any_of(channels.value(), [](const auto& channel) {
+                        return core::is_avatar_motion_property(channel.property);
+                    })) {
+                    preparation_failure = core::Diagnostics{
+                        diagnostic("motion.avatar_commit",
+                                   "Avatar Motion Tracks require transient persistence.")};
+                    return std::nullopt;
+                }
                 for (const auto& channel : channels.value()) {
-                    if (channel.parameter != core::stage_blur_parameter)
+                    if (channel.property != core::MotionProperty::StageParameter ||
+                        channel.parameter != core::stage_blur_parameter)
                         continue;
                     const auto occurrence = core::resolve_motion_target_occurrence(
                         stage, target_node->occurrence, value.track_kind, channel.target);
@@ -1841,6 +1853,16 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
                                          std::move(checked).value(),
                                          value.serial,
                                          channels.value()};
+                for (const auto& clip : core::motion_track_clips(value.track)) {
+                    if (effect.clip_libraries.contains(clip.asset))
+                        continue;
+                    auto library = m_stages.m_resources.resolve_animation_library(clip.asset);
+                    if (!library) {
+                        preparation_failure = core::Diagnostics{library.error()};
+                        return std::nullopt;
+                    }
+                    effect.clip_libraries.emplace(clip.asset, std::move(library).value());
+                }
                 for (std::size_t index = 0; index < value.track.markers.size(); ++index) {
                     const auto& marker = value.track.markers[index];
                     if (!marker.composition_signal)
@@ -2423,13 +2445,21 @@ StageTransitionBackend::sample_active_world_outputs(
                     *stage, target->occurrence, pending_track->track_kind, pending_track->track);
                 if (!prepared)
                     return Sampled::failure(std::move(prepared).error());
-                const StageMotionEffect motion{.target = node_effect->target,
-                                               .resolved_key = target->key,
-                                               .track = pending_track->track,
-                                               .track_kind = pending_track->track_kind,
-                                               .persistence = pending_track->persistence,
-                                               .prepared = std::move(prepared).value(),
-                                               .serial = pending_track->serial};
+                StageMotionEffect motion{.target = node_effect->target,
+                                         .resolved_key = target->key,
+                                         .track = pending_track->track,
+                                         .track_kind = pending_track->track_kind,
+                                         .persistence = pending_track->persistence,
+                                         .prepared = std::move(prepared).value(),
+                                         .serial = pending_track->serial};
+                for (const auto& clip : core::motion_track_clips(pending_track->track)) {
+                    if (motion.clip_libraries.contains(clip.asset))
+                        continue;
+                    auto library = m_stages.m_resources.resolve_animation_library(clip.asset);
+                    if (!library)
+                        return Sampled::failure({library.error()});
+                    motion.clip_libraries.emplace(clip.asset, std::move(library).value());
+                }
                 auto sampled =
                     accumulate_stage_motion(candidate, *stage, motion,
                                             finite->common.revisions.source, 0, samples, desired);

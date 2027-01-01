@@ -144,6 +144,72 @@ TEST_CASE("Text reveal Motion Track is seekable and replace only", "[motion-trac
     CHECK_FALSE(validate_motion_track(motion));
 }
 
+TEST_CASE("Avatar keyframes seek by Expression ID and clamp eye offsets", "[motion-track]")
+{
+    const MotionChannel smile{{}, MotionProperty::CharacterExpression, "smile"};
+    const MotionChannel frown{{}, MotionProperty::CharacterExpression, "frown"};
+    const MotionChannel gaze{{}, MotionProperty::GazeEyeOffset, {}};
+    auto motion = track(
+        {100, MotionParallel{{
+                  {100, MotionKeyframes{smile, {{0, 0.}, {100, 1.}}}},
+                  {100, MotionKeyframes{frown, {{0, 1.}, {100, 0.}}}},
+                  {100, MotionKeyframes{gaze,
+                                        {{0, std::array{0., 0.}}, {100, std::array{180., -100.}}}}},
+              }}});
+    auto prepared = prepare_motion_track(motion);
+    REQUIRE(prepared);
+    for (const auto [time, expected] : {std::pair{75., .75}, {25., .25}, {75., .75}}) {
+        const auto result = prepared.value().sample_at(time);
+        REQUIRE(result);
+        REQUIRE(result.value().channels.size() == 3);
+        for (const auto& [channel, sample] : result.value().channels) {
+            if (*channel == gaze) {
+                const auto& angles = std::get<std::array<double, 2>>(sample.value);
+                CHECK(angles[0] == Approx(std::min(60., time * 1.8)));
+                CHECK(angles[1] == Approx(std::max(-60., -time)));
+            } else {
+                CHECK(std::get<double>(sample.value) ==
+                      Approx(*channel == smile ? expected : 1. - expected));
+            }
+        }
+    }
+}
+
+TEST_CASE("Model Clip segments seek through waits and overlapping fade windows", "[motion-track]")
+{
+    MotionModelClip first{
+        .target = {}, .asset = AssetId::create("idle").value(), .fade_out_ms = 100};
+    MotionModelClip second{.target = {},
+                           .asset = AssetId::create("talk").value(),
+                           .playback_rate = 2,
+                           .fade_in_ms = 100};
+    auto motion = track({500, MotionParallel{{
+                                  {300, first},
+                                  {500, MotionSequence{{{200, MotionWait{}}, {300, second}}}},
+                              }}});
+    auto prepared = prepare_motion_track(motion);
+    REQUIRE(prepared);
+    for (const auto time : {250., 100., 250.}) {
+        auto sample = prepared.value().sample_at(time);
+        REQUIRE(sample);
+        REQUIRE(sample.value().clips.size() == (time == 250. ? 2 : 1));
+        const auto& outgoing = sample.value().clips.front();
+        CHECK(outgoing.clip->asset == first.asset);
+        CHECK(outgoing.seconds == Approx(time / 1000.));
+        CHECK(outgoing.weight == Approx(time == 250. ? .5 : 1.));
+        if (time == 250.) {
+            const auto& incoming = sample.value().clips.back();
+            CHECK(incoming.clip->asset == second.asset);
+            CHECK(incoming.seconds == Approx(.1));
+            CHECK(incoming.weight == Approx(.5));
+        }
+    }
+    auto end = prepared.value().sample_at(500);
+    REQUIRE(end);
+    REQUIRE(end.value().clips.size() == 1);
+    CHECK(end.value().clips.front().seconds == Approx(.6));
+}
+
 TEST_CASE("Light Motion Track channels seek and blend without premature clamping",
           "[motion-track][lighting]")
 {

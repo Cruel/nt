@@ -1358,11 +1358,11 @@ std::optional<ModelMorphPose> ModelPlayback::compose_morph_layer(
 
 std::optional<ModelHumanoidChannels>
 ModelPlayback::sample_humanoid(const PreparedModel& model, const ModelAnimationLibraries& libraries,
-                               bool visual, std::uint8_t last_layer) const
+                               bool visual, std::uint8_t last_layer,
+                               ModelHumanoidChannels pose) const
 {
     if (last_layer >= model_layer_count)
         return std::nullopt;
-    ModelHumanoidChannels pose;
     const auto compose = [&](ModelHumanoidChannels& output, const ModelClipEntry& entry,
                              const ModelLayerSettings& settings) {
         if (!entry.request.clip_asset)

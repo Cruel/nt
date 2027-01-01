@@ -3902,6 +3902,13 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     const auto channels = core::motion_track_channels(*resolved_track);
                     if (!channels)
                         return fault(channels.error());
+                    if (value.persistence == core::compiled::StageMotionPersistence::Commit &&
+                        std::ranges::any_of(channels.value(), [](const auto& channel) {
+                            return core::is_avatar_motion_property(channel.property);
+                        }))
+                        return fault(
+                            execution_error("motion.avatar_commit",
+                                            "Avatar Motion Tracks require transient persistence."));
                     const bool model_targeted =
                         std::ranges::any_of(channels.value(), [](const auto& channel) {
                             return channel.model_node.has_value();

@@ -172,7 +172,8 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
     const core::StageNodeKey& key, core::ModelPoseInputs& inputs,
     const core::RuntimeClockUpdate& clock, const core::SpeechSignalFrame& speech, bool reset,
     const std::optional<Vec3>& authoritative_gaze_dir = std::nullopt, bool speech_audition = false,
-    bool continuous_capture_speech = false);
+    bool continuous_capture_speech = false,
+    const core::StageEvaluationSamples::AvatarMotion* avatar_motion = nullptr);
 bool sample_realized_character_model_pose(core::ModelPoseInputs& inputs,
                                           const RealizedStageFrame::CharacterModelPlayback& state,
                                           const core::ModelPlayback& playback, bool visual = true);

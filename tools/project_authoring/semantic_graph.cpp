@@ -248,6 +248,9 @@ std::string reference_role(std::string_view path, std::string_view target_collec
         return path.ends_with("/runInteraction/verb/$ref") ? "test-verb-bindings" : "test-identity";
     if (path.ends_with("/data/base/material/$ref"))
         return "material-base";
+    if (path.ends_with("/clipAsset/$ref") &&
+        (path.starts_with("/motion-tracks/") || has("/motionTracks/")))
+        return "motion-clip-asset";
     if ((path.starts_with("/stages/") || path.starts_with("/compositions/") ||
          (path.starts_with("/rooms/") && has("/data/stages/"))) &&
         (path.ends_with("/visual/image/$ref") || path.ends_with("/visual/video/$ref") ||
@@ -325,6 +328,7 @@ std::vector<std::string> impact_paths(std::string_view role, std::string_view ta
                                                       "character-expression-visual",
                                                       "interactable-visual",
                                                       "stage-visual",
+                                                      "motion-clip-asset",
                                                       "stage-text-icon",
                                                       "active-text-icon",
                                                       "material-texture",
@@ -483,7 +487,7 @@ struct Builder {
             selected_role == "room-prop-material" || selected_role == "room-environment-material" ||
             selected_role == "material-base" || selected_role == "room-cast-character" ||
             selected_role == "stage-text-material" || selected_role == "stage-text-icon" ||
-            selected_role == "stage-visual")
+            selected_role == "stage-visual" || selected_role == "motion-clip-asset")
             item["facets"].push_back("preview-visual");
         if (selected_role == "system-layout" || selected_role == "room-overlay-layout" ||
             selected_role == "room-placement-layout" || selected_role.starts_with("layout-") ||
@@ -494,7 +498,8 @@ struct Builder {
         if (selected_role == "room-background" || selected_role.starts_with("layout-") ||
             selected_role == "material-texture" || selected_role == "default-font" ||
             selected_role == "font-stack" || selected_role == "stage-text-material" ||
-            selected_role == "stage-text-icon" || selected_role == "stage-visual")
+            selected_role == "stage-text-icon" || selected_role == "stage-visual" ||
+            selected_role == "motion-clip-asset")
             item["facets"].push_back("resource");
         item["targetImpactPaths"] = Json::array();
         std::vector<std::string> consumed = impact_paths(selected_role, target_path);

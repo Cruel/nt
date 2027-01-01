@@ -432,6 +432,7 @@ function retarget(
       ...(targets ? { targets: targets as Target[] } : {}),
     } as MotionSegmentData;
   }
+  if (segment.type === 'wait') return segment;
   const target = change(segment.target);
   return target && { ...segment, target };
 }

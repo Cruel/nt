@@ -166,6 +166,7 @@ private:
         core::PreparedMotionTrack prepared;
         std::uint64_t serial = 0;
         std::set<core::MotionChannel> channels = {};
+        core::ModelAnimationLibraries clip_libraries = {};
     };
     struct CompositionInputEase {
         struct Input {

@@ -2953,7 +2953,7 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
         };
         for (const auto* collection :
              {"stages", "compositions", "scenes", "dialogues", "rooms", "characters", "archetypes",
-              "interactables", "interactions", "verbs", "scripts", "layouts"})
+              "interactables", "interactions", "verbs", "scripts", "layouts", "motion-tracks"})
             visit(visit, object(project, collection));
         std::erase_if(vrma_assets, [&](const auto& id) { return !declared.contains(id); });
     }
@@ -3724,7 +3724,15 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
             if (entry.value().contains("literal"))
                 lower_composition_value(entry.value()["literal"]);
     };
+    const auto lower_motion_segment = [&](const auto& self, Json& segment) -> void {
+        if (segment.contains("clipAsset"))
+            segment["clipAsset"] = reference(segment.at("clipAsset"), "asset");
+        if (segment.contains("children"))
+            for (auto& child : segment["children"].array_range())
+                self(self, child);
+    };
     const auto lower_track = [&](Json& track) {
+        lower_motion_segment(lower_motion_segment, track.at("root"));
         if (track.contains("markers"))
             for (auto& marker : track["markers"].array_range())
                 if (marker.contains("signal") && marker["signal"].is_object())

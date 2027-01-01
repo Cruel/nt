@@ -95,8 +95,16 @@ enum class MotionProperty {
     // Compositing or Deformation. `parameter` holds the canonical path.
     StageParameter,
     // A public input of a mounted Composition. `parameter` holds the input name.
-    CompositionInput
+    CompositionInput,
+    CharacterExpression,
+    GazeEyeOffset,
+    ModelClip
 };
+[[nodiscard]] constexpr bool is_avatar_motion_property(MotionProperty property)
+{
+    return property == MotionProperty::CharacterExpression ||
+           property == MotionProperty::GazeEyeOffset || property == MotionProperty::ModelClip;
+}
 [[nodiscard]] constexpr bool is_light_motion_property(MotionProperty property)
 {
     return property >= MotionProperty::LightColor &&
@@ -142,6 +150,7 @@ enum class MotionOscillationKind {
 struct MotionChannel {
     StageNodePath target;
     MotionProperty property;
+    // Also holds the Expression ID for CharacterExpression.
     std::string parameter;
     // A binding or unambiguous imported name on the target Model: a node
     // for TRS properties, or a logical morph key for ModelMorphWeight.
@@ -194,9 +203,27 @@ struct MotionStagger {
     std::vector<StageNodePath> targets;
     bool operator==(const MotionStagger&) const = default;
 };
+struct MotionWait {
+    bool operator==(const MotionWait&) const = default;
+};
+struct MotionModelClip {
+    StageNodePath target;
+    AssetId asset;
+    std::optional<std::string> clip = std::nullopt;
+    std::uint8_t layer = 0;
+    bool additive = false;
+    std::optional<std::string> layer_mask = std::nullopt;
+    MotionTrackLoop loop = MotionTrackLoop::Once;
+    double playback_rate = 1;
+    double weight = 1;
+    std::int64_t fade_in_ms = 0;
+    std::int64_t fade_out_ms = 0;
+    bool operator==(const MotionModelClip&) const = default;
+};
 struct MotionSegment {
     std::int64_t duration_ms;
-    std::variant<MotionKeyframes, MotionOscillate, MotionSequence, MotionParallel, MotionStagger>
+    std::variant<MotionKeyframes, MotionOscillate, MotionSequence, MotionParallel, MotionStagger,
+                 MotionWait, MotionModelClip>
         body;
     bool operator==(const MotionSegment&) const = default;
 };
@@ -234,6 +261,13 @@ struct MotionChannelSample {
 struct MotionTrackSample {
     MotionBlend blend;
     std::map<MotionChannel, MotionChannelSample> channels;
+    struct Clip {
+        MotionModelClip clip;
+        double seconds;
+        double weight;
+        bool operator==(const Clip&) const = default;
+    };
+    std::vector<Clip> clips = {};
     bool operator==(const MotionTrackSample&) const = default;
 };
 struct MotionTrackContribution {
@@ -243,6 +277,12 @@ struct MotionTrackContribution {
 struct MotionTrackSampleView {
     MotionBlend blend;
     std::span<const MotionTrackContribution> channels;
+    struct Clip {
+        const MotionModelClip* clip;
+        double seconds;
+        double weight;
+    };
+    std::span<const Clip> clips = {};
 };
 using ModelMotionTargetResolver =
     std::function<std::optional<std::pair<std::size_t, std::uint32_t>>(const MotionChannel&)>;
@@ -278,6 +318,7 @@ prepare_motion_track(const MotionTrack& track, const ModelMotionTargetResolver& 
 [[nodiscard]] Result<void, Diagnostics> validate_motion_track(const MotionTrack& track);
 [[nodiscard]] Result<std::set<MotionChannel>, Diagnostics>
 motion_track_channels(const MotionTrack& track);
+[[nodiscard]] std::vector<MotionModelClip> motion_track_clips(const MotionTrack& track);
 // One writer of a Composition Input, with the value type of its keys.
 struct MotionInputWriter {
     MotionChannel channel;

@@ -3275,8 +3275,22 @@ std::optional<MotionValue> motion_value(Decoder& decoder, const Json& value,
     case MotionProperty::LightInnerConeAngle:
     case MotionProperty::LightOuterConeAngle:
     case MotionProperty::ModelMorphWeight:
+    case MotionProperty::CharacterExpression:
         if (auto v = decoder.finite_number(value, path))
             return *v;
+        return std::nullopt;
+    case MotionProperty::GazeEyeOffset: {
+        if (!value.is_array() || value.size() != 2) {
+            decoder.error(k_code_type, "Expected a yaw and pitch pair.", path);
+            return std::nullopt;
+        }
+        const auto yaw = decoder.finite_number(value[0], pointer_index(path, 0));
+        const auto pitch = decoder.finite_number(value[1], pointer_index(path, 1));
+        if (yaw && pitch)
+            return std::array<double, 2>{*yaw, *pitch};
+        return std::nullopt;
+    }
+    case MotionProperty::ModelClip:
         return std::nullopt;
     case MotionProperty::LightColor:
     case MotionProperty::LightGroundColor: {
@@ -3341,6 +3355,56 @@ std::optional<MotionSegment> motion_segment(Decoder& decoder, const Json& value,
     if (!type)
         return std::nullopt;
     const auto duration = motion_time(decoder, value, path, "durationMs");
+    if (*type == "wait") {
+        if (!decoder.object(value, path, {"type", "durationMs"}))
+            return std::nullopt;
+        return MotionSegment{duration, MotionWait{}};
+    }
+    if (*type == "modelClip") {
+        if (!decoder.object(value, path,
+                            {"type", "durationMs", "target", "clipAsset", "clip", "layer", "mode",
+                             "layerMask", "loop", "playbackRate", "weight", "fadeInMs",
+                             "fadeOutMs"}))
+            return std::nullopt;
+        const auto* raw_target = decoder.member(value, "target", path);
+        const auto* raw_asset = decoder.member(value, "clipAsset", path);
+        auto target = raw_target
+                          ? motion_target(decoder, *raw_target, pointer_child(path, "target"))
+                          : std::nullopt;
+        auto asset = raw_asset ? decode_reference<AssetId>(
+                                     decoder, *raw_asset, pointer_child(path, "clipAsset"), "asset")
+                               : std::nullopt;
+        if (!target || !asset)
+            return std::nullopt;
+        MotionModelClip clip{std::move(*target), std::move(*asset)};
+        if (const auto* name = field(value, "clip"))
+            clip.clip = decoder.string(*name, pointer_child(path, "clip"), true);
+        if (const auto* mask = field(value, "layerMask"))
+            clip.layer_mask = decoder.string(*mask, pointer_child(path, "layerMask"), true);
+        if (const auto* layer = field(value, "layer")) {
+            const auto number = decoder.integer<std::uint8_t>(*layer, pointer_child(path, "layer"));
+            if (!number || *number >= 8) {
+                decoder.error(k_code_number, "Model Clip layer must be in [0, 7].", path);
+                return std::nullopt;
+            }
+            clip.layer = static_cast<std::uint8_t>(*number);
+        }
+        clip.additive = motion_enum(decoder, value, path, "mode", false,
+                                    {{"override", false}, {"additive", true}});
+        clip.loop = motion_enum(decoder, value, path, "loop", MotionTrackLoop::Once,
+                                {{"once", MotionTrackLoop::Once}, {"loop", MotionTrackLoop::Loop}});
+        if (const auto* rate = field(value, "playbackRate"))
+            clip.playback_rate =
+                decoder.finite_number(*rate, pointer_child(path, "playbackRate")).value_or(0);
+        if (const auto* weight = field(value, "weight"))
+            clip.weight =
+                decoder.finite_number(*weight, pointer_child(path, "weight")).value_or(-1);
+        if (field(value, "fadeInMs"))
+            clip.fade_in_ms = motion_time(decoder, value, path, "fadeInMs");
+        if (field(value, "fadeOutMs"))
+            clip.fade_out_ms = motion_time(decoder, value, path, "fadeOutMs");
+        return MotionSegment{duration, std::move(clip)};
+    }
     if (*type == "keyframes" || *type == "oscillate") {
         const auto* target_value = decoder.member(value, "target", path);
         auto target = target_value
@@ -3384,7 +3448,7 @@ std::optional<MotionSegment> motion_segment(Decoder& decoder, const Json& value,
         }
         if (!decoder.object(value, path,
                             {"type", "durationMs", "target", "property", "parameter", "frames",
-                             "modelNode", "modelMorph"}))
+                             "modelNode", "modelMorph", "expression"}))
             return std::nullopt;
         const auto* property_value = decoder.member(value, "property", path);
         const auto* frames_value = decoder.member(value, "frames", path);
@@ -3406,6 +3470,8 @@ std::optional<MotionSegment> motion_segment(Decoder& decoder, const Json& value,
                                           {"lightInnerConeAngle", P::LightInnerConeAngle},
                                           {"lightOuterConeAngle", P::LightOuterConeAngle},
                                           {"model-morph-weight", P::ModelMorphWeight},
+                                          {"characterExpression", P::CharacterExpression},
+                                          {"gazeEyeOffset", P::GazeEyeOffset},
                                           {"materialParameter", P::MaterialParameter},
                                           {"stageParameter", P::StageParameter},
                                           {"compositionInput", P::CompositionInput}})
@@ -3417,9 +3483,20 @@ std::optional<MotionSegment> motion_segment(Decoder& decoder, const Json& value,
             return std::nullopt;
         }
         budget.frames += frames_value->size();
+        const bool expression = *property == P::CharacterExpression;
+        if (expression != (field(value, "expression") != nullptr) ||
+            (is_avatar_motion_property(*property) &&
+             (field(value, "parameter") || field(value, "modelNode") ||
+              field(value, "modelMorph")))) {
+            decoder.error("motion.avatar_selector", "Expression selector does not match property.",
+                          path);
+            return std::nullopt;
+        }
         std::string parameter;
-        if (const auto* item = field(value, "parameter"))
-            parameter = decoder.string(*item, pointer_child(path, "parameter"), true).value_or("");
+        const auto* parameter_field = expression ? "expression" : "parameter";
+        if (const auto* item = field(value, parameter_field))
+            parameter =
+                decoder.string(*item, pointer_child(path, parameter_field), true).value_or("");
         std::optional<std::string> model_node;
         const bool morph = *property == P::ModelMorphWeight;
         if ((morph && field(value, "modelNode")) || (!morph && field(value, "modelMorph"))) {
