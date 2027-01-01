@@ -68,6 +68,8 @@ describe('compact schema reference', () => {
     ).toBe('primary');
     expect(Object.keys(website.contracts['rmlui-data-model'].roots).sort()).toEqual([
       'gameplay',
+      'hud',
+      'hud_connected',
       'profile',
       'project',
       'shell',

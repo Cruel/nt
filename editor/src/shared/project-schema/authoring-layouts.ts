@@ -39,6 +39,22 @@ export const layoutStateShapeTypeValues = [
   'array',
   'object',
 ] as const;
+export const layoutHudShapeTypeValues = [
+  'boolean',
+  'integer',
+  'number',
+  'string',
+  'array',
+  'object',
+  'any',
+] as const;
+
+export const MAX_HUD_CONTRACT_FIELDS = 64;
+export const MAX_HUD_CONTRACT_EVENTS = 64;
+export const MAX_HUD_SHAPE_DEPTH = 16;
+export const MAX_HUD_SNAPSHOT_BYTES = 64 * 1024;
+export const MAX_HUD_EVENT_PAYLOAD_BYTES = 8 * 1024;
+export const MAX_HUD_PENDING_EVENTS = 64;
 export const systemLayoutRoleValues = [
   'title',
   'game-hud',
@@ -63,6 +79,7 @@ export type LayoutPreviewBackground = (typeof layoutPreviewBackgroundValues)[num
 export type LayoutScaleInheritance = (typeof layoutScaleInheritanceValues)[number];
 export type LayoutContractValueType = (typeof layoutContractValueTypeValues)[number];
 export type LayoutStateShapeType = (typeof layoutStateShapeTypeValues)[number];
+export type LayoutHudShapeType = (typeof layoutHudShapeTypeValues)[number];
 export type LayoutStateShapeData =
   | {
       type: 'boolean' | 'integer' | 'number' | 'string';
@@ -79,6 +96,24 @@ export type LayoutStateShapeData =
       type: 'object';
       nullable: boolean;
       fields: Record<string, { required: boolean; shape: LayoutStateShapeData }>;
+      defaultValue?: LayoutPersistableValue;
+    };
+export type LayoutHudShapeData =
+  | {
+      type: 'boolean' | 'integer' | 'number' | 'string' | 'any';
+      nullable: boolean;
+      defaultValue?: LayoutPersistableValue;
+    }
+  | {
+      type: 'array';
+      nullable: boolean;
+      items: LayoutHudShapeData;
+      defaultValue?: LayoutPersistableValue;
+    }
+  | {
+      type: 'object';
+      nullable: boolean;
+      fields: Record<string, { required: boolean; shape: LayoutHudShapeData }>;
       defaultValue?: LayoutPersistableValue;
     };
 export type SystemLayoutRole = (typeof systemLayoutRoleValues)[number];
@@ -290,11 +325,258 @@ const layoutContractSignalSchema = z
   })
   .strict();
 
+const utf8Encoder = new TextEncoder();
+
+/**
+ * Deterministic, endian- and formatting-independent logical byte accounting
+ * matching native `core::persistable_value_logical_bytes`:
+ * null=1, bool=1, integer=8, number=8, string=4+utf8_bytes,
+ * array=4+sum(items), object=4+sum(4+utf8_bytes(key)+value).
+ */
+export function persistableValueLogicalBytes(value: LayoutPersistableValue): number {
+  if (value === null || typeof value === 'boolean') return 1;
+  if (typeof value === 'number') return 8;
+  if (typeof value === 'string') return 4 + utf8Encoder.encode(value).byteLength;
+  if (Array.isArray(value)) {
+    let total = 4;
+    for (const item of value) total += persistableValueLogicalBytes(item);
+    return total;
+  }
+  let total = 4;
+  for (const [key, member] of Object.entries(value)) {
+    total += 4 + utf8Encoder.encode(key).byteLength + persistableValueLogicalBytes(member);
+  }
+  return total;
+}
+
+function isValidBoundedPersistableValue(
+  value: LayoutPersistableValue,
+  maxDepth: number,
+  depth: number,
+): boolean {
+  if (depth > maxDepth) return false;
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') return true;
+  if (typeof value === 'number') return Number.isFinite(value);
+  if (Array.isArray(value))
+    return value.every((item) => isValidBoundedPersistableValue(item, maxDepth, depth + 1));
+  if (typeof value !== 'object') return false;
+  for (const [key, member] of Object.entries(value)) {
+    if (key.length === 0 || !isValidBoundedPersistableValue(member, maxDepth, depth + 1))
+      return false;
+  }
+  return true;
+}
+
+function hudValueMatchesShapeAtDepth(
+  shape: LayoutHudShapeData,
+  value: LayoutPersistableValue,
+  depth: number,
+): boolean {
+  if (depth > MAX_HUD_SHAPE_DEPTH) return false;
+  if (value === null) return shape.nullable;
+  if (shape.type === 'any')
+    return isValidBoundedPersistableValue(value, MAX_HUD_SHAPE_DEPTH, depth);
+  if (shape.type === 'boolean') return typeof value === 'boolean';
+  if (shape.type === 'integer') return typeof value === 'number' && Number.isInteger(value);
+  if (shape.type === 'number') return typeof value === 'number' && Number.isFinite(value);
+  if (shape.type === 'string') return typeof value === 'string';
+  if (shape.type === 'array')
+    return (
+      Array.isArray(value) &&
+      value.every((item) => hudValueMatchesShapeAtDepth(shape.items, item, depth + 1))
+    );
+  if (shape.type !== 'object' || typeof value !== 'object' || Array.isArray(value)) return false;
+  const object = value as Record<string, LayoutPersistableValue>;
+  for (const [key, member] of Object.entries(object)) {
+    if (key.length === 0) return false;
+    const field = shape.fields[key];
+    if (!field || !hudValueMatchesShapeAtDepth(field.shape, member, depth + 1)) return false;
+  }
+  return Object.entries(shape.fields).every(
+    ([key, field]) => !field.required || Object.prototype.hasOwnProperty.call(object, key),
+  );
+}
+
+export function hudValueMatchesShape(
+  shape: LayoutHudShapeData,
+  value: LayoutPersistableValue,
+): boolean {
+  return hudValueMatchesShapeAtDepth(shape, value, 1);
+}
+
+function validateHudShapeRecursive(
+  shape: LayoutHudShapeData,
+  depth: number,
+  path: (string | number)[],
+  context: z.RefinementCtx,
+): void {
+  if (depth > MAX_HUD_SHAPE_DEPTH) {
+    context.addIssue({
+      code: 'custom',
+      path,
+      message: `HUD shape nesting exceeds the maximum depth of ${MAX_HUD_SHAPE_DEPTH}.`,
+    });
+    return;
+  }
+  if (shape.type === 'array') {
+    validateHudShapeRecursive(shape.items, depth + 1, [...path, 'items'], context);
+  } else if (shape.type === 'object') {
+    for (const [fieldId, field] of Object.entries(shape.fields)) {
+      validateHudShapeRecursive(
+        field.shape,
+        depth + 1,
+        [...path, 'fields', fieldId, 'shape'],
+        context,
+      );
+    }
+  }
+  if (
+    shape.defaultValue !== undefined &&
+    !hudValueMatchesShapeAtDepth(shape, shape.defaultValue, depth)
+  ) {
+    context.addIssue({
+      code: 'custom',
+      path: [...path, 'defaultValue'],
+      message: `HUD defaultValue must match its declared shape, nullability, required fields, and depth limit of ${MAX_HUD_SHAPE_DEPTH}.`,
+    });
+  }
+}
+
+export const layoutHudShapeSchema: z.ZodType<LayoutHudShapeData> = withSchemaDocumentation(
+  z
+    .lazy(() =>
+      z.discriminatedUnion('type', [
+        z
+          .object({
+            type: z.enum(['boolean', 'integer', 'number', 'string', 'any']),
+            nullable: z.boolean().default(false),
+            defaultValue: layoutPersistableValueSchema.optional(),
+          })
+          .strict(),
+        z
+          .object({
+            type: z.literal('array'),
+            nullable: z.boolean().default(false),
+            items: layoutHudShapeSchema,
+            defaultValue: layoutPersistableValueSchema.optional(),
+          })
+          .strict(),
+        z
+          .object({
+            type: z.literal('object'),
+            nullable: z.boolean().default(false),
+            fields: z
+              .record(
+                layoutContractIdSchema,
+                z
+                  .object({
+                    required: z.boolean().default(true),
+                    shape: layoutHudShapeSchema,
+                  })
+                  .strict(),
+              )
+              .default({}),
+            defaultValue: layoutPersistableValueSchema.optional(),
+          })
+          .strict(),
+      ]),
+    )
+    .meta({ title: 'LayoutHudShape' }),
+  {
+    constraints: [
+      'Type any is permitted only inside contract.hud declarations and remains subject to finite, non-empty-key Persistable Value checks and depth limit 16.',
+    ],
+  },
+);
+
+const layoutHudEventSchema = z
+  .object({
+    fields: z
+      .record(
+        layoutContractIdSchema,
+        z
+          .object({
+            required: z.boolean().default(true),
+            shape: layoutHudShapeSchema,
+          })
+          .strict(),
+      )
+      .default({}),
+  })
+  .strict();
+
+export const layoutHudContractSchema = withSchemaDocumentation(
+  nativeOperation(
+    'layout.hud-contract',
+    z
+      .object({
+        fields: z.record(layoutContractIdSchema, layoutHudShapeSchema).default({}),
+        events: z.record(layoutContractIdSchema, layoutHudEventSchema).default({}),
+      })
+      .strict()
+      .superRefine((hud, context) => {
+        const fieldEntries = Object.entries(hud.fields);
+        if (fieldEntries.length > MAX_HUD_CONTRACT_FIELDS) {
+          context.addIssue({
+            code: 'custom',
+            path: ['fields'],
+            message: `HUD contract may declare at most ${MAX_HUD_CONTRACT_FIELDS} fields.`,
+          });
+        }
+        const eventEntries = Object.entries(hud.events);
+        if (eventEntries.length > MAX_HUD_CONTRACT_EVENTS) {
+          context.addIssue({
+            code: 'custom',
+            path: ['events'],
+            message: `HUD contract may declare at most ${MAX_HUD_CONTRACT_EVENTS} events.`,
+          });
+        }
+        const defaultSnapshot: Record<string, LayoutPersistableValue> = {};
+        for (const [fieldId, shape] of fieldEntries) {
+          if (shape.defaultValue === undefined) {
+            context.addIssue({
+              code: 'custom',
+              path: ['fields', fieldId, 'defaultValue'],
+              message: `HUD field '${fieldId}' requires a defaultValue.`,
+            });
+          } else {
+            defaultSnapshot[fieldId] = shape.defaultValue;
+          }
+          validateHudShapeRecursive(shape, 1, ['fields', fieldId], context);
+        }
+        if (persistableValueLogicalBytes(defaultSnapshot) > MAX_HUD_SNAPSHOT_BYTES) {
+          context.addIssue({
+            code: 'custom',
+            path: ['fields'],
+            message: 'HUD contract defaults exceed the 64 KiB logical byte limit.',
+          });
+        }
+        for (const [eventId, event] of eventEntries) {
+          for (const [fieldId, field] of Object.entries(event.fields)) {
+            validateHudShapeRecursive(
+              field.shape,
+              1,
+              ['events', eventId, 'fields', fieldId, 'shape'],
+              context,
+            );
+          }
+        }
+      }),
+  ),
+  {
+    constraints: [
+      'A HUD contract may declare at most 64 fields, 64 events, shape/value depth 16, and 64 KiB of default snapshot data (deterministic logical bytes).',
+      'Every HUD field requires a defaultValue matching its shape; HUD declarations create no saved slots.',
+    ],
+  },
+);
+
 export const layoutContractDataSchema = z
   .object({
     inputs: z.record(layoutContractIdSchema, layoutContractInputSchema).default({}),
     signals: z.record(layoutContractIdSchema, layoutContractSignalSchema).default({}),
     state: layoutStateShapeSchema.optional(),
+    hud: layoutHudContractSchema.optional(),
   })
   .strict();
 
@@ -376,6 +658,7 @@ export type LayoutLuaSourceData = z.infer<typeof layoutLuaSourceDataSchema>;
 export type LayoutDependencyData = z.infer<typeof layoutDependencyDataSchema>;
 export type LayoutScriptData = z.infer<typeof layoutScriptDataSchema>;
 export type LayoutMountData = z.infer<typeof layoutMountDataSchema>;
+export type LayoutHudContractData = z.infer<typeof layoutHudContractSchema>;
 export type LayoutContractData = z.infer<typeof layoutContractDataSchema>;
 export type LayoutData = z.infer<typeof layoutDataSchema>;
 export type SystemLayoutSettings = z.infer<typeof systemLayoutSettingsSchema>;
@@ -1030,6 +1313,52 @@ export function validateLayoutData(
     diagnostics,
   );
   validateRcssCursors(project, layoutId, data, base, diagnostics);
+  if (data.sampleState.hud !== undefined) {
+    const hudSample = data.sampleState.hud;
+    if (!data.contract.hud) {
+      diagnostics.push(
+        diagnostic(`${base}/sampleState/hud`, 'sampleState.hud requires a declared contract.hud.'),
+      );
+    } else if (typeof hudSample !== 'object' || hudSample === null || Array.isArray(hudSample)) {
+      diagnostics.push(diagnostic(`${base}/sampleState/hud`, 'sampleState.hud must be an object.'));
+    } else {
+      const merged: Record<string, LayoutPersistableValue> = {};
+      for (const [fieldId, shape] of Object.entries(data.contract.hud.fields)) {
+        if (shape.defaultValue !== undefined) merged[fieldId] = shape.defaultValue;
+      }
+      for (const [name, value] of Object.entries(hudSample)) {
+        const shape = data.contract.hud.fields[name];
+        if (!shape) {
+          diagnostics.push(
+            diagnostic(
+              `${base}/sampleState/hud/${name}`,
+              `sampleState.hud contains undeclared field '${name}'.`,
+            ),
+          );
+          continue;
+        }
+        const parsedValue = layoutPersistableValueSchema.safeParse(value);
+        if (!parsedValue.success || !hudValueMatchesShape(shape, parsedValue.data)) {
+          diagnostics.push(
+            diagnostic(
+              `${base}/sampleState/hud/${name}`,
+              `sampleState.hud.${name} does not match its declared HUD field shape or depth limit of ${MAX_HUD_SHAPE_DEPTH}.`,
+            ),
+          );
+          continue;
+        }
+        merged[name] = parsedValue.data;
+      }
+      if (persistableValueLogicalBytes(merged) > MAX_HUD_SNAPSHOT_BYTES) {
+        diagnostics.push(
+          diagnostic(
+            `${base}/sampleState/hud`,
+            'Resolved HUD preview snapshot exceeds the 64 KiB logical byte limit.',
+          ),
+        );
+      }
+    }
+  }
   return diagnostics;
 }
 
@@ -1063,7 +1392,8 @@ export function isSystemLayoutCompatible(value: unknown): boolean {
     data !== null &&
     Object.keys(data.contract.inputs).length === 0 &&
     Object.keys(data.contract.signals).length === 0 &&
-    data.contract.state === undefined
+    data.contract.state === undefined &&
+    data.contract.hud === undefined
   );
 }
 

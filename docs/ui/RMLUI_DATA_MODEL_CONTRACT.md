@@ -7,8 +7,10 @@ Do not copy its tables into this document. For authors, see
 
 ## Binding Rules
 
-- Every `RuntimeUI` context has a model named `noveltea`, with the roots `project`, `profile`, `gameplay`
-  and `shell`. A document or Fragment opts in with `data-model="noveltea"`. System role does not matter.
+- Every `RuntimeUI` context has a model named `noveltea`, with shared roots `project`, `profile`, `gameplay`
+  and `shell`, plus mount-local sibling roots `hud` and `hud_connected` (isolated per context, defaulting
+  to `{}` and `false`). A document or Fragment opts in with `data-model="noveltea"`. System role does not
+  matter.
 - Values are read-only. Changes go through model callbacks or Lua.
 - Reading a value gives no right to act. A callback passes the same Layout and permission checks as the
   equivalent Lua function.

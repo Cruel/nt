@@ -1318,9 +1318,16 @@ bool bind_callback(Rml::DataModelConstructor& constructor, SchemaRecorder* recor
 } // namespace
 
 struct RuntimeUiDataModel::Impl {
+    struct HudMountState {
+        core::PersistableValue values{core::PersistableValue::Object{}};
+        bool connected = false;
+    };
+
     struct HandleRecord {
         Rml::Context* context = nullptr;
         Rml::DataModelHandle handle;
+        // Stable heap address so RmlUi data-model bindings remain valid across vector growth.
+        std::unique_ptr<HudMountState> hud;
     };
 
     RuntimeUiActionGateway& gateway;
@@ -2166,6 +2173,7 @@ bool RuntimeUiDataModel::attach_context(Rml::Context& context)
     auto constructor = context.CreateDataModel("noveltea");
     if (!constructor)
         return false;
+    auto hud_state = std::make_unique<Impl::HudMountState>();
     SchemaRecorder recorder;
     SchemaRecorder* recorder_ptr = m_impl->schema.roots.empty() ? &recorder : nullptr;
     if (!m_impl->register_types(constructor, recorder_ptr) ||
@@ -2173,13 +2181,15 @@ bool RuntimeUiDataModel::attach_context(Rml::Context& context)
         !bind_root(constructor, recorder_ptr, "gameplay", &m_impl->projection.gameplay) ||
         !bind_root(constructor, recorder_ptr, "shell", &m_impl->projection.shell) ||
         !bind_root(constructor, recorder_ptr, "profile", &m_impl->projection.profile) ||
+        !bind_root(constructor, recorder_ptr, "hud", &hud_state->values) ||
+        !bind_root(constructor, recorder_ptr, "hud_connected", &hud_state->connected) ||
         !m_impl->register_callbacks(constructor, recorder_ptr)) {
         context.RemoveDataModel("noveltea");
         return false;
     }
     if (recorder_ptr)
         m_impl->schema = recorder.finalize();
-    m_impl->handles.push_back({&context, constructor.GetModelHandle()});
+    m_impl->handles.push_back({&context, constructor.GetModelHandle(), std::move(hud_state)});
     return true;
 }
 
@@ -2717,6 +2727,29 @@ void RuntimeUiDataModel::set_profile(const std::optional<RuntimeUiProfileValues>
         record.handle.DirtyVariable("gameplay");
     }
 }
+
+void RuntimeUiDataModel::set_hud(Rml::Context& context, const core::PersistableValue* values,
+                                 bool connected)
+{
+    const auto found = std::find_if(m_impl->handles.begin(), m_impl->handles.end(),
+                                    [&](const auto& record) { return record.context == &context; });
+    if (found == m_impl->handles.end() || !found->hud)
+        return;
+    const core::PersistableValue next_values =
+        values ? *values : core::PersistableValue{core::PersistableValue::Object{}};
+    const bool values_changed = !(found->hud->values == next_values);
+    const bool connected_changed = found->hud->connected != connected;
+    if (values_changed) {
+        found->hud->values = next_values;
+        found->handle.DirtyVariable("hud");
+    }
+    if (connected_changed) {
+        found->hud->connected = connected;
+        found->handle.DirtyVariable("hud_connected");
+    }
+}
+
+void RuntimeUiDataModel::clear_hud(Rml::Context& context) { set_hud(context, nullptr, false); }
 
 void RuntimeUiDataModel::set_gameplay_notification(const std::string& typed_notification,
                                                    const core::TypedRuntimeUIViewState* view)

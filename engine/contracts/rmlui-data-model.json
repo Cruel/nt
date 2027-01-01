@@ -62,6 +62,17 @@
       "ref": "ShellProjection",
       "visibility": "public",
       "description": "Current runtime shell view, settings, locales, checkpoint status, save slots, profiles, confirmation, and licenses."
+    },
+    "hud": {
+      "kind": "dynamic-object",
+      "visibility": "public",
+      "description": "Mount-local HUD Channel values declared by the Layout's contract.hud.fields. Isolated per Mount and never persisted to saves or published to gameplay."
+    },
+    "hud_connected": {
+      "kind": "scalar",
+      "type": "bool",
+      "visibility": "public",
+      "description": "Whether this Mount's HUD Channel is currently connected to a live Stage Controller. Always false in isolated Layout Editor previews."
     }
   },
   "types": {

@@ -412,6 +412,63 @@ const focusedLayoutStateShapeSchema: z.ZodType<unknown> = z.lazy(() =>
     }),
   ]),
 );
+const focusedLayoutHudShapeTypeSchema = z.enum([
+  'boolean',
+  'integer',
+  'number',
+  'string',
+  'any',
+]);
+const focusedLayoutHudShapeSchema: z.ZodType<unknown> = z.lazy(() =>
+  z.discriminatedUnion('type', [
+    strict({
+      type: focusedLayoutHudShapeTypeSchema,
+      nullable: z.boolean(),
+      hasDefault: z.boolean(),
+      defaultValue: focusedLayoutPersistableValueSchema.nullable(),
+    }),
+    strict({
+      type: z.literal('array'),
+      nullable: z.boolean(),
+      hasDefault: z.boolean(),
+      defaultValue: focusedLayoutPersistableValueSchema.nullable(),
+      items: focusedLayoutHudShapeSchema,
+    }),
+    strict({
+      type: z.literal('object'),
+      nullable: z.boolean(),
+      hasDefault: z.boolean(),
+      defaultValue: focusedLayoutPersistableValueSchema.nullable(),
+      fields: z.array(
+        strict({
+          id: z.string().min(1),
+          required: z.boolean(),
+          shape: focusedLayoutHudShapeSchema,
+        }),
+      ),
+    }),
+  ]),
+);
+const focusedLayoutHudContractSchema = strict({
+  fields: z.array(
+    strict({
+      id: z.string().min(1),
+      shape: focusedLayoutHudShapeSchema,
+    }),
+  ),
+  events: z.array(
+    strict({
+      id: z.string().min(1),
+      fields: z.array(
+        strict({
+          id: z.string().min(1),
+          required: z.boolean(),
+          shape: focusedLayoutHudShapeSchema,
+        }),
+      ),
+    }),
+  ),
+});
 const focusedLayoutContractSchema = strict({
   inputs: z.array(
     strict({
@@ -436,6 +493,7 @@ const focusedLayoutContractSchema = strict({
     }),
   ),
   state: focusedLayoutStateShapeSchema.nullable(),
+  hud: focusedLayoutHudContractSchema.nullable(),
 });
 
 export const focusedRoomLayoutDefinitionSchema = strict({

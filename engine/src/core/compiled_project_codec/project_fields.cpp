@@ -727,8 +727,10 @@ std::optional<Localization> decode_localization(Decoder& decoder, const jsoncons
                         std::move(*catalogs), std::move(audio_locales)};
 }
 
-std::optional<LayoutStateShape>
-decode_layout_state_shape(Decoder& decoder, const jsoncons::json& value, std::string_view pointer);
+std::optional<LayoutStateShape> decode_layout_state_shape(Decoder& decoder,
+                                                          const jsoncons::json& value,
+                                                          std::string_view pointer, bool allow_any,
+                                                          std::size_t max_depth, std::size_t depth);
 
 std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const jsoncons::json& value,
                                                std::string_view pointer)
@@ -2354,9 +2356,16 @@ std::optional<AnimationResource> decode_animation(Decoder& decoder, const jsonco
                              std::move(*motions)};
 }
 
-std::optional<LayoutStateShape>
-decode_layout_state_shape(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
+std::optional<LayoutStateShape> decode_layout_state_shape(Decoder& decoder,
+                                                          const jsoncons::json& value,
+                                                          std::string_view pointer, bool allow_any,
+                                                          std::size_t max_depth, std::size_t depth)
 {
+    if (max_depth != 0 && depth > max_depth) {
+        decoder.error("compiled.layout_shape_depth_exceeded",
+                      "Layout shape nesting exceeds the maximum depth.", std::string(pointer));
+        return std::nullopt;
+    }
     if (!value.is_object()) {
         decoder.error(k_code_type, "Layout State Shape must be an object.", std::string(pointer));
         return std::nullopt;
@@ -2369,6 +2378,13 @@ decode_layout_state_shape(Decoder& decoder, const jsoncons::json& value, std::st
 
     const bool array = *type_name == "array";
     const bool object = *type_name == "object";
+    const bool any = *type_name == "any";
+    if (any && !allow_any) {
+        decoder.error("compiled.layout_any_not_allowed",
+                      "Type 'any' is permitted only inside Layout contract.hud declarations.",
+                      pointer_child(pointer, "type"));
+        return std::nullopt;
+    }
     if (array) {
         if (!decoder.object(value, pointer,
                             {"defaultValue", "hasDefault", "items", "nullable", "type"}))
@@ -2403,6 +2419,8 @@ decode_layout_state_shape(Decoder& decoder, const jsoncons::json& value, std::st
         type = LayoutStateShapeType::Number;
     else if (*type_name == "string")
         type = LayoutStateShapeType::String;
+    else if (any)
+        type = LayoutStateShapeType::Any;
     else if (array)
         type = LayoutStateShapeType::Array;
     else if (object)
@@ -2434,7 +2452,8 @@ decode_layout_state_shape(Decoder& decoder, const jsoncons::json& value, std::st
     if (array) {
         const auto* items_value = decoder.member(value, "items", pointer);
         auto items = items_value ? decode_layout_state_shape(decoder, *items_value,
-                                                             pointer_child(pointer, "items"))
+                                                             pointer_child(pointer, "items"),
+                                                             allow_any, max_depth, depth + 1)
                                  : std::nullopt;
         if (!items)
             return std::nullopt;
@@ -2465,7 +2484,8 @@ decode_layout_state_shape(Decoder& decoder, const jsoncons::json& value, std::st
                           auto child =
                               shape_value
                                   ? decode_layout_state_shape(decoder, *shape_value,
-                                                              pointer_child(field_pointer, "shape"))
+                                                              pointer_child(field_pointer, "shape"),
+                                                              allow_any, max_depth, depth + 1)
                                   : std::nullopt;
                           if (!id || !required || !child)
                               return std::nullopt;
@@ -2480,13 +2500,116 @@ decode_layout_state_shape(Decoder& decoder, const jsoncons::json& value, std::st
         shape.fields = std::move(*fields);
     }
 
-    if (!layout_state_shape_valid(shape)) {
+    if (!layout_state_shape_valid(shape, allow_any, max_depth)) {
         decoder.error("compiled.layout_state_shape_invalid",
                       "Layout State Shape defaults or recursive members are invalid",
                       std::string(pointer));
         return std::nullopt;
     }
     return shape;
+}
+
+std::optional<LayoutHudContract>
+decode_layout_hud_contract(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
+{
+    if (!decoder.object(value, pointer, {"events", "fields"}))
+        return std::nullopt;
+    const auto* fields_value = decoder.member(value, "fields", pointer);
+    const auto* events_value = decoder.member(value, "events", pointer);
+    auto fields =
+        fields_value
+            ? decoder.array<LayoutHudFieldDefinition>(
+                  *fields_value, pointer_child(pointer, "fields"),
+                  [&](const jsoncons::json& field,
+                      const std::string& field_pointer) -> std::optional<LayoutHudFieldDefinition> {
+                      if (!decoder.object(field, field_pointer, {"id", "shape"}))
+                          return std::nullopt;
+                      const auto* id_value = decoder.member(field, "id", field_pointer);
+                      const auto* shape_value = decoder.member(field, "shape", field_pointer);
+                      auto id = id_value ? decoder.string(*id_value,
+                                                          pointer_child(field_pointer, "id"), true)
+                                         : std::nullopt;
+                      auto shape =
+                          shape_value
+                              ? decode_layout_state_shape(decoder, *shape_value,
+                                                          pointer_child(field_pointer, "shape"),
+                                                          true, max_hud_shape_depth, 1)
+                              : std::nullopt;
+                      if (!id || !shape)
+                          return std::nullopt;
+                      return LayoutHudFieldDefinition{std::move(*id), std::move(*shape)};
+                  })
+            : std::nullopt;
+    auto events =
+        events_value
+            ? decoder.array<LayoutHudEventDefinition>(
+                  *events_value, pointer_child(pointer, "events"),
+                  [&](const jsoncons::json& event,
+                      const std::string& event_pointer) -> std::optional<LayoutHudEventDefinition> {
+                      if (!decoder.object(event, event_pointer, {"fields", "id"}))
+                          return std::nullopt;
+                      const auto* id_value = decoder.member(event, "id", event_pointer);
+                      const auto* event_fields_value =
+                          decoder.member(event, "fields", event_pointer);
+                      auto id = id_value ? decoder.string(*id_value,
+                                                          pointer_child(event_pointer, "id"), true)
+                                         : std::nullopt;
+                      auto event_fields =
+                          event_fields_value
+                              ? decoder.array<LayoutHudEventFieldDefinition>(
+                                    *event_fields_value, pointer_child(event_pointer, "fields"),
+                                    [&](const jsoncons::json& field,
+                                        const std::string& field_pointer)
+                                        -> std::optional<LayoutHudEventFieldDefinition> {
+                                        if (!decoder.object(field, field_pointer,
+                                                            {"id", "required", "shape"}))
+                                            return std::nullopt;
+                                        const auto* fid_value =
+                                            decoder.member(field, "id", field_pointer);
+                                        const auto* required_value =
+                                            decoder.member(field, "required", field_pointer);
+                                        const auto* fshape_value =
+                                            decoder.member(field, "shape", field_pointer);
+                                        auto fid =
+                                            fid_value
+                                                ? decoder.string(*fid_value,
+                                                                 pointer_child(field_pointer, "id"),
+                                                                 true)
+                                                : std::nullopt;
+                                        auto required =
+                                            required_value
+                                                ? decoder.boolean(
+                                                      *required_value,
+                                                      pointer_child(field_pointer, "required"))
+                                                : std::nullopt;
+                                        auto fshape =
+                                            fshape_value
+                                                ? decode_layout_state_shape(
+                                                      decoder, *fshape_value,
+                                                      pointer_child(field_pointer, "shape"), true,
+                                                      max_hud_shape_depth, 1)
+                                                : std::nullopt;
+                                        if (!fid || !required || !fshape)
+                                            return std::nullopt;
+                                        return LayoutHudEventFieldDefinition{
+                                            std::move(*fid), *required, std::move(*fshape)};
+                                    })
+                              : std::nullopt;
+                      if (!id || !event_fields)
+                          return std::nullopt;
+                      return LayoutHudEventDefinition{std::move(*id), std::move(*event_fields)};
+                  })
+            : std::nullopt;
+    if (!fields || !events)
+        return std::nullopt;
+    LayoutHudContract hud{std::move(*fields), std::move(*events)};
+    Diagnostics diagnostics;
+    if (!layout_hud_contract_valid(hud, &diagnostics, pointer)) {
+        for (const auto& issue : diagnostics)
+            decoder.error(issue.code, issue.message, issue.source_path);
+        return std::nullopt;
+    }
+    return hud;
 }
 
 std::optional<LayoutResource> decode_layout(Decoder& decoder, const jsoncons::json& value,
@@ -2546,8 +2669,9 @@ std::optional<LayoutResource> decode_layout(Decoder& decoder, const jsoncons::js
     }
     std::optional<LayoutContract> contract = LayoutContract{};
     if (contract_value && decoder.object(*contract_value, pointer_child(pointer, "contract"),
-                                         {"inputs", "signals", "state"})) {
+                                         {"hud", "inputs", "signals", "state"})) {
         const auto contract_pointer = pointer_child(pointer, "contract");
+        const auto* hud_value = decoder.member(*contract_value, "hud", contract_pointer);
         const auto* inputs_value = decoder.member(*contract_value, "inputs", contract_pointer);
         const auto* signals_value = decoder.member(*contract_value, "signals", contract_pointer);
         const auto* state_value = decoder.member(*contract_value, "state", contract_pointer);
@@ -2682,8 +2806,16 @@ std::optional<LayoutResource> decode_layout(Decoder& decoder, const jsoncons::js
                                               pointer_child(contract_pointer, "state"));
             state_ok = state.has_value();
         }
-        if (inputs && signals && state_ok)
-            contract = LayoutContract{std::move(*inputs), std::move(*signals), std::move(state)};
+        std::optional<LayoutHudContract> hud;
+        bool hud_ok = hud_value != nullptr;
+        if (hud_value && !hud_value->is_null()) {
+            hud = decode_layout_hud_contract(decoder, *hud_value,
+                                             pointer_child(contract_pointer, "hud"));
+            hud_ok = hud.has_value();
+        }
+        if (inputs && signals && state_ok && hud_ok)
+            contract = LayoutContract{std::move(*inputs), std::move(*signals), std::move(state),
+                                      std::move(hud)};
     }
     auto rml = rml_value ? decode_layout_source(decoder, *rml_value, pointer_child(pointer, "rml"))
                          : std::nullopt;

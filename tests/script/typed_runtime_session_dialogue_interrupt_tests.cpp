@@ -566,7 +566,8 @@ TEST_CASE("Coexisting Layout Signals route into Line Interrupts and dismiss only
           "inputs":[],
           "signals":[{"id":"present_evidence","fields":[
             {"id":"item","type":"string","required":true,"nullable":false}]}],
-          "state":null
+          "state":null,
+          "hud":null
         })json");
         layouts.push_back(std::move(layout));
         dialogue["interrupts"][1]["sources"] = parse(

@@ -3537,6 +3537,7 @@ TEST_CASE("compiled Layout contract IDs allow snake_case without relaxing entity
                                                                {"nullable", false},
                                                                {"hasDefault", false},
                                                                {"defaultValue", nullptr}})}})})}})},
+        {"hud", nullptr},
     });
 
     auto result =
@@ -3555,6 +3556,166 @@ TEST_CASE("compiled Layout contract IDs allow snake_case without relaxing entity
     CHECK(decoded->contract.signals.front().fields.front().id.text() == "was_accepted");
     REQUIRE(decoded->contract.state);
     CHECK(decoded->contract.state->fields.front().id == "saved_count");
+}
+
+TEST_CASE("compiled Layout HUD contracts validate nested shapes, limits, bytes, and HUD-only any")
+{
+    using noveltea::core::LayoutStateShape;
+    using noveltea::core::LayoutStateShapeType;
+    using noveltea::core::persistable_value_logical_bytes;
+    using noveltea::core::persistable_value_matches;
+    using noveltea::core::PersistableValue;
+
+    // Parity with TypeScript persistableValueLogicalBytes.
+    CHECK(persistable_value_logical_bytes(PersistableValue{std::monostate{}}) == 1);
+    CHECK(persistable_value_logical_bytes(PersistableValue{true}) == 1);
+    CHECK(persistable_value_logical_bytes(PersistableValue{std::int64_t{42}}) == 8);
+    CHECK(persistable_value_logical_bytes(PersistableValue{std::string{"h\xc3\xa9"}}) == 7);
+    CHECK(persistable_value_logical_bytes(PersistableValue{PersistableValue::Array{
+              PersistableValue{std::monostate{}}, PersistableValue{true}}}) == 6);
+    CHECK(persistable_value_logical_bytes(PersistableValue{
+              PersistableValue::Object{{"a", PersistableValue{std::int64_t{1}}}}}) == 17);
+
+    // Non-HUD shapes reject `any`.
+    LayoutStateShape any_shape{.type = LayoutStateShapeType::Any, .nullable = false};
+    CHECK_FALSE(noveltea::core::layout_state_shape_valid(any_shape));
+    CHECK(noveltea::core::layout_state_shape_valid(any_shape, true,
+                                                   noveltea::core::max_hud_shape_depth));
+    CHECK(persistable_value_matches(any_shape, PersistableValue{std::string{"ok"}}, true,
+                                    noveltea::core::max_hud_shape_depth));
+    CHECK_FALSE(persistable_value_matches(any_shape, PersistableValue{std::monostate{}}, true,
+                                          noveltea::core::max_hud_shape_depth));
+    CHECK_FALSE(persistable_value_matches(
+        any_shape, PersistableValue{std::numeric_limits<double>::quiet_NaN()}, true,
+        noveltea::core::max_hud_shape_depth));
+
+    auto make_nested = [](std::size_t depth) {
+        jsoncons::json shape = jsoncons::json::object({{"type", "integer"},
+                                                       {"nullable", false},
+                                                       {"hasDefault", false},
+                                                       {"defaultValue", nullptr}});
+        jsoncons::json value{0};
+        for (std::size_t i = 1; i < depth; ++i) {
+            shape = jsoncons::json::object({{"type", "array"},
+                                            {"nullable", false},
+                                            {"hasDefault", false},
+                                            {"defaultValue", nullptr},
+                                            {"items", shape}});
+            value = jsoncons::json::array({value});
+        }
+        shape["hasDefault"] = true;
+        shape["defaultValue"] = value;
+        return shape;
+    };
+
+    auto document = fixture("resources");
+    auto* layout = path_member(document, {"resources", "layouts", "0"});
+    REQUIRE(layout != nullptr);
+    auto* title_layout = path_member(document, {"settings", "systemLayouts", "0", "layout"});
+    REQUIRE(title_layout != nullptr);
+    *title_layout = nullptr;
+
+    (*layout)["contract"] = jsoncons::json::object({
+        {"inputs", jsoncons::json::array()},
+        {"signals", jsoncons::json::array()},
+        {"state", nullptr},
+        {"hud",
+         jsoncons::json::object({
+             {"fields",
+              jsoncons::json::array(
+                  {jsoncons::json::object({{"id", "deep_ok"}, {"shape", make_nested(16)}}),
+                   jsoncons::json::object(
+                       {{"id", "payload"},
+                        {"shape", jsoncons::json::object(
+                                      {{"type", "any"},
+                                       {"nullable", true},
+                                       {"hasDefault", true},
+                                       {"defaultValue", jsoncons::json::object({{"k", 1}})}})}})})},
+             {"events", jsoncons::json::array({jsoncons::json::object(
+                            {{"id", "ping"},
+                             {"fields", jsoncons::json::array({jsoncons::json::object(
+                                            {{"id", "data"},
+                                             {"required", false},
+                                             {"shape", jsoncons::json::object(
+                                                           {{"type", "any"},
+                                                            {"nullable", true},
+                                                            {"hasDefault", false},
+                                                            {"defaultValue", nullptr}})}})})}})})},
+         })},
+    });
+    auto valid = noveltea::core::decode_compiled_project(document, "layout-hud-valid.json");
+    REQUIRE(valid);
+    const auto* decoded_layout = valid.value().find_layout(LayoutId::create("hud-assets").value());
+    REQUIRE(decoded_layout != nullptr);
+    REQUIRE(decoded_layout->contract.hud);
+    CHECK(decoded_layout->contract.hud->fields.size() == 2);
+    CHECK(decoded_layout->contract.hud->events.size() == 1);
+
+    SECTION("rejects any inside persisted contract.state")
+    {
+        auto bad = document;
+        (*path_member(bad, {"resources", "layouts", "0"}))["contract"]["state"] =
+            jsoncons::json::object(
+                {{"type", "array"},
+                 {"nullable", false},
+                 {"hasDefault", false},
+                 {"defaultValue", nullptr},
+                 {"items", jsoncons::json::object({{"type", "any"},
+                                                   {"nullable", false},
+                                                   {"hasDefault", false},
+                                                   {"defaultValue", nullptr}})}});
+        auto res = noveltea::core::decode_compiled_project(bad, "state-any.json");
+        REQUIRE_FALSE(res);
+        CHECK(has_code(res.error(), "compiled.layout_any_not_allowed"));
+    }
+
+    SECTION("rejects depth 17 in contract.hud")
+    {
+        auto bad = document;
+        (*path_member(bad, {"resources", "layouts",
+                            "0"}))["contract"]["hud"]["fields"][0]["shape"] = make_nested(17);
+        auto res = noveltea::core::decode_compiled_project(bad, "hud-depth-17.json");
+        REQUIRE_FALSE(res);
+    }
+
+    SECTION("rejects 65 fields and 65 events and oversized default snapshot")
+    {
+        auto bad = document;
+        auto& fields =
+            (*path_member(bad, {"resources", "layouts", "0"}))["contract"]["hud"]["fields"];
+        fields = jsoncons::json::array();
+        for (int i = 0; i < 65; ++i)
+            fields.push_back(
+                jsoncons::json::object({{"id", "f_" + std::to_string(i)},
+                                        {"shape", jsoncons::json::object({{"type", "integer"},
+                                                                          {"nullable", false},
+                                                                          {"hasDefault", true},
+                                                                          {"defaultValue", i}})}}));
+        CHECK_FALSE(noveltea::core::decode_compiled_project(bad, "hud-65-fields.json"));
+
+        auto bad_bytes = document;
+        (*path_member(bad_bytes, {"resources", "layouts", "0"}))["contract"]["hud"]["fields"] =
+            jsoncons::json::array({jsoncons::json::object(
+                {{"id", "blob"},
+                 {"shape", jsoncons::json::object({{"type", "string"},
+                                                   {"nullable", false},
+                                                   {"hasDefault", true},
+                                                   {"defaultValue", std::string(65537, 'x')}})}})});
+        auto res = noveltea::core::decode_compiled_project(bad_bytes, "hud-oversized.json");
+        REQUIRE_FALSE(res);
+        CHECK(has_code(res.error(), "layout.hud_snapshot_bytes_exceeded"));
+    }
+
+    SECTION("rejects contract.hud assigned to a System Layout Role")
+    {
+        auto bad = document;
+        auto* role = path_member(bad, {"settings", "systemLayouts", "0", "layout"});
+        REQUIRE(role != nullptr);
+        *role = jsoncons::json::object({{"kind", "layout"}, {"id", "hud-assets"}});
+        auto res = noveltea::core::decode_compiled_project(bad, "hud-system-role.json");
+        REQUIRE_FALSE(res);
+        CHECK(has_code(res.error(), "compiled_project.system_layout_custom_contract"));
+    }
 }
 
 TEST_CASE("compiled project public decoder rejects semantic linking failures")
@@ -3603,6 +3764,7 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
                                                                       {"defaultValue", "HUD"}})})},
             {"signals", jsoncons::json::array()},
             {"state", nullptr},
+            {"hud", nullptr},
         });
         auto result =
             noveltea::core::decode_compiled_project(document, "system-layout-contract.json");

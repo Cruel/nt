@@ -1931,7 +1931,8 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                                                            {{"type", "integer"},
                                                             {"nullable", false},
                                                             {"hasDefault", false},
-                                                            {"defaultValue", nullptr}})}})})}})}})},
+                                                            {"defaultValue", nullptr}})}})})}})},
+              {"hud", nullptr}})},
         {"sampleState", jsoncons::json::object(
                             {{"inputs", jsoncons::json::object({{"display_title", "Preview"}})}})},
         {"cursors", jsoncons::json::object({{"defaultCursor", "default"},
@@ -3387,7 +3388,8 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
             {"containsExecutableRmlLua", rml_lua},
             {"contract", jsoncons::json::object({{"inputs", jsoncons::json::array()},
                                                  {"signals", jsoncons::json::array()},
-                                                 {"state", nullptr}})},
+                                                 {"state", nullptr},
+                                                 {"hud", nullptr}})},
             {"scalePolicy", jsoncons::json::object({{"ui", "inherit"}, {"text", "inherit"}})},
         }));
     };

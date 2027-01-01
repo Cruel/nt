@@ -88,6 +88,8 @@ struct RuntimeMountedLayout {
     core::PresentationSnapshotRevision publication_revision =
         core::PresentationSnapshotRevision::from_number(0);
     std::optional<core::PresentationLayoutRoomGeometry> room_geometry;
+    std::optional<core::PersistableValue> hud_values = std::nullopt;
+    bool hud_connected = false;
 };
 
 struct RuntimeSystemLayoutDocumentBinding {

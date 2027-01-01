@@ -1,14 +1,17 @@
-import type { LayoutContractData, LayoutStateShapeData } from './project-schema/authoring-layouts';
+import type {
+  LayoutContractData,
+  LayoutHudShapeData,
+  LayoutStateShapeData,
+} from './project-schema/authoring-layouts';
 
-export function lowerLayoutStateShapeForWire(shape: LayoutStateShapeData): unknown {
+function lowerShapeForWire(shape: LayoutStateShapeData | LayoutHudShapeData): unknown {
   const common = {
     type: shape.type,
     nullable: shape.nullable,
     hasDefault: Object.prototype.hasOwnProperty.call(shape, 'defaultValue'),
     defaultValue: shape.defaultValue ?? null,
   };
-  if (shape.type === 'array')
-    return { ...common, items: lowerLayoutStateShapeForWire(shape.items) };
+  if (shape.type === 'array') return { ...common, items: lowerShapeForWire(shape.items) };
   if (shape.type === 'object')
     return {
       ...common,
@@ -17,10 +20,18 @@ export function lowerLayoutStateShapeForWire(shape: LayoutStateShapeData): unkno
         .map(([id, field]) => ({
           id,
           required: field.required,
-          shape: lowerLayoutStateShapeForWire(field.shape),
+          shape: lowerShapeForWire(field.shape),
         })),
     };
   return common;
+}
+
+export function lowerLayoutStateShapeForWire(shape: LayoutStateShapeData): unknown {
+  return lowerShapeForWire(shape);
+}
+
+export function lowerLayoutHudShapeForWire(shape: LayoutHudShapeData): unknown {
+  return lowerShapeForWire(shape);
 }
 
 export function lowerLayoutContractForWire(contract: LayoutContractData) {
@@ -48,5 +59,27 @@ export function lowerLayoutContractForWire(contract: LayoutContractData) {
           })),
       })),
     state: contract.state ? lowerLayoutStateShapeForWire(contract.state) : null,
+    hud: contract.hud
+      ? {
+          fields: Object.entries(contract.hud.fields)
+            .sort(([left], [right]) => left.localeCompare(right))
+            .map(([id, shape]) => ({
+              id,
+              shape: lowerLayoutHudShapeForWire(shape),
+            })),
+          events: Object.entries(contract.hud.events)
+            .sort(([left], [right]) => left.localeCompare(right))
+            .map(([id, event]) => ({
+              id,
+              fields: Object.entries(event.fields)
+                .sort(([left], [right]) => left.localeCompare(right))
+                .map(([fieldId, field]) => ({
+                  id: fieldId,
+                  required: field.required,
+                  shape: lowerLayoutHudShapeForWire(field.shape),
+                })),
+            })),
+        }
+      : null,
   };
 }

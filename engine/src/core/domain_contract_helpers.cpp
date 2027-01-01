@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <ranges>
 #include <string>
 #include <type_traits>
@@ -467,9 +468,58 @@ Result<PropertyOverride, Diagnostics> make_property_override(PropertyTargetRef t
         PropertyOverride(std::move(target), definition.id(), std::move(value)));
 }
 
-bool persistable_value_matches(const LayoutStateShape& shape,
-                               const PersistableValue& value) noexcept
+namespace {
+
+bool checked_add_bytes(std::size_t& total, std::size_t amount) noexcept
 {
+    if (total > std::numeric_limits<std::size_t>::max() - amount)
+        return false;
+    total += amount;
+    return true;
+}
+
+bool persistable_value_valid_impl(const PersistableValue& value, std::size_t max_depth,
+                                  std::size_t depth) noexcept
+{
+    if (max_depth != 0 && depth > max_depth)
+        return false;
+    if (std::holds_alternative<std::monostate>(value.value) ||
+        std::holds_alternative<bool>(value.value) ||
+        std::holds_alternative<std::int64_t>(value.value) ||
+        std::holds_alternative<std::string>(value.value))
+        return true;
+    if (const auto* number = std::get_if<double>(&value.value))
+        return std::isfinite(*number);
+    if (const auto* array = std::get_if<PersistableValue::Array>(&value.value)) {
+        for (const auto& item : *array) {
+            if (!persistable_value_valid_impl(item, max_depth, depth + 1))
+                return false;
+        }
+        return true;
+    }
+    if (const auto* object = std::get_if<PersistableValue::Object>(&value.value)) {
+        for (std::size_t index = 0; index < object->size(); ++index) {
+            const auto& [name, member] = (*object)[index];
+            if (name.empty())
+                return false;
+            for (std::size_t other = index + 1; other < object->size(); ++other) {
+                if ((*object)[other].first == name)
+                    return false;
+            }
+            if (!persistable_value_valid_impl(member, max_depth, depth + 1))
+                return false;
+        }
+        return true;
+    }
+    return false;
+}
+
+bool persistable_value_matches_impl(const LayoutStateShape& shape, const PersistableValue& value,
+                                    bool allow_any, std::size_t max_depth,
+                                    std::size_t depth) noexcept
+{
+    if (max_depth != 0 && depth > max_depth)
+        return false;
     if (std::holds_alternative<std::monostate>(value.value))
         return shape.nullable;
     switch (shape.type) {
@@ -483,12 +533,15 @@ bool persistable_value_matches(const LayoutStateShape& shape,
         return std::holds_alternative<std::int64_t>(value.value);
     case LayoutStateShapeType::String:
         return std::holds_alternative<std::string>(value.value);
+    case LayoutStateShapeType::Any:
+        return allow_any && persistable_value_valid_impl(value, max_depth, depth);
     case LayoutStateShapeType::Array: {
         const auto* array = std::get_if<PersistableValue::Array>(&value.value);
         if (!array || shape.items.size() != 1)
             return false;
         for (const auto& item : *array) {
-            if (!persistable_value_matches(shape.items.front(), item))
+            if (!persistable_value_matches_impl(shape.items.front(), item, allow_any, max_depth,
+                                                depth + 1))
                 return false;
         }
         return true;
@@ -510,7 +563,8 @@ bool persistable_value_matches(const LayoutStateShape& shape,
                     return candidate.id == name && candidate.shape.size() == 1;
                 });
             if (field == shape.fields.end() ||
-                !persistable_value_matches(field->shape.front(), member))
+                !persistable_value_matches_impl(field->shape.front(), member, allow_any, max_depth,
+                                                depth + 1))
                 return false;
         }
         for (const auto& field : shape.fields) {
@@ -528,13 +582,19 @@ bool persistable_value_matches(const LayoutStateShape& shape,
     return false;
 }
 
-bool layout_state_shape_valid(const LayoutStateShape& shape) noexcept
+bool layout_state_shape_valid_impl(const LayoutStateShape& shape, bool allow_any,
+                                   std::size_t max_depth, std::size_t depth) noexcept
 {
-    if (shape.default_value && !persistable_value_matches(shape, *shape.default_value))
+    if (max_depth != 0 && depth > max_depth)
+        return false;
+    if (shape.type == LayoutStateShapeType::Any && !allow_any)
+        return false;
+    if (shape.default_value &&
+        !persistable_value_matches_impl(shape, *shape.default_value, allow_any, max_depth, depth))
         return false;
     if (shape.type == LayoutStateShapeType::Array) {
         return shape.fields.empty() && shape.items.size() == 1 &&
-               layout_state_shape_valid(shape.items.front());
+               layout_state_shape_valid_impl(shape.items.front(), allow_any, max_depth, depth + 1);
     }
     if (shape.type == LayoutStateShapeType::Object) {
         if (!shape.items.empty())
@@ -542,7 +602,8 @@ bool layout_state_shape_valid(const LayoutStateShape& shape) noexcept
         for (std::size_t index = 0; index < shape.fields.size(); ++index) {
             if (!valid_strong_id(shape.fields[index].id, StrongIdSyntax::KebabOrSnakeCase) ||
                 shape.fields[index].shape.size() != 1 ||
-                !layout_state_shape_valid(shape.fields[index].shape.front()))
+                !layout_state_shape_valid_impl(shape.fields[index].shape.front(), allow_any,
+                                               max_depth, depth + 1))
                 return false;
             for (std::size_t other = index + 1; other < shape.fields.size(); ++other) {
                 if (shape.fields[index].id == shape.fields[other].id)
@@ -552,6 +613,243 @@ bool layout_state_shape_valid(const LayoutStateShape& shape) noexcept
         return true;
     }
     return shape.items.empty() && shape.fields.empty();
+}
+
+void push_hud_diag(Diagnostics* diagnostics, std::string_view code, std::string message,
+                   std::string path)
+{
+    if (diagnostics)
+        diagnostics->push_back(Diagnostic{
+            .code = std::string(code),
+            .message = std::move(message),
+            .source_path = std::move(path),
+        });
+}
+
+bool validate_hud_shape_diag(const LayoutStateShape& shape, std::size_t depth,
+                             const std::string& path, Diagnostics* diagnostics)
+{
+    if (depth > max_hud_shape_depth) {
+        push_hud_diag(diagnostics, "layout.hud_shape_depth_exceeded",
+                      "HUD shape nesting exceeds the maximum depth of 16.", path);
+        return false;
+    }
+    if (shape.type == LayoutStateShapeType::Array) {
+        if (!shape.fields.empty() || shape.items.size() != 1) {
+            push_hud_diag(diagnostics, "layout.hud_invalid_shape",
+                          "Array HUD shape requires exactly one items shape and no fields.", path);
+            return false;
+        }
+        if (!validate_hud_shape_diag(shape.items.front(), depth + 1, path + "/items", diagnostics))
+            return false;
+    } else if (shape.type == LayoutStateShapeType::Object) {
+        if (!shape.items.empty()) {
+            push_hud_diag(diagnostics, "layout.hud_invalid_shape",
+                          "Object HUD shape must not declare items.", path);
+            return false;
+        }
+        for (std::size_t index = 0; index < shape.fields.size(); ++index) {
+            const auto& field = shape.fields[index];
+            const auto field_path = path + "/fields/" + field.id;
+            if (!valid_strong_id(field.id, StrongIdSyntax::KebabOrSnakeCase)) {
+                push_hud_diag(diagnostics, "layout.hud_invalid_id",
+                              "HUD object field ID must use valid contract identifier syntax.",
+                              field_path);
+                return false;
+            }
+            for (std::size_t other = index + 1; other < shape.fields.size(); ++other) {
+                if (shape.fields[other].id == field.id) {
+                    push_hud_diag(diagnostics, "layout.hud_duplicate_id",
+                                  "Duplicate HUD object field ID '" + field.id + "'.", field_path);
+                    return false;
+                }
+            }
+            if (field.shape.size() != 1 ||
+                !validate_hud_shape_diag(field.shape.front(), depth + 1, field_path + "/shape",
+                                         diagnostics))
+                return false;
+        }
+    } else if (!shape.items.empty() || !shape.fields.empty()) {
+        push_hud_diag(diagnostics, "layout.hud_invalid_shape",
+                      "Scalar or 'any' HUD shape must not declare items or fields.", path);
+        return false;
+    }
+    if (shape.default_value && !persistable_value_matches_impl(shape, *shape.default_value, true,
+                                                               max_hud_shape_depth, depth)) {
+        push_hud_diag(diagnostics, "layout.hud_invalid_default",
+                      "HUD defaultValue must match its declared shape, nullability, required "
+                      "fields, and depth limit of 16.",
+                      path + "/defaultValue");
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+bool persistable_value_valid(const PersistableValue& value, std::size_t max_depth) noexcept
+{
+    return persistable_value_valid_impl(value, max_depth, 1);
+}
+
+std::optional<std::size_t> persistable_value_logical_bytes(const PersistableValue& value) noexcept
+{
+    if (std::holds_alternative<std::monostate>(value.value) ||
+        std::holds_alternative<bool>(value.value))
+        return std::size_t{1};
+    if (std::holds_alternative<std::int64_t>(value.value) ||
+        std::holds_alternative<double>(value.value))
+        return std::size_t{8};
+    if (const auto* text = std::get_if<std::string>(&value.value)) {
+        std::size_t total = 4;
+        if (!checked_add_bytes(total, text->size()))
+            return std::nullopt;
+        return total;
+    }
+    if (const auto* array = std::get_if<PersistableValue::Array>(&value.value)) {
+        std::size_t total = 4;
+        for (const auto& item : *array) {
+            const auto item_bytes = persistable_value_logical_bytes(item);
+            if (!item_bytes || !checked_add_bytes(total, *item_bytes))
+                return std::nullopt;
+        }
+        return total;
+    }
+    if (const auto* object = std::get_if<PersistableValue::Object>(&value.value)) {
+        std::size_t total = 4;
+        for (const auto& [key, member] : *object) {
+            if (!checked_add_bytes(total, 4) || !checked_add_bytes(total, key.size()))
+                return std::nullopt;
+            const auto member_bytes = persistable_value_logical_bytes(member);
+            if (!member_bytes || !checked_add_bytes(total, *member_bytes))
+                return std::nullopt;
+        }
+        return total;
+    }
+    return std::nullopt;
+}
+
+bool persistable_value_matches(const LayoutStateShape& shape, const PersistableValue& value,
+                               bool allow_any, std::size_t max_depth) noexcept
+{
+    return persistable_value_matches_impl(shape, value, allow_any, max_depth, 1);
+}
+
+bool layout_state_shape_valid(const LayoutStateShape& shape, bool allow_any,
+                              std::size_t max_depth) noexcept
+{
+    return layout_state_shape_valid_impl(shape, allow_any, max_depth, 1);
+}
+
+bool layout_hud_contract_valid(const LayoutHudContract& hud, Diagnostics* diagnostics,
+                               std::string_view path)
+{
+    const std::string base(path);
+    bool valid = true;
+    if (hud.fields.size() > max_hud_contract_fields) {
+        push_hud_diag(diagnostics, "layout.hud_field_limit_exceeded",
+                      "HUD contract may declare at most 64 fields.", base + "/fields");
+        valid = false;
+    }
+    if (hud.events.size() > max_hud_contract_events) {
+        push_hud_diag(diagnostics, "layout.hud_event_limit_exceeded",
+                      "HUD contract may declare at most 64 events.", base + "/events");
+        valid = false;
+    }
+    PersistableValue::Object default_snapshot;
+    default_snapshot.reserve(hud.fields.size());
+    for (std::size_t index = 0; index < hud.fields.size(); ++index) {
+        const auto& field = hud.fields[index];
+        const auto field_path = base + "/fields/" + field.id;
+        if (!valid_strong_id(field.id, StrongIdSyntax::KebabOrSnakeCase)) {
+            push_hud_diag(diagnostics, "layout.hud_invalid_id",
+                          "HUD field ID must use valid contract identifier syntax.", field_path);
+            valid = false;
+            continue;
+        }
+        bool duplicate = false;
+        for (std::size_t other = 0; other < index; ++other) {
+            if (hud.fields[other].id == field.id) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (duplicate) {
+            push_hud_diag(diagnostics, "layout.hud_duplicate_id",
+                          "Duplicate HUD field ID '" + field.id + "'.", field_path);
+            valid = false;
+            continue;
+        }
+        if (!field.shape.default_value) {
+            push_hud_diag(diagnostics, "layout.hud_missing_default",
+                          "HUD field '" + field.id + "' requires a defaultValue.",
+                          field_path + "/defaultValue");
+            valid = false;
+        }
+        if (!validate_hud_shape_diag(field.shape, 1, field_path, diagnostics)) {
+            valid = false;
+            continue;
+        }
+        if (field.shape.default_value)
+            default_snapshot.emplace_back(field.id, *field.shape.default_value);
+    }
+    if (const auto bytes = persistable_value_logical_bytes(PersistableValue{default_snapshot});
+        !bytes || *bytes > max_hud_snapshot_bytes) {
+        push_hud_diag(diagnostics, "layout.hud_snapshot_bytes_exceeded",
+                      "HUD contract defaults exceed the 64 KiB logical byte limit.",
+                      base + "/fields");
+        valid = false;
+    }
+    for (std::size_t index = 0; index < hud.events.size(); ++index) {
+        const auto& event = hud.events[index];
+        const auto event_path = base + "/events/" + event.id;
+        if (!valid_strong_id(event.id, StrongIdSyntax::KebabOrSnakeCase)) {
+            push_hud_diag(diagnostics, "layout.hud_invalid_id",
+                          "HUD event ID must use valid contract identifier syntax.", event_path);
+            valid = false;
+            continue;
+        }
+        bool duplicate = false;
+        for (std::size_t other = 0; other < index; ++other) {
+            if (hud.events[other].id == event.id) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (duplicate) {
+            push_hud_diag(diagnostics, "layout.hud_duplicate_id",
+                          "Duplicate HUD event ID '" + event.id + "'.", event_path);
+            valid = false;
+            continue;
+        }
+        for (std::size_t field_index = 0; field_index < event.fields.size(); ++field_index) {
+            const auto& field = event.fields[field_index];
+            const auto field_path = event_path + "/fields/" + field.id;
+            if (!valid_strong_id(field.id, StrongIdSyntax::KebabOrSnakeCase)) {
+                push_hud_diag(diagnostics, "layout.hud_invalid_id",
+                              "HUD event field ID must use valid contract identifier syntax.",
+                              field_path);
+                valid = false;
+                continue;
+            }
+            bool duplicate_field = false;
+            for (std::size_t other = 0; other < field_index; ++other) {
+                if (event.fields[other].id == field.id) {
+                    duplicate_field = true;
+                    break;
+                }
+            }
+            if (duplicate_field) {
+                push_hud_diag(diagnostics, "layout.hud_duplicate_id",
+                              "Duplicate HUD event field ID '" + field.id + "'.", field_path);
+                valid = false;
+                continue;
+            }
+            if (!validate_hud_shape_diag(field.shape, 1, field_path + "/shape", diagnostics))
+                valid = false;
+        }
+    }
+    return valid;
 }
 
 bool layout_contract_value_matches(const LayoutContractValueShape& shape,

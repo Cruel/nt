@@ -3335,13 +3335,11 @@ private:
             const auto layout =
                 std::find_if(m_input.layouts.begin(), m_input.layouts.end(),
                              [&](const LayoutResource& value) { return value.id == layout_id; });
-            if (layout != m_input.layouts.end() &&
-                (!layout->contract.inputs.empty() || !layout->contract.signals.empty() ||
-                 layout->contract.state.has_value()))
+            if (layout != m_input.layouts.end() && layout->contract.has_entries())
                 error("compiled_project.system_layout_custom_contract",
                       "System Layout Roles use fixed engine contracts; project Layouts assigned to "
-                      "a System Layout Role must not declare custom inputs, signals, or State "
-                      "Shapes.",
+                      "a System Layout Role must not declare custom inputs, signals, State Shapes, "
+                      "or HUD contracts.",
                       path);
         }
         if (m_input.settings.title_screen.title_image)
@@ -3662,6 +3660,14 @@ private:
                 error("compiled_project.invalid_layout_state_shape",
                       "Layout State Shape defaults and recursive members must be valid.",
                       path + "/contract/state");
+            if (layout.contract.hud) {
+                Diagnostics hud_diagnostics;
+                if (!layout_hud_contract_valid(*layout.contract.hud, &hud_diagnostics,
+                                               path + "/contract/hud")) {
+                    for (const auto& issue : hud_diagnostics)
+                        error(issue.code, issue.message, issue.source_path);
+                }
+            }
             std::unordered_set<LayoutSignalId> signal_ids;
             for (std::size_t signal_index = 0; signal_index < layout.contract.signals.size();
                  ++signal_index) {
@@ -7281,9 +7287,7 @@ private:
                     std::ranges::find_if(m_input.layouts, [&](const auto& candidate) {
                         return candidate.id == *value.layout;
                     });
-                if (layout != m_input.layouts.end() &&
-                    (!layout->contract.inputs.empty() || !layout->contract.signals.empty() ||
-                     layout->contract.state))
+                if (layout != m_input.layouts.end() && layout->contract.has_entries())
                     error("compiled_project.dialogue_layout_custom_contract",
                           "Dialogue Layout overrides use the fixed Dialogue Layout contract.",
                           path + "/layout");

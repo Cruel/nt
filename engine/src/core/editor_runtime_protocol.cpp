@@ -410,9 +410,10 @@ std::optional<Id> preview_layout_contract_id(const jsoncons::json& value, Diagno
 std::optional<LayoutStateShape>
 preview_layout_state_shape(const jsoncons::json& value, Diagnostics& diagnostics,
                            std::string_view path, const EditorRuntimeProtocolLimits& limits,
-                           std::size_t depth = 0)
+                           bool allow_any = false, std::size_t max_depth = 64,
+                           std::size_t depth = 1)
 {
-    if (depth > 64) {
+    if (depth > max_depth) {
         diagnostics.push_back(error("editor_preview.state_shape_depth_limit",
                                     "Layout State Shape exceeds the nesting limit.",
                                     std::string(path)));
@@ -445,7 +446,16 @@ preview_layout_state_shape(const jsoncons::json& value, Diagnostics& diagnostics
         shape.type = LayoutStateShapeType::Number;
     else if (type == "string")
         shape.type = LayoutStateShapeType::String;
-    else if (type == "array")
+    else if (type == "any") {
+        if (!allow_any) {
+            diagnostics.push_back(
+                error("editor_preview.layout_any_not_allowed",
+                      "Type 'any' is permitted only inside Layout contract.hud declarations.",
+                      std::string(path) + "/type"));
+            return std::nullopt;
+        }
+        shape.type = LayoutStateShapeType::Any;
+    } else if (type == "array")
         shape.type = LayoutStateShapeType::Array;
     else if (type == "object")
         shape.type = LayoutStateShapeType::Object;
@@ -459,7 +469,7 @@ preview_layout_state_shape(const jsoncons::json& value, Diagnostics& diagnostics
     const bool has_default = *has_default_opt;
     if (has_default) {
         auto decoded = preview_persistable_value(
-            *default_value, diagnostics, std::string(path) + "/defaultValue", limits, depth + 1);
+            *default_value, diagnostics, std::string(path) + "/defaultValue", limits, depth);
         if (!decoded)
             return std::nullopt;
         shape.default_value = std::move(*decoded);
@@ -482,7 +492,7 @@ preview_layout_state_shape(const jsoncons::json& value, Diagnostics& diagnostics
             return std::nullopt;
         }
         auto item = preview_layout_state_shape(*items, diagnostics, std::string(path) + "/items",
-                                               limits, depth + 1);
+                                               limits, allow_any, max_depth, depth + 1);
         if (!item)
             return std::nullopt;
         shape.items.push_back(std::move(*item));
@@ -525,8 +535,9 @@ preview_layout_state_shape(const jsoncons::json& value, Diagnostics& diagnostics
                                             field_path + "/id"));
                 return std::nullopt;
             }
-            auto child = preview_layout_state_shape(*child_value, diagnostics,
-                                                    field_path + "/shape", limits, depth + 1);
+            auto child =
+                preview_layout_state_shape(*child_value, diagnostics, field_path + "/shape", limits,
+                                           allow_any, max_depth, depth + 1);
             if (!child)
                 return std::nullopt;
             shape.fields.push_back(
@@ -536,13 +547,135 @@ preview_layout_state_shape(const jsoncons::json& value, Diagnostics& diagnostics
         exact_fields(value, {"defaultValue", "hasDefault", "nullable", "type"}, diagnostics, path);
     }
 
-    if (!layout_state_shape_valid(shape)) {
+    if (!layout_state_shape_valid(shape, allow_any, allow_any ? max_depth : 0)) {
         diagnostics.push_back(error("editor_preview.invalid_layout_state_shape",
                                     "Layout State Shape is internally inconsistent.",
                                     std::string(path)));
         return std::nullopt;
     }
     return shape;
+}
+
+std::optional<LayoutHudContract>
+preview_layout_hud_contract(const jsoncons::json& value, Diagnostics& diagnostics,
+                            std::string_view path, const EditorRuntimeProtocolLimits& limits)
+{
+    if (!value.is_object()) {
+        diagnostics.push_back(error("editor_preview.wrong_type",
+                                    "Layout HUD contract must be an object.", std::string(path)));
+        return std::nullopt;
+    }
+    exact_fields(value, {"events", "fields"}, diagnostics, path);
+    const auto* fields_value = json_access::member(value, "fields");
+    const auto* events_value = json_access::member(value, "events");
+    if (fields_value == nullptr || !fields_value->is_array() || events_value == nullptr ||
+        !events_value->is_array()) {
+        diagnostics.push_back(error("editor_preview.layout_hud_contract_required",
+                                    "Layout HUD contract requires fields and events arrays.",
+                                    std::string(path)));
+        return std::nullopt;
+    }
+    LayoutHudContract hud;
+    std::set<std::string> field_ids;
+    for (std::size_t index = 0; index < fields_value->size(); ++index) {
+        const auto* entry = json_access::element(*fields_value, index);
+        const auto field_path = std::string(path) + "/fields/" + std::to_string(index);
+        if (entry == nullptr || !entry->is_object()) {
+            diagnostics.push_back(error("editor_preview.wrong_type",
+                                        "Layout HUD field must be an object.", field_path));
+            return std::nullopt;
+        }
+        exact_fields(*entry, {"id", "shape"}, diagnostics, field_path);
+        const auto id = json_access::member_as<std::string>(*entry, "id");
+        const auto* shape_value = json_access::member(*entry, "shape");
+        if (!id || shape_value == nullptr) {
+            diagnostics.push_back(error("editor_preview.layout_hud_field_required",
+                                        "Layout HUD field requires id and shape.", field_path));
+            return std::nullopt;
+        }
+        if (!valid_strong_id(*id, StrongIdSyntax::KebabOrSnakeCase) ||
+            !field_ids.insert(*id).second) {
+            diagnostics.push_back(error("editor_preview.invalid_layout_contract_id",
+                                        "Layout HUD field ID is invalid or duplicated.",
+                                        field_path + "/id"));
+            return std::nullopt;
+        }
+        auto shape = preview_layout_state_shape(*shape_value, diagnostics, field_path + "/shape",
+                                                limits, true, max_hud_shape_depth, 1);
+        if (!shape)
+            return std::nullopt;
+        hud.fields.push_back(LayoutHudFieldDefinition{*id, std::move(*shape)});
+    }
+    std::set<std::string> event_ids;
+    for (std::size_t index = 0; index < events_value->size(); ++index) {
+        const auto* entry = json_access::element(*events_value, index);
+        const auto event_path = std::string(path) + "/events/" + std::to_string(index);
+        if (entry == nullptr || !entry->is_object()) {
+            diagnostics.push_back(error("editor_preview.wrong_type",
+                                        "Layout HUD event must be an object.", event_path));
+            return std::nullopt;
+        }
+        exact_fields(*entry, {"fields", "id"}, diagnostics, event_path);
+        const auto id = json_access::member_as<std::string>(*entry, "id");
+        const auto* event_fields_value = json_access::member(*entry, "fields");
+        if (!id || event_fields_value == nullptr || !event_fields_value->is_array()) {
+            diagnostics.push_back(error("editor_preview.layout_hud_event_required",
+                                        "Layout HUD event requires id and fields.", event_path));
+            return std::nullopt;
+        }
+        if (!valid_strong_id(*id, StrongIdSyntax::KebabOrSnakeCase) ||
+            !event_ids.insert(*id).second) {
+            diagnostics.push_back(error("editor_preview.invalid_layout_contract_id",
+                                        "Layout HUD event ID is invalid or duplicated.",
+                                        event_path + "/id"));
+            return std::nullopt;
+        }
+        LayoutHudEventDefinition event{*id, {}};
+        std::set<std::string> event_field_ids;
+        for (std::size_t field_index = 0; field_index < event_fields_value->size(); ++field_index) {
+            const auto* field = json_access::element(*event_fields_value, field_index);
+            const auto field_path = event_path + "/fields/" + std::to_string(field_index);
+            if (field == nullptr || !field->is_object()) {
+                diagnostics.push_back(error("editor_preview.wrong_type",
+                                            "Layout HUD event field must be an object.",
+                                            field_path));
+                return std::nullopt;
+            }
+            exact_fields(*field, {"id", "required", "shape"}, diagnostics, field_path);
+            const auto fid = json_access::member_as<std::string>(*field, "id");
+            const auto required = json_access::member_as<bool>(*field, "required");
+            const auto* shape_value = json_access::member(*field, "shape");
+            if (!fid || !required || shape_value == nullptr) {
+                diagnostics.push_back(error("editor_preview.layout_hud_event_field_required",
+                                            "Layout HUD event field requires id, required, and "
+                                            "shape.",
+                                            field_path));
+                return std::nullopt;
+            }
+            if (!valid_strong_id(*fid, StrongIdSyntax::KebabOrSnakeCase) ||
+                !event_field_ids.insert(*fid).second) {
+                diagnostics.push_back(error("editor_preview.invalid_layout_contract_id",
+                                            "Layout HUD event field ID is invalid or duplicated.",
+                                            field_path + "/id"));
+                return std::nullopt;
+            }
+            auto shape =
+                preview_layout_state_shape(*shape_value, diagnostics, field_path + "/shape", limits,
+                                           true, max_hud_shape_depth, 1);
+            if (!shape)
+                return std::nullopt;
+            event.fields.push_back(
+                LayoutHudEventFieldDefinition{*fid, *required, std::move(*shape)});
+        }
+        hud.events.push_back(std::move(event));
+    }
+    Diagnostics hud_diagnostics;
+    if (!layout_hud_contract_valid(hud, &hud_diagnostics, path)) {
+        for (const auto& issue : hud_diagnostics)
+            diagnostics.push_back(issue);
+        return std::nullopt;
+    }
+    return hud;
 }
 
 std::optional<LayoutContract> preview_layout_contract(const jsoncons::json& value,
@@ -556,15 +689,17 @@ std::optional<LayoutContract> preview_layout_contract(const jsoncons::json& valu
                                     std::string(path)));
         return std::nullopt;
     }
-    exact_fields(value, {"inputs", "signals", "state"}, diagnostics, path);
+    exact_fields(value, {"hud", "inputs", "signals", "state"}, diagnostics, path);
     const auto* inputs_value = json_access::member(value, "inputs");
     const auto* signals_value = json_access::member(value, "signals");
     const auto* state_value = json_access::member(value, "state");
+    const auto* hud_value = json_access::member(value, "hud");
     if (inputs_value == nullptr || !inputs_value->is_array() || signals_value == nullptr ||
-        !signals_value->is_array() || state_value == nullptr) {
-        diagnostics.push_back(error("editor_preview.layout_contract_required",
-                                    "Layout preview contract requires inputs, signals, and state.",
-                                    std::string(path)));
+        !signals_value->is_array() || state_value == nullptr || hud_value == nullptr) {
+        diagnostics.push_back(
+            error("editor_preview.layout_contract_required",
+                  "Layout preview contract requires inputs, signals, state, and hud.",
+                  std::string(path)));
         return std::nullopt;
     }
 
@@ -689,6 +824,13 @@ std::optional<LayoutContract> preview_layout_contract(const jsoncons::json& valu
             return std::nullopt;
         contract.state = std::move(*state);
     }
+    if (!hud_value->is_null()) {
+        auto hud = preview_layout_hud_contract(*hud_value, diagnostics, std::string(path) + "/hud",
+                                               limits);
+        if (!hud)
+            return std::nullopt;
+        contract.hud = std::move(*hud);
+    }
     return contract;
 }
 
@@ -773,6 +915,71 @@ bool resolve_layout_preview_samples(const jsoncons::json& sample_state,
         result.preview_state = std::move(*value);
     } else if (contract.state && contract.state->default_value) {
         result.preview_state = *contract.state->default_value;
+    }
+    const auto* hud_value = json_access::member(sample_state, "hud");
+    if (hud_value != nullptr) {
+        if (!contract.hud) {
+            diagnostics.push_back(error("editor_preview.layout_hud_sample_undeclared",
+                                        "sampleState.hud requires a declared contract.hud.",
+                                        "/sampleState/hud"));
+            return false;
+        }
+        if (!hud_value->is_object()) {
+            diagnostics.push_back(error("editor_preview.wrong_type",
+                                        "sampleState.hud must be an object.", "/sampleState/hud"));
+            return false;
+        }
+        PersistableValue::Object resolved_hud;
+        for (const auto& entry : hud_value->object_range()) {
+            const auto& name = entry.key();
+            const auto known =
+                std::find_if(contract.hud->fields.begin(), contract.hud->fields.end(),
+                             [&](const auto& field) { return field.id == name; });
+            if (known == contract.hud->fields.end()) {
+                diagnostics.push_back(
+                    error("editor_preview.layout_hud_sample_unknown",
+                          "sampleState.hud contains undeclared field '" + name + "'.",
+                          "/sampleState/hud/" + name));
+                return false;
+            }
+        }
+        for (const auto& field : contract.hud->fields) {
+            const auto* sample = json_access::member(*hud_value, field.id);
+            if (sample != nullptr) {
+                auto value = preview_persistable_value(*sample, diagnostics,
+                                                       "/sampleState/hud/" + field.id, limits, 1);
+                if (!value ||
+                    !persistable_value_matches(field.shape, *value, true, max_hud_shape_depth)) {
+                    diagnostics.push_back(
+                        error("editor_preview.layout_hud_sample_type",
+                              "sampleState.hud." + field.id +
+                                  " does not match its declared HUD field shape or depth limit.",
+                              "/sampleState/hud/" + field.id));
+                    return false;
+                }
+                resolved_hud.emplace_back(field.id, std::move(*value));
+            } else if (field.shape.default_value) {
+                resolved_hud.emplace_back(field.id, *field.shape.default_value);
+            }
+        }
+        PersistableValue snapshot{std::move(resolved_hud)};
+        const auto bytes = persistable_value_logical_bytes(snapshot);
+        if (!bytes || *bytes > max_hud_snapshot_bytes) {
+            diagnostics.push_back(
+                error("editor_preview.layout_hud_sample_bytes_exceeded",
+                      "Resolved HUD preview snapshot exceeds the 64 KiB logical byte limit.",
+                      "/sampleState/hud"));
+            return false;
+        }
+        result.preview_hud = std::move(snapshot);
+    } else if (contract.hud) {
+        PersistableValue::Object defaults;
+        defaults.reserve(contract.hud->fields.size());
+        for (const auto& field : contract.hud->fields) {
+            if (field.shape.default_value)
+                defaults.emplace_back(field.id, *field.shape.default_value);
+        }
+        result.preview_hud = PersistableValue{std::move(defaults)};
     }
     return true;
 }
@@ -7321,6 +7528,15 @@ decode_editor_room_preview_document_text(std::string_view data_text,
                             }
                             if (decoded.contract.state)
                                 decoded.preview_state = decoded.contract.state->default_value;
+                            if (decoded.contract.hud) {
+                                PersistableValue::Object defaults;
+                                defaults.reserve(decoded.contract.hud->fields.size());
+                                for (const auto& field : decoded.contract.hud->fields) {
+                                    if (field.shape.default_value)
+                                        defaults.emplace_back(field.id, *field.shape.default_value);
+                                }
+                                decoded.preview_hud = PersistableValue{std::move(defaults)};
+                            }
                             decoded.synthetic_semantic_mount = true;
                         }
                     }

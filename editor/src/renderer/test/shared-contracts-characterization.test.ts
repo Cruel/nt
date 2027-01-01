@@ -590,7 +590,7 @@ describe('shared contracts characterization', () => {
       scriptEnabled: true,
       containsDedicatedLuaSource: true,
       containsExecutableRmlLua: false,
-      contract: { inputs: [], signals: [], state: null },
+      contract: { inputs: [], signals: [], state: null, hud: null },
       scalePolicy: { ui: 'inherit', text: 'inherit' },
     };
 

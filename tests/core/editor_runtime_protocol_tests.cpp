@@ -919,7 +919,8 @@ TEST_CASE("focused Room decoder carries mounted Layout contracts with runtime de
                            {"state", jsoncons::json::object({{"type", "integer"},
                                                              {"nullable", false},
                                                              {"hasDefault", true},
-                                                             {"defaultValue", 0}})}})},
+                                                             {"defaultValue", 0}})},
+                           {"hud", nullptr}})},
          {"scalePolicy", jsoncons::json::object({{"ui", "ignore"}, {"text", "inherit"}})}})});
 
     auto result =
@@ -1225,7 +1226,8 @@ TEST_CASE("editor preview protocol decodes resolved documents and scalar tooling
   "state": {
     "type":"object","nullable":false,"hasDefault":true,"defaultValue":{"saved_count":0},
     "fields":[{"id":"saved_count","required":true,"shape":{"type":"integer","nullable":false,"hasDefault":false,"defaultValue":null}}]
-  }
+  },
+  "hud": null
 })json")
                                      .value();
     const jsoncons::json layout = jsoncons::json::object(
@@ -1333,6 +1335,50 @@ TEST_CASE("editor preview protocol decodes resolved documents and scalar tooling
         CHECK_FALSE(rejected);
         if (!rejected)
             CHECK_FALSE(rejected.error().empty());
+    }
+
+    {
+        auto hud_layout = layout;
+        hud_layout["contract"]["hud"] = jsoncons::json::object({
+            {"fields", jsoncons::json::array({
+                           jsoncons::json::object(
+                               {{"id", "label"},
+                                {"shape", jsoncons::json::object({{"type", "string"},
+                                                                  {"nullable", false},
+                                                                  {"hasDefault", true},
+                                                                  {"defaultValue", "Default"}})}}),
+                           jsoncons::json::object(
+                               {{"id", "meta"},
+                                {"shape", jsoncons::json::object({{"type", "any"},
+                                                                  {"nullable", true},
+                                                                  {"hasDefault", true},
+                                                                  {"defaultValue", nullptr}})}}),
+                       })},
+            {"events", jsoncons::json::array()},
+        });
+        hud_layout["sampleState"]["hud"] =
+            jsoncons::json::object({{"meta", jsoncons::json::object({{"zoom", 2}})}});
+        auto hud_decoded = decode_editor_preview_document_text(
+            "layout-preview", noveltea::core::json_access::dump(hud_layout));
+        REQUIRE(hud_decoded);
+        const auto* preview = std::get_if<TypedEditorLayoutPreviewDocument>(&hud_decoded.value());
+        REQUIRE(preview != nullptr);
+        REQUIRE(preview->preview_hud);
+        const auto* obj = std::get_if<PersistableValue::Object>(&preview->preview_hud->value);
+        REQUIRE(obj != nullptr);
+        CHECK(obj->size() == 2);
+
+        // Rejects undeclared sampleState.hud field.
+        auto bad_hud = hud_layout;
+        bad_hud["sampleState"]["hud"]["unknown"] = 1;
+        CHECK_FALSE(decode_editor_preview_document_text(
+            "layout-preview", noveltea::core::json_access::dump(bad_hud)));
+
+        // Rejects sampleState.hud when contract.hud is null.
+        auto undeclared = layout;
+        undeclared["sampleState"]["hud"] = jsoncons::json::object({{"label", "x"}});
+        CHECK_FALSE(decode_editor_preview_document_text(
+            "layout-preview", noveltea::core::json_access::dump(undeclared)));
     }
 
     auto shader = decode_editor_preview_document_text(

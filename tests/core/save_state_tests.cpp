@@ -1158,6 +1158,7 @@ TEST_CASE("Layout Mount bindings and signal connections survive save restore wit
                                               {"nullable", false},
                                               {"hasDefault", true},
                                               {"defaultValue", 1}})},
+            {"hud", nullptr},
         });
         layouts.push_back(std::move(contract_layout));
     });

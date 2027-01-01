@@ -472,11 +472,27 @@ Json layout_contract(const Json& source)
                                            {"required", field.at("required")}}));
         signals.push_back(Json::object({{"id", id}, {"fields", fields}}));
     }
+    Json hud = nullptr;
+    if (const auto raw_hud = optional(source, "hud"); !raw_hud.is_null() && raw_hud.is_object()) {
+        Json fields = Json::array(), events = Json::array();
+        for (const auto& [id, shape] : object(raw_hud, "fields").object_range())
+            fields.push_back(Json::object({{"id", id}, {"shape", state_shape(shape)}}));
+        for (const auto& [id, event] : object(raw_hud, "events").object_range()) {
+            Json event_fields = Json::array();
+            for (const auto& [field_id, field] : object(event, "fields").object_range())
+                event_fields.push_back(Json::object({{"id", field_id},
+                                                     {"required", field.at("required")},
+                                                     {"shape", state_shape(field.at("shape"))}}));
+            events.push_back(Json::object({{"id", id}, {"fields", std::move(event_fields)}}));
+        }
+        hud = Json::object({{"fields", std::move(fields)}, {"events", std::move(events)}});
+    }
     return Json::object(
         {{"inputs", inputs},
          {"signals", signals},
          {"state",
-          optional(source, "state").is_null() ? Json(nullptr) : state_shape(source.at("state"))}});
+          optional(source, "state").is_null() ? Json(nullptr) : state_shape(source.at("state"))},
+         {"hud", std::move(hud)}});
 }
 
 Json layouts(const Json& project, const NativeMessageProjection& messages)
@@ -506,7 +522,7 @@ Json layouts(const Json& project, const NativeMessageProjection& messages)
              {"mount", Json::object({{"defaultParent", optional(data.at("mount"), "defaultParent")},
                                      {"scopedStyles", data.at("mount").at("scopedStyles")}})}});
         if (!contract.at("inputs").empty() || !contract.at("signals").empty() ||
-            !contract.at("state").is_null())
+            !contract.at("state").is_null() || !contract.at("hud").is_null())
             entry["contract"] = contract;
         const auto rml_path = "/layouts/" + escape(id) + "/data/rml/sourceText";
         if (entry["rml"].at("kind") == "inline" && messages.rewritten_rml.contains(rml_path))

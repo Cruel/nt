@@ -913,7 +913,8 @@ export function validateDialogueData(
       layout &&
       (Object.keys(layout.contract.inputs).length ||
         Object.keys(layout.contract.signals).length ||
-        layout.contract.state)
+        layout.contract.state ||
+        layout.contract.hud)
     )
       diagnostics.push(
         diagnostic(

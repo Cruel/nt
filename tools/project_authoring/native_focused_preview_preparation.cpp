@@ -2917,7 +2917,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                   ? layout.at("contract")
                                   : Json(Json::object({{"inputs", Json::array()},
                                                        {"signals", Json::array()},
-                                                       {"state", nullptr}}))},
+                                                       {"state", nullptr},
+                                                       {"hud", nullptr}}))},
                  {"sampleState", interactive ? authored.at("sampleState") : Json(Json::object())},
                  {"environment", std::move(layout_environment)},
                  {"cursors", cursors},

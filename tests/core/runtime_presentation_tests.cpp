@@ -412,6 +412,7 @@ CompiledProject layout_contract_fixture()
                                           {"nullable", false},
                                           {"hasDefault", true},
                                           {"defaultValue", 1}})},
+        {"hud", nullptr},
     });
     auto incompatible_layout = contract_layout;
     incompatible_layout["id"] = "contract-layout-string";

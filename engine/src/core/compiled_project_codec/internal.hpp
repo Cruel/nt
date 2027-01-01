@@ -77,7 +77,9 @@ std::optional<SpeechBlipOverride> decode_speech_blip_override(Decoder&, const js
 ProjectInputActions decode_input_actions(Decoder&, const jsoncons::json&,
                                          const std::string& path = "");
 std::optional<LayoutStateShape> decode_layout_state_shape(Decoder&, const jsoncons::json&,
-                                                          std::string_view);
+                                                          std::string_view, bool allow_any = false,
+                                                          std::size_t max_depth = 0,
+                                                          std::size_t depth = 1);
 Transform decode_spatial_transform(Decoder&, const jsoncons::json&, const std::string&);
 std::optional<CompositionValue> decode_composition_value(Decoder&, const jsoncons::json&,
                                                          const std::string&);

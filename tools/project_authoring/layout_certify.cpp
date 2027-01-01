@@ -183,6 +183,38 @@ void certify(const std::filesystem::path& source)
                 has(state.snapshot.diagnostics, "/data/contract/state/defaultValue"),
             "Recursive State Shape rejects omitted required default fields");
 
+    // HUD contract supports recursive shapes and HUD-only `any`, rejects missing defaults and
+    // rejects `any` in persisted State Shapes.
+    auto hud_ok = layout->patch(
+        state.snapshot.working_revision,
+        {{RoomPatch::Operation::Remove, "/data/contract/inputs/broken", ""},
+         {RoomPatch::Operation::Remove, "/data/contract/state", ""},
+         {RoomPatch::Operation::Add, "/data/contract/hud",
+          R"({"fields":{"minimap":{"type":"object","nullable":false,"fields":{"meta":{"required":false,"shape":{"type":"any","nullable":true}}},"defaultValue":{"meta":{"x":1}}}},"events":{"ping":{"fields":{"data":{"required":false,"shape":{"type":"any","nullable":true}}}}}})"}});
+    if (!hud_ok.accepted || !hud_ok.snapshot.valid)
+        for (const auto& issue : hud_ok.snapshot.diagnostics)
+            std::cerr << "hud_ok: " << issue.path << ": " << issue.code << ": " << issue.message
+                      << '\n';
+    require(hud_ok.accepted && hud_ok.snapshot.valid,
+            "Valid contract.hud with HUD-only any passes native validation");
+
+    auto hud_missing_default =
+        layout->patch(hud_ok.snapshot.working_revision,
+                      {{RoomPatch::Operation::Add, "/data/contract/hud/fields/no_default",
+                        R"({"type":"integer","nullable":false})"}});
+    require(hud_missing_default.accepted && !hud_missing_default.snapshot.valid &&
+                has(hud_missing_default.snapshot.diagnostics,
+                    "/data/contract/hud/fields/no_default/defaultValue"),
+            "HUD field missing defaultValue fails at its field path");
+
+    auto state_any =
+        layout->patch(hud_missing_default.snapshot.working_revision,
+                      {{RoomPatch::Operation::Remove, "/data/contract/hud/fields/no_default", ""},
+                       {RoomPatch::Operation::Add, "/data/contract/state",
+                        R"({"type":"any","nullable":false})"}});
+    require(state_any.accepted && !state_any.snapshot.valid,
+            "Persisted State Shape rejects type any in native validation");
+
     auto malformed = Json::parse(layout->snapshot().source_json);
     malformed.at("data").at("lua")["sourceMode"] = "asset";
     auto rejected = validate_layout_source(

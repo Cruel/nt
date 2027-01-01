@@ -3387,8 +3387,66 @@ const compiledLayoutStateShapeSchema: z.ZodType<unknown> = z.lazy(() =>
     }),
   ]),
 );
+const compiledLayoutHudShapeTypeSchema = z.enum([
+  'boolean',
+  'integer',
+  'number',
+  'string',
+  'any',
+]);
+const compiledLayoutHudShapeSchema: z.ZodType<unknown> = z.lazy(() =>
+  z.discriminatedUnion('type', [
+    strict({
+      defaultValue: compiledLayoutPersistableValueSchema.nullable(),
+      hasDefault: z.boolean(),
+      nullable: z.boolean(),
+      type: compiledLayoutHudShapeTypeSchema,
+    }),
+    strict({
+      defaultValue: compiledLayoutPersistableValueSchema.nullable(),
+      hasDefault: z.boolean(),
+      items: compiledLayoutHudShapeSchema,
+      nullable: z.boolean(),
+      type: z.literal('array'),
+    }),
+    strict({
+      defaultValue: compiledLayoutPersistableValueSchema.nullable(),
+      fields: z.array(
+        strict({
+          id: layoutContractIdSchema,
+          required: z.boolean(),
+          shape: compiledLayoutHudShapeSchema,
+        }),
+      ),
+      hasDefault: z.boolean(),
+      nullable: z.boolean(),
+      type: z.literal('object'),
+    }),
+  ]),
+);
+const compiledLayoutHudContractSchema = strict({
+  events: z.array(
+    strict({
+      fields: z.array(
+        strict({
+          id: layoutContractIdSchema,
+          required: z.boolean(),
+          shape: compiledLayoutHudShapeSchema,
+        }),
+      ),
+      id: layoutContractIdSchema,
+    }),
+  ),
+  fields: z.array(
+    strict({
+      id: layoutContractIdSchema,
+      shape: compiledLayoutHudShapeSchema,
+    }),
+  ),
+});
 const layoutResourceSchema = strict({
   contract: strict({
+    hud: compiledLayoutHudContractSchema.nullable(),
     inputs: z.array(
       strict({
         defaultValue: runtimeValueSchema.nullable(),

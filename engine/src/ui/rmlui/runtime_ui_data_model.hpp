@@ -75,6 +75,8 @@ public:
     void set_gameplay_ui_hidden(bool hidden);
     void set_vn_playback_state(bool auto_active, bool skip_active, bool seen);
     void set_profile(const std::optional<RuntimeUiProfileValues>& values);
+    void set_hud(Rml::Context& context, const core::PersistableValue* values, bool connected);
+    void clear_hud(Rml::Context& context);
     void set_gameplay_notification(const std::string& typed_notification,
                                    const core::TypedRuntimeUIViewState* view);
     void set_shell(const core::RuntimeShellViewState& view,

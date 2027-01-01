@@ -258,6 +258,95 @@ TEST_CASE("noveltea data model is opt-in, read-only, current, and context-local"
     CHECK_FALSE(driver->element("model-menu", "gameplay-probe")->IsVisible());
 }
 
+TEST_CASE("noveltea data model isolates mount-local hud and hud_connected per context")
+{
+    struct LocalNullRenderInterface final : Rml::RenderInterface {
+        Rml::CompiledGeometryHandle CompileGeometry(Rml::Span<const Rml::Vertex>,
+                                                    Rml::Span<const int>) override
+        {
+            return 1;
+        }
+        void RenderGeometry(Rml::CompiledGeometryHandle, Rml::Vector2f, Rml::TextureHandle) override
+        {
+        }
+        void ReleaseGeometry(Rml::CompiledGeometryHandle) override {}
+        Rml::TextureHandle LoadTexture(Rml::Vector2i& dimensions, const Rml::String&) override
+        {
+            dimensions = {1, 1};
+            return 1;
+        }
+        Rml::TextureHandle GenerateTexture(Rml::Span<const Rml::byte>, Rml::Vector2i) override
+        {
+            return 1;
+        }
+        void ReleaseTexture(Rml::TextureHandle) override {}
+        void EnableScissorRegion(bool) override {}
+        void SetScissorRegion(Rml::Rectanglei) override {}
+    };
+    LocalNullRenderInterface renderer;
+    noveltea::test::RuntimeUiLifecycleFixture fixture;
+    REQUIRE(fixture.initialize());
+    auto* ctx_a = Rml::CreateContext("hud-copy-a", {320, 200}, &renderer);
+    auto* ctx_b = Rml::CreateContext("hud-copy-b", {320, 200}, &renderer);
+    REQUIRE(ctx_a);
+    REQUIRE(ctx_b);
+    struct Cleanup {
+        ~Cleanup()
+        {
+            Rml::RemoveContext("hud-copy-a");
+            Rml::RemoveContext("hud-copy-b");
+        }
+    } cleanup;
+
+    noveltea::core::Diagnostics diagnostics;
+    noveltea::ui::rmlui::RuntimeUiActionGateway gateway(diagnostics);
+    noveltea::ui::rmlui::RuntimeUiDataModel model(gateway);
+    REQUIRE(model.attach_context(*ctx_a));
+    REQUIRE(model.attach_context(*ctx_b));
+
+    constexpr const char* kHudDoc = R"rml(<rml><body><div data-model="noveltea">
+      <span id="label">{{ hud.label }}</span>
+      <span id="connected" data-class-on="hud_connected">status</span>
+      <span id="mode">{{ gameplay.mode }}</span>
+    </div></body></rml>)rml";
+    auto* doc_a = ctx_a->LoadDocumentFromMemory(kHudDoc);
+    auto* doc_b = ctx_b->LoadDocumentFromMemory(kHudDoc);
+    REQUIRE(doc_a);
+    REQUIRE(doc_b);
+    doc_a->Show();
+    doc_b->Show();
+
+    const noveltea::core::PersistableValue val_a{noveltea::core::PersistableValue::Object{
+        {"label", noveltea::core::PersistableValue{std::string{"Alpha"}}}}};
+    const noveltea::core::PersistableValue val_b{noveltea::core::PersistableValue::Object{
+        {"label", noveltea::core::PersistableValue{std::string{"Beta"}}}}};
+
+    model.set_hud(*ctx_a, &val_a, false);
+    model.set_hud(*ctx_b, &val_b, true);
+    ctx_a->Update();
+    ctx_b->Update();
+
+    CHECK(doc_a->GetElementById("label")->GetInnerRML() == "Alpha");
+    CHECK_FALSE(doc_a->GetElementById("connected")->IsClassSet("on"));
+    CHECK(doc_b->GetElementById("label")->GetInnerRML() == "Beta");
+    CHECK(doc_b->GetElementById("connected")->IsClassSet("on"));
+
+    // Clearing gameplay must never wipe mount-local HUD mocks or connection status.
+    model.clear_gameplay();
+    ctx_a->Update();
+    ctx_b->Update();
+    CHECK(doc_a->GetElementById("label")->GetInnerRML() == "Alpha");
+    CHECK(doc_b->GetElementById("label")->GetInnerRML() == "Beta");
+    CHECK(doc_b->GetElementById("connected")->IsClassSet("on"));
+
+    model.clear_hud(*ctx_a);
+    ctx_a->Update();
+    ctx_b->Update();
+    CHECK(doc_a->GetElementById("label")->GetInnerRML().empty());
+    CHECK(doc_b->GetElementById("label")->GetInnerRML() == "Beta");
+    CHECK(doc_b->GetElementById("connected")->IsClassSet("on"));
+}
+
 TEST_CASE("Data model projects seen state on Dialogue and Scene choices and refreshes on profile "
           "updates")
 {

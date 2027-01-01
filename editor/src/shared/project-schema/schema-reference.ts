@@ -4,6 +4,7 @@ import { authoringLocalizationSchema, namedMessageKeySchema } from './authoring-
 import { authoringRecordSchemas } from './authoring-records';
 import {
   layoutAssetRefSchema,
+  layoutHudShapeSchema,
   layoutPersistableValueSchema,
   layoutStateShapeSchema,
 } from './authoring-layouts';
@@ -220,6 +221,7 @@ const sharedReferenceSchemaSources = {
   InteractableLocation: interactableLocationSchema,
   LayoutPersistableValue: layoutPersistableValueSchema,
   LayoutStateShape: layoutStateShapeSchema,
+  LayoutHudShape: layoutHudShapeSchema,
   LuaDependencyTarget: luaExplicitDependencyTargetSchema,
   LuaExplicitDependencies: luaExplicitDependenciesSchema,
   ShaderUniformValue: shaderUniformValueSchema,

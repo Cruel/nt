@@ -30,6 +30,14 @@ against the contract. If it fails, the earlier Mount stays as it was.
 - **Signals** are named messages to the owner. A Mount must connect a signal before the Layout can send it.
 - **State Shape** describes the state a Layout may save. The schema is `layoutContractDataSchema` in
   `authoring-layouts.ts`.
+- **HUD** (`contract.hud`) declares disposable typed `fields` (each with a recursive shape and required
+  `defaultValue`) and `events` (typed payload fields) independent of a Stage. `any` is accepted only inside
+  `contract.hud`, subject to finite, non-empty-key Persistable Value checks and depth limit 16. Each HUD
+  contract allows at most 64 fields, 64 events, and 64 KiB of default snapshot data (8 KiB per event
+  payload, 64 pending events per Controller). Logical byte accounting is identical on native and Web:
+  `null`=1, `bool`=1, `integer`=8, `number`=8, `string`=4+UTF-8 bytes, `array`=4+sum(items),
+  `object`=4+sum(4+UTF-8 bytes(key)+value). HUD declarations create no saved slots and leave `sc2:` hashes
+  unchanged.
 
 Contract names may use underscores, unlike Project IDs, so Lua can write `saved_count`.
 

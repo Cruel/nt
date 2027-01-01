@@ -3,8 +3,16 @@ import { createAuthoringProject } from '../../shared/project-schema/authoring-pr
 import { emptyMaterialApplication } from '../../shared/project-schema/authoring-material-applications';
 import {
   defaultLayoutData,
+  hudValueMatchesShape,
+  isSystemLayoutCompatible,
+  layoutStateShapeSchema,
+  MAX_HUD_CONTRACT_EVENTS,
+  MAX_HUD_CONTRACT_FIELDS,
+  MAX_HUD_SHAPE_DEPTH,
+  persistableValueLogicalBytes,
   resolveLayoutScalePolicy,
   validateLayoutData,
+  type LayoutHudShapeData,
 } from '../../shared/project-schema/authoring-layouts';
 import {
   buildLayoutPreviewDocumentData,
@@ -43,7 +51,7 @@ describe('authoring layouts schema', () => {
       layoutKind: 'fragment',
       target: 'default-ui',
       scalePolicy: { ui: 'inherit', text: 'inherit' },
-      contract: { inputs: [], signals: [], state: null },
+      contract: { inputs: [], signals: [], state: null, hud: null },
       rml: { sourceMode: 'inline' },
       rcss: { sourceMode: 'inline' },
       lua: { sourceMode: 'inline' },
@@ -316,5 +324,175 @@ describe('authoring layouts schema', () => {
         }),
       ]),
     );
+  });
+
+  it('validates contract.hud, HUD-only any, limits, logical bytes, and sampleState.hud', () => {
+    // Deterministic logical byte accounting shared with native core::persistable_value_logical_bytes.
+    expect(persistableValueLogicalBytes(null)).toBe(1);
+    expect(persistableValueLogicalBytes(true)).toBe(1);
+    expect(persistableValueLogicalBytes(42)).toBe(8);
+    expect(persistableValueLogicalBytes('hé')).toBe(4 + 3);
+    expect(persistableValueLogicalBytes([null, true])).toBe(4 + 1 + 1);
+    expect(persistableValueLogicalBytes({ a: 1 })).toBe(4 + (4 + 1 + 8));
+
+    // Persisted State Shape rejects `any` at root and nested inside object/array.
+    expect(layoutStateShapeSchema.safeParse({ type: 'any', nullable: false }).success).toBe(false);
+    expect(
+      layoutStateShapeSchema.safeParse({
+        type: 'array',
+        nullable: false,
+        items: { type: 'any', nullable: true },
+      }).success,
+    ).toBe(false);
+
+    const project = createAuthoringProject();
+    const baseData = defaultLayoutData('Minimap HUD', 'fragment');
+    const nestedShape = (depth: number): LayoutHudShapeData =>
+      depth === 1
+        ? { type: 'integer', nullable: false, defaultValue: 0 }
+        : { type: 'array', nullable: false, items: nestedShape(depth - 1) };
+
+    const validHud = {
+      fields: {
+        markers: {
+          type: 'array' as const,
+          nullable: false,
+          items: {
+            type: 'object' as const,
+            nullable: false,
+            fields: {
+              id: { required: true, shape: { type: 'string' as const, nullable: false } },
+              meta: { required: false, shape: { type: 'any' as const, nullable: true } },
+            },
+          },
+          defaultValue: [{ id: 'door', meta: { open: false } }],
+        },
+        payload: { type: 'any' as const, nullable: false, defaultValue: { x: 1, label: 'ok' } },
+        deep_ok: nestedShape(MAX_HUD_SHAPE_DEPTH),
+      },
+      events: {
+        select_marker: {
+          fields: {
+            marker_id: { required: true, shape: { type: 'string' as const, nullable: false } },
+            extra: { required: false, shape: { type: 'any' as const, nullable: true } },
+          },
+        },
+      },
+    };
+    validHud.fields.deep_ok.defaultValue = Array.from({ length: MAX_HUD_SHAPE_DEPTH - 1 }).reduce<
+      number | unknown[]
+    >((acc) => [acc], 1) as never;
+
+    project.layouts.minimap = {
+      id: 'minimap',
+      label: 'Minimap HUD',
+      data: {
+        ...baseData,
+        contract: { inputs: {}, signals: {}, hud: validHud },
+        sampleState: { hud: { payload: [1, 2, 3] } },
+      },
+    };
+    expect(validateLayoutData(project, 'minimap', project.layouts.minimap)).toEqual([]);
+    expect(isSystemLayoutCompatible(project.layouts.minimap.data)).toBe(false);
+    expect(buildLayoutPreviewDocumentData(project, 'minimap')).toMatchObject({
+      contract: {
+        hud: {
+          fields: expect.arrayContaining([
+            expect.objectContaining({ id: 'markers' }),
+            expect.objectContaining({ id: 'payload' }),
+          ]),
+          events: [expect.objectContaining({ id: 'select_marker' })],
+        },
+      },
+      sampleState: { hud: { payload: [1, 2, 3] } },
+    });
+
+    // Missing default, depth 17, 65 fields, and 65 events are rejected with field-level paths.
+    const missingDefault = validateLayoutData(project, 'minimap', {
+      id: 'minimap',
+      label: 'Minimap HUD',
+      data: {
+        ...baseData,
+        contract: {
+          inputs: {},
+          signals: {},
+          hud: { fields: { hp: { type: 'integer', nullable: false } }, events: {} },
+        },
+      },
+    });
+    expect(missingDefault).toContainEqual(
+      expect.objectContaining({
+        path: expect.stringContaining('/contract/hud/fields/hp/defaultValue'),
+      }),
+    );
+
+    const tooDeep = validateLayoutData(project, 'minimap', {
+      id: 'minimap',
+      label: 'Minimap HUD',
+      data: {
+        ...baseData,
+        contract: {
+          inputs: {},
+          signals: {},
+          hud: { fields: { too_deep: { ...nestedShape(MAX_HUD_SHAPE_DEPTH + 1), defaultValue: [] } }, events: {} },
+        },
+      },
+    });
+    expect(tooDeep).toContainEqual(
+      expect.objectContaining({ path: expect.stringContaining('/contract/hud/fields/too_deep') }),
+    );
+
+    const fields64: Record<string, LayoutHudShapeData> = {};
+    for (let i = 0; i < MAX_HUD_CONTRACT_FIELDS; i += 1)
+      fields64[`f_${i}`] = { type: 'integer', nullable: false, defaultValue: i };
+    const events64: Record<string, { fields: Record<string, never> }> = {};
+    for (let i = 0; i < MAX_HUD_CONTRACT_EVENTS; i += 1) events64[`e_${i}`] = { fields: {} };
+    expect(
+      validateLayoutData(project, 'minimap', {
+        id: 'minimap',
+        label: 'Minimap HUD',
+        data: { ...baseData, contract: { inputs: {}, signals: {}, hud: { fields: fields64, events: events64 } } },
+      }),
+    ).toEqual([]);
+    expect(
+      validateLayoutData(project, 'minimap', {
+        id: 'minimap',
+        label: 'Minimap HUD',
+        data: {
+          ...baseData,
+          contract: {
+            inputs: {},
+            signals: {},
+            hud: {
+              fields: { ...fields64, f_extra: { type: 'integer', nullable: false, defaultValue: 0 } },
+              events: { ...events64, e_extra: { fields: {} } },
+            },
+          },
+        },
+      }),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: '/layouts/minimap/data/contract/hud/fields' }),
+        expect.objectContaining({ path: '/layouts/minimap/data/contract/hud/events' }),
+      ]),
+    );
+
+    // sampleState.hud rejects undeclared fields and values incompatible with shape.
+    expect(
+      validateLayoutData(project, 'minimap', {
+        id: 'minimap',
+        label: 'Minimap HUD',
+        data: {
+          ...project.layouts.minimap.data,
+          sampleState: { hud: { unknown: 1, payload: null } },
+        },
+      }),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: '/layouts/minimap/data/sampleState/hud/unknown' }),
+        expect.objectContaining({ path: '/layouts/minimap/data/sampleState/hud/payload' }),
+      ]),
+    );
+    expect(hudValueMatchesShape({ type: 'any', nullable: false }, Number.NaN)).toBe(false);
   });
 });

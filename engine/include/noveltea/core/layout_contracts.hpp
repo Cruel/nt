@@ -22,6 +22,13 @@ namespace noveltea::core {
 inline constexpr std::string_view inventory_layout_context_input = "noveltea-inventory";
 inline constexpr std::string_view verb_menu_layout_subject_input = "noveltea-verb-menu-subject";
 
+inline constexpr std::size_t max_hud_contract_fields = 64;
+inline constexpr std::size_t max_hud_contract_events = 64;
+inline constexpr std::size_t max_hud_shape_depth = 16;
+inline constexpr std::size_t max_hud_snapshot_bytes = 64 * 1024;
+inline constexpr std::size_t max_hud_event_payload_bytes = 8 * 1024;
+inline constexpr std::size_t max_hud_pending_events = 64;
+
 struct PersistableValue {
     using Array = std::vector<PersistableValue>;
     using Object = std::vector<std::pair<std::string, PersistableValue>>;
@@ -45,6 +52,8 @@ enum class LayoutStateShapeType : std::uint8_t {
     String,
     Array,
     Object,
+    // Allowed only inside HUD Channel declarations (contract.hud), never persisted scopes.
+    Any,
 };
 
 struct LayoutStateShape;
@@ -98,10 +107,40 @@ struct LayoutSignalDefinition {
     bool operator==(const LayoutSignalDefinition&) const = default;
 };
 
+struct LayoutHudFieldDefinition {
+    std::string id;
+    LayoutStateShape shape;
+    bool operator==(const LayoutHudFieldDefinition&) const = default;
+};
+
+struct LayoutHudEventFieldDefinition {
+    std::string id;
+    bool required = true;
+    LayoutStateShape shape;
+    bool operator==(const LayoutHudEventFieldDefinition&) const = default;
+};
+
+struct LayoutHudEventDefinition {
+    std::string id;
+    std::vector<LayoutHudEventFieldDefinition> fields;
+    bool operator==(const LayoutHudEventDefinition&) const = default;
+};
+
+struct LayoutHudContract {
+    std::vector<LayoutHudFieldDefinition> fields;
+    std::vector<LayoutHudEventDefinition> events;
+    bool operator==(const LayoutHudContract&) const = default;
+};
+
 struct LayoutContract {
     std::vector<LayoutInputDefinition> inputs;
     std::vector<LayoutSignalDefinition> signals;
     std::optional<LayoutStateShape> state;
+    std::optional<LayoutHudContract> hud;
+    [[nodiscard]] bool has_entries() const noexcept
+    {
+        return !inputs.empty() || !signals.empty() || state.has_value() || hud.has_value();
+    }
     bool operator==(const LayoutContract&) const = default;
 };
 
@@ -154,9 +193,24 @@ struct LayoutSignalFieldValue {
 };
 
 [[nodiscard]] bool persistable_value_matches(const LayoutStateShape& shape,
-                                             const PersistableValue& value) noexcept;
+                                             const PersistableValue& value, bool allow_any = false,
+                                             std::size_t max_depth = 0) noexcept;
 
-[[nodiscard]] bool layout_state_shape_valid(const LayoutStateShape& shape) noexcept;
+[[nodiscard]] bool layout_state_shape_valid(const LayoutStateShape& shape, bool allow_any = false,
+                                            std::size_t max_depth = 0) noexcept;
+
+[[nodiscard]] bool persistable_value_valid(const PersistableValue& value,
+                                           std::size_t max_depth = max_hud_shape_depth) noexcept;
+
+// Deterministic, endian- and formatting-independent logical byte accounting for native and Web:
+// null=1, bool=1, integer=8, number=8, string=4+utf8_bytes, array=4+sum(items),
+// object=4+sum(4+utf8_bytes(key)+value). Returns std::nullopt on overflow.
+[[nodiscard]] std::optional<std::size_t>
+persistable_value_logical_bytes(const PersistableValue& value) noexcept;
+
+[[nodiscard]] bool layout_hud_contract_valid(const LayoutHudContract& hud,
+                                             Diagnostics* diagnostics = nullptr,
+                                             std::string_view path = "/contract/hud");
 
 [[nodiscard]] bool layout_contract_value_matches(const LayoutContractValueShape& shape,
                                                  const RuntimeValue& value) noexcept;

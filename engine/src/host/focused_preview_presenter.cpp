@@ -277,6 +277,7 @@ standalone_layout_definition(const core::editor::TypedEditorLayoutPreviewDocumen
         .contract = document.contract,
         .preview_inputs = document.preview_inputs,
         .preview_state = document.preview_state,
+        .preview_hud = document.preview_hud,
     };
 }
 
@@ -357,6 +358,7 @@ shader_layout_definition(const core::editor::TypedEditorShaderPreviewDocument& d
         .contract = {},
         .preview_inputs = {},
         .preview_state = std::nullopt,
+        .preview_hud = std::nullopt,
     };
 }
 

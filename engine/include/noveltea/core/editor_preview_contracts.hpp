@@ -264,6 +264,7 @@ struct TypedFocusedRoomLayoutDefinition {
     LayoutContract contract;
     std::vector<LayoutResolvedInput> preview_inputs;
     std::optional<PersistableValue> preview_state;
+    std::optional<PersistableValue> preview_hud;
     std::optional<StageOccurrenceId> surface_node = std::nullopt;
 };
 
@@ -641,6 +642,7 @@ struct TypedEditorLayoutPreviewDocument {
     LayoutContract contract;
     std::vector<LayoutResolvedInput> preview_inputs;
     std::optional<PersistableValue> preview_state;
+    std::optional<PersistableValue> preview_hud;
     std::optional<ShaderMaterialProject> shader_materials;
     TypedEditorPreviewCursorSettings cursors;
     TypedEditorAuthoredPreviewEnvironment environment;

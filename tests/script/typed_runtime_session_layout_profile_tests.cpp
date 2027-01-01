@@ -386,6 +386,7 @@ TEST_CASE("runtime Lua custom Layout mounts accept typed contract bindings and s
             {"signals", jsoncons::json::array({jsoncons::json::object(
                             {{"id", "confirm"}, {"fields", jsoncons::json::array()}})})},
             {"state", nullptr},
+            {"hud", nullptr},
         });
         layouts.push_back(std::move(layout));
     });

@@ -95,7 +95,8 @@ public:
                     layout.connected_signals, layout.state_shape, layout.state_values,
                     layout.material_parameters, layout.material_camera_zoom, layout.trigger_context,
                     layout.material_textures, layout.mounted.layout.text(),
-                    layout.mounted.policy.local_order, layout.room_geometry},
+                    layout.mounted.policy.local_order, layout.room_geometry, layout.hud_values,
+                    layout.hud_connected},
                 staged);
         } else {
             m_runtime_ui.set_layout_mount_context(document_id, std::nullopt, staged);
@@ -604,6 +605,10 @@ core::Result<void, core::Diagnostics> LayoutRealizer::stage_focused_preview_impl
             panel_slots.set(slot);
             m_focused_candidate_surfaces.emplace(*layout.surface_node,
                                                  std::pair{document_id, compatibility_group});
+        } else if (layout.synthetic_semantic_mount) {
+            // Isolate semantic focused preview mounts into separate RmlUi contexts so mount-local
+            // HUD data models cannot share state across copies.
+            compatibility_group = static_cast<std::uint16_t>(index + 1);
         }
 
         if (layout.synthetic_semantic_mount) {
@@ -773,6 +778,8 @@ core::Result<void, core::Diagnostics> LayoutRealizer::stage_focused_preview_impl
                 .composition_group = composition,
                 .publication_revision = core::PresentationSnapshotRevision::from_number(0),
                 .room_geometry = std::nullopt,
+                .hud_values = layout.preview_hud,
+                .hud_connected = false,
             };
             if (layout.mount_kind ==
                     core::editor::TypedFocusedRoomLayoutDefinition::MountKind::RoomPlacement &&

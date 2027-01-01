@@ -1,5 +1,6 @@
 #include "contracts.hpp"
 #include "../../engine/src/core/material_parameter_lut_json.hpp"
+#include "noveltea/core/layout_contracts.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/stage_node_attachment_registry.generated.hpp"
 #include "yaml_text_projection.hpp"
@@ -182,6 +183,7 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "spatial.parameter-patch",
                                                    "spatial.surface-output",
                                                    "layout.contract-input",
+                                                   "layout.hud-contract",
                                                    "layout.state-shape",
                                                    "profile.property-default",
                                                    "property.default-unique",
@@ -836,18 +838,41 @@ bool layout_scalar_matches(std::string_view type, const Json& value)
     return type == "number" && value.is_number() && std::isfinite(value.as<double>());
 }
 
-bool layout_state_matches(const Json& shape, const Json& value, unsigned int depth = 0)
+bool layout_state_matches(const Json& shape, const Json& value, unsigned int depth = 0,
+                          bool allow_any = false, unsigned int max_depth = 128)
 {
-    if (depth > 128)
+    if (depth > max_depth)
         return false;
     if (value.is_null())
         return shape.at("nullable") == true;
     const auto type = shape.at("type").as<std::string>();
+    if (type == "any") {
+        if (!allow_any)
+            return false;
+        if (value.is_bool() || value.is_string())
+            return true;
+        if (value.is_number())
+            return std::isfinite(value.as<double>());
+        if (value.is_array()) {
+            for (const auto& item : value.array_range())
+                if (!layout_state_matches(shape, item, depth + 1, true, max_depth))
+                    return false;
+            return true;
+        }
+        if (value.is_object()) {
+            for (const auto& item : value.object_range())
+                if (item.key().empty() ||
+                    !layout_state_matches(shape, item.value(), depth + 1, true, max_depth))
+                    return false;
+            return true;
+        }
+        return false;
+    }
     if (type == "array") {
         if (!value.is_array())
             return false;
         for (const auto& item : value.array_range())
-            if (!layout_state_matches(shape.at("items"), item, depth + 1))
+            if (!layout_state_matches(shape.at("items"), item, depth + 1, allow_any, max_depth))
                 return false;
         return true;
     }
@@ -857,7 +882,8 @@ bool layout_state_matches(const Json& shape, const Json& value, unsigned int dep
         const auto& fields = shape.at("fields");
         for (const auto& item : value.object_range())
             if (!fields.contains(item.key()) ||
-                !layout_state_matches(fields.at(item.key()).at("shape"), item.value(), depth + 1))
+                !layout_state_matches(fields.at(item.key()).at("shape"), item.value(), depth + 1,
+                                      allow_any, max_depth))
                 return false;
         for (const auto& field : fields.object_range())
             if (field.value().at("required") == true && !value.contains(field.key()))
@@ -865,6 +891,76 @@ bool layout_state_matches(const Json& shape, const Json& value, unsigned int dep
         return true;
     }
     return layout_scalar_matches(type, value);
+}
+
+std::optional<std::size_t> json_logical_bytes(const Json& value) noexcept
+{
+    auto add = [](std::size_t& total, std::size_t amount) noexcept {
+        if (total > std::numeric_limits<std::size_t>::max() - amount)
+            return false;
+        total += amount;
+        return true;
+    };
+    if (value.is_null() || value.is_bool())
+        return std::size_t{1};
+    if (value.is_number())
+        return std::size_t{8};
+    if (value.is_string()) {
+        std::size_t total = 4;
+        if (!add(total, value.as<std::string_view>().size()))
+            return std::nullopt;
+        return total;
+    }
+    if (value.is_array()) {
+        std::size_t total = 4;
+        for (const auto& item : value.array_range()) {
+            auto bytes = json_logical_bytes(item);
+            if (!bytes || !add(total, *bytes))
+                return std::nullopt;
+        }
+        return total;
+    }
+    if (value.is_object()) {
+        std::size_t total = 4;
+        for (const auto& item : value.object_range()) {
+            if (!add(total, 4) || !add(total, item.key().size()))
+                return std::nullopt;
+            auto bytes = json_logical_bytes(item.value());
+            if (!bytes || !add(total, *bytes))
+                return std::nullopt;
+        }
+        return total;
+    }
+    return std::nullopt;
+}
+
+void validate_hud_shape_json(const Json& shape, unsigned int depth, const std::string& path,
+                             std::vector<Diagnostic>& errors)
+{
+    if (depth > static_cast<unsigned int>(core::max_hud_shape_depth)) {
+        errors.push_back({path, "semantic.layout.hud-contract",
+                          "HUD shape nesting exceeds the maximum depth of 16."});
+        return;
+    }
+    if (!shape.is_object() || !shape.contains("type"))
+        return;
+    const auto type = shape.at("type").as<std::string>();
+    if (type == "array" && shape.contains("items")) {
+        validate_hud_shape_json(shape.at("items"), depth + 1, path + "/items", errors);
+    } else if (type == "object" && shape.contains("fields") && shape.at("fields").is_object()) {
+        for (const auto& entry : shape.at("fields").object_range()) {
+            if (entry.value().is_object() && entry.value().contains("shape"))
+                validate_hud_shape_json(entry.value().at("shape"), depth + 1,
+                                        path + "/fields/" + entry.key() + "/shape", errors);
+        }
+    }
+    if (shape.contains("defaultValue") &&
+        !layout_state_matches(shape, shape.at("defaultValue"), depth, true,
+                              static_cast<unsigned int>(core::max_hud_shape_depth))) {
+        errors.push_back({path + "/defaultValue", "semantic.layout.hud-contract",
+                          "HUD defaultValue must match its declared shape, nullability, required "
+                          "fields, and depth limit of 16."});
+    }
 }
 
 bool profile_lua_literal_matches(const Json& shape, const ProfileLuaLiteral& literal)
@@ -2193,6 +2289,48 @@ class Validator {
                 !layout_state_matches(*value, value->at("defaultValue")))
                 issue(errors, path + "/defaultValue", "semantic." + id,
                       "Layout state default must match its recursive State Shape.");
+        } else if (id == "layout.hud-contract") {
+            if (!value || !value->is_object())
+                return;
+            const Json empty = Json::object();
+            const auto& fields = value->contains("fields") && value->at("fields").is_object()
+                                     ? value->at("fields")
+                                     : empty;
+            const auto& events = value->contains("events") && value->at("events").is_object()
+                                     ? value->at("events")
+                                     : empty;
+            if (fields.size() > core::max_hud_contract_fields)
+                issue(errors, path + "/fields", "semantic." + id,
+                      "HUD contract may declare at most 64 fields.");
+            if (events.size() > core::max_hud_contract_events)
+                issue(errors, path + "/events", "semantic." + id,
+                      "HUD contract may declare at most 64 events.");
+            Json snapshot = Json::object();
+            for (const auto& entry : fields.object_range()) {
+                const auto field_path = path + "/fields/" + entry.key();
+                if (!entry.value().is_object() || !entry.value().contains("defaultValue"))
+                    issue(errors, field_path + "/defaultValue", "semantic." + id,
+                          "HUD field '" + entry.key() + "' requires a defaultValue.");
+                else
+                    snapshot[entry.key()] = entry.value().at("defaultValue");
+                validate_hud_shape_json(entry.value(), 1, field_path, errors);
+            }
+            if (const auto bytes = json_logical_bytes(snapshot);
+                !bytes || *bytes > core::max_hud_snapshot_bytes)
+                issue(errors, path + "/fields", "semantic." + id,
+                      "HUD contract defaults exceed the 64 KiB logical byte limit.");
+            for (const auto& event_entry : events.object_range()) {
+                const auto event_path = path + "/events/" + event_entry.key();
+                if (!event_entry.value().is_object() || !event_entry.value().contains("fields") ||
+                    !event_entry.value().at("fields").is_object())
+                    continue;
+                for (const auto& field_entry : event_entry.value().at("fields").object_range()) {
+                    if (field_entry.value().is_object() && field_entry.value().contains("shape"))
+                        validate_hud_shape_json(
+                            field_entry.value().at("shape"), 1,
+                            event_path + "/fields/" + field_entry.key() + "/shape", errors);
+                }
+            }
         } else if (id == "profile.property-default") {
             if (value && value->is_object() && !value->contains("defaultValue"))
                 issue(errors, path + "/defaultValue", "semantic." + id,

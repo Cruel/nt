@@ -513,6 +513,8 @@ mount_persistable_value(const sol::object& object, const core::LayoutStateShape&
                    ? std::optional<core::PersistableValue>{core::PersistableValue{
                          object.as<std::string>()}}
                    : std::nullopt;
+    case core::LayoutStateShapeType::Any:
+        return std::nullopt;
     case core::LayoutStateShapeType::Array:
     case core::LayoutStateShapeType::Object:
         break;
@@ -3725,11 +3727,22 @@ void RuntimeUI::set_layout_mount_context(const std::string& id,
                     document->UpdateDocument();
                 }
             }
+            if (m_state->data_model && document_context &&
+                (context->hud_values.has_value() || context->hud_connected)) {
+                m_state->data_model->set_hud(*document_context,
+                                             context->hud_values ? &*context->hud_values : nullptr,
+                                             context->hud_connected);
+            }
         }
         m_state->layout_mount_contexts.insert_or_assign(id, std::move(*context));
     } else {
         if (!staged && m_state->host && m_state->document_registry) {
             auto* document_context = m_state->document_registry->document_context(id);
+            if (m_state->data_model && document_context &&
+                previous != m_state->layout_mount_contexts.end() &&
+                (previous->second.hud_values.has_value() || previous->second.hud_connected)) {
+                m_state->data_model->clear_hud(*document_context);
+            }
             m_state->host->set_context_material_parameters(document_context, std::nullopt, {}, {},
                                                            1.0);
             m_state->host->set_context_presentation_order(document_context, std::nullopt);

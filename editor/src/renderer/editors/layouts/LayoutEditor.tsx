@@ -41,18 +41,24 @@ import { parseAssetData } from '../../../shared/project-schema/authoring-assets'
 import {
   defaultLayoutData,
   getSystemLayoutSetting,
+  hudValueMatchesShape,
   isSystemLayoutCompatible,
   layoutContractDataSchema,
   layoutKindValues,
+  layoutPersistableValueSchema,
   layoutPreviewBackgroundValues,
   layoutScaleInheritanceValues,
   layoutSourceModeValues,
   layoutTargetValues,
+  MAX_HUD_SHAPE_DEPTH,
+  MAX_HUD_SNAPSHOT_BYTES,
   parseLayoutData,
+  persistableValueLogicalBytes,
   resolveLayoutScalePolicy,
   type LayoutAssetRef,
   type LayoutContractData,
   type LayoutData,
+  type LayoutPersistableValue,
   type LayoutSourceData,
 } from '../../../shared/project-schema/authoring-layouts';
 import { type AuthoringProject } from '../../../shared/project-schema/authoring-project';
@@ -96,13 +102,48 @@ function parseLayoutContract(
   try {
     const parsed = layoutContractDataSchema.safeParse(JSON.parse(text));
     if (parsed.success) return { ok: true, value: parsed.data };
-    return { ok: false, message: parsed.error.issues[0]?.message ?? 'Invalid Layout contract.' };
+    const issue = parsed.error.issues[0];
+    const path = issue?.path.map(String).join('.');
+    return {
+      ok: false,
+      message: issue
+        ? path
+          ? `${path}: ${issue.message}`
+          : issue.message
+        : 'Invalid Layout contract.',
+    };
   } catch (error) {
     return {
       ok: false,
       message: error instanceof Error ? error.message : 'Invalid Layout contract JSON.',
     };
   }
+}
+
+function validateHudSampleState(
+  sampleState: Record<string, JsonValue>,
+  contract: LayoutContractData,
+): string | null {
+  if (sampleState.hud === undefined) return null;
+  const hudSample = sampleState.hud;
+  if (!contract.hud) return 'hud: sampleState.hud requires a declared contract.hud.';
+  if (typeof hudSample !== 'object' || hudSample === null || Array.isArray(hudSample))
+    return 'hud: sampleState.hud must be a JSON object.';
+  const merged: Record<string, LayoutPersistableValue> = {};
+  for (const [fieldId, shape] of Object.entries(contract.hud.fields)) {
+    if (shape.defaultValue !== undefined) merged[fieldId] = shape.defaultValue;
+  }
+  for (const [name, value] of Object.entries(hudSample)) {
+    const shape = contract.hud.fields[name];
+    if (!shape) return `hud.${name}: sampleState.hud contains undeclared field '${name}'.`;
+    const parsedValue = layoutPersistableValueSchema.safeParse(value);
+    if (!parsedValue.success || !hudValueMatchesShape(shape, parsedValue.data))
+      return `hud.${name}: value does not match its declared HUD field shape or depth limit of ${MAX_HUD_SHAPE_DEPTH}.`;
+    merged[name] = parsedValue.data;
+  }
+  if (persistableValueLogicalBytes(merged) > MAX_HUD_SNAPSHOT_BYTES)
+    return 'hud: resolved HUD preview snapshot exceeds the 64 KiB logical byte limit.';
+  return null;
 }
 
 function parseSampleState(
@@ -465,6 +506,11 @@ export function LayoutEditor({ tab }: WorkbenchEditorProps) {
     const parsed = parseSampleState(sourceText);
     if (!parsed.ok) {
       setMessage(parsed.message);
+      return;
+    }
+    const hudError = validateHudSampleState(parsed.value, data.contract);
+    if (hudError) {
+      setMessage(hudError);
       return;
     }
     commit({ ...data, sampleState: parsed.value }, 'Update layout sample state');
@@ -914,8 +960,10 @@ export function LayoutEditor({ tab }: WorkbenchEditorProps) {
               <div>
                 <h3 className="text-sm font-medium">Mount Contract JSON</h3>
                 <p className="text-xs text-muted-foreground">
-                  Declare typed read-only inputs, typed signals, and the recursive State Shape used
-                  by engine-owned Layout Slots.
+                  Declare typed read-only inputs, typed signals, the recursive State Shape used by
+                  engine-owned Layout Slots, and optional disposable <code>hud</code> fields and
+                  events. HUD fields allow <code>any</code> (bounded depth 16, 64 fields, 64 events,
+                  64 KiB defaults) and never create saved slots.
                 </p>
               </div>
               <SourceEditor
@@ -933,9 +981,11 @@ export function LayoutEditor({ tab }: WorkbenchEditorProps) {
               <div>
                 <h3 className="text-sm font-medium">Sample State JSON</h3>
                 <p className="text-xs text-muted-foreground">
-                  Seed focused preview with contract inputs under <code>inputs</code> and Layout
-                  State under <code>state</code>. Preview State is editor-local and is never written
-                  to game saves.
+                  Seed focused preview with contract inputs under <code>inputs</code>, Layout State
+                  under <code>state</code>, and isolated HUD mocks under <code>hud</code> (bound to{' '}
+                  <code>hud.*</code> in the <code>noveltea</code> model with{' '}
+                  <code>hud_connected = false</code>). Preview mocks never publish to gameplay or
+                  game saves.
                 </p>
               </div>
               <SourceEditor
