@@ -658,6 +658,30 @@ data:
           nodeVisibility: {{Triangle: false}}
   inventories: []
 """, encoding="utf-8")
+        # Project-wide Interactable instances and named cursors are outside a
+        # Character preview's closure and must not block it.
+        interactables = project / "records/interactables"
+        interactables.mkdir(exist_ok=True)
+        (interactables / "unrelated-lamp.yaml").write_text(
+            "id: unrelated-lamp\nlabel: Unrelated lamp\ndata: {displayName: Lamp}\n")
+        images = project / "assets/images"
+        images.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(repo / "tests/projects/feature-lab/assets/images/cursor-marked.png",
+                        images / "cursor-marked.png")
+        shutil.copyfile(repo / "tests/projects/feature-lab/records/assets/cursor-marked.yaml",
+                        project / "records/assets/cursor-marked.yaml")
+        manifest = project / "project.yaml"
+        original_manifest = manifest_text = manifest.read_text()
+        for empty, authored in (
+                ("interactableInstances: {}\n", "interactableInstances:\n  unrelated-lamp: "
+                 "{id: unrelated-lamp, definition: unrelated-lamp, location: {kind: room, room: hall}, "
+                 "enabled: true, visible: true, quantity: 1, traits: {add: [], remove: []}, localProperties: [], "
+                 "materialApplication: {material: null, parameters: {}, textures: {}}, featureOverrides: []}\n"),
+                ("    named: []\n", "    named:\n      - {id: marked, image: cursor-marked, "
+                 "hotspotX: 4, hotspotY: 5}\n")):
+            assert manifest_text.count(empty) == 1, empty
+            manifest_text = manifest_text.replace(empty, authored)
+        manifest.write_text(manifest_text)
         original_character = character_record.read_bytes()
         character_args = [focused, "--model-audition-witness", project, "character", "preview-hero", "en"]
         character_inputs = {"characterId": "preview-hero", "profileId": "world",
@@ -708,6 +732,9 @@ data:
         assert all(pixels[i:i+4] == pixels[:4] for i in range(0, len(pixels), 4)), "Appearance visibility not applied"
         assert character_record.read_bytes() == original_character, "Character render changed source"
         print("Character profile, Appearance and source isolation passed.")
+        manifest.write_text(original_manifest)
+        (interactables / "unrelated-lamp.yaml").unlink()
+        (project / "records/assets/cursor-marked.yaml").unlink()
         if animated_enabled:
             print("Character Pose scrub and deterministic replay passed.")
 

@@ -1273,13 +1273,28 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 cast["idleId"] = *options.character_idle;
             if (options.character_expression_weight)
                 cast["weight"] = *options.character_expression_weight;
+            Json nodes = Json::array({camera, anchor});
+            if (world) {
+                // Lit Model materials render black without a light.
+                nodes.push_back(Json::object({{"id", "preview-ambient"},
+                                              {"light", Json::object({{"kind", "hemisphere"},
+                                                                      {"skyColor", "#ffffff"},
+                                                                      {"groundColor", "#b0b0b0"},
+                                                                      {"intensity", 0.35}})}}));
+                nodes.push_back(Json::object(
+                    {{"id", "preview-key"},
+                     {"transform", Json::object({{"rotationDeg", Json::array({-20, -30, 0})}})},
+                     {"light",
+                      Json::object(
+                          {{"kind", "directional"}, {"color", "#ffffff"}, {"intensity", 0.65}})}}));
+            }
             const auto stage_id = options.id;
             project["stages"][stage_id] =
                 Json::object({{"id", stage_id},
                               {"label", "Character preview"},
                               {"data", Json::object({{"kind", "stage"},
                                                      {"space", world ? "world-3d" : "canvas-2d"},
-                                                     {"nodes", Json::array({camera, anchor})},
+                                                     {"nodes", std::move(nodes)},
                                                      {"cast", Json::array({cast})}})}});
             Json lifecycle = Json::object({{"canEnter", Json::object({{"kind", "always"}})},
                                            {"canLeave", Json::object({{"kind", "always"}})}});
@@ -1750,6 +1765,16 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             // authored Stage stack; it never starts a gameplay Session.
             // Session mounts are not part of the focused resource closure.
             presentation_project.erase("sessionStages");
+            // A synthetic preview Room places no Interactables and shows no cursor,
+            // and the closure omits the definitions and images that the
+            // Project-wide instances and named cursors refer to.
+            if (character || stage_cast_room) {
+                presentation_project["interactableInstances"] = Json::object();
+                auto& cursors = presentation_project["settings"]["cursors"];
+                for (auto& target : cursors["defaults"].object_range())
+                    target.value() = Json::object({{"kind", "system"}, {"cursor", "default"}});
+                cursors["named"] = Json::array();
+            }
             presentation_project["settings"]["titleScreen"]["titleImage"] = nullptr;
             presentation_project["settings"]["inventory"]["defaultLayout"] = nullptr;
             presentation_project["settings"]["interaction"]["defaultVerbMenuLayout"] = nullptr;
