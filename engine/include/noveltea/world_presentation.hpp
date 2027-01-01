@@ -194,6 +194,9 @@ struct WorldPointerEvent {
     bool admitted = false;
     bool secondary = false;
     Vec2 wheel_delta{};
+    // A locked mouse event has no position. It carries relative motion instead.
+    bool locked = false;
+    Vec2 relative_motion{};
 };
 
 struct WorldPointerEventResult {

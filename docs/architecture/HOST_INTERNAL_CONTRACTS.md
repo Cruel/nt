@@ -78,6 +78,25 @@ modal Stage Activity, VN or Exploration.
 - Resumption after any clear requires a fresh admitted sample. Analog samples are disposable and never
   enter Save data or Replay.
 
+### Pointer lock
+
+`StageControllerHost` owns the lock state and its single owner. `Engine::Impl::sync_pointer_lock` runs
+before every event and at the end of event handling. It answers a pending request, checks that nothing else needs the
+mouse, and keeps SDL relative mouse mode equal to that state. Only SDL desktop windows support it. Web and
+Android answer `denied` with reason `unavailable`.
+
+- While the lock is held, `HostInputRouter` takes every mouse event before DevTools and RmlUi. It gives the
+  event to the owner without a position, and publishes no pointer update or wheel action.
+- The first physical Escape press releases the lock. Its repeats and its release are consumed. This runs before
+  semantic mapping, so it can never cancel or pause. Gamepad East and Android Back are not intercepted.
+- A button pressed under the lock also has its release consumed after the lock ends, so it cannot click.
+- Acquisition cancels hover, presses and captures in RmlUi, Layout Surfaces and world input.
+  `CursorAuthority` keeps its requests but realizes nothing until release, then resolves at once.
+- Loss of focus, a blocking Layout, the Shell, hidden UI, visible DevTools, Controller Replay, a paused owner
+  clock, an Activity change, settlement, a fault or unmount ends the lock. `clear_input` alone does not,
+  because keyboard events consumed by the UI also call it.
+- Only a new request starts another lock. State and deltas never enter Save data or Replay.
+
 ## Layout realization
 
 `layout_realization_contracts.hpp` holds the requests to realize, remove or recreate a mounted Layout.

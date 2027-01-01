@@ -22,12 +22,22 @@ enum class ControllerCallback {
     PointerMove,
     PointerUp,
     Wheel,
+    PointerLockChanged,
     Count
 };
 
 inline constexpr std::string_view controller_callback_names[] = {
-    "on_mount",  "on_fixed_update", "on_update",       "on_key_down",   "on_key_up",
-    "on_action", "on_pointer_down", "on_pointer_move", "on_pointer_up", "on_wheel",
+    "on_mount",
+    "on_fixed_update",
+    "on_update",
+    "on_key_down",
+    "on_key_up",
+    "on_action",
+    "on_pointer_down",
+    "on_pointer_move",
+    "on_pointer_up",
+    "on_wheel",
+    "on_pointer_lock_changed",
 };
 static_assert(std::size(controller_callback_names) ==
               static_cast<std::size_t>(ControllerCallback::Count));
@@ -138,6 +148,15 @@ public:
                   const runtime::RuntimeCapabilityIssuer& issuer,
                   const core::StageEvaluationSamples& base, bool read_only = false);
     [[nodiscard]] bool capture_active() const noexcept { return m_capture.has_value(); }
+    // The engine owns the platform side: it answers a pending request, and releases the mouse
+    // whenever this is no longer Acquired. The owner hears of each change before its next
+    // advance or locked event.
+    [[nodiscard]] core::StagePointerLockState pointer_lock_state() const noexcept;
+    // Denies instead when the owner's clock is paused.
+    void acquire_pointer_lock(bool gameplay_paused);
+    // Denies a pending request or releases an acquired lock.
+    void end_pointer_lock(core::StagePointerLockReason reason);
+    // Keeps the pointer lock unless its owner has settled.
     void clear_input(bool gameplay_only = false) noexcept;
     void clear_analog(bool gameplay_only = false) noexcept;
     void set_locale(std::string_view locale);
@@ -183,6 +202,29 @@ private:
         bool primary;
     };
     std::optional<PointerCapture> m_capture;
+    struct PointerLock {
+        core::StageOccurrenceId owner;
+        bool acquired = false;
+    };
+    struct PointerLockChange {
+        core::StageOccurrenceId owner;
+        core::StagePointerLockState state;
+        core::StagePointerLockReason reason;
+    };
+    void change_pointer_lock(core::StageOccurrenceId owner, core::StagePointerLockState state,
+                             core::StagePointerLockReason reason);
+    void apply_pointer_lock_request(Occurrence& occurrence, core::StageOccurrenceId owner);
+    void validate_pointer_lock(const core::StageSnapshot& snapshot, bool gameplay_paused);
+    void deliver_pointer_lock_changes(const core::StageSnapshot& snapshot,
+                                      const runtime::RuntimeCapabilityIssuer& issuer,
+                                      const core::StageEvaluationSamples& base, bool read_only,
+                                      StageControllerFrameResult& result);
+    [[nodiscard]] StageControllerFrameResult
+    route_locked_pointer(const core::StageSnapshot& snapshot, const WorldPointerEvent& event,
+                         bool gameplay_paused, const runtime::RuntimeCapabilityIssuer& issuer,
+                         const core::StageEvaluationSamples& base, bool read_only);
+    std::optional<PointerLock> m_lock;
+    std::vector<PointerLockChange> m_lock_changes;
     std::optional<core::StageMountKey> m_activity_mount;
     script::ScriptRuntime m_scripts;
     core::StageControllerResourceView m_project;

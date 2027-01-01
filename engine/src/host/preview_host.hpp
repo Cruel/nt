@@ -230,6 +230,10 @@ public:
     {
         return m_focused_presenter->inspect_controller(occurrence);
     }
+    [[nodiscard]] StageControllerHost* focused_pointer_lock_controllers() noexcept
+    {
+        return m_focused_presenter->pointer_lock_controllers();
+    }
     [[nodiscard]] bool route_focused_controller_key(core::StageControllerKey key, bool down)
     {
         return m_focused_presenter->route_controller_key(key, down);

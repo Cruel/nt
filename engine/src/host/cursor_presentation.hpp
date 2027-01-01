@@ -108,6 +108,8 @@ public:
     void clear(CursorRequestSource source, OwnerToken owner);
     void clear_source(CursorRequestSource source);
     void set_eligible_order(CursorRequestSource source, std::vector<OwnerToken> front_to_back);
+    // While suspended, requests are kept but nothing is realized: the platform owns the cursor.
+    void set_suspended(bool suspended) noexcept;
     void resolve() noexcept;
     void reset() noexcept;
 
@@ -137,6 +139,7 @@ private:
     }
 
     CursorRealizer* m_realizer = nullptr;
+    bool m_suspended = false;
     std::unordered_map<RequestKey, Request, RequestKeyHash> m_requests;
     std::array<std::vector<OwnerToken>, kSourceCount> m_eligible;
     CursorInspection m_inspection{};

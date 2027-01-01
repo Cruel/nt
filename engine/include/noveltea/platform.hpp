@@ -42,6 +42,10 @@ public:
     bool initialize(const PlatformConfig& config);
     void poll_events();
     void request_quit();
+    // Relative mouse input hides the cursor and keeps it inside the window.
+    [[nodiscard]] bool supports_relative_pointer() const;
+    [[nodiscard]] bool has_input_focus() const;
+    bool set_relative_pointer(bool enabled);
     void shutdown();
 
     const HostSurfaceMetrics& surface() const { return m_surface; }

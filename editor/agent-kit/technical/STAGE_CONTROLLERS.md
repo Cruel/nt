@@ -188,4 +188,33 @@ Use Project Input Actions (`ctx.input:is_action_down(action)` and `on_action(ctx
 
 Pointer events dispatch after UI and Layout Surface admission, with the innermost controller containing the hit Input Region receiving first refusal. Returning `true` consumes without capturing; calling `ctx:capture_pointer()` in `on_pointer_down` consumes and captures until `ctx:release_pointer()`, UI consumption, focus loss, pause, unmount, or fault.
 
+### Pointer lock for mouse look
+
+Use `capture_pointer()` for an inspection drag. For first-person mouse look, ask for the lock explicitly:
+
+```lua
+function M.on_pointer_down(ctx, event)
+  if not event.locked then
+    return ctx:request_pointer_lock() == true
+  end
+end
+
+function M.on_pointer_move(ctx, event)
+  if event.locked then
+    yaw = yaw - event.dx * sensitivity
+    pitch = pitch - event.dy * sensitivity
+  end
+end
+
+function M.on_pointer_lock_changed(ctx, state, reason)
+  looking = state == "acquired"
+end
+```
+
+- While locked, the owner gets every mouse move, press and wheel event, also over empty space and UI. Keyboard and gamepad input follow the ordinary rules.
+- Locked events have `locked = true` and the button booleans. Moves add `dx, dy`. Wheel events add `delta_x, delta_y`. Every position, Region, Node and hit field is `nil`, and so are `ctx.input:pointer()` and `ctx:pointer_target()`. Use `ctx:pick_at` for a reticle.
+- The first Escape only unlocks and never reaches the controller. A later Escape follows `escapeBehavior`. Gamepad East keeps its normal meaning.
+- Focus loss, menus, blocking Layouts, DevTools, gameplay pause (for gameplay-clock controllers) and Activity changes also release the lock. It never comes back by itself, so offer a way to ask again.
+- Release the lock before the player must click a HUD. Handle `denied`: Web and Android do not support the lock yet.
+
 Parent-to-child sample merging gives the child controller precedence on overlapping disposable fields.

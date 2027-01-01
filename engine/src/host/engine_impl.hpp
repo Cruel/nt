@@ -114,6 +114,11 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     [[nodiscard]] bool dispatch_runtime_input(const core::RuntimeInputMessage& input);
     void append_runtime_diagnostics(core::Diagnostics diagnostics);
     void sync_world_hotspot_cursor();
+    // Answers Controller lock requests and keeps the platform mouse mode equal to their state.
+    void sync_pointer_lock();
+    [[nodiscard]] std::optional<core::StagePointerLockReason> pointer_lock_blocker(bool preview);
+    void end_pointer_lock(core::StagePointerLockReason reason);
+    void route_locked_pointer(const host::NormalizedHostEvent& event, bool gameplay_paused);
     void settle_layout_surface_pointer();
     [[nodiscard]] core::Result<void, core::Diagnostics>
     render_stage_layout_surface(const StageSurfacePass& pass, const std::string& document,
@@ -315,6 +320,7 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     uint64_t m_next_frame_counter = 0;
     Vec2 m_pointer_position{};
     bool m_pointer_valid = false;
+    bool m_pointer_locked = false;
     bool m_screen_ui_owns_pointer = false;
     bool m_stage_impulse_replay = false;
     // Retain host-logical mouse coordinates across reference/viewport changes.

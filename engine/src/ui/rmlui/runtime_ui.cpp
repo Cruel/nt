@@ -2871,6 +2871,12 @@ void RuntimeUI::cancel_mouse_input()
         m_state->host->cancel_mouse_input();
 }
 
+void RuntimeUI::set_cursor_suspended(bool suspended)
+{
+    if (m_state && m_state->cursor_authority)
+        m_state->cursor_authority->set_suspended(suspended);
+}
+
 RuntimeUiEventResult RuntimeUI::process_layout_surface_pointer(const WorldPointerEvent& event,
                                                                std::optional<std::string> document,
                                                                std::optional<Vec2> uv)

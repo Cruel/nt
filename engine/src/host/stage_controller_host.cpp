@@ -155,6 +155,8 @@ core::Result<void, script::ScriptError> StageControllerHost::initialize_resource
 void StageControllerHost::reset() noexcept
 {
     m_capture.reset();
+    m_lock.reset();
+    m_lock_changes.clear();
     m_activity_mount.reset();
     for (auto& [_, occurrence] : m_occurrences)
         occurrence.context->retire();
@@ -200,6 +202,8 @@ void StageControllerHost::retire_unmounted(const core::StageSnapshot& snapshot)
         item.second.context->retire();
         if (m_capture && m_capture->owner == item.first)
             m_capture.reset();
+        if (m_lock && m_lock->owner == item.first)
+            m_lock.reset();
         m_scripts.destroy_environment(item.second.environment);
         return true;
     });
@@ -237,8 +241,10 @@ std::optional<bool> StageControllerHost::invoke(
     occurrence.context->set_motion_sample(m_motion_samples);
     occurrence.context->set_outputs(m_outputs);
     occurrence.context->prepare_pointer_capture(callback == ControllerCallback::PointerDown &&
-                                                    !m_capture,
+                                                    !m_capture && !m_lock,
                                                 m_capture && m_capture->owner == node.occurrence);
+    occurrence.context->prepare_pointer_lock((!m_lock || m_lock->owner == node.occurrence) &&
+                                             (!m_capture || m_capture->owner == node.occurrence));
     if (m_counters)
         ++m_counters->first;
     // Event dispatch starts from the last merged frame rather than the
@@ -313,6 +319,8 @@ std::optional<bool> StageControllerHost::invoke(
         occurrence.fault_message = invoked.error().message;
         if (m_capture && m_capture->owner == node.occurrence)
             m_capture.reset();
+        if (m_lock && m_lock->owner == node.occurrence)
+            m_lock.reset();
         occurrence.context->retire();
         if (m_transients && m_transient_admission) {
             rebuild_samples(snapshot);
@@ -349,6 +357,7 @@ std::optional<bool> StageControllerHost::invoke(
             script::StageControllerContext::CaptureRequest::Release &&
         m_capture && m_capture->owner == node.occurrence)
         m_capture.reset();
+    apply_pointer_lock_request(occurrence, node.occurrence);
     result.preview_signals.insert(result.preview_signals.end(),
                                   std::make_move_iterator(signals.begin()),
                                   std::make_move_iterator(signals.end()));
@@ -385,6 +394,7 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
         snapshot.activity ? std::optional{snapshot.activity->mount} : std::nullopt;
     if (m_activity_mount != activity_mount) {
         clear_input();
+        end_pointer_lock(core::StagePointerLockReason::Blocked);
         m_activity_mount = activity_mount;
     }
     struct Entry {
@@ -424,6 +434,8 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
              owner->second.attachment.clock == core::LayoutClockDomain::Gameplay))
             m_capture.reset();
     }
+    validate_pointer_lock(snapshot, clock.gameplay_paused);
+    deliver_pointer_lock_changes(snapshot, issuer, base, read_only, result);
     auto samples = base;
     samples.controllers.clear();
     suppress_faulted_overlay_regions(snapshot, samples.controllers); // For picks in callbacks.
@@ -545,6 +557,123 @@ void StageControllerHost::clear_input(bool gameplay_only) noexcept
     for (auto& [_, occurrence] : m_occurrences)
         if (!gameplay_only || occurrence.attachment.clock == core::LayoutClockDomain::Gameplay)
             occurrence.context->clear_input();
+    if (m_lock) {
+        const auto owner = m_occurrences.find(m_lock->owner);
+        if (owner == m_occurrences.end() || owner->second.activity_settled)
+            m_lock.reset();
+    }
+}
+
+core::StagePointerLockState StageControllerHost::pointer_lock_state() const noexcept
+{
+    using State = core::StagePointerLockState;
+    return !m_lock ? State::Released : m_lock->acquired ? State::Acquired : State::Pending;
+}
+
+void StageControllerHost::change_pointer_lock(core::StageOccurrenceId owner,
+                                              core::StagePointerLockState state,
+                                              core::StagePointerLockReason reason)
+{
+    if (const auto found = m_occurrences.find(owner); found != m_occurrences.end())
+        found->second.context->set_pointer_lock_state(state);
+    m_lock_changes.push_back({owner, state, reason});
+}
+
+void StageControllerHost::acquire_pointer_lock(bool gameplay_paused)
+{
+    if (!m_lock || m_lock->acquired)
+        return;
+    const auto owner = m_occurrences.find(m_lock->owner);
+    if (gameplay_paused && owner != m_occurrences.end() &&
+        owner->second.attachment.clock == core::LayoutClockDomain::Gameplay) {
+        end_pointer_lock(core::StagePointerLockReason::Paused);
+        return;
+    }
+    m_lock->acquired = true;
+    for (auto& [_, occurrence] : m_occurrences)
+        occurrence.context->set_pointer(std::nullopt);
+    change_pointer_lock(m_lock->owner, core::StagePointerLockState::Acquired,
+                        core::StagePointerLockReason::Granted);
+}
+
+void StageControllerHost::end_pointer_lock(core::StagePointerLockReason reason)
+{
+    if (!m_lock)
+        return;
+    const auto lock = *std::exchange(m_lock, std::nullopt);
+    change_pointer_lock(lock.owner,
+                        lock.acquired ? core::StagePointerLockState::Released
+                                      : core::StagePointerLockState::Denied,
+                        reason);
+}
+
+void StageControllerHost::apply_pointer_lock_request(Occurrence& occurrence,
+                                                     core::StageOccurrenceId owner)
+{
+    const auto request = occurrence.context->pointer_lock_request();
+    occurrence.context->prepare_pointer_lock(false);
+    if (request.release && m_lock && m_lock->owner == owner) {
+        m_lock.reset();
+        change_pointer_lock(owner, core::StagePointerLockState::Released,
+                            core::StagePointerLockReason::Requested);
+    }
+    if (request.acquire && !m_lock) {
+        m_lock = PointerLock{owner};
+        change_pointer_lock(owner, core::StagePointerLockState::Pending,
+                            core::StagePointerLockReason::Requested);
+    }
+}
+
+void StageControllerHost::validate_pointer_lock(const core::StageSnapshot& snapshot,
+                                                bool gameplay_paused)
+{
+    if (!m_lock)
+        return;
+    const auto owner = m_occurrences.find(m_lock->owner);
+    if (owner == m_occurrences.end() || owner->second.faulted || owner->second.activity_settled) {
+        m_lock.reset();
+        return;
+    }
+    if (gameplay_paused && owner->second.attachment.clock == core::LayoutClockDomain::Gameplay) {
+        end_pointer_lock(core::StagePointerLockReason::Paused);
+        return;
+    }
+    if (std::ranges::none_of(snapshot.stages, [&](const auto& stage) {
+            return std::ranges::find(stage.nodes, m_lock->owner,
+                                     &core::MountedStageNode::occurrence) != stage.nodes.end() &&
+                   admits_input(snapshot, stage);
+        }))
+        end_pointer_lock(core::StagePointerLockReason::Blocked);
+}
+
+void StageControllerHost::deliver_pointer_lock_changes(
+    const core::StageSnapshot& snapshot, const runtime::RuntimeCapabilityIssuer& issuer,
+    const core::StageEvaluationSamples& base, bool read_only, StageControllerFrameResult& result)
+{
+    if (m_lock_changes.empty())
+        return;
+    // A change made by one of these callbacks waits for the next delivery.
+    const auto changes = std::exchange(m_lock_changes, {});
+    auto samples = base;
+    for (const auto& change : changes) {
+        const auto found = m_occurrences.find(change.owner);
+        if (found == m_occurrences.end())
+            continue;
+        for (const auto& stage : snapshot.stages) {
+            const auto node =
+                std::ranges::find(stage.nodes, change.owner, &core::MountedStageNode::occurrence);
+            if (node == stage.nodes.end())
+                continue;
+            samples.controllers = m_samples;
+            (void)invoke(found->second, *node, snapshot, samples, issuer, read_only,
+                         ControllerCallback::PointerLockChanged,
+                         lua_literal(core::stage_pointer_lock_state_name(change.state)) + ", " +
+                             lua_literal(core::stage_pointer_lock_reason_name(change.reason)),
+                         result);
+            rebuild_samples(snapshot);
+            break;
+        }
+    }
 }
 
 void StageControllerHost::clear_analog(bool gameplay_only) noexcept
@@ -637,7 +766,7 @@ void StageControllerHost::update_pointer(const core::StageSnapshot& snapshot,
                 continue;
             auto& occurrence = found->second;
             occurrence.context->set_pointer(
-                admitted && !occurrence.faulted &&
+                !(m_lock && m_lock->acquired) && admitted && !occurrence.faulted &&
                         (!gameplay_paused || occurrence.attachment.clock ==
                                                  core::LayoutClockDomain::UnscaledPresentation)
                     ? pointer
@@ -869,12 +998,70 @@ StageControllerHost::route_action(const core::StageSnapshot& snapshot, std::stri
     return result;
 }
 
+StageControllerFrameResult
+StageControllerHost::route_locked_pointer(const core::StageSnapshot& snapshot,
+                                          const WorldPointerEvent& event, bool gameplay_paused,
+                                          const runtime::RuntimeCapabilityIssuer& issuer,
+                                          const core::StageEvaluationSamples& base, bool read_only)
+{
+    StageControllerFrameResult result;
+    result.consumed = true;
+    validate_pointer_lock(snapshot, gameplay_paused);
+    deliver_pointer_lock_changes(snapshot, issuer, base, read_only, result);
+    if (!m_lock || !m_lock->acquired || result.terminal())
+        return result;
+    std::string args = std::string("{locked=true,touch=false,primary=") +
+                       (event.primary ? "true" : "false") +
+                       ",secondary=" + (event.secondary ? "true" : "false");
+    auto callback = ControllerCallback::PointerMove;
+    switch (event.kind) {
+    case WorldPointerEventKind::MouseMove:
+        args += ",dx=" + lua_number(event.relative_motion.x) +
+                ",dy=" + lua_number(event.relative_motion.y);
+        break;
+    case WorldPointerEventKind::MouseWheel:
+        callback = ControllerCallback::Wheel;
+        args += ",delta_x=" + lua_number(event.wheel_delta.x) +
+                ",delta_y=" + lua_number(event.wheel_delta.y);
+        break;
+    case WorldPointerEventKind::MouseDown:
+    case WorldPointerEventKind::MouseUp:
+        if (!event.primary && !event.secondary)
+            return result;
+        callback = event.kind == WorldPointerEventKind::MouseDown ? ControllerCallback::PointerDown
+                                                                  : ControllerCallback::PointerUp;
+        break;
+    default:
+        return result;
+    }
+    args += '}';
+    const auto owner = m_lock->owner;
+    const auto found = m_occurrences.find(owner);
+    if (found == m_occurrences.end())
+        return result;
+    for (const auto& stage : snapshot.stages) {
+        const auto node =
+            std::ranges::find(stage.nodes, owner, &core::MountedStageNode::occurrence);
+        if (node == stage.nodes.end())
+            continue;
+        auto samples = base;
+        samples.controllers = m_samples;
+        (void)invoke(found->second, *node, snapshot, samples, issuer, read_only, callback, args,
+                     result);
+        rebuild_samples(snapshot);
+        break;
+    }
+    return result;
+}
+
 StageControllerFrameResult StageControllerHost::route_pointer(
     const core::StageSnapshot& base_snapshot, const WorldPointerEvent& event,
     const std::optional<core::SpatialHitResult>& hit, bool gameplay_paused,
     const runtime::RuntimeCapabilityIssuer& issuer, const core::StageEvaluationSamples& base,
     bool read_only)
 {
+    if (event.locked)
+        return route_locked_pointer(base_snapshot, event, gameplay_paused, issuer, base, read_only);
     const auto augmented = m_transients && !m_transients->empty()
                                ? std::optional{m_transients->compose(base_snapshot)}
                                : std::nullopt;
@@ -913,7 +1100,7 @@ StageControllerFrameResult StageControllerHost::route_pointer(
                       ",region=" + lua_literal(region.text()) +
                       ",primary=" + (event.primary ? "true" : "false") +
                       ",secondary=" + (event.secondary ? "true" : "false") +
-                      ",touch=" + (touch ? "true" : "false") +
+                      ",touch=" + (touch ? "true" : "false") + ",locked=false" +
                       ",node=__nt_controller_ctx:pointer_target()";
         if (wheel)
             result += ",delta_x=" + lua_number(event.wheel_delta.x) +

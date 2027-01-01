@@ -461,6 +461,25 @@ void Platform::refresh_surface_metrics()
     set_surface_metrics(refreshed);
 }
 
+bool Platform::supports_relative_pointer() const
+{
+#if defined(SDL_PLATFORM_EMSCRIPTEN) || defined(SDL_PLATFORM_ANDROID)
+    return false;
+#else
+    return m_state->window != nullptr;
+#endif
+}
+
+bool Platform::has_input_focus() const
+{
+    return m_state->window && (SDL_GetWindowFlags(m_state->window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+}
+
+bool Platform::set_relative_pointer(bool enabled)
+{
+    return m_state->window && SDL_SetWindowRelativeMouseMode(m_state->window, enabled);
+}
+
 void* Platform::native_window() const { return m_state->window; }
 
 const void* Platform::native_events() const { return &m_state->events; }

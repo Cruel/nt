@@ -1655,5 +1655,99 @@ TEST_CASE("HostInputRouter normalizes gamepad analog axes, selects active device
     }
 }
 
+TEST_CASE("HostInputRouter gives locked mouse input and the first Escape to the lock owner",
+          "[input-actions][pointer-lock]")
+{
+    const auto presentation = test_presentation();
+    const auto catalog = core::builtin_input_actions();
+    const auto settings = core::RuntimeUserSettings::defaults();
+    HostInputRouter router;
+    int ui_calls = 0;
+    auto consumers = passive_consumers(nullptr, &ui_calls);
+    HostInputRoutingContext context{.presentation = &presentation,
+                                    .actions = {.mode = HostActionMode::ModalActivity,
+                                                .settings = &settings,
+                                                .catalog = catalog},
+                                    .pointer_locked = true};
+    const auto surface = make_host_surface_metrics(1000, 1000, 1000, 1000);
+    const auto route = [&](const SDL_Event& event) {
+        return router.route(normalize_host_event(event, surface), context, consumers);
+    };
+    const auto button = [&](bool down) {
+        SDL_Event event{};
+        event.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+        event.button.button = SDL_BUTTON_LEFT;
+        event.button.x = event.button.y = 500;
+        return route(event);
+    };
+    const auto escape = [&](bool down, bool repeat = false) {
+        SDL_Event event{};
+        event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+        event.key.key = SDLK_ESCAPE;
+        event.key.scancode = SDL_SCANCODE_ESCAPE;
+        event.key.repeat = repeat;
+        return route(event);
+    };
+    const auto cancels = [](const HostInputRouteResult& result, bool pressed) {
+        return result.input_actions == std::vector<HostInputActionEvent>{
+                                           {"cancel", pressed, HostActionMode::ModalActivity}};
+    };
+
+    SDL_Event motion{};
+    motion.type = SDL_EVENT_MOUSE_MOTION;
+    motion.motion.x = -400; // Outside the presentation, which must not matter.
+    motion.motion.xrel = 12.5f;
+    motion.motion.yrel = -3.0f;
+    SDL_Event wheel{};
+    wheel.type = SDL_EVENT_MOUSE_WHEEL;
+    wheel.wheel.y = 1.0f;
+    CHECK(normalize_host_event(motion, surface).relative_motion.x == 12.5f);
+    for (const auto& routed : {route(motion), route(wheel), button(true)}) {
+        CHECK(routed.locked_pointer);
+        CHECK(routed.route_diagnostics.controller_input_admitted);
+        CHECK_FALSE(routed.pointer_update);
+        CHECK(routed.input_actions.empty());
+        CHECK(routed.tooling_actions.empty());
+    }
+    CHECK(ui_calls == 0);
+
+    SDL_Event east{};
+    east.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    east.gbutton.button = SDL_GAMEPAD_BUTTON_EAST;
+    CHECK(cancels(route(east), true));
+    east.type = SDL_EVENT_GAMEPAD_BUTTON_UP;
+    CHECK(cancels(route(east), false));
+    SDL_Event back{};
+    back.type = SDL_EVENT_KEY_DOWN;
+    back.key.key = SDLK_AC_BACK;
+    back.key.scancode = SDL_SCANCODE_AC_BACK;
+    const auto backed = route(back);
+    CHECK(cancels(backed, true));
+    CHECK_FALSE(backed.release_pointer_lock);
+    back.type = SDL_EVENT_KEY_UP;
+    (void)route(back);
+
+    CHECK(escape(true).release_pointer_lock);
+    context.pointer_locked = false;
+    for (const auto& routed : {escape(true, true), escape(false)}) {
+        CHECK_FALSE(routed.release_pointer_lock);
+        CHECK(routed.input_actions.empty());
+        CHECK(routed.tooling_actions.empty());
+        CHECK(routed.disposition == HostInputDisposition::Consumed);
+    }
+    CHECK(ui_calls == 0);
+
+    // The button went down under the lock. Its release must not reach the UI as a click.
+    CHECK(button(false).disposition == HostInputDisposition::Consumed);
+    CHECK(ui_calls == 0);
+    const auto free_press = button(true);
+    CHECK(free_press.pointer_update->valid);
+    CHECK(free_press.route_diagnostics.gameplay_admitted);
+    CHECK(ui_calls == 1);
+
+    CHECK(cancels(escape(true), true));
+    CHECK(cancels(escape(false), false));
+}
+
 } // namespace
 } // namespace noveltea::host

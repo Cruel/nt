@@ -292,9 +292,31 @@ public:
         m_owns_capture = owns_capture;
         m_capture_request = CaptureRequest::None;
     }
+    struct PointerLockRequest {
+        bool release = false;
+        bool acquire = false;
+    };
+    // `available` is false while another Controller holds the lock or a pointer capture.
+    void prepare_pointer_lock(bool available) noexcept
+    {
+        m_lock_available = available;
+        m_lock_request = {};
+    }
+    void set_pointer_lock_state(core::StagePointerLockState state) noexcept
+    {
+        m_lock_state = state;
+    }
+    // Includes this callback's own requests.
+    [[nodiscard]] core::StagePointerLockState pointer_lock_state() const noexcept;
+    [[nodiscard]] bool request_pointer_lock();
+    [[nodiscard]] bool release_pointer_lock() noexcept;
+    [[nodiscard]] PointerLockRequest pointer_lock_request() const noexcept
+    {
+        return m_lock_request;
+    }
     [[nodiscard]] bool request_pointer_capture() noexcept
     {
-        if (!m_snapshot || !m_can_capture || !pointer_target())
+        if (!m_snapshot || !m_can_capture || m_lock_request.acquire || !pointer_target())
             return false;
         m_capture_request = CaptureRequest::Capture;
         return true;
@@ -410,6 +432,9 @@ private:
     CaptureRequest m_capture_request = CaptureRequest::None;
     bool m_can_capture = false;
     bool m_owns_capture = false;
+    core::StagePointerLockState m_lock_state = core::StagePointerLockState::Released;
+    PointerLockRequest m_lock_request;
+    bool m_lock_available = false;
     std::optional<core::StageControllerCursor> m_cursor;
     std::function<bool(const core::AssetId&)> m_cursor_image_ready;
     std::shared_ptr<StageControllerTransientForest> m_transients;

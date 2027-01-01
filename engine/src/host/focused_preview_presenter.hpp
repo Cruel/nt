@@ -169,6 +169,10 @@ public:
     {
         return m_controller_host && m_controller_host->capture_active();
     }
+    [[nodiscard]] StageControllerHost* pointer_lock_controllers() noexcept
+    {
+        return m_controller_host.get();
+    }
     [[nodiscard]] bool route_controller_key(core::StageControllerKey key, bool down);
     [[nodiscard]] bool route_controller_pointer(const WorldPointerEvent& event,
                                                 const std::optional<core::SpatialHitResult>& hit);

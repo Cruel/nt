@@ -278,6 +278,7 @@ NormalizedHostEvent normalize_host_event(const SDL_Event& event,
     case SDL_EVENT_MOUSE_MOTION:
         normalized.kind = NormalizedHostEventKind::MouseMotion;
         normalized.touch_generated_mouse = event.motion.which == SDL_TOUCH_MOUSEID;
+        normalized.relative_motion = {event.motion.xrel, event.motion.yrel};
         normalized.host_position = {event.motion.x, event.motion.y};
         normalized.has_host_position = true;
         break;
@@ -429,6 +430,8 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
             result.clear_analog_input = true;
         }
     }
+    if (route_pointer_lock(event, context.pointer_locked && !hidden_preview, consumers, result))
+        return result;
     const PhysicalActionKey physical_key{event.controller_key, event.scancode, event.input_device};
     bool new_press = false;
     if (semantic_active && event.kind == NormalizedHostEventKind::KeyDown)
@@ -838,6 +841,61 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
     return result;
 }
 
+bool HostInputRouter::route_pointer_lock(const NormalizedHostEvent& event, bool locked,
+                                         const HostInputConsumers& consumers,
+                                         HostInputRouteResult& result)
+{
+    using Kind = NormalizedHostEventKind;
+    // Gamepad East and Android Back share NormalizedHostKey::Escape but not this key.
+    if (event.controller_key == ControllerKey::Escape &&
+        (event.kind == Kind::KeyDown || event.kind == Kind::KeyUp)) {
+        const PhysicalActionKey key{event.controller_key, event.scancode, event.input_device};
+        const bool fresh = event.kind == Kind::KeyDown && !event.repeat;
+        if (fresh)
+            m_unlock_key.reset();
+        if (fresh && locked) {
+            m_unlock_key = key;
+            result.release_pointer_lock = true;
+        }
+        if (m_unlock_key != key)
+            return false;
+        if (event.kind == Kind::KeyUp)
+            m_unlock_key.reset();
+        consume_semantic_action(result);
+        return true;
+    }
+
+    if (event.touch_generated_mouse)
+        return false;
+    const bool down = event.kind == Kind::MouseButtonDown;
+    const bool up = event.kind == Kind::MouseButtonUp;
+    // A press made under the lock must not release as a click on whatever is there afterwards.
+    const bool locked_press = (down || up) && m_locked_mouse_buttons.erase(event.mouse_button) != 0;
+    if (!locked) {
+        if (!up || !locked_press)
+            return false;
+        consume_semantic_action(result);
+        return true;
+    }
+    if (!down && !up && event.kind != Kind::MouseMotion && event.kind != Kind::MouseWheel)
+        return false;
+    if (down)
+        m_locked_mouse_buttons.insert(event.mouse_button);
+    if (up) {
+        // DevTools saw a press made before the lock and would otherwise keep the button held.
+        if (consumers.debug)
+            (void)consumers.debug();
+        if (m_unhide_mouse_buttons.erase(event.mouse_button) != 0) {
+            consume_semantic_action(result);
+            return true;
+        }
+    }
+    result.locked_pointer = true;
+    result.route_diagnostics.controller_input_admitted = true;
+    result.disposition = HostInputDisposition::Consumed;
+    return true;
+}
+
 void HostInputRouter::release_actions(std::vector<HostInputActionEvent>& events)
 {
     for (auto& [key, state] : m_action_keys) {
@@ -1101,6 +1159,8 @@ void HostInputRouter::reset() noexcept
     m_suppress_touch_mouse = false;
     m_pointer_position = {};
     m_pointer_valid = false;
+    m_unlock_key.reset();
+    m_locked_mouse_buttons.clear();
     m_active_touches.clear();
     m_gamepad_states.clear();
     m_active_gamepad.reset();

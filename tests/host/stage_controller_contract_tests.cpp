@@ -1190,8 +1190,20 @@ TEST_CASE("Stage Controller lifecycle export dispatch matches the contract",
         for (const auto& field :
              contract.at("events").at("PointerEvent").at("fields").array_range()) {
             const auto presence = field.at("presence").as<std::string>();
-            if (presence == "always" || (presence == "wheel" && name == "on_wheel")) {
-                const auto field_name = field.at("name").as<std::string>();
+            const auto field_name = field.at("name").as<std::string>();
+            // Presence rules that hold under pointer lock, checked as both present and absent.
+            if (presence != "always")
+                module += "        if event.locked then assert((event." + field_name +
+                          " ~= nil) == " +
+                          ((presence == "wheel" && name == "on_wheel") ||
+                                   (presence == "locked-move" && name == "on_pointer_move")
+                               ? "true"
+                               : "false") +
+                          ", 'locked " + field_name + "') end\n";
+            if (presence == "always" || presence == "unlocked" ||
+                (presence == "wheel" && name == "on_wheel")) {
+                if (presence == "unlocked")
+                    module += "        if not event.locked then\n";
                 const auto field_type = field.at("type").as<std::string>();
                 if (field_type.ends_with("|nil"))
                     module += "        assert(event." + field_name + " == nil or type(event." +
@@ -1199,12 +1211,17 @@ TEST_CASE("Stage Controller lifecycle export dispatch matches the contract",
                 else
                     module += "        assert(type(event." + field_name + ") == '" +
                               lua_type_for(field_type) + "', '" + field_name + "')\n";
+                if (presence == "unlocked")
+                    module += "        end\n";
             }
         }
         module += "    end\n"
                   "    if '" +
                   name + "' == 'on_fixed_update' or '" + name +
                   "' == 'on_update' then assert(select(2, ...) > 0) end\n"
+                  "    if '" +
+                  name +
+                  "' == 'on_action' then assert((...):request_pointer_lock()) end\n"
                   "    return false\n"
                   "end\n";
     }
@@ -1266,6 +1283,19 @@ TEST_CASE("Stage Controller lifecycle export dispatch matches the contract",
         const auto routed =
             host.route_pointer(snapshot, event, hit, false, harness.issuer(), samples);
         CHECK(routed.diagnostics.empty());
+    }
+
+    host.acquire_pointer_lock(false);
+    REQUIRE(host.pointer_lock_state() == core::StagePointerLockState::Acquired);
+    for (const auto kind : {WorldPointerEventKind::MouseDown, WorldPointerEventKind::MouseMove,
+                            WorldPointerEventKind::MouseUp, WorldPointerEventKind::MouseWheel}) {
+        const auto routed = host.route_pointer(
+            snapshot, {.kind = kind, .primary = true, .admitted = true, .locked = true},
+            std::nullopt, false, harness.issuer(), samples);
+        for (const auto& diagnostic : routed.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        CHECK(routed.diagnostics.empty());
+        CHECK(routed.consumed);
     }
 
     std::map<std::string, std::string> observed;
@@ -1576,6 +1606,196 @@ TEST_CASE("Stage Controller analog_axis and stick enforce contract, clock domain
     step(false);
     CHECK(last_sample["G"] == "0.0000,0.0000,0.0000,0.0000,0.0000");
     CHECK(last_sample["U"] == "0.0000,0.0000,0.0000,0.0000,0.0000");
+}
+
+TEST_CASE("Stage Controller pointer lock has one eligible owner and never returns by itself",
+          "[stage-controller-contract][pointer-lock]")
+{
+    using State = core::StagePointerLockState;
+    using Reason = core::StagePointerLockReason;
+    ControllerStage fixture("owner");
+    fixture.document["stages"][0]["nodes"][0]["children"].push_back(jsoncons::json::object(
+        {{"id", "rival"},
+         {"controller",
+          jsoncons::json::object(
+              {{"script", jsoncons::json::object({{"kind", "script"}, {"id", "rival"}})},
+               {"clock", "unscaled"}})}}));
+    // Keys drive both Controllers: A asks, B releases, C faults. The owner also asks or captures on
+    // a press, and both orders must exclude the other.
+    const std::string source = R"(
+        local function result(value, code) return value and 'true' or tostring(code) end
+        return {
+          on_key_down = function(ctx, key)
+            if key == ASK then print('L:ask:' .. TAG .. result(ctx:request_pointer_lock())) end
+            if key == 'b' then
+              print('L:release:' .. TAG .. result(ctx:release_pointer_lock()) ..
+                    ':' .. ctx:pointer_lock_state())
+            end
+            if key == 'c' and TAG == 'owner:' then error('boom') end
+          end,
+          on_pointer_down = function(ctx, event)
+            if event.locked then
+              print('L:locked:' .. TAG .. result(ctx:capture_pointer()) .. ':' ..
+                    tostring(ctx:pointer_target()) .. ':' .. tostring(ctx.input:pointer()))
+            elseif event.secondary then
+              assert(ctx:request_pointer_lock())
+              print('L:lock-capture:' .. TAG .. result(ctx:capture_pointer()))
+              assert(ctx:release_pointer_lock())
+            else
+              assert(ctx:capture_pointer())
+              print('L:capture-lock:' .. TAG .. result(ctx:request_pointer_lock()))
+            end
+            return true
+          end,
+          on_pointer_move = function(ctx, event)
+            if event.locked then
+              print(string.format('L:move:%s%g,%g', TAG, event.dx, event.dy))
+            end
+          end,
+          on_pointer_lock_changed = function(ctx, state, reason)
+            print('L:' .. state .. ':' .. TAG .. reason .. ':' .. ctx:pointer_lock_state())
+          end,
+        }
+    )";
+    const auto module = [&](const std::string& tag, const std::string& key) {
+        return "local TAG, ASK = '" + tag + "', '" + key + "'\n" + source;
+    };
+    add_module(fixture.document, "owner", module("owner:", "a"));
+    add_module(fixture.document, "rival", module("rival:", "d"));
+    Harness harness(fixture.document);
+    assets::AssetManager sources;
+    std::vector<std::string> log;
+    StageControllerHost host;
+    REQUIRE(
+        host.initialize(harness.project(), sources, [&](const script::ScriptDebugMessage& message) {
+            if (message.message.starts_with("L:"))
+                log.push_back(message.message.substr(2));
+        }));
+    core::StageOccurrences occurrences;
+    const auto mount = controller_mount(harness.state(), fixture.stage_id);
+    REQUIRE(occurrences.recompose(*harness.project().spatial(), {mount}));
+    const auto snapshot = occurrences.snapshot();
+    const auto& owner = find_node(snapshot, "child");
+    const core::SpatialHitResult hit{owner.occurrence,
+                                     core::InputRegionId::create("child").value(),
+                                     {},
+                                     {},
+                                     std::nullopt,
+                                     std::nullopt,
+                                     std::nullopt};
+    core::StageEvaluationSamples samples;
+    core::RuntimeClock clock;
+    const auto step = [&](bool paused = false) {
+        auto tick = clock.advance(0.016, paused, false);
+        REQUIRE(tick);
+        return host.advance(snapshot, tick.value(), harness.issuer(), samples).diagnostics.size();
+    };
+    const auto press = [&](core::StageControllerKey key) {
+        auto down = host.route_key(snapshot, key, true, false, harness.issuer(), samples);
+        (void)host.route_key(snapshot, key, false, false, harness.issuer(), samples);
+        return down.diagnostics.size();
+    };
+    const auto pointer = [&](WorldPointerEvent event) {
+        event.admitted = true;
+        const auto routed =
+            host.route_pointer(snapshot, event, event.locked ? std::nullopt : std::optional{hit},
+                               false, harness.issuer(), samples);
+        for (const auto& diagnostic : routed.diagnostics)
+            FAIL_CHECK(diagnostic.message);
+    };
+    using Log = std::vector<std::string>;
+    const auto take = [&] { return std::exchange(log, {}); };
+    using Key = core::StageControllerKey;
+    REQUIRE(step() == 0);
+
+    // Capture and lock exclude each other in either order.
+    pointer({.kind = WorldPointerEventKind::MouseDown, .primary = true});
+    CHECK(host.capture_active());
+    (void)press(Key::D);
+    CHECK(host.pointer_lock_state() == State::Released);
+    pointer({.kind = WorldPointerEventKind::MouseUp, .primary = true});
+    pointer({.kind = WorldPointerEventKind::MouseDown, .secondary = true});
+    CHECK_FALSE(host.capture_active());
+    CHECK(host.pointer_lock_state() == State::Released);
+    CHECK(take() == Log{"capture-lock:owner:stage.pointer_lock_unavailable",
+                        "ask:rival:stage.pointer_lock_unavailable",
+                        "lock-capture:owner:stage.pointer_capture_unavailable"});
+
+    (void)press(Key::A);
+    (void)press(Key::D);
+    CHECK(host.pointer_lock_state() == State::Pending);
+    host.acquire_pointer_lock(false);
+    host.update_pointer(snapshot, Vec2{5, 5}, false);
+    pointer({.kind = WorldPointerEventKind::MouseDown, .primary = true, .locked = true});
+    pointer({.kind = WorldPointerEventKind::MouseMove,
+             .locked = true,
+             .relative_motion = {3.5f, -2.f}});
+    CHECK(take() == Log{"ask:owner:true", "ask:rival:stage.pointer_lock_unavailable",
+                        "pending:owner:requested:acquired", "acquired:owner:granted:acquired",
+                        "locked:owner:stage.pointer_capture_unavailable:nil:nil",
+                        "move:owner:3.5,-2"});
+
+    // Ordinary input clearing keeps the lock. An interruption ends it until a new request.
+    host.clear_input();
+    CHECK(host.pointer_lock_state() == State::Acquired);
+    host.end_pointer_lock(Reason::Escape);
+    REQUIRE(step() == 0);
+    REQUIRE(step() == 0);
+    CHECK(host.pointer_lock_state() == State::Released);
+    CHECK(take() == Log{"released:owner:escape:released"});
+
+    (void)press(Key::A);
+    host.end_pointer_lock(Reason::Focus);
+    REQUIRE(step() == 0);
+    CHECK(take() ==
+          Log{"ask:owner:true", "pending:owner:requested:denied", "denied:owner:focus:denied"});
+
+    // A paused gameplay clock denies and releases.
+    (void)press(Key::A);
+    host.acquire_pointer_lock(true);
+    CHECK(host.pointer_lock_state() == State::Released);
+    (void)press(Key::A);
+    host.acquire_pointer_lock(false);
+    REQUIRE(step(true) == 0);
+    CHECK(host.pointer_lock_state() == State::Released);
+    CHECK(take().back() == "released:owner:paused:released");
+
+    (void)press(Key::A);
+    host.acquire_pointer_lock(false);
+    (void)press(Key::B);
+    CHECK(host.pointer_lock_state() == State::Released);
+    REQUIRE(step() == 0);
+    CHECK(take().back() == "released:owner:requested:released");
+
+    // A Stage that stops admitting input loses the lock before the next locked event.
+    (void)press(Key::A);
+    host.acquire_pointer_lock(false);
+    auto hidden = snapshot;
+    for (auto& output : hidden.outputs)
+        if (auto* viewport = std::get_if<core::ViewportOutput>(&output.target))
+            viewport->admits_input = false;
+    (void)host.route_pointer(
+        hidden, {.kind = WorldPointerEventKind::MouseMove, .admitted = true, .locked = true},
+        std::nullopt, false, harness.issuer(), samples);
+    CHECK(host.pointer_lock_state() == State::Released);
+    CHECK(take().back() == "released:owner:blocked:released");
+
+    // A fault releases it, and another Controller can then ask.
+    (void)press(Key::A);
+    host.acquire_pointer_lock(false);
+    CHECK(press(Key::C) == 1);
+    CHECK(host.pointer_lock_state() == State::Released);
+    (void)press(Key::D);
+    host.acquire_pointer_lock(false);
+    REQUIRE(host.pointer_lock_state() == State::Acquired);
+
+    // A replacement occurrence does not inherit the lock.
+    REQUIRE(occurrences.recompose(*harness.project().spatial(), {}));
+    REQUIRE(occurrences.recompose(*harness.project().spatial(), {mount}));
+    auto tick = clock.advance(0.016, false, false);
+    REQUIRE(tick);
+    (void)host.advance(occurrences.snapshot(), tick.value(), harness.issuer(), samples);
+    CHECK(host.pointer_lock_state() == State::Released);
 }
 
 } // namespace noveltea::host

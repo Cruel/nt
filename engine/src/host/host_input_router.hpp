@@ -191,6 +191,7 @@ struct NormalizedHostEvent {
     std::uint8_t mouse_button = 0;
     float wheel_x = 0.0f;
     float wheel_y = 0.0f;
+    Vec2 relative_motion{};
     std::uint64_t touch_id = 0;
     Vec2 host_position{};
     bool has_host_position = false;
@@ -259,6 +260,8 @@ struct HostInputRoutingContext {
     HostActionRoutingContext actions{};
     core::RuntimeShellScreen shell_screen = core::RuntimeShellScreen::None;
     bool cinematic_active = false;
+    // The platform delivers relative mouse input to one Controller.
+    bool pointer_locked = false;
 };
 
 struct RequestQuitHostAction {};
@@ -350,6 +353,9 @@ struct HostInputRouteResult {
     std::optional<HostPointerStateUpdate> pointer_update;
     std::optional<core::StageControllerAnalogState> analog_update;
     bool clear_analog_input = false;
+    // This mouse event belongs to the lock owner and carries no position.
+    bool locked_pointer = false;
+    bool release_pointer_lock = false;
     std::optional<NormalizedHostEvent> canceled_touch;
     DebugInputResult debug_result;
     RuntimeUiInputResult runtime_ui_result;
@@ -378,6 +384,7 @@ public:
     [[nodiscard]] std::vector<HostInputActionEvent>
     synchronize_actions(const HostActionRoutingContext& context);
     [[nodiscard]] HostActionMode action_mode() const noexcept { return m_action_mode; }
+    void clear_pointer() noexcept { m_pointer_valid = false; }
     void clear_analog_state() noexcept
     {
         m_gamepad_states.clear();
@@ -390,6 +397,9 @@ private:
     [[nodiscard]] std::optional<Vec2> project_pointer(const NormalizedHostEvent& event,
                                                       const HostInputRoutingContext& context) const;
 
+    // True when pointer lock takes the event before every other consumer.
+    bool route_pointer_lock(const NormalizedHostEvent& event, bool locked,
+                            const HostInputConsumers& consumers, HostInputRouteResult& result);
     bool route_devtools_touch(const NormalizedHostEvent& event, HostInputRouteResult& result);
     void release_actions(std::vector<HostInputActionEvent>& events);
     bool route_action_key(const NormalizedHostEvent& event, const HostActionRoutingContext& context,
@@ -444,6 +454,9 @@ private:
 
     Vec2 m_pointer_position{};
     bool m_pointer_valid = false;
+    // The Escape press that released the lock, until its key comes up.
+    std::optional<PhysicalActionKey> m_unlock_key;
+    std::unordered_set<std::uint8_t> m_locked_mouse_buttons;
     std::unordered_set<std::uint64_t> m_active_touches;
     // Per-device raw analog values for drift-free active-gamepad selection; cleared on
     // focus loss, mode change, blocking UI and device removal.

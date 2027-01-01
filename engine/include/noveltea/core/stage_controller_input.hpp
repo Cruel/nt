@@ -429,6 +429,40 @@ struct StageControllerAnalogState {
     }
 };
 
+// Live platform state. Never part of saves or Replay.
+enum class StagePointerLockState : std::uint8_t {
+    Released,
+    Pending,
+    Acquired,
+    Denied,
+};
+
+enum class StagePointerLockReason : std::uint8_t {
+    Requested,
+    Granted,
+    Unavailable,
+    Escape,
+    Focus,
+    Blocked,
+    Paused,
+    Devtools,
+};
+
+[[nodiscard]] constexpr std::string_view
+stage_pointer_lock_state_name(StagePointerLockState state) noexcept
+{
+    constexpr std::string_view names[] = {"released", "pending", "acquired", "denied"};
+    return names[static_cast<std::size_t>(state)];
+}
+
+[[nodiscard]] constexpr std::string_view
+stage_pointer_lock_reason_name(StagePointerLockReason reason) noexcept
+{
+    constexpr std::string_view names[] = {"requested", "granted", "unavailable", "escape",
+                                          "focus",     "blocked", "paused",      "devtools"};
+    return names[static_cast<std::size_t>(reason)];
+}
+
 } // namespace noveltea::core
 
 #endif // NOVELTEA_CORE_STAGE_CONTROLLER_INPUT_HPP

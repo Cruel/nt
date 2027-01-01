@@ -3980,6 +3980,44 @@ bool StageControllerContext::is_action_down(std::string_view action) const noexc
     return m_snapshot && m_held_actions.contains(action);
 }
 
+core::StagePointerLockState StageControllerContext::pointer_lock_state() const noexcept
+{
+    if (m_lock_request.acquire)
+        return core::StagePointerLockState::Pending;
+    return m_lock_request.release ? core::StagePointerLockState::Released : m_lock_state;
+}
+
+bool StageControllerContext::request_pointer_lock()
+{
+    using State = core::StagePointerLockState;
+    const auto* stage = mounted_stage();
+    const bool capturing = m_capture_request == CaptureRequest::Capture ||
+                           (m_owns_capture && m_capture_request != CaptureRequest::Release);
+    if (!stage || capturing || !m_lock_available)
+        return false;
+    const auto state = pointer_lock_state();
+    if (state == State::Pending || state == State::Acquired)
+        return true;
+    const bool admitted = std::ranges::any_of(m_snapshot->outputs, [&](const auto& output) {
+        const auto* viewport = std::get_if<core::ViewportOutput>(&output.target);
+        return output.stage == stage->key && viewport && viewport->visible &&
+               viewport->admits_input;
+    });
+    m_lock_request.acquire = admitted;
+    return admitted;
+}
+
+bool StageControllerContext::release_pointer_lock() noexcept
+{
+    using State = core::StagePointerLockState;
+    const auto state = pointer_lock_state();
+    if (!m_snapshot || (state != State::Pending && state != State::Acquired))
+        return false;
+    m_lock_request.acquire = false;
+    m_lock_request.release = m_lock_state == State::Pending || m_lock_state == State::Acquired;
+    return true;
+}
+
 std::optional<Vec2> StageControllerContext::pointer() const noexcept
 {
     return m_snapshot ? m_pointer : std::nullopt;
@@ -5362,6 +5400,33 @@ int release_pointer(lua_State* state)
     lua_pushboolean(state, true);
     return 1;
 }
+
+int request_pointer_lock(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    if (!handle || !handle->context->request_pointer_lock())
+        return rejected(state, "stage.pointer_lock_unavailable");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+int release_pointer_lock(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    if (!handle || !handle->context->release_pointer_lock())
+        return rejected(state, "stage.pointer_lock_unavailable");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+int pointer_lock_state(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    const auto name = core::stage_pointer_lock_state_name(
+        handle ? handle->context->pointer_lock_state() : core::StagePointerLockState::Released);
+    lua_pushlstring(state, name.data(), name.size());
+    return 1;
+}
 } // namespace
 
 void bind_stage_controller_context(lua_State* state, int environment,
@@ -5390,6 +5455,9 @@ void bind_stage_controller_context(lua_State* state, int environment,
                                                {"pointer_target", pointer_target},
                                                {"capture_pointer", capture_pointer},
                                                {"release_pointer", release_pointer},
+                                               {"request_pointer_lock", request_pointer_lock},
+                                               {"release_pointer_lock", release_pointer_lock},
+                                               {"pointer_lock_state", pointer_lock_state},
                                                {"spawn_node", spawn<SpawnKind::Node>},
                                                {"spawn_sprite", spawn<SpawnKind::Sprite>},
                                                {"spawn_mesh", spawn<SpawnKind::Mesh>},

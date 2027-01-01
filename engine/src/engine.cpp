@@ -3754,8 +3754,114 @@ void Engine::Impl::cancel_routed_touch(const host::NormalizedHostEvent& touch)
     m_stage_hotspots.cancel();
 }
 
+std::optional<core::StagePointerLockReason> Engine::Impl::pointer_lock_blocker(bool preview)
+{
+    using Reason = core::StagePointerLockReason;
+    if (!m_platform.supports_relative_pointer())
+        return Reason::Unavailable;
+    if (!m_platform.has_input_focus())
+        return Reason::Focus;
+    if (m_debug_ui.is_visible())
+        return Reason::Devtools;
+    if (!m_preview_running || focused_stage_edit_active() ||
+        preview != m_preview_host.focused_controller_playing())
+        return Reason::Blocked;
+    if (preview)
+        return std::nullopt;
+    const auto mode = input_action_context().mode;
+    if (mode == host::HostActionMode::Inactive || mode == host::HostActionMode::Shell ||
+        mode == host::HostActionMode::HiddenUi ||
+        m_game_host.runtime_layouts().evaluate_input_policy().gameplay ==
+            presentation::GameplayInputDisposition::BlockedByLayout ||
+        m_game_host.running_game()->session().controller_replay_active())
+        return Reason::Blocked;
+    return std::nullopt;
+}
+
+void Engine::Impl::end_pointer_lock(core::StagePointerLockReason reason)
+{
+    for (auto* host : {m_game_host.pointer_lock_controllers(),
+                       m_preview_host.focused_pointer_lock_controllers()})
+        if (host)
+            host->end_pointer_lock(reason);
+    sync_pointer_lock();
+}
+
+void Engine::Impl::sync_pointer_lock()
+{
+    using State = core::StagePointerLockState;
+    bool acquired = false;
+    for (const bool preview : {false, true}) {
+        auto* host = preview ? m_preview_host.focused_pointer_lock_controllers()
+                             : m_game_host.pointer_lock_controllers();
+        if (!host || host->pointer_lock_state() == State::Released)
+            continue;
+        if (const auto blocker = pointer_lock_blocker(preview)) {
+            host->end_pointer_lock(*blocker);
+            continue;
+        }
+        if (host->pointer_lock_state() == State::Pending) {
+            if (!m_platform.set_relative_pointer(true)) {
+                host->end_pointer_lock(core::StagePointerLockReason::Unavailable);
+                continue;
+            }
+            host->acquire_pointer_lock(!preview && current_effective_gameplay_pause().paused);
+            if (host->pointer_lock_state() != State::Acquired) {
+                m_pointer_locked = true; // Undone below.
+                continue;
+            }
+            // Nothing may stay hovered or pressed under the cursor's last position.
+            m_runtime_ui.cancel_mouse_input();
+            m_focused_stage_input.cancel();
+            m_stage_hotspots.cancel();
+            m_input_router.clear_pointer();
+            m_pointer_valid = false;
+            m_screen_ui_owns_pointer = false;
+            m_panel_host_pointer.reset();
+            sync_world_hotspot_cursor();
+        }
+        acquired = true;
+    }
+    if (acquired == m_pointer_locked)
+        return;
+    m_pointer_locked = acquired;
+    if (!acquired)
+        (void)m_platform.set_relative_pointer(false);
+    m_runtime_ui.set_cursor_suspended(acquired);
+}
+
+void Engine::Impl::route_locked_pointer(const host::NormalizedHostEvent& event,
+                                        bool gameplay_paused)
+{
+    using Kind = host::NormalizedHostEventKind;
+    const WorldPointerEvent pointer{
+        .kind = event.kind == Kind::MouseButtonDown ? WorldPointerEventKind::MouseDown
+                : event.kind == Kind::MouseButtonUp ? WorldPointerEventKind::MouseUp
+                : event.kind == Kind::MouseWheel    ? WorldPointerEventKind::MouseWheel
+                                                    : WorldPointerEventKind::MouseMove,
+        .primary = event.mouse_button == SDL_BUTTON_LEFT,
+        .admitted = true,
+        .secondary = event.mouse_button == SDL_BUTTON_RIGHT,
+        .wheel_delta = {event.wheel_x, event.wheel_y},
+        .locked = true,
+        .relative_motion = event.relative_motion};
+    if (m_preview_host.focused_controller_playing()) {
+        (void)m_preview_host.route_focused_controller_pointer(pointer, std::nullopt);
+        return;
+    }
+    const auto* frame = m_stage_presentation.frame();
+    const auto motion = m_stage_presentation.controller_motion_sample();
+    const auto logical = controller_logical_samples();
+    (void)m_game_host.route_stage_controller_pointer(pointer, std::nullopt, gameplay_paused,
+                                                     logical ? &*logical
+                                                     : frame ? &frame->ambient_samples.eval
+                                                             : nullptr,
+                                                     motion ? &*motion : nullptr);
+}
+
 void Engine::Impl::handle_events()
 {
+    sync_pointer_lock();
     const auto previous_action_mode = m_input_router.action_mode();
     const auto action_context = input_action_context();
     dispatch_input_actions(m_input_router.synchronize_actions(action_context));
@@ -3785,8 +3891,19 @@ void Engine::Impl::handle_events()
             m_android_surface_suspended = true;
         }
 #endif
-        const auto layout_input = m_game_host.runtime_layouts().evaluate_input_policy();
         const auto normalized = host::normalize_host_event(event, m_platform.surface());
+        // An earlier event in this batch may have opened a menu or asked for the lock.
+        if (normalized.kind == host::NormalizedHostEventKind::FocusLost ||
+            normalized.kind == host::NormalizedHostEventKind::WindowMinimized ||
+            normalized.kind == host::NormalizedHostEventKind::EnteredBackground)
+            end_pointer_lock(core::StagePointerLockReason::Focus);
+        else
+            sync_pointer_lock();
+        // Leaving the window means nothing to relative input, and would clear the owner's held
+        // keys.
+        if (m_pointer_locked && normalized.kind == host::NormalizedHostEventKind::PointerLeft)
+            continue;
+        const auto layout_input = m_game_host.runtime_layouts().evaluate_input_policy();
         if (focused_stage_edit_active()) {
             using Kind = host::NormalizedHostEventKind;
             switch (normalized.kind) {
@@ -3854,6 +3971,7 @@ void Engine::Impl::handle_events()
                 .actions = input_action_context(),
                 .shell_screen = m_game_host.system_layouts().current_screen(),
                 .cinematic_active = m_game_host.runtime_presentation().cinematic_claims_skip(),
+                .pointer_locked = m_pointer_locked,
             },
             {.debug =
                  [this, &event] {
@@ -3877,6 +3995,8 @@ void Engine::Impl::handle_events()
 
         if (routed.canceled_touch)
             cancel_routed_touch(*routed.canceled_touch);
+        if (routed.release_pointer_lock)
+            end_pointer_lock(core::StagePointerLockReason::Escape);
         dispatch_input_actions(routed.input_actions);
         if (m_input_binding_capture && (routed.captured_binding || routed.cancel_binding_capture)) {
             const auto edit = std::exchange(m_input_binding_capture, std::nullopt);
@@ -4072,7 +4192,10 @@ void Engine::Impl::handle_events()
         std::optional<WorldPointerEventResult> world_trace_result;
         devtools::TraceSpatialRouting spatial_trace;
 #endif
-        if ((focused_preview_active && !focused_stage_preview) || presentation_pointer_consumed) {
+        if (routed.locked_pointer) {
+            route_locked_pointer(normalized, controller_pause);
+        } else if ((focused_preview_active && !focused_stage_preview) ||
+                   presentation_pointer_consumed) {
             // Focused editor previews are passive even when the same preview host also has a
             // loaded play-runtime project. A presentation-skip click is also terminally consumed so
             // it cannot activate a hotspot revealed by the same skip.
@@ -4369,6 +4492,7 @@ void Engine::Impl::handle_events()
                                                    std::move(routed.diagnostics));
         }
     }
+    sync_pointer_lock();
     if (m_debug_ui_enabled && m_input_router.advance_devtools_touch_hold(SDL_GetTicks())) {
         m_debug_ui.reset_window_rect();
         if (!m_debug_ui.is_visible())

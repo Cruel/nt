@@ -186,6 +186,11 @@ public:
     }
     [[nodiscard]] bool has_stage_controller_cursor_requests() const noexcept;
     [[nodiscard]] bool stage_controller_capture_active() const noexcept;
+    // For pointer-lock arbitration with the platform. Null without a Controller VM.
+    [[nodiscard]] StageControllerHost* pointer_lock_controllers() noexcept
+    {
+        return m_stage_controllers.get();
+    }
     [[nodiscard]] std::optional<core::StageControllerCursorSelection>
     stage_controller_cursor(Vec2 normalized_pointer,
                             const std::optional<core::SpatialHitResult>& hit) const;

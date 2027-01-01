@@ -102,6 +102,7 @@ public:
     void cancel_layout_surface_pointer();
     [[nodiscard]] std::optional<std::string> hovered_layout_surface() const;
     void cancel_mouse_input();
+    void set_cursor_suspended(bool suspended);
     void resize(const PresentationMetrics& presentation);
     void begin_frame(const core::RuntimeClockUpdate& clocks, bool refresh_screen_pointer = true);
     void begin_frame(const core::RuntimeClockUpdate& clocks, bool refresh_screen_pointer,

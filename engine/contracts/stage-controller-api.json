@@ -188,7 +188,7 @@
           }
         ],
         "consumes": true,
-        "description": "Primary or secondary press on an admitted Input Region. Return `true` to consume without capturing; call `ctx:capture_pointer()` to consume and capture."
+        "description": "Primary or secondary press on an admitted Input Region. Return `true` to consume without capturing; call `ctx:capture_pointer()` to consume and capture. While this controller holds the pointer lock, every mouse press arrives here without a Region."
       },
       {
         "name": "on_pointer_move",
@@ -203,7 +203,7 @@
           }
         ],
         "consumes": true,
-        "description": "Pointer movement. Captured movement keeps the original Region identity even outside its bounds."
+        "description": "Pointer movement. Captured movement keeps the original Region identity even outside its bounds. Under pointer lock the event carries `dx` and `dy` instead of a position."
       },
       {
         "name": "on_pointer_up",
@@ -233,7 +233,26 @@
           }
         ],
         "consumes": true,
-        "description": "Wheel input over an admitted Input Region; the event adds `delta_x` and `delta_y` in normalized scroll units."
+        "description": "Wheel input over an admitted Input Region; the event adds `delta_x` and `delta_y` in normalized scroll units. Under pointer lock no Region is needed."
+      },
+      {
+        "name": "on_pointer_lock_changed",
+        "params": [
+          {
+            "name": "ctx",
+            "type": "ControllerContext"
+          },
+          {
+            "name": "state",
+            "type": "string"
+          },
+          {
+            "name": "reason",
+            "type": "string"
+          }
+        ],
+        "consumes": false,
+        "description": "Reports each pointer lock change to the controller that asked for it, before its next update or locked event. `state` is `pending`, `acquired`, `denied` or `released`. `reason` is `requested` (this controller asked), `granted`, `unavailable` (no mouse lock on this platform), `escape`, `focus` (window focus), `blocked` (a menu, Layout, Activity or loading takes input), `paused` (the controller clock is paused) or `devtools`. Not called after unmount, settlement or a fault."
       }
     ],
     "consumption": "Key, action, pointer and wheel exports may return `true` to consume the event. The innermost controller containing the hit Region receives pointer events first. Exports that are absent are skipped."
@@ -348,7 +367,7 @@
           "returnConvention": "direct",
           "authority": "any",
           "facet": "input",
-          "description": "Reference-pixel pointer position `{x, y}`, or `nil` when no pointer is available."
+          "description": "Reference-pixel pointer position `{x, y}`, or `nil` when no pointer is available or a pointer lock is held."
         },
         {
           "name": "emit_signal",
@@ -372,7 +391,7 @@
           "params": [],
           "returnConvention": "node",
           "authority": "any",
-          "description": "Returns the Node handle of the Input Region hit that triggered the current pointer callback."
+          "description": "Returns the Node handle of the Input Region hit that triggered the current pointer callback. Always `nil` in a locked mouse event."
         },
         {
           "name": "raycast",
@@ -590,7 +609,7 @@
           "params": [],
           "returnConvention": "mutation",
           "authority": "any",
-          "description": "During `on_pointer_down`, consumes and captures the pointer for this controller."
+          "description": "During `on_pointer_down`, consumes and captures the pointer for this controller. Unavailable while a pointer lock is pending or held."
         },
         {
           "name": "release_pointer",
@@ -598,6 +617,27 @@
           "returnConvention": "mutation",
           "authority": "any",
           "description": "Releases a pointer capture owned by this controller during a callback."
+        },
+        {
+          "name": "request_pointer_lock",
+          "params": [],
+          "returnConvention": "mutation",
+          "authority": "any",
+          "description": "Asks for exclusive relative mouse input. `true` means the request is pending or the lock is already held; `on_pointer_lock_changed` reports the result. Desktop only for now: Web and Android answer `denied`. Returns `nil, \"stage.pointer_lock_unavailable\"` while any pointer capture is active, another controller holds the lock, or this Stage has no visible viewport that admits input. A released or denied lock never comes back without a new request."
+        },
+        {
+          "name": "release_pointer_lock",
+          "params": [],
+          "returnConvention": "mutation",
+          "authority": "any",
+          "description": "Releases a lock this controller holds, or withdraws its pending request. The cursor returns at its normal position without a click. Returns `nil, \"stage.pointer_lock_unavailable\"` when there is nothing to release."
+        },
+        {
+          "name": "pointer_lock_state",
+          "params": [],
+          "returnConvention": "direct",
+          "authority": "any",
+          "description": "This controller's own lock state: `released`, `pending`, `acquired` or `denied`. It includes requests made earlier in the same callback."
         },
         {
           "name": "spawn_node",
@@ -1638,24 +1678,24 @@
   },
   "events": {
     "PointerEvent": {
-      "description": "Table passed to pointer and wheel exports. `presence` is `always`, `wheel` (wheel events only), `hit-target` (callback target is the hit node) or `hit-detail` (when the hit supplies it).",
+      "description": "Table passed to pointer and wheel exports. `presence` is `always`, `unlocked` (every event except a locked mouse event), `locked-move` (locked `on_pointer_move` only), `wheel` (wheel events only), `hit-target` (unlocked, callback target is the hit node) or `hit-detail` (unlocked, when the hit supplies it). Absent fields read as `nil`.",
       "fields": [
         {
           "name": "x",
           "type": "number",
-          "presence": "always",
+          "presence": "unlocked",
           "description": "Reference-pixel X."
         },
         {
           "name": "y",
           "type": "number",
-          "presence": "always",
+          "presence": "unlocked",
           "description": "Reference-pixel Y."
         },
         {
           "name": "region",
           "type": "string",
-          "presence": "always",
+          "presence": "unlocked",
           "description": "Hit Input Region ID."
         },
         {
@@ -1677,10 +1717,28 @@
           "description": "Touch input."
         },
         {
+          "name": "locked",
+          "type": "boolean",
+          "presence": "always",
+          "description": "Mouse event delivered under this controller's pointer lock."
+        },
+        {
           "name": "node",
           "type": "ControllerNode|nil",
-          "presence": "always",
+          "presence": "unlocked",
           "description": "Node owning the hit Region (also `ctx:pointer_target()`)."
+        },
+        {
+          "name": "dx",
+          "type": "number",
+          "presence": "locked-move",
+          "description": "Relative mouse motion to the right, in logical window pixels."
+        },
+        {
+          "name": "dy",
+          "type": "number",
+          "presence": "locked-move",
+          "description": "Relative mouse motion downward, in logical window pixels."
         },
         {
           "name": "delta_x",

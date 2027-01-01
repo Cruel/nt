@@ -125,8 +125,22 @@ void CursorAuthority::set_eligible_order(CursorRequestSource source,
     m_eligible[source_index(source)] = std::move(front_to_back);
 }
 
+void CursorAuthority::set_suspended(bool suspended) noexcept
+{
+    if (std::exchange(m_suspended, suspended) != suspended)
+        invalidate_realization();
+}
+
 void CursorAuthority::resolve() noexcept
 {
+    if (m_suspended) {
+        m_inspection = {.effective = CursorShape::Hidden,
+                        .effective_name = std::string(cursor_shape_name(CursorShape::Hidden)),
+                        .source = "pointer-lock",
+                        .owner = {},
+                        .custom = std::nullopt};
+        return;
+    }
     CursorInspection next{};
     CursorPresentation requested{};
     bool found = false;
@@ -164,6 +178,8 @@ void CursorAuthority::reset() noexcept
     for (auto& eligible : m_eligible)
         eligible.clear();
     m_inspection = {};
+    if (m_suspended)
+        return;
     const CursorPresentation presentation{.shape = CursorShape::Default, .custom = std::nullopt};
     if (!m_realization_request || *m_realization_request != presentation) {
         m_realized = m_realizer ? m_realizer->realize(presentation) : presentation;

@@ -233,3 +233,28 @@ TEST_CASE("Cursor authority inspection reports the realized native fallback")
     CHECK(inspection.owner == "runtime-session");
     CHECK_FALSE(inspection.custom);
 }
+
+TEST_CASE("Cursor authority realizes nothing while suspended and arbitrates again at once")
+{
+    using namespace noveltea::host;
+    struct Recorder final : CursorRealizer {
+        std::vector<CursorShape> shapes;
+        CursorPresentation realize(const CursorPresentation& presentation) noexcept override
+        {
+            shapes.push_back(presentation.shape);
+            return presentation;
+        }
+    } recorder;
+    CursorAuthority authority(&recorder);
+    authority.publish(CursorRequestSource::GameplayLua, 1, CursorShape::Pointer, "before");
+    authority.set_eligible_order(CursorRequestSource::GameplayLua, {1});
+    authority.resolve();
+    authority.set_suspended(true);
+    authority.publish(CursorRequestSource::GameplayLua, 1, CursorShape::Text, "during");
+    authority.resolve();
+    CHECK(authority.inspection().source == "pointer-lock");
+    CHECK(recorder.shapes == std::vector{CursorShape::Pointer});
+    authority.set_suspended(false);
+    CHECK(authority.inspection().owner == "during");
+    CHECK(recorder.shapes == std::vector{CursorShape::Pointer, CursorShape::Text});
+}
