@@ -81,9 +81,10 @@ modal Stage Activity, VN or Exploration.
 ### Pointer lock
 
 `StageControllerHost` owns the lock state and its single owner. `Engine::Impl::sync_pointer_lock` runs
-before every event and at the end of event handling. It answers a pending request, checks that nothing else needs the
-mouse, and keeps SDL relative mouse mode equal to that state. Only SDL desktop windows support it. Web and
-Android answer `denied` with reason `unavailable`.
+before every event and at the end of event handling. It checks that nothing else needs the mouse, passes each new request to
+`Platform` and applies the answer. Requests have an identity, so the platform starts over when the owner
+changes. SDL desktop windows answer at once. Web answers later. Android answers `denied` with reason
+`unavailable`.
 
 - While the lock is held, `HostInputRouter` takes every mouse event before DevTools and RmlUi. It gives the
   event to the owner without a position, and publishes no pointer update or wheel action.
@@ -96,6 +97,20 @@ Android answer `denied` with reason `unavailable`.
   clock, an Activity change, settlement, a fault or unmount ends the lock. `clear_input` alone does not,
   because keyboard events consumed by the UI also call it.
 - Only a new request starts another lock. State and deltas never enter Save data or Replay.
+
+On Web, `web/pointer_lock.js` owns the browser side. Runtime code sees only `RelativePointerStatus`.
+
+- SDL relative mode stays off, because SDL would ask for a lost lock again on the next press.
+- A request uses an active user gesture, or waits for the next mouse press on the canvas or key press other
+  than Escape. Ending the request also ends the wait.
+- One browser call runs at a time. A grant that nobody wants any more is given back. A new owner then starts
+  its own request.
+- A refusal gives `denied` with reason `refused`. A lock the browser ends gives `released` with reason
+  `browser`, or `focus` when the window lost focus first.
+- Browsers differ on whether the unlocking Escape reaches the page. The adapter hides that press and its
+  repeats, so it cannot cancel. The next Escape is ordinary.
+- The browser can hold the pointer slightly longer than the owner, and SDL can queue input from before the
+  unlock. `HostInputRouter` drops that motion, wheel and press input, because its position is meaningless.
 
 ## Layout realization
 

@@ -45,6 +45,7 @@ Web:
 - `web/player_bootstrap.js`: download, checks, progress, retry
 - `web/player_pre.js`, `player_bridge.js`: hand-over to and from C++
 - `web/persistent_fs.js`: saves in IndexedDB
+- `web/pointer_lock.js`: mouse lock for Controllers, linked by `engine/CMakeLists.txt`
 - `web/video_texture.js`: video decoding, linked by `engine/CMakeLists.txt`
 - `web/threading_pre.js`: stops a threaded game without the needed headers
 - `web/player_shell.html`: page for an unexported player build only
@@ -119,7 +120,8 @@ profile and descriptor schema, and the certification checks.
 
 ## Testing
 
-- Web files: `node --test tests/web/player_bootstrap_tests.mjs tests/web/persistent_fs_tests.mjs`
+- Web files: `node --test tests/web/player_bootstrap_tests.mjs tests/web/persistent_fs_tests.mjs
+  tests/web/pointer_lock_tests.mjs`
 - Export code: `ctest -R 'native_cli_(platform|macos|android)'` in the build folder. The sources are in
   `tests/tooling/`, and `tests/native_cli/platform_commands.py` runs whole exports.
 - Real export and launch, with the target SDK active:

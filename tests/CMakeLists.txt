@@ -240,6 +240,12 @@ if(NOVELTEA_NODE_EXECUTABLE)
             "${CMAKE_CURRENT_SOURCE_DIR}/web/persistent_fs_tests.mjs")
     set_tests_properties(noveltea_web_persistent_fs_contracts PROPERTIES
         LABELS "web;storage")
+    add_test(
+        NAME noveltea_web_pointer_lock_contracts
+        COMMAND "${NOVELTEA_NODE_EXECUTABLE}" --test
+            "${CMAKE_CURRENT_SOURCE_DIR}/web/pointer_lock_tests.mjs")
+    set_tests_properties(noveltea_web_pointer_lock_contracts PROPERTIES
+        LABELS "web;input")
 endif()
 
 set(NOVELTEA_CONTENT_TEST_SOURCES

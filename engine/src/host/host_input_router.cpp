@@ -872,7 +872,12 @@ bool HostInputRouter::route_pointer_lock(const NormalizedHostEvent& event, bool 
     // A press made under the lock must not release as a click on whatever is there afterwards.
     const bool locked_press = (down || up) && m_locked_mouse_buttons.erase(event.mouse_button) != 0;
     if (!locked) {
-        if (!up || !locked_press)
+        const bool leftover = event.relative_only && (down || event.kind == Kind::MouseMotion ||
+                                                      event.kind == Kind::MouseWheel);
+        // The platform can let go later than the owner, or queue input before its notice.
+        if (leftover && down)
+            m_locked_mouse_buttons.insert(event.mouse_button);
+        if (!leftover && !(up && locked_press))
             return false;
         consume_semantic_action(result);
         return true;

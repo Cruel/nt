@@ -18,6 +18,15 @@
 
 #if defined(__EMSCRIPTEN__)
 #include <emscripten/html5.h>
+
+extern "C" {
+int noveltea_web_pointer_lock_supported(const char* selector);
+void noveltea_web_pointer_lock_request(const char* selector, void (*changed)(int, void*),
+                                       void* user_data);
+void noveltea_web_pointer_lock_release();
+void noveltea_web_pointer_lock_detach();
+int noveltea_web_pointer_lock_status();
+}
 #endif
 
 namespace noveltea {
@@ -82,6 +91,11 @@ struct PlatformState {
 #if defined(__EMSCRIPTEN__)
     WebPointerEventScale pointer_event_scale{};
     bool pointer_event_scale_dirty = true;
+    // SDL event times of the latest browser lock. SDL queues events across its end.
+    Uint64 pointer_locked_from = 0;
+    Uint64 pointer_locked_until = 0;
+#else
+    RelativePointerStatus relative_pointer = RelativePointerStatus::Released;
 #endif
 };
 
@@ -187,6 +201,14 @@ void remap_web_pointer_event(SDL_Event& event, const WebPointerEventScale& scale
     default:
         break;
     }
+}
+
+void browser_pointer_lock_changed(int locked, void* user_data)
+{
+    auto& state = *static_cast<PlatformState*>(user_data);
+    if (locked)
+        state.pointer_locked_from = SDL_GetTicksNS();
+    state.pointer_locked_until = locked ? SDL_MAX_UINT64 : SDL_GetTicksNS();
 }
 
 } // namespace
@@ -463,8 +485,11 @@ void Platform::refresh_surface_metrics()
 
 bool Platform::supports_relative_pointer() const
 {
-#if defined(SDL_PLATFORM_EMSCRIPTEN) || defined(SDL_PLATFORM_ANDROID)
+#if defined(SDL_PLATFORM_ANDROID)
     return false;
+#elif defined(__EMSCRIPTEN__)
+    return m_state->window &&
+           noveltea_web_pointer_lock_supported(m_state->canvas_selector.c_str()) != 0;
 #else
     return m_state->window != nullptr;
 #endif
@@ -475,9 +500,47 @@ bool Platform::has_input_focus() const
     return m_state->window && (SDL_GetWindowFlags(m_state->window) & SDL_WINDOW_INPUT_FOCUS) != 0;
 }
 
-bool Platform::set_relative_pointer(bool enabled)
+void Platform::request_relative_pointer()
 {
-    return m_state->window && SDL_SetWindowRelativeMouseMode(m_state->window, enabled);
+#if defined(__EMSCRIPTEN__)
+    noveltea_web_pointer_lock_request(m_state->canvas_selector.c_str(),
+                                      browser_pointer_lock_changed, m_state.get());
+#else
+    m_state->relative_pointer =
+        m_state->window && SDL_SetWindowRelativeMouseMode(m_state->window, true)
+            ? RelativePointerStatus::Active
+            : RelativePointerStatus::Refused;
+#endif
+}
+
+void Platform::release_relative_pointer()
+{
+#if defined(__EMSCRIPTEN__)
+    noveltea_web_pointer_lock_release();
+#else
+    if (m_state->window)
+        (void)SDL_SetWindowRelativeMouseMode(m_state->window, false);
+    m_state->relative_pointer = RelativePointerStatus::Released;
+#endif
+}
+
+RelativePointerStatus Platform::relative_pointer_status() const
+{
+#if defined(__EMSCRIPTEN__)
+    return static_cast<RelativePointerStatus>(noveltea_web_pointer_lock_status());
+#else
+    return m_state->relative_pointer;
+#endif
+}
+
+bool Platform::browser_locked_pointer_at([[maybe_unused]] std::uint64_t event_time_ns) const
+{
+#if defined(__EMSCRIPTEN__)
+    return event_time_ns >= m_state->pointer_locked_from &&
+           event_time_ns < m_state->pointer_locked_until;
+#else
+    return false;
+#endif
 }
 
 void* Platform::native_window() const { return m_state->window; }
@@ -549,6 +612,9 @@ void Platform::shutdown()
     if (!m_state->window)
         return;
 
+#if defined(__EMSCRIPTEN__)
+    noveltea_web_pointer_lock_detach();
+#endif
     for (const auto& [id, gamepad] : m_state->gamepads) {
         (void)id;
         SDL_CloseGamepad(gamepad);

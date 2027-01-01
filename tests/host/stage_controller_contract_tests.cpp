@@ -1750,6 +1750,22 @@ TEST_CASE("Stage Controller pointer lock has one eligible owner and never return
     CHECK(take() ==
           Log{"ask:owner:true", "pending:owner:requested:denied", "denied:owner:focus:denied"});
 
+    // Browser answers. Each request has its own identity, so a late answer cannot be reused.
+    (void)press(Key::A);
+    const auto refused = host.pointer_lock_request();
+    CHECK(refused != 0);
+    host.end_pointer_lock(Reason::Refused);
+    CHECK(host.pointer_lock_request() == 0);
+    REQUIRE(step() == 0);
+    CHECK(take().back() == "denied:owner:refused:denied");
+    (void)press(Key::A);
+    CHECK(host.pointer_lock_request() > refused);
+    host.acquire_pointer_lock(false);
+    host.end_pointer_lock(Reason::Browser);
+    REQUIRE(step() == 0);
+    CHECK(take().back() == "released:owner:browser:released");
+    CHECK(host.pointer_lock_state() == State::Released);
+
     // A paused gameplay clock denies and releases.
     (void)press(Key::A);
     host.acquire_pointer_lock(true);

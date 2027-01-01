@@ -321,6 +321,8 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     Vec2 m_pointer_position{};
     bool m_pointer_valid = false;
     bool m_pointer_locked = false;
+    // The Controller request the platform is working for. Zero for none.
+    std::uint64_t m_platform_lock_request = 0;
     bool m_screen_ui_owns_pointer = false;
     bool m_stage_impulse_replay = false;
     // Retain host-logical mouse coordinates across reference/viewport changes.

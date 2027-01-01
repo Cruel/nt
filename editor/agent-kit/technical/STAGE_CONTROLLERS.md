@@ -215,6 +215,7 @@ end
 - Locked events have `locked = true` and the button booleans. Moves add `dx, dy`. Wheel events add `delta_x, delta_y`. Every position, Region, Node and hit field is `nil`, and so are `ctx.input:pointer()` and `ctx:pointer_target()`. Use `ctx:pick_at` for a reticle.
 - The first Escape only unlocks and never reaches the controller. A later Escape follows `escapeBehavior`. Gamepad East keeps its normal meaning.
 - Focus loss, menus, blocking Layouts, DevTools, gameplay pause (for gameplay-clock controllers) and Activity changes also release the lock. It never comes back by itself, so offer a way to ask again.
-- Release the lock before the player must click a HUD. Handle `denied`: Web and Android do not support the lock yet.
+- Release the lock before the player must click a HUD. Handle `denied`: Android has no lock, and a browser can refuse one.
+- On Web, a request made without a recent click or key press stays `pending` until the player's next one. Ask from `on_pointer_down`, or show a "click to look" prompt while `pending`. The browser keeps the unlocking Escape, so the reason is usually `browser` instead of `escape`. Browsers can refuse a new lock for about a second after that, so let the player retry after `denied`.
 
 Parent-to-child sample merging gives the child controller precedence on overlapping disposable fields.

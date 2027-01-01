@@ -446,6 +446,8 @@ enum class StagePointerLockReason : std::uint8_t {
     Blocked,
     Paused,
     Devtools,
+    Refused,
+    Browser,
 };
 
 [[nodiscard]] constexpr std::string_view
@@ -459,7 +461,8 @@ stage_pointer_lock_state_name(StagePointerLockState state) noexcept
 stage_pointer_lock_reason_name(StagePointerLockReason reason) noexcept
 {
     constexpr std::string_view names[] = {"requested", "granted", "unavailable", "escape",
-                                          "focus",     "blocked", "paused",      "devtools"};
+                                          "focus",     "blocked", "paused",      "devtools",
+                                          "refused",   "browser"};
     return names[static_cast<std::size_t>(reason)];
 }
 

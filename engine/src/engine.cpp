@@ -3790,7 +3790,9 @@ void Engine::Impl::end_pointer_lock(core::StagePointerLockReason reason)
 void Engine::Impl::sync_pointer_lock()
 {
     using State = core::StagePointerLockState;
+    using Reason = core::StagePointerLockReason;
     bool acquired = false;
+    bool wanted = false;
     for (const bool preview : {false, true}) {
         auto* host = preview ? m_preview_host.focused_pointer_lock_controllers()
                              : m_game_host.pointer_lock_controllers();
@@ -3800,16 +3802,26 @@ void Engine::Impl::sync_pointer_lock()
             host->end_pointer_lock(*blocker);
             continue;
         }
+        if (const auto request = host->pointer_lock_request(); request != m_platform_lock_request) {
+            if (m_platform_lock_request != 0)
+                m_platform.release_relative_pointer();
+            m_platform_lock_request = request;
+            m_platform.request_relative_pointer();
+        }
+        const auto status = m_platform.relative_pointer_status();
+        if (status == RelativePointerStatus::Pending) {
+            wanted = true;
+            continue;
+        }
+        if (status != RelativePointerStatus::Active) {
+            host->end_pointer_lock(status == RelativePointerStatus::Refused ? Reason::Refused
+                                                                            : Reason::Browser);
+            continue;
+        }
         if (host->pointer_lock_state() == State::Pending) {
-            if (!m_platform.set_relative_pointer(true)) {
-                host->end_pointer_lock(core::StagePointerLockReason::Unavailable);
-                continue;
-            }
             host->acquire_pointer_lock(!preview && current_effective_gameplay_pause().paused);
-            if (host->pointer_lock_state() != State::Acquired) {
-                m_pointer_locked = true; // Undone below.
+            if (host->pointer_lock_state() != State::Acquired)
                 continue;
-            }
             // Nothing may stay hovered or pressed under the cursor's last position.
             m_runtime_ui.cancel_mouse_input();
             m_focused_stage_input.cancel();
@@ -3820,13 +3832,15 @@ void Engine::Impl::sync_pointer_lock()
             m_panel_host_pointer.reset();
             sync_world_hotspot_cursor();
         }
-        acquired = true;
+        acquired = wanted = true;
+    }
+    if (!wanted && m_platform_lock_request != 0) {
+        m_platform.release_relative_pointer();
+        m_platform_lock_request = 0;
     }
     if (acquired == m_pointer_locked)
         return;
     m_pointer_locked = acquired;
-    if (!acquired)
-        (void)m_platform.set_relative_pointer(false);
     m_runtime_ui.set_cursor_suspended(acquired);
 }
 
@@ -3891,7 +3905,8 @@ void Engine::Impl::handle_events()
             m_android_surface_suspended = true;
         }
 #endif
-        const auto normalized = host::normalize_host_event(event, m_platform.surface());
+        auto normalized = host::normalize_host_event(event, m_platform.surface());
+        normalized.relative_only = m_platform.browser_locked_pointer_at(event.common.timestamp);
         // An earlier event in this batch may have opened a menu or asked for the lock.
         if (normalized.kind == host::NormalizedHostEventKind::FocusLost ||
             normalized.kind == host::NormalizedHostEventKind::WindowMinimized ||

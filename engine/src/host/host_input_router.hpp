@@ -198,6 +198,8 @@ struct NormalizedHostEvent {
     bool repeat = false;
     bool shift = false;
     bool touch_generated_mouse = false;
+    // Mouse input made under a platform lock. Its position is meaningless.
+    bool relative_only = false;
     std::uint64_t timestamp_ms = 0;
     HostRuntimeInputSlot proposed_runtime_input;
 };

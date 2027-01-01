@@ -618,7 +618,8 @@ void StageControllerHost::apply_pointer_lock_request(Occurrence& occurrence,
                             core::StagePointerLockReason::Requested);
     }
     if (request.acquire && !m_lock) {
-        m_lock = PointerLock{owner};
+        static std::uint64_t last_request = 0;
+        m_lock = PointerLock{.owner = owner, .request = ++last_request};
         change_pointer_lock(owner, core::StagePointerLockState::Pending,
                             core::StagePointerLockReason::Requested);
     }

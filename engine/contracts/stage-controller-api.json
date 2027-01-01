@@ -252,7 +252,7 @@
           }
         ],
         "consumes": false,
-        "description": "Reports each pointer lock change to the controller that asked for it, before its next update or locked event. `state` is `pending`, `acquired`, `denied` or `released`. `reason` is `requested` (this controller asked), `granted`, `unavailable` (no mouse lock on this platform), `escape`, `focus` (window focus), `blocked` (a menu, Layout, Activity or loading takes input), `paused` (the controller clock is paused) or `devtools`. Not called after unmount, settlement or a fault."
+        "description": "Reports each pointer lock change to the controller that asked for it, before its next update or locked event. `state` is `pending`, `acquired`, `denied` or `released`. `reason` is `requested` (this controller asked), `granted`, `unavailable` (no mouse lock on this platform), `refused` (the browser or system said no), `browser` (the browser ended the lock, usually for Escape), `escape`, `focus` (window focus), `blocked` (a menu, Layout, Activity or loading takes input), `paused` (the controller clock is paused) or `devtools`. Not called after unmount, settlement or a fault."
       }
     ],
     "consumption": "Key, action, pointer and wheel exports may return `true` to consume the event. The innermost controller containing the hit Region receives pointer events first. Exports that are absent are skipped."
@@ -623,7 +623,7 @@
           "params": [],
           "returnConvention": "mutation",
           "authority": "any",
-          "description": "Asks for exclusive relative mouse input. `true` means the request is pending or the lock is already held; `on_pointer_lock_changed` reports the result. Desktop only for now: Web and Android answer `denied`. Returns `nil, \"stage.pointer_lock_unavailable\"` while any pointer capture is active, another controller holds the lock, or this Stage has no visible viewport that admits input. A released or denied lock never comes back without a new request."
+          "description": "Asks for exclusive relative mouse input. `true` means the request is pending or the lock is already held; `on_pointer_lock_changed` reports the result. On Web the request stays `pending` until the player's next click on the game or key press, unless the browser still accepts an earlier one. Android answers `denied`. Returns `nil, \"stage.pointer_lock_unavailable\"` while any pointer capture is active, another controller holds the lock, or this Stage has no visible viewport that admits input. A released or denied lock never comes back without a new request."
         },
         {
           "name": "release_pointer_lock",

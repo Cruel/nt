@@ -152,6 +152,12 @@ public:
     // whenever this is no longer Acquired. The owner hears of each change before its next
     // advance or locked event.
     [[nodiscard]] core::StagePointerLockState pointer_lock_state() const noexcept;
+    // Identifies one request across every host, so a late platform answer cannot reach another
+    // owner. Zero when released.
+    [[nodiscard]] std::uint64_t pointer_lock_request() const noexcept
+    {
+        return m_lock ? m_lock->request : 0;
+    }
     // Denies instead when the owner's clock is paused.
     void acquire_pointer_lock(bool gameplay_paused);
     // Denies a pending request or releases an acquired lock.
@@ -204,6 +210,7 @@ private:
     std::optional<PointerCapture> m_capture;
     struct PointerLock {
         core::StageOccurrenceId owner;
+        std::uint64_t request;
         bool acquired = false;
     };
     struct PointerLockChange {

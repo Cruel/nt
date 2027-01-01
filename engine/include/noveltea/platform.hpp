@@ -31,6 +31,14 @@ struct NativeWindowHandles {
     NativeWindowHandleType type = NativeWindowHandleType::Default;
 };
 
+enum class RelativePointerStatus : std::uint8_t {
+    Released,
+    Pending, // Web only: waits for a user gesture or the browser's answer.
+    Active,
+    Refused,
+    Lost, // The browser ended it.
+};
+
 class Platform {
 public:
     Platform();
@@ -42,10 +50,16 @@ public:
     bool initialize(const PlatformConfig& config);
     void poll_events();
     void request_quit();
-    // Relative mouse input hides the cursor and keeps it inside the window.
+    // Relative mouse input hides the cursor and keeps it inside the window. Each request stands
+    // alone: once refused, lost or released it never becomes active again.
     [[nodiscard]] bool supports_relative_pointer() const;
     [[nodiscard]] bool has_input_focus() const;
-    bool set_relative_pointer(bool enabled);
+    void request_relative_pointer();
+    void release_relative_pointer();
+    [[nodiscard]] RelativePointerStatus relative_pointer_status() const;
+    // True when the browser held the pointer at this event time, even if it has let go since.
+    // Mouse positions from then are meaningless.
+    [[nodiscard]] bool browser_locked_pointer_at(std::uint64_t event_time_ns) const;
     void shutdown();
 
     const HostSurfaceMetrics& surface() const { return m_surface; }

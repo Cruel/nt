@@ -69,7 +69,7 @@ export function EnginePreviewHost({
           title="NovelTea engine preview"
           src={iframeSrc}
           allow="cross-origin-isolated"
-          sandbox="allow-scripts allow-same-origin"
+          sandbox="allow-scripts allow-same-origin allow-pointer-lock"
           className={iframeClassName}
           onPointerDown={scheduleContainingWorkbenchGroupActivation}
           onFocus={scheduleContainingWorkbenchGroupActivation}

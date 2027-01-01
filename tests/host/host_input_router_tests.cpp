@@ -1747,6 +1747,26 @@ TEST_CASE("HostInputRouter gives locked mouse input and the first Escape to the 
 
     CHECK(cancels(escape(true), true));
     CHECK(cancels(escape(false), false));
+    (void)button(false);
+
+    // A browser can hold the pointer before the grant is seen and after the owner lets go.
+    ui_calls = 0;
+    const auto leftover = [&](SDL_Event event) {
+        auto normalized = normalize_host_event(event, surface);
+        normalized.relative_only = true;
+        return router.route(normalized, context, consumers);
+    };
+    SDL_Event press{};
+    press.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    press.button.button = SDL_BUTTON_LEFT;
+    for (const auto& routed : {leftover(motion), leftover(wheel), leftover(press), button(false)}) {
+        CHECK(routed.disposition == HostInputDisposition::Consumed);
+        CHECK_FALSE(routed.locked_pointer);
+        CHECK_FALSE(routed.pointer_update);
+    }
+    CHECK(ui_calls == 0);
+    CHECK(button(true).pointer_update->valid);
+    CHECK(ui_calls == 1);
 }
 
 } // namespace
