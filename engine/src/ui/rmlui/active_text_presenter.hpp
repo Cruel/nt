@@ -92,6 +92,10 @@ public:
     [[nodiscard]] bool direct_render_enabled() const noexcept { return m_direct_render_enabled; }
     [[nodiscard]] bool has_font_lease() const noexcept;
     [[nodiscard]] core::ActiveTextPresentationPhase presentation_phase() const noexcept;
+    [[nodiscard]] std::optional<core::InputFlowBlockerHandle> line_wait() const noexcept
+    {
+        return m_line_wait;
+    }
     void append_speech_signal(core::SpeechSignalFrame& frame,
                               const core::TypedRuntimeUIViewState* view, bool gameplay_paused);
 
@@ -120,6 +124,7 @@ private:
     assets::AssetManager* m_assets = nullptr;
     const ShaderMaterialProject* m_shader_materials = nullptr;
     ActiveTextPlaybackState m_playback;
+    std::optional<core::InputFlowBlockerHandle> m_line_wait;
     ActiveTextPlaybackConfig m_playback_config{};
     std::size_t m_page_index = 0;
     std::size_t m_page_count = 1;

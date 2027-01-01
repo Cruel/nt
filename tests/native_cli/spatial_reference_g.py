@@ -268,17 +268,16 @@ def player_witness(player, directory, invoke, shell_only=False, profile_shell=Fa
             (150, "observe")])
         assert seen[45][0] == "second" and seen[160] == ("second", 1.0, 2, 0), seen
 
-        # The first two lines have actual per-line rollback checkpoints in
-        # this settled-Room Dialogue. Use the real shell Jump button, finding
-        # its painted interior instead of dispatching a synthetic log input.
-        # The Room description must finish revealing first. Its reveal is a checkpoint barrier,
-        # and a Line that starts behind a barrier gets no checkpoint.
-        settled = 100
-        actions = enter[:2] + [(settled + frame, action) for frame, action in (
-            (20, "inspect-feature:story:begin"), (150, "key:Space"), (235, "key:Space"),
-            (310, "key:L"), (320, "observe"))]
-        before_jump, pixels = capture("third-log", settled + 330, actions)
-        assert before_jump[settled + 330] == ("barrier", 1.0, 3, 0), before_jump
+        # Begin while the Room description is still revealing.
+        second = enter + [(150, "key:Space"), (230, "observe")]
+        rewound, _ = capture("rollback-first", 240, second + [(235, "rollback")])
+        assert rewound[230] == ("second", 1.0, 2, 0), rewound
+        assert rewound.get(235) == ("first", 0.0, 1, 0), rewound
+
+        # Click the real shell Jump button at its painted interior.
+        actions = second + [(235, "key:Space"), (310, "key:L"), (320, "observe")]
+        before_jump, pixels = capture("third-log", 330, actions)
+        assert before_jump[330] == ("barrier", 1.0, 3, 0), before_jump
         button = (38, 50, 61)
         spans = []
         for y in range(200, 450):
@@ -289,11 +288,10 @@ def player_witness(player, directory, invoke, shell_only=False, profile_shell=Fa
                     spans[-1].append(y)
         assert spans, "No painted Text Log jump target in history panel"
         y = (spans[0][0] + spans[0][-1]) // 2
-        jumped, _ = capture("jump", settled + 365, actions + [(settled + 350, "observe")],
-                            pointers=[(settled + 335, "move", 640, y),
-                                      (settled + 336, "down", 640, y),
-                                      (settled + 337, "up", 640, y)])
-        landed = jumped[settled + 350]
+        jumped, _ = capture("jump", 365, actions + [(350, "observe")],
+                            pointers=[(335, "move", 640, y), (336, "down", 640, y),
+                                      (337, "up", 640, y)])
+        landed = jumped[350]
         assert landed[0] == "first" and landed[2] == 1, jumped
 
         # Auto-Advance uses the actual stock keyboard action. Its configured

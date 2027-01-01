@@ -341,6 +341,22 @@ core::Diagnostics RuntimeSession::Impl::settle_transaction(bool capture_rollback
         .rollback_capture_enabled =
             m_running && capture_rollback && m_runtime_budget.capture_rollback,
     };
+    const auto& stack = m_kernel->state().flow_stack();
+    const auto* dialogue =
+        stack.empty() ? nullptr : std::get_if<core::DialogueFrame>(&stack.back());
+    const auto* wait =
+        facts.flow_blocker ? std::get_if<core::InputFlowBlocker>(&*facts.flow_blocker) : nullptr;
+    if (dialogue && wait && dialogue->position.reveal_progress == 0.0 &&
+        dialogue->position.next_cue == 0 &&
+        core::FlowExecutor::dialogue_line_waiting(m_kernel->state(), wait->owner, wait->handle)) {
+        // The host may still be presenting the source text until it applies this Line.
+        if (auto superseded = m_presentation.superseded_active_text_operation(wait->handle))
+            std::erase_if(facts.presentation_status.active_barriers, [&](const auto& barrier) {
+                const auto* source =
+                    std::get_if<core::PresentationCheckpointBarrierSource>(&barrier.source);
+                return source && source->operation == core::PresentationOperationRef{*superseded};
+            });
+    }
     // Sample the same clock and effective marker/range policy as the displayed occurrence.
     // During hydration or while a mount is dormant there may be no backend to query.
     for (auto& [key, saved] : m_kernel->state().m_controlled_playback) {

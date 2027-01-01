@@ -282,6 +282,12 @@ public:
         return m_delegate ? m_delegate->checkpoint_status() : m_staged_checkpoint_status;
     }
 
+    [[nodiscard]] std::optional<core::PresentationOperationId>
+    superseded_active_text_operation(core::InputFlowBlockerHandle line_wait) const noexcept override
+    {
+        return m_delegate ? m_delegate->superseded_active_text_operation(line_wait) : std::nullopt;
+    }
+
     [[nodiscard]] bool
     presentation_operation_active(core::PresentationOperationId operation) const noexcept override
     {
@@ -2611,7 +2617,8 @@ bool GameHost::flush_runtime_presentation(core::Diagnostics* diagnostics)
 
     bool accepted = true;
     auto active_text = m_runtime_presentation.set_active_text_phase(
-        m_dependencies.runtime_ui.active_text_presentation_phase());
+        m_dependencies.runtime_ui.active_text_presentation_phase(),
+        m_dependencies.runtime_ui.active_text_line_wait());
     if (!active_text.empty()) {
         retain_runtime_diagnostics(HostFrameStage::UpdatePresentation, active_text);
         if (diagnostics)

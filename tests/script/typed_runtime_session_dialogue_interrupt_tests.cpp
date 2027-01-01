@@ -403,6 +403,54 @@ TEST_CASE("Leaving a Line drops its pending work and Rollback restores its entry
     CHECK(candidate.forward_depth() == 0);
 }
 
+TEST_CASE("Interrupt and Statement Navigation capture the destination under outgoing ActiveText",
+          "[dialogue-interrupt][rollback]")
+{
+    using enum core::StatementNavigationDirection;
+    const auto destination = GENERATE("aside-line", "fourth", "second");
+    CAPTURE(destination);
+    auto fixture = make_session();
+    start(fixture);
+    const auto reveal = [&](double progress) {
+        const auto& frame = *dialogue_frame(fixture);
+        REQUIRE(handled(dispatch(
+            fixture, core::AdvanceDialogueRevealInput{frame.frame_id, frame.dialogue,
+                                                      *frame.position.segment, progress, false})));
+    };
+    const auto text = core::PresentationOperationId::from_number(1);
+    fixture.presentation.active_text_operation = text;
+    fixture.presentation.active_text_line_wait = occurrence(fixture).wait;
+    fixture.presentation.status.active_barriers.push_back(
+        {core::CheckpointBarrierId::from_number(1), core::PresentationCheckpointBarrierSource{text},
+         core::CheckpointBarrierKind::PresentationCausalOperation});
+    REQUIRE(handled(dispatch(fixture, core::AdvanceTimeInput{})));
+    const auto& checkpoints = fixture.session->checkpoint_service();
+    CHECK_FALSE(checkpoints.readiness().can_capture());
+    reveal(0.25);
+    const std::string_view target = destination;
+    if (target == "aside-line")
+        REQUIRE(handled(dispatch(fixture, interrupt("press"))));
+    else
+        REQUIRE(handled(dispatch(
+            fixture, core::StatementNavigationInput{target == "fourth" ? Previous : Next})));
+    REQUIRE(active_segment(fixture) == target);
+    const auto occurrence_id =
+        fixture.session->presentation_state().text_log().back().occurrence_id;
+    fixture.presentation.active_text_line_wait = occurrence(fixture).wait;
+    reveal(0.5);
+    fixture.presentation.status.active_barriers.clear();
+    REQUIRE(handled(dispatch(fixture, core::ContinueInput{})));
+    const auto& history = checkpoints.rollback_history();
+    const auto* entry = history.backward_target(1);
+    REQUIRE(entry);
+    CHECK(history.text_log_target(occurrence_id) == entry);
+    const auto& saved = std::get<core::SavedDialogueFrame>(entry->state->flow_stack.back());
+    REQUIRE(saved.position.segment);
+    CHECK(saved.position.segment->text() == target);
+    CHECK(saved.position.reveal_progress == 0.0);
+    CHECK(saved.position.next_cue == 0);
+}
+
 TEST_CASE("A barrier at Line entry never leaves a partial Rollback entry",
           "[dialogue-interrupt][rollback]")
 {
@@ -415,9 +463,16 @@ TEST_CASE("A barrier at Line entry never leaves a partial Rollback entry",
         {core::CheckpointBarrierId::from_number(1),
          core::PresentationCheckpointBarrierSource{core::AudioOperationId::from_number(1)},
          core::CheckpointBarrierKind::PresentationCausalOperation});
+    const auto text = core::PresentationOperationId::from_number(1);
+    fixture.presentation.active_text_operation = text;
+    fixture.presentation.active_text_line_wait = occurrence(fixture).wait;
+    fixture.presentation.status.active_barriers.push_back(
+        {core::CheckpointBarrierId::from_number(2), core::PresentationCheckpointBarrierSource{text},
+         core::CheckpointBarrierKind::PresentationCausalOperation});
     REQUIRE(handled(dispatch(
         fixture, core::StatementNavigationInput{core::StatementNavigationDirection::Next})));
     REQUIRE(active_segment(fixture) == "second");
+    CHECK_FALSE(fixture.session->checkpoint_service().readiness().can_capture());
     const auto reveal = [&](double progress) {
         const auto& frame = *dialogue_frame(fixture);
         REQUIRE(handled(dispatch(

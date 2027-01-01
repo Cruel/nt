@@ -94,6 +94,9 @@ language. Restore and language changes produce the text again without running Lu
 
 - It is replaced only at a safe point. Awaited operations, gameplay voice and effects, text reveal and
   suspended Lua all block replacement. The previous checkpoint stays valid.
+- A Dialogue Line can checkpoint at its clean entry while the host still reports reveal or fade
+  for the text it supersedes. This includes Room descriptions and Lines left through an Interrupt
+  or Statement Navigation. Live text and other causal presentation operations still block capture.
 - Structural changes are captured at once. Changes caused only by time are captured at most once per
   second of game time.
 - A **manual save** or **quicksave** writes the retained checkpoint immediately. It never captures the
@@ -114,6 +117,8 @@ The service also keeps a rollback timeline in memory, made of `SaveState` values
 - `noveltea.rollback.block()`, or `blockRollback` on a Line or Scene step, clears earlier history.
 - Text Log rows have occurrence IDs that are never reused. A row can be jumped to only while its
   checkpoint is retained.
+- If a causal barrier blocks entry capture until a Line fires a cue or advances its reveal, that
+  visit cannot become a Rollback target later.
 - Rollback is refused with `rollback.target_unavailable` while anything blocks a new checkpoint, such as a
   line's Voice that is still playing.
 - Several rollback requests in one frame become one restore.

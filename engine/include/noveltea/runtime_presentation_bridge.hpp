@@ -152,7 +152,11 @@ public:
     settle_audio_replay(core::AudioOperationId operation,
                         core::AudioBoundaryOutcome outcome) override;
     [[nodiscard]] RuntimePresentationDispatchResult flush();
-    [[nodiscard]] core::Diagnostics set_active_text_phase(core::ActiveTextPresentationPhase phase);
+    [[nodiscard]] core::Diagnostics
+    set_active_text_phase(core::ActiveTextPresentationPhase phase,
+                          std::optional<core::InputFlowBlockerHandle> line_wait = std::nullopt);
+    [[nodiscard]] std::optional<core::PresentationOperationId> superseded_active_text_operation(
+        core::InputFlowBlockerHandle line_wait) const noexcept override;
     [[nodiscard]] core::Diagnostics
     reconcile_publication(const core::RuntimePresentationSnapshot& snapshot);
     [[nodiscard]] core::Diagnostics update_active_scene_prediction(
@@ -267,6 +271,7 @@ private:
         std::vector<core::BackendOperationAcknowledgement> held_audio_replay_facts;
         std::optional<core::PresentationOperationId> active_text_operation;
         core::ActiveTextPresentationPhase active_text_phase;
+        std::optional<core::InputFlowBlockerHandle> active_text_line_wait;
         std::vector<RuntimeStageMotionMarker> deferred_motion_markers;
         std::map<std::pair<core::PresentationOperationId, std::size_t>,
                  core::MountedCompositionSignal>
@@ -283,6 +288,7 @@ private:
     std::function<core::PresentationOperationId()> m_allocate_presentation_id;
     std::function<core::AudioOperationId()> m_allocate_audio_id;
     std::optional<core::PresentationOperationId> m_active_text_operation;
+    std::optional<core::InputFlowBlockerHandle> m_active_text_line_wait;
     core::ActiveTextPresentationPhase m_active_text_phase =
         core::ActiveTextPresentationPhase::Stable;
     SnapshotBackend m_snapshot_backend;

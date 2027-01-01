@@ -200,6 +200,8 @@ public:
     void clear_typed_runtime_diagnostics() override;
     [[nodiscard]] core::ActiveTextPresentationPhase
     active_text_presentation_phase() const noexcept override;
+    [[nodiscard]] std::optional<core::InputFlowBlockerHandle>
+    active_text_line_wait() const noexcept override;
     void append_speech_signal(core::SpeechSignalFrame& frame, bool gameplay_paused) override;
     void bind_speech_blip_host(host::ActiveTextSpeechBlipHost blip_host) override;
     void bind_line_voice_source(std::function<core::LineVoiceFrame()> source) override;

@@ -4159,6 +4159,12 @@ core::ActiveTextPresentationPhase RuntimeUI::active_text_presentation_phase() co
                : core::ActiveTextPresentationPhase::Stable;
 }
 
+std::optional<core::InputFlowBlockerHandle> RuntimeUI::active_text_line_wait() const noexcept
+{
+    return m_state && m_state->active_text_presenter ? m_state->active_text_presenter->line_wait()
+                                                     : std::nullopt;
+}
+
 void RuntimeUI::append_speech_signal(core::SpeechSignalFrame& frame, bool gameplay_paused)
 {
     if (!m_state || !m_state->active_text_presenter)

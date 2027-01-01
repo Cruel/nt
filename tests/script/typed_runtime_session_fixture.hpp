@@ -154,6 +154,11 @@ public:
                         core::AudioBoundaryOutcome outcome) override;
     [[nodiscard]] const core::PresentationCheckpointStatus&
     checkpoint_status() const noexcept override;
+    [[nodiscard]] std::optional<core::PresentationOperationId>
+    superseded_active_text_operation(core::InputFlowBlockerHandle line_wait) const noexcept override
+    {
+        return active_text_line_wait != line_wait ? active_text_operation : std::nullopt;
+    }
     [[nodiscard]] bool
     presentation_operation_active(core::PresentationOperationId operation) const noexcept override;
     [[nodiscard]] core::Result<void, core::Diagnostics>
@@ -173,6 +178,8 @@ public:
     std::function<core::ModelPoseInputMap(const core::StageSnapshot&)> model_pose_source;
     std::optional<core::PresentationOperationId> last_candidate_operation;
     core::PresentationCheckpointStatus status{core::CheckpointStatusRevision::from_number(1), {}};
+    std::optional<core::PresentationOperationId> active_text_operation;
+    std::optional<core::InputFlowBlockerHandle> active_text_line_wait;
     std::vector<core::RuntimePresentationSnapshot> reconciled_snapshots;
     std::vector<core::PresentationOperation> presentation_operations;
     std::vector<core::PresentationOperationId> active_presentation_operations;

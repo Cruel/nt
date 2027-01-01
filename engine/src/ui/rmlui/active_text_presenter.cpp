@@ -257,6 +257,7 @@ void ActiveTextPresenter::reset_playback() noexcept
     m_speech_has_line = false;
     m_speech_speaker.reset();
     m_playback = {};
+    m_line_wait.reset();
     m_blip_state.reset(0, 0, 0);
     m_page_index = 0;
     m_page_count = 1;
@@ -502,6 +503,9 @@ ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float de
                                         voice_time_tolerance_ms);
     }
     m_playback = update_active_text_playback(m_playback, input, m_playback_config);
+    // A fade still belongs to the body the presenter is removing.
+    if (m_playback.phase != ActiveTextPlaybackPhase::Disappearing)
+        m_line_wait = dialogue ? dialogue->line_wait : std::nullopt;
     if (input.voice) {
         m_voice_follow->behind_stop = m_playback.locked || m_playback.inline_wait ||
                                       (m_playback.pacing_complete && input.page_break);

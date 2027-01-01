@@ -868,10 +868,11 @@ RuntimePresentationFastForwardResult RuntimePresentationBridge::fast_forward_one
     return result;
 }
 
-core::Diagnostics
-RuntimePresentationBridge::set_active_text_phase(core::ActiveTextPresentationPhase phase)
+core::Diagnostics RuntimePresentationBridge::set_active_text_phase(
+    core::ActiveTextPresentationPhase phase, std::optional<core::InputFlowBlockerHandle> line_wait)
 {
-    if (phase == m_active_text_phase)
+    if (phase == m_active_text_phase && (phase == core::ActiveTextPresentationPhase::Stable ||
+                                         line_wait == m_active_text_line_wait))
         return {};
     if (phase != core::ActiveTextPresentationPhase::Stable) {
         if (!m_allocate_presentation_id)
@@ -894,6 +895,7 @@ RuntimePresentationBridge::set_active_text_phase(core::ActiveTextPresentationPha
             }
         }
         m_active_text_operation = operation;
+        m_active_text_line_wait = line_wait;
         m_active_text_phase = phase;
         return {};
     }
@@ -916,8 +918,16 @@ RuntimePresentationBridge::set_active_text_phase(core::ActiveTextPresentationPha
     if (!completed)
         return std::move(completed).error();
     m_active_text_operation.reset();
+    m_active_text_line_wait.reset();
     m_active_text_phase = phase;
     return {};
+}
+
+std::optional<core::PresentationOperationId>
+RuntimePresentationBridge::superseded_active_text_operation(
+    core::InputFlowBlockerHandle line_wait) const noexcept
+{
+    return m_active_text_line_wait != line_wait ? m_active_text_operation : std::nullopt;
 }
 
 core::Diagnostics
@@ -1346,6 +1356,7 @@ void RuntimePresentationBridge::terminate(core::PresentationCancellationReason r
     m_coordinator.reset_backends(reason);
     m_coordinator.clear_session();
     m_active_text_operation.reset();
+    m_active_text_line_wait.reset();
     if (m_mandatory_asset_gate)
         m_mandatory_asset_gate->rollback_candidate_on_owner();
     m_pending_mandatory_snapshot.reset();
@@ -1373,7 +1384,8 @@ void RuntimePresentationBridge::begin_replacement(core::PresentationCancellation
     m_retained_replacement = std::make_unique<RetainedReplacement>(RetainedReplacement{
         std::move(m_coordinator), std::move(m_backend_facts), m_audio_replay,
         std::move(m_held_audio_replay_facts), m_active_text_operation, m_active_text_phase,
-        std::move(m_deferred_motion_markers), std::move(m_pending_composition_markers)});
+        m_active_text_line_wait, std::move(m_deferred_motion_markers),
+        std::move(m_pending_composition_markers)});
     m_coordinator = core::PresentationCoordinator(this, this);
     m_audio.begin_replacement();
     terminate(reason);
@@ -1396,6 +1408,7 @@ void RuntimePresentationBridge::finish_replacement(bool admitted) noexcept
         m_held_audio_replay_facts = std::move(m_retained_replacement->held_audio_replay_facts);
         m_active_text_operation = m_retained_replacement->active_text_operation;
         m_active_text_phase = m_retained_replacement->active_text_phase;
+        m_active_text_line_wait = m_retained_replacement->active_text_line_wait;
         m_deferred_motion_markers = std::move(m_retained_replacement->deferred_motion_markers);
         m_pending_composition_markers =
             std::move(m_retained_replacement->pending_composition_markers);

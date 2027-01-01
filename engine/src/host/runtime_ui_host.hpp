@@ -64,6 +64,11 @@ public:
     }
     [[nodiscard]] virtual core::ActiveTextPresentationPhase
     active_text_presentation_phase() const noexcept = 0;
+    [[nodiscard]] virtual std::optional<core::InputFlowBlockerHandle>
+    active_text_line_wait() const noexcept
+    {
+        return std::nullopt;
+    }
     virtual void append_speech_signal(core::SpeechSignalFrame&, bool) {}
     virtual void bind_speech_blip_host(ActiveTextSpeechBlipHost) {}
     virtual void bind_line_voice_source(std::function<core::LineVoiceFrame()>) {}
