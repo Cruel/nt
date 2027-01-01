@@ -733,9 +733,27 @@ never moves a Node. `collider_footprint()` turns a Collider into a planar footpr
   add up. This step never crosses an outline or brings it closer to another solid.
 - `max_slides` is 4 by default and 8 at most. An acute corner stops the mover.
 - Work is counted in outline edges visited, never in time. Near the path, each containment edge visits every
-  polygon it might touch. Passing `max_planar_work` fails with
-  `spatial.query_budget_exceeded`. That limit is provisional until it is benchmarked.
-- `planar_clearance()` and `planar_union_boundary()` decide valid starts. Recovery should use them too.
+  polygon it might touch. Passing `max_planar_work` (1,048,576) fails with `spatial.query_budget_exceeded`.
+
+### Recovery
+
+`ctx:nearest_valid_position(origin, radius, max_distance, options)` returns the valid start nearest to `origin`, or
+`nil` when there is none in range. It selects Colliders and heights exactly as movement does, never moves a Node and
+does not check for a path, so a result can lie behind a locked door.
+
+- `max_distance` is required, positive and at most 1,000 m in World or 65,536 reference pixels on Canvas. Anything
+  else returns `spatial.invalid_recovery`.
+- A valid start comes back unchanged, even one closer than the resting separation. Any other result keeps the full
+  separation.
+- The nearest position lies nearest to the origin on one offset outline, or where two of them cross.
+  `planar_nearest_valid_position()` takes outlines in order of distance and tests candidates nearest first.
+  Movement's own start check has the last word, on the single-precision position the caller receives.
+- Distances within a thousandth of the separation tie. The lowest X wins, then the lowest Y on Canvas or Z in World.
+- The search widens in steps, so a generous `max_distance` costs little when a position is near.
+- It shares movement's work limit, with crossings, candidates and polygon tests weighted by their measured cost.
+  Exhaustion returns `spatial.query_budget_exceeded`, never the best position so far. Typical rooms use well under
+  5% of the limit. Many overlapping polygons near the 128-vertex maximum can pass it, so keep collision outlines
+  simpler than the artwork. Issue #1097 has the measurements; repeat them before changing the limit or a weight.
 
 ### Controller output queries
 

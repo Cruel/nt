@@ -72,6 +72,20 @@ struct NonplanarStageCollider {
     StageColliderKey collider;
 };
 struct ColliderBudgetExceeded {};
+
+// Where a mover that cannot start at `origin` may stand, at the same height.
+struct StageRecovery {
+    Vec3 origin;
+    float radius;               // Positive.
+    double max_distance;        // Positive.
+    float y_min = 0, y_max = 0; // As for `StageMovement`.
+};
+struct StageRecoveryOutcome {
+    std::optional<Vec3> position; // `origin` when it is clear, empty when nothing is in range.
+    std::size_t work = 0;         // Against `max_planar_work`.
+};
+using StageRecoveryResult = std::variant<StageRecoveryOutcome, InvalidColliderTransform,
+                                         NonplanarStageCollider, ColliderBudgetExceeded>;
 using StageMovementResult = std::variant<StageMovementOutcome, InvalidColliderTransform,
                                          NonplanarStageCollider, ColliderBudgetExceeded>;
 
@@ -103,8 +117,22 @@ public:
     [[nodiscard]] StageMovementResult move_and_slide(const StageMovement& movement,
                                                      ColliderFilter filter,
                                                      const WorldTransform& transform);
+    // The valid start for `move_and_slide` nearest to `recovery.origin`, by the same Colliders.
+    [[nodiscard]] StageRecoveryResult nearest_valid_position(const StageRecovery& recovery,
+                                                             ColliderFilter filter,
+                                                             const WorldTransform& transform);
 
 private:
+    // What obstructs or contains a mover of one height.
+    struct MoverGeometry {
+        std::vector<PlanarFootprint> footprints;
+        std::vector<StageColliderHit> sources; // Beside `footprints`.
+        bool excluded = false;                 // Containment is selected, but none at this height.
+    };
+    std::variant<MoverGeometry, InvalidColliderTransform, NonplanarStageCollider>
+    mover_geometry(float elevation, float y_min, float y_max, ColliderFilter filter,
+                   const WorldTransform& transform);
+
     struct Entry {
         std::size_t node;
         const Collider* collider;

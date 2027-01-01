@@ -34,7 +34,8 @@ inline constexpr double world_seam_tolerance = 0.0001; // Meters.
 inline constexpr double canvas_seam_tolerance = 0.01;  // Reference pixels.
 inline constexpr unsigned default_movement_slides = 4;
 inline constexpr unsigned max_movement_slides = 8;
-// Counted in outline edges visited. Provisional: no benchmark has set it yet.
+// Counted in outline edges visited, with costlier steps weighted to match. Benchmarked in #1097:
+// the worst searches reach it in 5 to 8 ms of optimized native or WASM code.
 inline constexpr std::size_t max_planar_work = std::size_t{1} << 20;
 
 struct PlanarBoundary {
@@ -77,6 +78,28 @@ struct PlanarMoveResult {
 [[nodiscard]] std::optional<PlanarMoveResult>
 planar_move_and_slide(std::span<const PlanarFootprint> footprints, const PlanarMove& move,
                       std::size_t& work);
+
+inline constexpr double max_world_recovery_distance = 1'000;
+inline constexpr double max_canvas_recovery_distance = 65'536;
+
+struct PlanarRecovery {
+    PlanarPoint origin;
+    double radius = 0;
+    double max_distance = 0;
+    double tolerance = world_seam_tolerance;
+};
+
+struct PlanarRecoveryResult {
+    std::optional<PlanarPoint> position; // Empty when nothing in range is valid.
+};
+
+// The origin when a mover may start there. Otherwise the nearest position in range, exact in single
+// precision, that keeps the full separation and is a valid start. Distances within a thousandth of
+// the separation tie, and the lowest x, then y, wins. Ignores whether a path leads there. Counts
+// work like `planar_move_and_slide`, and never returns a position found by an unfinished search.
+[[nodiscard]] std::optional<PlanarRecoveryResult>
+planar_nearest_valid_position(std::span<const PlanarFootprint> footprints,
+                              const PlanarRecovery& recovery, std::size_t& work);
 
 } // namespace noveltea::core
 

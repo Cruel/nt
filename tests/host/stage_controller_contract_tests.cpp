@@ -529,6 +529,31 @@ refused("spatial.invalid_movement", ctx:move_and_slide(origin, {x = 1, y = 0}, 0
 refused("spatial.invalid_movement", ctx:move_and_slide(origin, right, 0))
 refused("spatial.invalid_movement", ctx:move_and_slide(origin, right, 1/0))
 refused("spatial.invalid_movement", ctx:move_and_slide(origin, right))
+
+-- Recovery finds a start for the same mover, or a lone nil, and leaves the Node alone.
+local door = {layers = 0x80000000}
+local inside = {x = 10, y = 0, z = 0}
+assert(ctx:move_and_slide(inside, right, 0.5, door).invalid_start)
+local free = ctx:nearest_valid_position(inside, 0.5, 1000, door)
+assert(free.y == 0 and (free.x ~= 10 or free.z ~= 0) and rig:position().x == 5)
+assert(not ctx:move_and_slide(free, right, 0.5, door).invalid_start)
+local same = ctx:nearest_valid_position(free, 0.5, 1, door)
+assert(same.x == free.x and same.y == free.y and same.z == free.z)
+assert(ctx:nearest_valid_position(inside, 0.5, 1, {exclude = panel}).x == 10)
+assert(select("#", ctx:nearest_valid_position(inside, 0.5, 0.01, door)) == 1)
+assert(ctx:nearest_valid_position(inside, 0.5, 0.01, door) == nil)
+assert(ctx:nearest_valid_position({x = 10, y = 5, z = 0}, 0.5, 1000, door).x == 10)
+door.y_min, door.y_max = -5, 0
+local raised = ctx:nearest_valid_position({x = 10, y = 5, z = 0}, 0.5, 1000, door)
+assert(raised.x == free.x and raised.y == 5 and raised.z == free.z)
+for _, distance in ipairs({0, -1, 1000.001, 1/0, 0/0, "1", false}) do
+    refused("spatial.invalid_recovery", ctx:nearest_valid_position(inside, 0.5, distance))
+end
+refused("spatial.invalid_recovery", ctx:nearest_valid_position(inside, 0, 1))
+refused("spatial.invalid_recovery", ctx:nearest_valid_position(inside, 0.5))
+for _, options in ipairs({{y_min = 1}, {max_slides = 1}, {roles = "solid"}, {max_distance = 1}}) do
+    refused("spatial.invalid_query_options", ctx:nearest_valid_position(inside, 0.5, 1, options))
+end
 )lua"));
 
     // The override lives in the disposable sample beside the Controller's other writes.
@@ -605,6 +630,11 @@ assert(contact.role == "containment" and contact.collider_id == "panel" and cont
 assert(contact.identity and contact.normal.x == -1 and contact.point.x == 12)
 move = ctx:move_and_slide({x = 20, y = 0}, {x = -9, y = 0}, 0.5, options)
 assert(move.invalid_start and move.position.x == 20 and #move.contacts == 0)
+local free = ctx:nearest_valid_position({x = 20, y = 0}, 0.5, 65536, options)
+assert(math.abs(free.x - 11.48) < 1e-4 and free.y == 0 and free.z == 0)
+assert(ctx:nearest_valid_position({x = 20, y = 0}, 0.5, 8, options) == nil)
+local value, reason = ctx:nearest_valid_position({x = 20, y = 0}, 0.5, 65537, options)
+assert(value == nil and reason == "spatial.invalid_recovery")
 )lua"));
 }
 

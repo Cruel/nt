@@ -337,6 +337,8 @@ public:
     overlap(const core::ColliderVolume& volume, const core::ColliderFilter& filter);
     [[nodiscard]] std::optional<core::StageMovementResult>
     move_and_slide(const core::StageMovement& movement, const core::ColliderFilter& filter);
+    [[nodiscard]] std::optional<core::StageRecoveryResult>
+    nearest_valid_position(const core::StageRecovery& recovery, const core::ColliderFilter& filter);
     // What an output of this Controller's mount shows now. No selector means the first authored
     // viewport.
     [[nodiscard]] core::Result<core::StageOutputView, core::StageOutputFailure>

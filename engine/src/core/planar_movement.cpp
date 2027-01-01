@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <tuple>
 
 namespace noveltea::core {
 namespace {
@@ -14,7 +15,8 @@ Point operator-(Point a, Point b) { return {a.x - b.x, a.y - b.y}; }
 Point operator*(Point a, double s) { return {a.x * s, a.y * s}; }
 double dot(Point a, Point b) { return a.x * b.x + a.y * b.y; }
 double cross(Point a, Point b) { return a.x * b.y - a.y * b.x; }
-double length(Point a) { return std::hypot(a.x, a.y); }
+// Not std::hypot, whose rounding differs between platforms and could change the work counted.
+double length(Point a) { return std::sqrt(dot(a, a)); }
 
 // Inward motion below this share of the speed is rounding.
 constexpr double direction_slack = 1e-9;
@@ -270,6 +272,360 @@ struct Solver {
     }
 };
 
+// Something the center of a recovered mover can rest on: a circle around a vertex, or an edge moved
+// out by the resting distance, whose radius is 0.
+struct Curve {
+    Point a, b;
+    double radius;
+    double nearest; // To the origin.
+    Box box;
+};
+struct Candidate {
+    Point at;
+    double distance;
+};
+// An edge with its resting distance as radius. Positions closer to the origin than `entry` are
+// clear of it.
+struct Obstacle {
+    Edge edge;
+    double entry;
+};
+
+// The nearest valid position lies nearest to the origin on one curve, or where two curves cross.
+// Curves join the search in order of distance, so the first valid candidate is the answer.
+struct RecoverySearch {
+    std::span<const PlanarFootprint> footprints;
+    std::span<const Box> boxes; // Beside `footprints`.
+    const PlanarRecovery& recovery;
+    std::size_t& work;
+    double separation = 2 * recovery.tolerance;
+    double rest = recovery.radius + separation;
+    double tie = separation * 1e-3; // Also the rounding allowed in a clearance.
+    std::vector<Obstacle> obstacles{};
+    std::vector<Curve> curves{};
+    std::vector<Candidate> queue{}; // A heap, nearest first.
+    std::size_t admitted = 0;       // Curves taken up so far, moved to the front.
+    std::size_t last_rejection = 0;
+    double limit = 0;
+
+    // Measured against an edge visit, so that the same work takes similar time in any scene. The
+    // last also bounds the memory of the queue.
+    static constexpr std::size_t clearance_work = 6, crossing_work = 8, candidate_work = 16;
+
+    [[nodiscard]] bool spend(std::size_t amount) { return core::spend(work, amount); }
+
+    static bool later(const Candidate& a, const Candidate& b)
+    {
+        return std::tie(a.distance, a.at.x, a.at.y) > std::tie(b.distance, b.at.x, b.at.y);
+    }
+    [[nodiscard]] bool preferred(Point a, Point b) const
+    {
+        return std::abs(a.x - b.x) > tie ? a.x < b.x : a.y < b.y - tie;
+    }
+
+    [[nodiscard]] bool push(Point at)
+    {
+        const double distance = length(at - recovery.origin);
+        if (!(distance <= limit))
+            return true;
+        if (!spend(candidate_work))
+            return false;
+        queue.push_back({at, distance});
+        std::ranges::push_heap(queue, later);
+        return true;
+    }
+
+    void add_edge(const Edge& edge, bool left, bool right)
+    {
+        const auto origin = recovery.origin;
+        const double reach = edge.radius + rest;
+        obstacles.push_back(
+            {{edge.a, edge.b, reach, edge.footprint},
+             std::max(0.0, length(origin - closest(edge.a, edge.b, origin)) - reach)});
+        for (const auto center : {edge.a, edge.b})
+            curves.push_back({center,
+                              center,
+                              reach,
+                              std::abs(length(origin - center) - reach),
+                              {center - Point{reach, reach}, center + Point{reach, reach}}});
+        const auto along = edge.b - edge.a;
+        const double size = length(along);
+        if (size == 0)
+            return;
+        const auto out = Point{-along.y, along.x} * (reach / size);
+        const auto line = [&](Point a, Point b) {
+            curves.push_back({a, b, 0, length(origin - closest(a, b, origin)), bounds(a, b)});
+        };
+        if (left)
+            line(edge.a + out, edge.b + out);
+        if (right)
+            line(edge.a - out, edge.b - out);
+    }
+
+    [[nodiscard]] bool gather(const Box& window)
+    {
+        obstacles.clear();
+        curves.clear();
+        queue.clear();
+        admitted = last_rejection = 0;
+        bool contained = false;
+        // The side of each containment polygon that faces its inside.
+        std::vector<char> left(footprints.size());
+        if (!spend(footprints.size()))
+            return false;
+        for (std::size_t i = 0; i < footprints.size(); ++i) {
+            const auto& footprint = footprints[i];
+            if (!boxes[i].touches(window, footprint.radius))
+                continue;
+            const auto count = edge_count(footprint);
+            if (!spend(2 * count))
+                return false;
+            double area = 0;
+            for (std::size_t k = 0; k < count && count > 1; ++k) {
+                const auto edge = edge_at(footprint, k);
+                area += cross(edge.a - footprint.points[0], edge.b - footprint.points[0]);
+            }
+            left[i] = area > 0;
+            if (footprint.containment) {
+                contained = true;
+                continue;
+            }
+            for (std::size_t k = 0; k < count; ++k) {
+                auto edge = edge_at(footprint, k);
+                edge.footprint = i;
+                if (bounds(edge.a, edge.b).touches(window, footprint.radius))
+                    add_edge(edge, count == 1 || !left[i], count == 1 || left[i]);
+            }
+        }
+        if (contained) {
+            const auto boundary = planar_union_boundary(footprints, recovery.tolerance, window.low,
+                                                        window.high, work);
+            if (!boundary || !spend(boundary->size()))
+                return false;
+            for (const auto& piece : *boundary)
+                add_edge({piece.a, piece.b, 0, piece.footprint}, left[piece.footprint],
+                         !left[piece.footprint]);
+        }
+        if (!spend(2 * curves.size()))
+            return false;
+        const auto key = [](const Curve& c) {
+            return std::tie(c.nearest, c.a.x, c.a.y, c.b.x, c.b.y, c.radius);
+        };
+        std::ranges::sort(curves, {}, key);
+        const auto repeated = std::ranges::unique(curves, {}, key);
+        curves.erase(repeated.begin(), repeated.end());
+        std::ranges::stable_sort(obstacles, {}, &Obstacle::entry);
+        return true;
+    }
+
+    [[nodiscard]] bool cross_lines(const Curve& a, const Curve& b)
+    {
+        const auto u = a.b - a.a, v = b.b - b.a;
+        const double size_u = length(u), size_v = length(v), turn = cross(u, v);
+        if (std::abs(turn) <= 1e-12 * size_u * size_v)
+            return true; // The ends of overlapping lines touch circles.
+        const double s = cross(b.a - a.a, v) / turn, t = cross(b.a - a.a, u) / turn;
+        const auto on = [this](double at, double size) {
+            return at * size >= -tie && (at - 1) * size <= tie;
+        };
+        return !on(s, size_u) || !on(t, size_v) || push(a.a + u * s);
+    }
+    [[nodiscard]] bool cross_circle(const Curve& line, const Curve& circle)
+    {
+        const double size = length(line.b - line.a);
+        const auto along = (line.b - line.a) * (1 / size);
+        const auto to_center = circle.a - line.a;
+        const double middle = dot(to_center, along), away = cross(along, to_center);
+        const auto half = half_chord(circle.radius, away);
+        if (!half)
+            return true;
+        for (const double at : {middle - *half, middle + *half})
+            if (at >= -tie && at <= size + tie && !push(line.a + along * at))
+                return false;
+        return true;
+    }
+    [[nodiscard]] bool cross_circles(const Curve& a, const Curve& b)
+    {
+        const auto between = b.a - a.a;
+        const double distance = length(between);
+        if (distance <= tie)
+            return true;
+        const auto along = between * (1 / distance);
+        const double middle =
+            (distance + (a.radius - b.radius) * (a.radius + b.radius) / distance) / 2;
+        const auto half = half_chord(a.radius, middle);
+        if (!half)
+            return true;
+        const auto base = a.a + along * middle;
+        const auto side = Point{-along.y, along.x} * *half;
+        return push(base + side) && push(base - side);
+    }
+    // Curves that only just touch may miss each other by rounding.
+    [[nodiscard]] std::optional<double> half_chord(double radius, double away) const
+    {
+        const double squared = (radius - away) * (radius + away);
+        if (squared < -2 * radius * tie * 1e-3)
+            return std::nullopt;
+        return std::sqrt(std::max(0.0, squared));
+    }
+
+    // Whether one solid polygon keeps movers off all of the curve. Overlapping obstacles hide most
+    // of their outlines from each other.
+    [[nodiscard]] std::optional<bool> buried(const Curve& curve)
+    {
+        const auto middle = (curve.a + curve.b) * .5;
+        const double extent = curve.radius == 0 ? length(curve.b - curve.a) / 2 : curve.radius;
+        if (!spend(footprints.size()))
+            return std::nullopt;
+        for (std::size_t i = 0; i < footprints.size(); ++i) {
+            const auto& footprint = footprints[i];
+            if (footprint.containment || footprint.points.size() < 3 ||
+                !boxes[i].touches({middle, middle}, 0))
+                continue;
+            if (!spend(clearance_work * footprint.points.size()))
+                return std::nullopt;
+            if (planar_clearance(footprint, middle).distance + extent < rest - tie)
+                return true;
+        }
+        return false;
+    }
+
+    // Queues what `curves[index]` adds to the curves before it.
+    [[nodiscard]] bool admit(std::size_t index)
+    {
+        const auto origin = recovery.origin;
+        const auto curve = curves[index];
+        const auto hidden = buried(curve);
+        if (!hidden)
+            return false;
+        if (*hidden)
+            return true;
+        if (!spend(admitted + 1))
+            return false;
+        if (curve.radius == 0) {
+            if (!push(closest(curve.a, curve.b, origin)))
+                return false;
+        } else {
+            const auto out = origin - curve.a;
+            const double distance = length(out);
+            if (distance > 0 && !push(curve.a + out * (curve.radius / distance)))
+                return false;
+            // From its center the whole circle ties.
+            if (distance <= tie / 2 && !push(curve.a - Point{curve.radius, 0}))
+                return false;
+        }
+        for (std::size_t i = 0; i < admitted; ++i) {
+            const auto& other = curves[i];
+            if (!curve.box.touches(other.box, tie))
+                continue;
+            if (!spend(crossing_work))
+                return false;
+            const bool queued = curve.radius == 0   ? other.radius == 0 ? cross_lines(curve, other)
+                                                                        : cross_circle(curve, other)
+                                  : other.radius == 0 ? cross_circle(other, curve)
+                                                    : cross_circles(curve, other);
+            if (!queued)
+                return false;
+        }
+        curves[admitted++] = curve;
+        return true;
+    }
+
+    // nullopt once the work runs out.
+    [[nodiscard]] std::optional<bool> valid(const Candidate& candidate)
+    {
+        const auto at = candidate.at;
+        const auto clear = [&](const Obstacle& obstacle) {
+            const auto& edge = obstacle.edge;
+            const auto away = at - closest(edge.a, edge.b, at);
+            return dot(away, away) >= (edge.radius - tie) * (edge.radius - tie);
+        };
+        // Neighboring candidates tend to fail on the same edge.
+        if (!spend(1 + footprints.size()))
+            return std::nullopt;
+        if (last_rejection < obstacles.size() && !clear(obstacles[last_rejection]))
+            return false;
+        for (std::size_t i = 0; i < obstacles.size(); ++i) {
+            if (obstacles[i].entry > candidate.distance)
+                break;
+            if (!spend(1))
+                return std::nullopt;
+            if (!clear(obstacles[i])) {
+                last_rejection = i;
+                return false;
+            }
+        }
+        // Clear of every outline, so only the side is left to decide.
+        bool contained = false, inside = false;
+        for (std::size_t i = 0; i < footprints.size(); ++i) {
+            const auto& footprint = footprints[i];
+            contained = contained || footprint.containment;
+            if (footprint.points.size() < 3 || (footprint.containment && inside) ||
+                !boxes[i].touches({at, at}, separation))
+                continue;
+            if (!spend(clearance_work * footprint.points.size()))
+                return std::nullopt;
+            const double distance = planar_clearance(footprint, at).distance;
+            if (footprint.containment)
+                inside = distance <= seam_width(recovery.tolerance, at);
+            else if (distance < 0)
+                return false;
+        }
+        if (contained && !inside)
+            return false;
+        // Movement has the last word on the position the caller will see.
+        const auto start = planar_move_and_slide(footprints,
+                                                 {.origin = rounded(at),
+                                                  .delta = {},
+                                                  .radius = recovery.radius,
+                                                  .tolerance = recovery.tolerance},
+                                                 work);
+        if (!start)
+            return std::nullopt;
+        return !start->invalid_start;
+    }
+
+    static Point rounded(Point at)
+    {
+        // GCC 12 drops a plain round trip through float when it vectorizes the pair.
+        const volatile float x = static_cast<float>(at.x), y = static_cast<float>(at.y);
+        return {x, y};
+    }
+
+    [[nodiscard]] std::optional<PlanarRecoveryResult> run(const Box& window, double reach)
+    {
+        limit = reach;
+        if (!gather(window))
+            return std::nullopt;
+        std::optional<Candidate> best;
+        for (std::size_t next = 0;;) {
+            while (next < curves.size() && curves[next].nearest <= limit &&
+                   (queue.empty() || curves[next].nearest <= queue.front().distance))
+                if (!admit(next++))
+                    return std::nullopt;
+            if (queue.empty() || queue.front().distance > limit)
+                break;
+            const auto candidate = queue.front();
+            std::ranges::pop_heap(queue, later);
+            queue.pop_back();
+            if (best && !preferred(candidate.at, best->at))
+                continue;
+            const auto accepted = valid(candidate);
+            if (!accepted)
+                return std::nullopt;
+            if (!*accepted)
+                continue;
+            if (!best)
+                limit = std::min(limit, candidate.distance + tie);
+            best = candidate;
+        }
+        PlanarRecoveryResult result;
+        if (best)
+            result.position = rounded(best->at);
+        return result;
+    }
+};
+
 } // namespace
 
 PlanarClearance planar_clearance(const PlanarFootprint& footprint, PlanarPoint at)
@@ -281,8 +637,9 @@ PlanarClearance planar_clearance(const PlanarFootprint& footprint, PlanarPoint a
     for (std::size_t i = 0; i < edge_count(footprint); ++i) {
         const auto edge = edge_at(footprint, i);
         const auto candidate = closest(edge.a, edge.b, at);
-        if (const double distance = length(at - candidate); distance < nearest) {
-            nearest = distance;
+        const auto away = at - candidate;
+        if (const double squared = dot(away, away); squared < nearest) {
+            nearest = squared;
             point = candidate;
             direction = edge.b - edge.a;
         }
@@ -291,6 +648,7 @@ PlanarClearance planar_clearance(const PlanarFootprint& footprint, PlanarPoint a
         if ((a.y > 0) != (b.y > 0) && a.x + (b.x - a.x) * (a.y / (a.y - b.y)) > 0)
             inside = !inside;
     }
+    nearest = length(at - point);
     if (footprint.points.size() < 3)
         inside = false;
     Point normal{1, 0};
@@ -477,6 +835,48 @@ std::optional<PlanarMoveResult> planar_move_and_slide(std::span<const PlanarFoot
         met.push_back(hit);
     }
     return result;
+}
+
+std::optional<PlanarRecoveryResult>
+planar_nearest_valid_position(std::span<const PlanarFootprint> footprints,
+                              const PlanarRecovery& recovery, std::size_t& work)
+{
+    const auto start = planar_move_and_slide(footprints,
+                                             {.origin = recovery.origin,
+                                              .delta = {},
+                                              .radius = recovery.radius,
+                                              .tolerance = recovery.tolerance},
+                                             work);
+    if (!start)
+        return std::nullopt;
+    if (!start->invalid_start)
+        return PlanarRecoveryResult{recovery.origin};
+
+    std::vector<Box> boxes;
+    boxes.reserve(footprints.size());
+    std::optional<Box> everything;
+    for (const auto& footprint : footprints) {
+        if (!spend(work, footprint.points.size()))
+            return std::nullopt;
+        auto box = boxes.emplace_back(bounds(footprint.points));
+        const Point grown{footprint.radius, footprint.radius};
+        box = {box.low - grown, box.high + grown};
+        everything = everything ? join(join(*everything, box.low), box.high) : box;
+    }
+    RecoverySearch search{footprints, boxes, recovery, work};
+    // A generous range should cost no more than the surroundings that matter, so widen in steps.
+    for (double reach = 4 * search.rest;; reach *= 4) {
+        reach = std::min(reach, recovery.max_distance);
+        const double extent = reach + search.rest + 8 * search.separation;
+        const Box window{recovery.origin - Point{extent, extent},
+                         recovery.origin + Point{extent, extent}};
+        if (everything && window.low.x <= everything->low.x && window.low.y <= everything->low.y &&
+            window.high.x >= everything->high.x && window.high.y >= everything->high.y)
+            reach = recovery.max_distance;
+        const auto found = search.run(window, reach);
+        if (!found || found->position || reach >= recovery.max_distance)
+            return found;
+    }
 }
 
 } // namespace noveltea::core

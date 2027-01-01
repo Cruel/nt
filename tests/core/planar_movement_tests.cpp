@@ -64,18 +64,26 @@ struct Scene {
                                       std::move(shape), role, layers, enabled}}});
         return *this;
     }
-    [[nodiscard]] StageMovementResult move(ColliderSpace space, const StageMovement& movement,
-                                           ColliderFilter filter = {}) const
+    [[nodiscard]] StageColliderQuery query(ColliderSpace space) const
     {
         std::vector<const MountedStageNode*> pointers;
         for (const auto& node : nodes)
             pointers.push_back(&node);
-        StageColliderQuery query(space, pointers);
-        return query.move_and_slide(
-            movement, std::move(filter),
-            [](const MountedStageNode& node, const Mat4& parent) -> std::optional<Mat4> {
-                return multiply(parent, *local_matrix(node.authored_transform));
-            });
+        return {space, pointers};
+    }
+    static std::optional<Mat4> place(const MountedStageNode& node, const Mat4& parent)
+    {
+        return multiply(parent, *local_matrix(node.authored_transform));
+    }
+    [[nodiscard]] StageMovementResult move(ColliderSpace space, const StageMovement& movement,
+                                           ColliderFilter filter = {}) const
+    {
+        return query(space).move_and_slide(movement, std::move(filter), place);
+    }
+    [[nodiscard]] StageRecoveryResult recover(ColliderSpace space, const StageRecovery& recovery,
+                                              ColliderFilter filter = {}) const
+    {
+        return query(space).nearest_valid_position(recovery, std::move(filter), place);
     }
     [[nodiscard]] StageMovementOutcome go(ColliderSpace space, const StageMovement& movement,
                                           ColliderFilter filter = {}) const
@@ -834,5 +842,262 @@ TEST_CASE("Movement reports exhausted work instead of a partial result",
     }
     std::size_t work = 0;
     CHECK_FALSE(planar_move_and_slide(crowd, {{}, {20, 0}, .5}, work));
+    CHECK(work <= max_planar_work);
+}
+
+TEST_CASE("Recovery returns the nearest valid start", "[spatial][collider][movement][recovery]")
+{
+    const double wide = 2 * canvas_seam_tolerance;
+    const auto inside = ColliderRole::Containment;
+    const auto room = [](float half, std::optional<float> low = std::nullopt,
+                         std::optional<float> high = std::nullopt) {
+        return polygon({{-half, -half}, {half, -half}, {half, half}, {-half, half}}, low, high);
+    };
+    struct Case {
+        std::string name;
+        Scene scene;
+        ColliderSpace space;
+        StageRecovery recovery;
+        std::optional<PlanarPoint> expected; // Y on Canvas, Z in World.
+    };
+    const double corner = (1.5 + gap) / std::sqrt(2);
+    // Two unit circles whose centers are 2 apart leave a 1.5 circle two crossings on their axis.
+    const double crossing = std::sqrt((1.5 + gap) * (1.5 + gap) - 1);
+    const std::vector<Case> cases{
+        {"no Colliders", {}, world, {{1, 2, 3}, .5f, 1}, {{1, 3}}},
+        {"a start within the tolerance stays",
+         Scene{}.add(box({2, 2, 2})),
+         world,
+         {{1.49995f, 0, 0}, .5f, 1},
+         {{1.49995f, 0}}},
+        {"four ways out tie",
+         Scene{}.add(box({4, 2, 4})),
+         world,
+         {{}, .5f, 1000},
+         {{-2.5 - gap, 0}}},
+        {"two ways out tie",
+         Scene{}.add(box({8, 2, 4})),
+         world,
+         {{1, 0, 0}, .5f, 1000},
+         {{1, -2.5 - gap}}},
+        {"nearest side",
+         Scene{}.add(box({4, 2, 4})),
+         world,
+         {{.5f, 0, 0}, .5f, 3},
+         {{2.5 + gap, 0}}},
+        {"Canvas", Scene{}.add(rectangle(40, 40)), canvas, {{0, 1, 0}, 5, 65536}, {{0, 25 + wide}}},
+        {"out of range", Scene{}.add(box({4, 2, 4})), world, {{}, .5f, 2.5}, std::nullopt},
+        {"just in range",
+         Scene{}.add(box({4, 2, 4})),
+         world,
+         {{}, .5f, 2.5 + 1.01 * gap},
+         {{-2.5 - gap, 0}}},
+        {"center of a circle",
+         Scene{}.add(round(ColliderShapeKind::Sphere, 1)),
+         world,
+         {{}, .5f, 9},
+         {{-1.5 - gap, 0}}},
+        {"curved boundary",
+         Scene{}.add(round(ColliderShapeKind::Sphere, 1)),
+         world,
+         {{.25f, 0, -.25f}, .5f, 9},
+         {{corner, -corner}}},
+        {"crossing of two curves",
+         Scene{}
+             .add(round(ColliderShapeKind::Sphere, 1), {.position = {-1, 0, 0}})
+             .add(round(ColliderShapeKind::Sphere, 1), {.position = {1, 0, 0}}),
+         world,
+         {{0, 0, .5f}, .5f, 9},
+         {{0, crossing}}},
+        // A notch 1.5 wide holds the mover. At 0.9 it does not, and the top is nearest.
+        {"into a concavity",
+         Scene{}.add(polygon(
+             {{-3, -3}, {3, -3}, {3, 3}, {.75f, 3}, {.75f, 0}, {-.75f, 0}, {-.75f, 3}, {-3, 3}})),
+         world,
+         {{0, 0, .25f}, .5f, 9},
+         {{0, .5 + gap}}},
+        {"out of a narrow concavity",
+         Scene{}.add(polygon(
+             {{-3, -3}, {3, -3}, {3, 3}, {.45f, 3}, {.45f, 0}, {-.45f, 0}, {-.45f, 3}, {-3, 3}})),
+         world,
+         {{0, 0, 2}, .5f, 9},
+         {{0, 3 + std::sqrt((.5 + gap) * (.5 + gap) - double{.45f} * .45f)}}},
+        {"into a room",
+         Scene{}.add(room(3), {}, inside),
+         world,
+         {{5, 0, 4}, .5f, 9},
+         {{2.5 - gap, 2.5 - gap}}},
+        {"out of a courtyard",
+         Scene{}
+             .add(polygon({{-4, -4}, {4, -4}, {4, -1}, {-4, -1}}), {}, inside)
+             .add(polygon({{-4, 1}, {4, 1}, {4, 4}, {-4, 4}}), {}, inside)
+             .add(polygon({{-4, -1}, {-1, -1}, {-1, 1}, {-4, 1}}), {}, inside)
+             .add(polygon({{1, -1}, {4, -1}, {4, 1}, {1, 1}}), {}, inside),
+         world,
+         {{.25f, 0, 0}, .5f, 9},
+         {{1.5 + gap, 0}}},
+        {"past a wall of the room",
+         Scene{}.add(room(3), {}, inside).add(box({2, 2, 9}), {.position = {2, 0, 0}}),
+         world,
+         {{2.9f, 0, 0}, .5f, 9},
+         {{.5 - gap, 0}}},
+        {"room too small",
+         Scene{}.add(room(.5f), {}, inside),
+         world,
+         {{.1f, 0, 0}, .5f, 1000},
+         std::nullopt},
+        {"solid fills the room",
+         Scene{}.add(room(3), {}, inside).add(box({6, 2, 6})),
+         world,
+         {{}, .5f, 1000},
+         std::nullopt},
+        {"above the solid", Scene{}.add(box({4, 2, 4})), world, {{0, 3, 0}, .5f, 9}, {{0, 0}}},
+        {"reaching down to the solid",
+         Scene{}.add(box({4, 2, 4})),
+         world,
+         {{0, 3, 1}, .5f, 9, -2.5f, 0},
+         {{0, 2.5 + gap}}},
+        {"no room at this height",
+         Scene{}.add(room(3, 0.f, 2.f), {}, inside),
+         world,
+         {{0, 1, 0}, .5f, 1000, 0, 1.5f},
+         std::nullopt},
+    };
+    for (const auto& item : cases) {
+        INFO(item.name);
+        const auto result = item.scene.recover(item.space, item.recovery);
+        REQUIRE(std::holds_alternative<StageRecoveryOutcome>(result));
+        const auto position = std::get<StageRecoveryOutcome>(result).position;
+        REQUIRE(position.has_value() == item.expected.has_value());
+        if (!position)
+            continue;
+        CHECK(position->x == Approx(item.expected->x).margin(1e-5));
+        CHECK((item.space == canvas ? position->y : position->z) ==
+              Approx(item.expected->y).margin(1e-5));
+        CHECK((item.space == canvas ? position->z : position->y - item.recovery.origin.y) == 0);
+        CHECK_FALSE(item.scene
+                        .go(item.space, {*position,
+                                         {1, 0, 0},
+                                         item.recovery.radius,
+                                         item.recovery.y_min,
+                                         item.recovery.y_max})
+                        .invalid_start);
+    }
+
+    const auto tilted = Scene{}.add(box({1, 1, 1}), {.rotation = about({1, 0, 0}, 30)});
+    CHECK(std::holds_alternative<NonplanarStageCollider>(tilted.recover(world, {{}, .5f, 1})));
+    CHECK(std::holds_alternative<StageRecoveryOutcome>(
+        tilted.recover(world, {{}, .5f, 1}, {.layers = 2})));
+}
+
+TEST_CASE("No sampled position is nearer than the recovered one",
+          "[spatial][collider][movement][recovery]")
+{
+    int moved = 0, none = 0;
+    for (unsigned seed = 0; seed < 300; ++seed) {
+        INFO("seed " << seed);
+        std::mt19937 random(seed);
+        // Standard distributions differ between libraries.
+        const auto pick = [&](double low, double high) {
+            return low + (high - low) * (random() / 4294967296.0);
+        };
+        const auto ring = [&](double size) {
+            const PlanarPoint center{pick(-4, 4), pick(-4, 4)};
+            std::vector<PlanarPoint> points;
+            const auto count = 3 + random() % 6;
+            const bool reversed = random() % 2 != 0;
+            for (unsigned i = 0; i < count; ++i) {
+                const double angle = (reversed ? count - i : i) * 6.283185307 / count;
+                const double reach = size * pick(.4, 1);
+                points.push_back(
+                    {center.x + reach * std::cos(angle), center.y + reach * std::sin(angle)});
+            }
+            return points;
+        };
+        std::vector<PlanarFootprint> geometry;
+        for (unsigned i = 0; i < seed % 4; ++i)
+            geometry.push_back({.points = ring(4), .containment = true});
+        for (unsigned i = 0; i < 1 + random() % 6; ++i)
+            geometry.push_back({.points = random() % 2 != 0
+                                              ? ring(3)
+                                              : std::vector{PlanarPoint{pick(-4, 4), pick(-4, 4)},
+                                                            PlanarPoint{pick(-4, 4), pick(-4, 4)}},
+                                .radius = pick(0, 1)});
+        for (auto& footprint : geometry)
+            if (footprint.containment)
+                footprint.radius = 0;
+        const PlanarRecovery recovery{
+            {static_cast<float>(pick(-4, 4)), static_cast<float>(pick(-4, 4))},
+            pick(.05, .8),
+            pick(.5, 8)};
+        std::size_t work = 0;
+        const auto result = planar_nearest_valid_position(geometry, recovery, work);
+        REQUIRE(result);
+        double distance = recovery.max_distance;
+        if (const auto at = result->position) {
+            distance = std::hypot(at->x - recovery.origin.x, at->y - recovery.origin.y);
+            REQUIRE(distance <= recovery.max_distance + 1e-6);
+            auto again = recovery;
+            again.origin = *at;
+            const auto same = planar_nearest_valid_position(geometry, again, work);
+            REQUIRE((same && same->position));
+            REQUIRE((same->position->x == at->x && same->position->y == at->y));
+            moved += distance > 0;
+        } else {
+            ++none;
+        }
+        for (int i = 0; i < 300; ++i) {
+            const double angle = pick(0, 6.283185307);
+            const double reach = (distance - 1e-5) * std::sqrt(pick(0, 1));
+            if (reach <= 0)
+                break;
+            // Wide enough that only starts with the full separation pass.
+            const PlanarMove sample{{recovery.origin.x + reach * std::cos(angle),
+                                     recovery.origin.y + reach * std::sin(angle)},
+                                    {},
+                                    recovery.radius + 2 * gap};
+            std::size_t spent = 0;
+            const auto start = planar_move_and_slide(geometry, sample, spent);
+            REQUIRE(start);
+            REQUIRE(start->invalid_start);
+        }
+    }
+    CHECK(moved > 100);
+    CHECK(none > 10);
+}
+
+TEST_CASE("Recovery reports exhausted work instead of a partial result",
+          "[spatial][collider][movement][recovery]")
+{
+    const std::vector<PlanarFootprint> geometry{
+        {.points = {{-3, -3}, {3, -3}, {3, 3}, {-3, 3}}, .containment = true},
+        {.points = {{-1, -1}, {2, -1}, {2, 1}, {-1, 1}}},
+        {.points = {{-2, 1}}, .radius = 1}};
+    const PlanarRecovery recovery{{}, .5, 100};
+    std::size_t needed = 0;
+    REQUIRE(planar_nearest_valid_position(geometry, recovery, needed)->position);
+    auto work = max_planar_work - needed;
+    CHECK(planar_nearest_valid_position(geometry, recovery, work)->position);
+    for (std::size_t missing = 1; missing <= needed; ++missing) {
+        work = max_planar_work - needed + missing;
+        REQUIRE_FALSE(planar_nearest_valid_position(geometry, recovery, work));
+    }
+
+    const auto ring = [](double x, double y) {
+        PlanarFootprint shape;
+        for (int i = 0; i < 128; ++i)
+            shape.points.push_back(
+                {x + 2 * std::cos(i * 6.28318 / 128), y + 2 * std::sin(i * 6.28318 / 128)});
+        return shape;
+    };
+    // Calibration: a few obstacles at the vertex limit fit, a dense pile of them does not.
+    std::vector<PlanarFootprint> pile{ring(0, 0), ring(1, 0), ring(0, 1)};
+    work = 0;
+    const auto found = planar_nearest_valid_position(pile, {{}, .3, 1000}, work);
+    CHECK((found && found->position));
+    for (int i = 0; i < 64; ++i)
+        pile.push_back(ring(i % 8 - 3.5, i / 8 - 3.5));
+    work = 0;
+    CHECK_FALSE(planar_nearest_valid_position(pile, {{}, .3, 1000}, work));
     CHECK(work <= max_planar_work);
 }

@@ -950,8 +950,9 @@ int set_collider_layers(lua_State* state)
 
 struct ColliderQueryFields {
     double* maximum_distance = nullptr;
-    core::StageMovement* movement = nullptr; // Takes the slide limit and no roles.
-    bool height = false;                     // Movement only.
+    bool roles = true;
+    unsigned* max_slides = nullptr;
+    float *y_min = nullptr, *y_max = nullptr; // Together.
 };
 
 bool collider_query_options(lua_State* state, int index, core::ColliderFilter& filter,
@@ -971,7 +972,7 @@ bool collider_query_options(lua_State* state, int index, core::ColliderFilter& f
                 const auto layers = layer_mask(state, value);
                 valid = layers.has_value();
                 filter.layers = layers.value_or(0);
-            } else if (key == "roles" && !fields.movement) {
+            } else if (key == "roles" && fields.roles) {
                 filter.roles = 0;
                 valid = one_or_many(
                     state, value, [&](int at) { return add_query_role(state, at, filter.roles); });
@@ -983,18 +984,17 @@ bool collider_query_options(lua_State* state, int index, core::ColliderFilter& f
                 auto& distance = *fields.maximum_distance;
                 distance = lua_type(state, value) == LUA_TNUMBER ? lua_tonumber(state, value) : -1;
                 valid = std::isfinite(distance) && distance >= 0;
-            } else if (key == "max_slides" && fields.movement) {
+            } else if (key == "max_slides" && fields.max_slides) {
                 const auto slides = lua_type(state, value) == LUA_TNUMBER
                                         ? lua_tointegerx(state, value, nullptr)
                                         : 0;
                 valid = slides >= 1 && slides <= lua_Integer{core::max_movement_slides};
                 if (valid)
-                    fields.movement->max_slides = static_cast<unsigned>(slides);
-            } else if ((key == "y_min" || key == "y_max") && fields.height) {
+                    *fields.max_slides = static_cast<unsigned>(slides);
+            } else if ((key == "y_min" || key == "y_max") && fields.y_min) {
                 const auto offset = number(state, value);
                 valid = offset.has_value();
-                (key == "y_min" ? fields.movement->y_min : fields.movement->y_max) =
-                    offset.value_or(0);
+                *(key == "y_min" ? fields.y_min : fields.y_max) = offset.value_or(0);
             }
         }
         lua_settop(state, value - 1);
@@ -1003,7 +1003,7 @@ bool collider_query_options(lua_State* state, int index, core::ColliderFilter& f
             return false;
         }
     }
-    return !fields.movement || fields.movement->y_min <= fields.movement->y_max;
+    return !fields.y_min || *fields.y_min <= *fields.y_max;
 }
 
 void push_collider_hit(lua_State* state, const ContextHandle& handle,
@@ -1135,7 +1135,11 @@ int move_and_slide(lua_State* state)
     {
         core::StageMovement movement{.origin = *origin, .delta = *delta, .radius = *radius};
         core::ColliderFilter filter;
-        if (!collider_query_options(state, 5, filter, {.movement = &movement, .height = !canvas}))
+        if (!collider_query_options(state, 5, filter,
+                                    {.roles = false,
+                                     .max_slides = &movement.max_slides,
+                                     .y_min = canvas ? nullptr : &movement.y_min,
+                                     .y_max = canvas ? nullptr : &movement.y_max}))
             return rejected(state, "spatial.invalid_query_options");
         result = handle->context->move_and_slide(movement, filter);
     }
@@ -1165,6 +1169,48 @@ int move_and_slide(lua_State* state)
         lua_rawseti(state, -2, static_cast<lua_Integer>(i + 1));
     }
     lua_setfield(state, -2, "contacts");
+    return 1;
+}
+
+int nearest_valid_position(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    const auto space = handle ? handle->context->stage_space() : std::nullopt;
+    if (!space)
+        return rejected(state, "spatial.invalid_controller_context");
+    luaL_checkstack(state, 14, nullptr);
+    const bool canvas = *space == core::StageSpace::Canvas2D;
+    const auto origin = query_vector(state, 2, canvas);
+    const auto radius = number(state, 3);
+    const double distance = lua_type(state, 4) == LUA_TNUMBER ? lua_tonumber(state, 4) : 0;
+    const double furthest =
+        canvas ? core::max_canvas_recovery_distance : core::max_world_recovery_distance;
+    if (!origin || !radius || !(*radius > 0) || !(distance > 0) || !(distance <= furthest))
+        return rejected(state, "spatial.invalid_recovery");
+    std::optional<core::StageRecoveryResult> result;
+    {
+        core::StageRecovery recovery{
+            .origin = *origin, .radius = *radius, .max_distance = distance};
+        core::ColliderFilter filter;
+        if (!collider_query_options(state, 5, filter,
+                                    {.roles = false,
+                                     .y_min = canvas ? nullptr : &recovery.y_min,
+                                     .y_max = canvas ? nullptr : &recovery.y_max}))
+            return rejected(state, "spatial.invalid_query_options");
+        result = handle->context->nearest_valid_position(recovery, filter);
+    }
+    if (!result)
+        return rejected(state, "spatial.invalid_controller_context");
+    if (std::holds_alternative<core::InvalidColliderTransform>(*result))
+        return rejected(state, "spatial.invalid_collider_transform");
+    if (std::holds_alternative<core::NonplanarStageCollider>(*result))
+        return rejected(state, "spatial.nonplanar_collider");
+    if (std::holds_alternative<core::ColliderBudgetExceeded>(*result))
+        return rejected(state, "spatial.query_budget_exceeded");
+    if (const auto& position = std::get<core::StageRecoveryOutcome>(*result).position)
+        push_vec(state, *position);
+    else
+        lua_pushnil(state);
     return 1;
 }
 
@@ -4223,6 +4269,15 @@ StageControllerContext::move_and_slide(const core::StageMovement& movement,
     return query ? std::optional{query->move_and_slide(movement, filter, collider_transform())}
                  : std::nullopt;
 }
+std::optional<core::StageRecoveryResult>
+StageControllerContext::nearest_valid_position(const core::StageRecovery& recovery,
+                                               const core::ColliderFilter& filter)
+{
+    auto* query = collider_query();
+    return query ? std::optional{query->nearest_valid_position(recovery, filter,
+                                                               collider_transform())}
+                 : std::nullopt;
+}
 
 void StageControllerContext::invalidate_geometry() noexcept
 {
@@ -5319,6 +5374,7 @@ void bind_stage_controller_context(lua_State* state, int environment,
                                                {"overlap_sphere", overlap<OverlapKind::Sphere>},
                                                {"overlap_box", overlap<OverlapKind::Box>},
                                                {"move_and_slide", move_and_slide},
+                                               {"nearest_valid_position", nearest_valid_position},
                                                {"viewport", viewport},
                                                {"world_to_screen", world_to_screen},
                                                {"screen_to_ray", screen_to_ray},

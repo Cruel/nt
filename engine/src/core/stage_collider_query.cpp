@@ -12,6 +12,12 @@ bool nearer(const StageColliderHit& a, const StageColliderHit& b)
 {
     return static_cast<float>(a.geometry.distance) < static_cast<float>(b.geometry.distance);
 }
+PlanarPoint flat(Vec3 at, bool canvas) { return {at.x, canvas ? at.y : at.z}; }
+Vec3 raise(PlanarPoint at, double level, bool canvas)
+{
+    const auto x = static_cast<float>(at.x), y = static_cast<float>(at.y);
+    return canvas ? Vec3{x, y, 0} : Vec3{x, static_cast<float>(level), y};
+}
 } // namespace
 
 StageColliderQuery::StageColliderQuery(ColliderSpace space,
@@ -175,53 +181,69 @@ StageColliderOverlapResult StageColliderQuery::overlap(const ColliderVolume& vol
     return hits;
 }
 
-StageMovementResult StageColliderQuery::move_and_slide(const StageMovement& movement,
-                                                       ColliderFilter filter,
-                                                       const WorldTransform& transform)
+std::variant<StageColliderQuery::MoverGeometry, InvalidColliderTransform, NonplanarStageCollider>
+StageColliderQuery::mover_geometry(float elevation, float y_min, float y_max, ColliderFilter filter,
+                                   const WorldTransform& transform)
 {
-    const bool canvas = m_space == ColliderSpace::Canvas;
-    const auto flat = [canvas](Vec3 at) { return PlanarPoint{at.x, canvas ? at.y : at.z}; };
-    const double elevation = movement.origin.y;
-    const VerticalSpan span{elevation + movement.y_min, elevation + movement.y_max};
+    const double base = elevation;
+    const VerticalSpan span{base + y_min, base + y_max};
     filter.roles =
         collider_role_bit(ColliderRole::Solid) | collider_role_bit(ColliderRole::Containment);
 
-    std::vector<PlanarFootprint> footprints;
-    std::vector<StageColliderHit> sources; // Beside `footprints`.
+    MoverGeometry geometry;
     bool contained = false, admitted = false;
-    std::optional<StageMovementResult> failure;
+    std::optional<InvalidColliderTransform> invalid;
+    std::optional<NonplanarStageCollider> nonplanar;
     select(
         filter, transform,
         [&](const Entry& entry, StageOccurrenceId occurrence, const std::optional<Mat4>& matrix) {
             const StageColliderKey key{occurrence, entry.collider->id};
             contained = contained || entry.collider->role == ColliderRole::Containment;
-            auto shape =
-                matrix ? collider_footprint(*entry.collider, m_space, *matrix, span, elevation)
-                       : ColliderFootprintResult{IncompatibleColliderTransform{}};
+            auto shape = matrix ? collider_footprint(*entry.collider, m_space, *matrix, span, base)
+                                : ColliderFootprintResult{IncompatibleColliderTransform{}};
             if (std::holds_alternative<IncompatibleColliderTransform>(shape))
-                failure = InvalidColliderTransform{key};
+                invalid = InvalidColliderTransform{key};
             else if (std::holds_alternative<NonplanarCollider>(shape))
-                failure = NonplanarStageCollider{key};
+                nonplanar = NonplanarStageCollider{key};
             else if (auto* footprint = std::get_if<PlanarFootprint>(&shape)) {
                 admitted = admitted || footprint->containment;
-                footprints.push_back(std::move(*footprint));
-                sources.push_back({occurrence, entry.collider, entry.layers, {}});
+                geometry.footprints.push_back(std::move(*footprint));
+                geometry.sources.push_back({occurrence, entry.collider, entry.layers, {}});
             }
-            return !failure;
+            return !invalid && !nonplanar;
         });
-    if (failure)
-        return *failure;
+    if (invalid)
+        return *invalid;
+    if (nonplanar)
+        return *nonplanar;
+    geometry.excluded = contained && !admitted;
+    return geometry;
+}
+
+StageMovementResult StageColliderQuery::move_and_slide(const StageMovement& movement,
+                                                       ColliderFilter filter,
+                                                       const WorldTransform& transform)
+{
+    const bool canvas = m_space == ColliderSpace::Canvas;
+    const double elevation = movement.origin.y;
+    const auto selected = mover_geometry(movement.origin.y, movement.y_min, movement.y_max,
+                                         std::move(filter), transform);
+    if (const auto* invalid = std::get_if<InvalidColliderTransform>(&selected))
+        return *invalid;
+    if (const auto* nonplanar = std::get_if<NonplanarStageCollider>(&selected))
+        return *nonplanar;
+    const auto& [footprints, sources, excluded] = std::get<MoverGeometry>(selected);
 
     StageMovementOutcome outcome{
         .position = movement.origin, .travel = {}, .remainder = movement.delta};
-    if (contained && !admitted) {
+    if (excluded) {
         outcome.blocked = outcome.invalid_start = true;
         return outcome;
     }
     const auto moved =
         planar_move_and_slide(footprints,
-                              {.origin = flat(movement.origin),
-                               .delta = flat(movement.delta),
+                              {.origin = flat(movement.origin, canvas),
+                               .delta = flat(movement.delta, canvas),
                                .radius = movement.radius,
                                .tolerance = canvas ? canvas_seam_tolerance : world_seam_tolerance,
                                .max_slides = movement.max_slides},
@@ -233,20 +255,45 @@ StageMovementResult StageColliderQuery::move_and_slide(const StageMovement& move
     if (moved->invalid_start)
         return outcome;
 
-    const auto raise = [canvas](PlanarPoint at, double level) {
-        const auto x = static_cast<float>(at.x), y = static_cast<float>(at.y);
-        return canvas ? Vec3{x, y, 0} : Vec3{x, static_cast<float>(level), y};
-    };
-    outcome.position = raise(moved->position, elevation);
+    outcome.position = raise(moved->position, elevation, canvas);
     const auto less = [](Vec3 a, Vec3 b) { return Vec3{a.x - b.x, a.y - b.y, a.z - b.z}; };
     outcome.travel = less(outcome.position, movement.origin);
     outcome.remainder = outcome.blocked ? less(movement.delta, outcome.travel) : Vec3{};
     for (const auto& contact : moved->contacts) {
         auto hit = sources[contact.footprint];
-        hit.geometry = {raise(contact.point, footprints[contact.footprint].level),
-                        raise(contact.normal, 0), contact.distance};
+        hit.geometry = {raise(contact.point, footprints[contact.footprint].level, canvas),
+                        raise(contact.normal, 0, canvas), contact.distance};
         outcome.contacts.push_back(hit);
     }
+    return outcome;
+}
+
+StageRecoveryResult StageColliderQuery::nearest_valid_position(const StageRecovery& recovery,
+                                                               ColliderFilter filter,
+                                                               const WorldTransform& transform)
+{
+    const bool canvas = m_space == ColliderSpace::Canvas;
+    const auto selected = mover_geometry(recovery.origin.y, recovery.y_min, recovery.y_max,
+                                         std::move(filter), transform);
+    if (const auto* invalid = std::get_if<InvalidColliderTransform>(&selected))
+        return *invalid;
+    if (const auto* nonplanar = std::get_if<NonplanarStageCollider>(&selected))
+        return *nonplanar;
+    const auto& geometry = std::get<MoverGeometry>(selected);
+    StageRecoveryOutcome outcome;
+    if (geometry.excluded)
+        return outcome;
+    const auto found = planar_nearest_valid_position(
+        geometry.footprints,
+        {.origin = flat(recovery.origin, canvas),
+         .radius = recovery.radius,
+         .max_distance = recovery.max_distance,
+         .tolerance = canvas ? canvas_seam_tolerance : world_seam_tolerance},
+        outcome.work);
+    if (!found)
+        return ColliderBudgetExceeded{};
+    if (found->position)
+        outcome.position = raise(*found->position, recovery.origin.y, canvas);
     return outcome;
 }
 

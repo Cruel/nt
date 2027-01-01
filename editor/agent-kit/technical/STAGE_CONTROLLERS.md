@@ -119,6 +119,19 @@ end
 - On stacked floors give each `containment` polygon `yMin` and `yMax`. Only polygons spanning the mover's whole height count, and if none does the start is invalid.
 - Triggers do not block. Keep solid World shapes upright, or filter them out: a tilted box, capsule, cylinder or polygon returns `spatial.nonplanar_collider`.
 
+When a door or moving obstacle closes around the mover, every move returns `invalid_start`. `ctx:nearest_valid_position(origin, radius, max_distance, options)` finds the nearest place it can start from again:
+
+```lua
+if move and move.invalid_start then
+    local free, err = ctx:nearest_valid_position(rig:position(), 0.3, 1.5, {y_min = 0.1, y_max = 1.8})
+    if free then rig:set_position(free) end
+end
+```
+
+- Pass the same radius, heights, `layers` and `exclude` as for the move. There is no `max_slides`.
+- `max_distance` is required: above 0, up to 1000 on a World Stage or 65536 on a Canvas Stage. Keep it short. The result ignores walls in between, so a long range can put the player behind a locked door.
+- `nil` without an error means nothing in range is free. `spatial.query_budget_exceeded` means the search was too large to finish; use simpler or fewer overlapping Colliders.
+
 ## Opening doors and temporary barriers
 
 - `node:set_collider_enabled(id, enabled)` and `node:set_collider_layers(id, mask)` change a Collider in this controller's own subtree. `collider_enabled` and `collider_layers` read it back. Hiding a Node does not disable its Colliders.

@@ -480,6 +480,31 @@
           "description": "Sweeps a circle from `origin` by `delta` against the solid and containment Colliders of the caller's mounted Stage, slides along what it meets and returns a `MovementResult`. It never moves a Node; pass `position` to `set_position` yourself. The circle moves in XY on a Canvas Stage, where `z` is optional and must be 0, and in XZ on a World Stage, where `delta.y` must be 0. Solids block it. Selected containment polygons that span its whole height, `y_min` to `y_max`, form one area that it cannot leave, and it may cross from one into another where they overlap or share an edge. Triggers do not stop it. Errors: `spatial.invalid_movement`, `spatial.invalid_query_options`, `spatial.invalid_controller_context`, `spatial.invalid_collider_transform`, `spatial.nonplanar_collider` when a selected World box, capsule, cylinder or prism is not upright, and `spatial.query_budget_exceeded` when the geometry needs too much work."
         },
         {
+          "name": "nearest_valid_position",
+          "params": [
+            {
+              "name": "origin",
+              "type": "table"
+            },
+            {
+              "name": "radius",
+              "type": "number"
+            },
+            {
+              "name": "max_distance",
+              "type": "number"
+            },
+            {
+              "name": "options",
+              "type": "RecoveryOptions",
+              "optional": true
+            }
+          ],
+          "returnConvention": "query",
+          "authority": "any",
+          "description": "Returns the position `{x, y, z}` nearest to `origin` where `move_and_slide` can start, or a single `nil` when there is none within `max_distance`. An `origin` that is already a valid start comes back unchanged. It never moves a Node, and it does not check that a path leads to the result: the position may lie behind a wall or a closed door. The height of `origin` stays the same. Solids and containment count as in `move_and_slide`, and the result keeps the gap to them at which movers rest. Of equally near positions the one with the lowest `x` wins, then the lowest `y` on a Canvas Stage or `z` on a World Stage. `max_distance` is positive and at most 1000 on a World Stage or 65536 on a Canvas Stage. Errors: `spatial.invalid_recovery`, `spatial.invalid_query_options`, `spatial.invalid_controller_context`, `spatial.invalid_collider_transform`, `spatial.nonplanar_collider`, and `spatial.query_budget_exceeded` when the geometry needs too much work, which says nothing about whether a position exists."
+        },
+        {
           "name": "viewport",
           "params": [
             {
@@ -2502,6 +2527,31 @@
           "name": "max_slides",
           "type": "integer",
           "description": "Contacts to handle before stopping, from 1 to 8. Defaults to 4; 1 stops at the first contact."
+        }
+      ]
+    },
+    "RecoveryOptions": {
+      "description": "`nearest_valid_position` options. An unknown field or wrong type returns `spatial.invalid_query_options`.",
+      "fields": [
+        {
+          "name": "layers",
+          "type": "integer",
+          "description": "Bit mask from 0 to 0xFFFFFFFF. A Collider matches on any shared bit. Omit it to select every layer; 0 selects none."
+        },
+        {
+          "name": "exclude",
+          "type": "ColliderIdentity|ColliderIdentity[]",
+          "description": "Colliders to ignore."
+        },
+        {
+          "name": "y_min",
+          "type": "number",
+          "description": "World Stages only. Bottom of the mover as an offset from `origin.y`. Defaults to 0."
+        },
+        {
+          "name": "y_max",
+          "type": "number",
+          "description": "World Stages only. Top of the mover as an offset from `origin.y`, not below `y_min`. Defaults to 0. Without both, only the height of `origin` counts."
         }
       ]
     },
