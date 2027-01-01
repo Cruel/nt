@@ -1303,4 +1303,136 @@ TEST_CASE("A directly started Dialogue holds the Camera that its scripts select"
         selections.begin()->first.selection_owner));
 }
 
+TEST_CASE("A running Camera blend survives Save and is never restored half done",
+          "[spatial][camera][runtime][rollback]")
+{
+    const auto line = [](const char* id) {
+        auto result = parse(R"json({"kind":"show-text","text":{"markup":"plain",
+            "source":{"kind":"inline","text":"Line"}},"speaker":null,"autosaveSafePoint":false,
+            "wait":"input"})json");
+        result["id"] = id;
+        return result;
+    };
+    Player player([&](auto& document) {
+        stages(document);
+        controlled(document);
+        add_scene(document, "shot",
+                  steps({line("first"), cue("frame", "close", R"json({"durationMs":500})json"),
+                         lua_step("ease", R"lua(
+                assert(stages.set_transform(room, 'rig/prop', {position={x=1, y=2, z=3}},
+                    {duration_ms=500}))
+                assert(stages.set_camera_lens(room, 'rig/close', {fov_deg=20}, {duration_ms=500}))
+            )lua"),
+                         line("second"), cue("hold", "side", R"json({"durationMs":500,"await":true,
+                             "skippable":false})json"),
+                         line("third")}));
+    });
+    using Blend = core::CameraSelectionOperation;
+    using Move = core::DirectTransformOperation;
+    const auto saved = [&](const core::SessionState& state) {
+        const auto save = core::make_save_state(player.fixture.project, state);
+        REQUIRE(save);
+        const auto text = core::encode_save_state_text(player.fixture.project, save.value());
+        REQUIRE(text);
+        return text.value();
+    };
+    const auto settle = [&](std::size_t entries) {
+        const auto depth = [&] {
+            return player.fixture.session->checkpoint_service().rollback_history().backward_depth();
+        };
+        for (int i = 0; i < 16 && depth() < entries; ++i)
+            ticks(player, 1);
+        REQUIRE(depth() >= entries);
+    };
+    player.start();
+    player.play("shot");
+    const auto before =
+        player.fixture.session->checkpoint_service().rollback_history().backward_depth();
+    player.send(core::ContinueInput{});
+    settle(before + 1);
+    ticks(player); // The script easings start once the blend is published.
+
+    // Everything still runs. Saving changes neither the operations nor the state.
+    REQUIRE(started<Blend>(player).size() == 1);
+    REQUIRE(started<Move>(player).size() == 2); // The move and the lens.
+    const auto live = saved(player.state());
+    const auto operations = player.fixture.presentation.presentation_operations.size();
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    player.send(core::SaveRuntimeInput{slot});
+    CHECK(player.fixture.presentation.presentation_operations.size() == operations);
+    CHECK(saved(player.state()) == live);
+
+    // A required blend holds the Scene through a Skip until it completes.
+    player.send(core::ContinueInput{});
+    ticks(player);
+    REQUIRE(started<Blend>(player).size() == 2);
+    const auto hold = started<Blend>(player).back();
+    REQUIRE(hold.completion);
+    player.send(core::FastForwardInput{});
+    CHECK(started<Blend>(player).size() == 2);
+    CHECK_FALSE(player.fixture.session->checkpoint_service().readiness().can_capture());
+    player.send(core::CompletePresentationInput{hold.common.id, hold.completion->owner,
+                                                hold.completion->blocker});
+    ticks(player);
+    CHECK(winner(player.state()) == "side");
+    const auto end = player.state();
+
+    const auto* target = player.fixture.session->rollback_target(core::RollbackInput{1});
+    REQUIRE(target);
+    {
+        ScriptRuntime runtime;
+        REQUIRE(runtime.initialize({&player.fixture.sources}));
+        REQUIRE(runtime.execute("function key_label() return 'Key' end", "camera-rollback"));
+        prepare_project_scripts(runtime, player.fixture.project);
+        RecordingScriptPort scripts{runtime};
+        FakePresentationRuntime presentation;
+        auto rewound = player.fixture.session->prepare_rollback_candidate(
+            target->id, scripts, presentation, player.fixture.saves);
+        REQUIRE(rewound);
+        const auto initial = rewound.value()->publish_initial_state();
+        for (const auto& item : initial.diagnostics)
+            UNSCOPED_INFO(item.code << ": " << item.message);
+        REQUIRE(initial.diagnostics.empty());
+        CHECK(winner(rewound.value()->presentation_state()) == "close");
+        CHECK(presentation.presentation_operations.empty());
+
+        // Replay runs the same inputs at another frame rate and ends in the same state.
+        const auto send = [&](core::RuntimeInputMessage input) {
+            const auto result = dispatch_settled(*rewound.value(), std::move(input));
+            for (const auto& item : result.diagnostics)
+                UNSCOPED_INFO(item.code << ": " << item.message);
+            REQUIRE(result.diagnostics.empty());
+        };
+        send(core::ReplayPlaybackInput{});
+        send(core::ContinueInput{});
+        send(core::AdvanceTimeInput{std::chrono::milliseconds{33}});
+        REQUIRE(presentation.presentation_operations.size() == 1);
+        const auto* again = presentation.presentation_operations.front().get_if<Blend>();
+        REQUIRE(again);
+        REQUIRE(again->completion);
+        send(core::CompletePresentationInput{again->common.id, again->completion->owner,
+                                             again->completion->blocker});
+        send(core::AdvanceTimeInput{std::chrono::milliseconds{33}});
+        send(core::EndPlaybackInput{});
+        const auto& replayed = rewound.value()->presentation_state();
+        CHECK(winner(replayed) == winner(end));
+        CHECK(replayed.stage_desired_state() == end.stage_desired_state());
+        CHECK(replayed.stage_camera_lens_state() == end.stage_camera_lens_state());
+    }
+
+    // The Scene ends and takes its selection along. The transform and lens stay on the mount.
+    player.send(core::ContinueInput{});
+    ticks(player);
+    CHECK(winner(player.state()).empty());
+    CHECK(shown(*player.published) == "wide wide wide");
+    CHECK(player.state().stage_desired_state().size() == 1);
+    CHECK(player.state().stage_camera_lens_state().size() == 1);
+
+    // Load shows the chosen Camera at once.
+    player.fixture.presentation.presentation_operations.clear();
+    commit_load_candidate(player.fixture, slot);
+    CHECK(winner(player.state()) == "close");
+    CHECK(player.fixture.presentation.presentation_operations.empty());
+}
+
 } // namespace noveltea::script::test
