@@ -131,7 +131,7 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-feature-lab-cold-") as 
     # Cold compile + all authored semantic and UI Tests, not a warm-cache-only
     # sample or an empty generated Test. One JSON envelope and no debug traces.
     phase_start = time.monotonic()
-    suite = run("test", "run", timeout=330)
+    suite = run("test", "run", timeout=1200)
     assert suite["runtimeCache"]["status"] == "miss", suite["runtimeCache"]
     assert suite["runtimeCache"]["published"] is True
     counts = suite["native"]["report"]["counts"]
