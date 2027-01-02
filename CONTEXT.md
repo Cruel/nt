@@ -365,6 +365,9 @@ An animation imported with a Model Asset—either targeting that asset's local n
 **Model Binding**:
 A stable name declared on a Model Asset for an imported target, such as a Model Node, Model Clip, morph target, or material slot. References to the binding can survive changes to source names or hierarchy when the author updates its mapping.
 
+**Model Socket**:
+A connection that lets a Stage Node and its descendants follow a Model Node in a particular Model Occurrence, such as a lantern following a Character's hand.
+
 **Humanoid Rig**:
 Optional standardized character metadata on a Model Asset mapping model-local nodes and morph or material targets onto canonical humanoid bones, expressions, eye-gaze controls, constraints, and secondary spring-bone chains for retargeted animation and character presentation.
 

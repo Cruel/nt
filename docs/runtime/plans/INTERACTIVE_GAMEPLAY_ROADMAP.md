@@ -1,7 +1,7 @@
 # Interactive Gameplay, Camera, Speech & 3D Exploration Roadmap
 
 **Status:** Active (Planned — next wave after the [Presentation Roadmap](../../rendering/plans/PRESENTATION_ROADMAP.md), which stays active until its remaining review passes finish and it is archived into `docs/archive/plans/`).
-**Last updated:** 2026-12-31
+**Last updated:** 2027-01-01
 **Target genres & use cases:** Visual novels plus 2.5D/3D *Phoenix Wright*-style courtroom & investigation games, *Myst*-style point-and-click adventures, and *Danganronpa* / *Hotel Dusk: Room 215* hybrid 3D exploration and trial sequences.
 
 ---
@@ -80,7 +80,7 @@ flowchart LR
 | **2. Spatial Controller Primitives, Kinematic `Collider`, 3D Input & Two-Way Controller ↔ RmlUi Channel** | Shared aim solver and selectors with **1**, which are delivered | Implemented (`#1091`–`#1104`, certification evidence in `#1105`; spec [#1090](https://github.com/Cruel/nt/issues/1090), [ADR 0031](../../adr/0031-stage-controller-spatial-queries-and-hud-channels.md)) | World-space queries and projection, planar movement and 3D Collider queries, pointer lock, analog gamepad axes and disposable HUD Channels. |
 | **3A. Interactive Dialogue & Audio-Synced ActiveText** | None *(shares Voice playhead & prepared sidecar seam with **3B**)* | Implemented & certified (`#1050`–`#1062`, `#1107`, certified in `#1063`; spec [#1049](https://github.com/Cruel/nt/issues/1049), [ADR 0028](../../adr/0028-voice-playback-prepared-speech-tracks-and-dialogue-reveal-authority.md)) | Mid-line Dialogue interrupts, payloads, branching continuations & testimony navigation; out-of-band displayed-grapheme point & span cues + `[say=...]` phonetic tag; optional `[0, 1]` expression weight; ActiveText reveal audio blips; prepared audio-to-text reveal timing track playback + waveform adjustment & canonical track import. |
 | **3B. Stylized 15-Viseme Lip-Sync & Expressive Avatar Polish** | Delivered on `#1049` (`#1052`, `#1053`, `#1057`–`#1061`, `#1107`) | Implemented & certified (`#1065`–`#1074`, certified in `#1075`; spec [#1064](https://github.com/Cruel/nt/issues/1064), [ADR 0029](../../adr/0029-stylized-viseme-lip-sync-mouth-arbitration-and-expressive-avatar-control.md)) | `model_limits::morph_targets` `64 → 256` per mesh (`4M` sparse deltas/model) + host-prepared blink-safe per-vertex `mouth_mask`; canonical 15-viseme / VRM-5 prepared lip-sync with decoupled zero-AI MFCC generator, waveform Viseme lane & Audio Asset Character audition; categorical Expression ↔ 15-viseme smooth mouth override, post-smoothing `PP` closure & `[0, 1]` VRM clamping; Twink-backed `Disposable` expression/gaze smoothing; customizable gaze weights, eye-only offsets & blink presets/triggers. |
-| **4. 3D / Point-and-Click Ergonomics & UI/World Bridge** | Soft dependency on **Spec 2** (shared pointer/input conventions) | Pre-grilling *(modular — may grill as one spec or split per slice)* | Live `SurfaceOutput` embeds inside RmlUi + diegetic `Render Surface` pointer UV input forwarding; `Model Node` bone sockets; authored logical pixel dimensions for `LayoutSurface`; Inventory drag-and-drop onto Room-claimed `Drop Surface`s. |
+| **4. 3D / Point-and-Click Ergonomics & UI/World Bridge** | Builds on the input, picking and HUD conventions delivered in **2** | Spec [#1116](https://github.com/Cruel/nt/issues/1116) published, [ADR 0032](../../adr/0032-stage-feeds-model-sockets-and-drop-targets.md) accepted, implementation pending | Live camera feeds, interactive displays, Model Sockets, fixed-size LayoutSurfaces and accessible drag-and-drop. |
 
 > **Schema cutover coordination:** Serialize atomic cutovers touching `engine/contracts/stage-node-attachments.json`, `contracts.tsv`, compiled-project wire, Save File V1, or `feature-lab` under `SCHEMA_VERSION_POLICY.md`. Specs 1 and 2 share one domain aim solver and the ADR 0030 selector conventions. Coordinate those changes regardless of implementation order. When grilling **3A** and **3B** back-to-back, pass the first spec's proposed ADR into the second session so the shared Voice playhead timestamp (`RuntimeAudioAdapter`) and prepared Audio Asset sidecar convention align cleanly.
 
@@ -237,32 +237,18 @@ flowchart LR
 
 ### 4. 3D / Point-and-Click Ergonomics & UI/World Bridge
 
-**Primary Goals:**
-1. Close the remaining UI ↔ 3D World and point-and-click ergonomics gaps carried over from earlier phases—especially embedding live 3D views inside RmlUi modals (e.g., *Phoenix Wright* 3D Court Record preview), interactive in-world screens (*Myst* terminals/keypads), character-held props, and inventory drag-and-drop.
-2. Keep these items modular so they can be grilled as one cohesive polish spec or pulled forward individually as needed by a game.
+[Spec #1116](https://github.com/Cruel/nt/issues/1116) owns the agreed scope and acceptance criteria.
+[ADR 0032](../../adr/0032-stage-feeds-model-sockets-and-drop-targets.md) records the ownership and input decisions.
+Implementation and certification are pending.
 
-**Planned Scope:**
-- **Live `SurfaceOutput` Embeds in RmlUi & Diegetic Surface Input Forwarding:**
-  - Allow RmlUi elements (`<img>` / custom element) to bind a named Stage `SurfaceOutput` (displaying live 3D/2D camera feeds inside `GameUi`/`Modal` chrome without alpha-hole hacks).
-  - Forward pointer UV input from a display surface (either an RmlUi embedded feed or a 3D mesh consuming a `SurfaceOutput`) into the producing Stage's camera/controller (resolving the deferred Phase 4 diegetic `Render Surface` interactive `Stage Activity` item).
-- **`Model Node` Bone Sockets (General `Stage Node` Parenting to Model Bones):**
-  - Allow any `Stage Node` (props, evidence items, `Particle Emitter`, `Light`, `AudioSource`, `Input Region`) to parent cleanly to a named `Model Node` bone binding on an ancestor `Model` attachment.
-- **Authored Logical Pixel Dimensions for `LayoutSurface`:**
-  - Replace the current `full_viewport` framebuffer allocation on diegetic 3D `LayoutSurface`s with authored logical `{ width, height }` dimensions so multiple compact in-world screens/keypads stay cheap in GPU memory.
-- **Inventory Drag-and-Drop onto Room-Claimed `Drop Surface`s:**
-  - RmlUi/Host drag gesture, hover-valid preview, and drop dispatch over the existing explicit UV/slot `move_interactable` Drop contract.
-
-**Existing Code Seams to Read Before Grilling:**
-- `docs/architecture/SPATIAL_STAGE_CONTRACTS.md` (Camera feeds, `LayoutSurface`, `Drop Surface`)
-- `docs/rendering/MODELS.md` (Authoritative vs. disposable pose layers & picking)
-- `docs/ui/RMLUI_RUNTIME_UI.md`, `engine/src/ui/rmlui/rmlui_host.cpp`, `engine/src/ui/rmlui/runtime_ui.cpp`
-- `engine/src/core/spatial_stage.cpp`, `engine/src/stage_presentation.cpp`
-
-**Pre-Grilling Decision Frontier:**
-1. **Bone-socket pose tier & picking:** Confirm whether bone-socketed child `Stage Node`s follow the authoritative pose (for gameplay-pickable children) vs. disposable/spring pose (for visual-only props/emitters), matching `MODELS.md`'s picking invariant.
-2. **RmlUi `SurfaceOutput` ownership & DAG ordering:** Lock how an RmlUi Layout declares its dependency on a Stage `SurfaceOutput` (preserving acyclic Stage-before-RmlUi render order and `FeatureContractGraph` validation) and what happens when the producing Stage is unmounted or paused.
-3. **Diegetic input forwarding capture & focus:** Define pointer capture, hover exit, and keyboard focus handoff when interacting with a forwarded `SurfaceOutput` or `LayoutSurface`.
-4. **Inventory drag-and-drop UX & fallback:** Confirm touch/gamepad accessibility parity alongside pointer drag-and-drop (preserving existing click-based Command Builder workflows).
+- **Live camera feeds.** Show a named Stage output in a screen Layout. Opt into one-hop Controller input from
+  a screen element or spatial display. Support mixed and surface-only Stage Activities with their own displays.
+- **Model Sockets.** Attach a World Stage Node subtree to its parent's Model or a specific cast Character.
+  Pickable props use the authoritative pose. Cosmetic subtrees may follow the final visual pose.
+- **LayoutSurfaces.** Give in-world panels explicit logical pixel dimensions independent of the window.
+- **Drag-and-drop.** Share pointer, touch and non-drag selection across Inventory and declared screen UI sources.
+  Route each action to a Room-claimed Drop Surface, a semantic subject through a Verb, a Controller Input Region
+  or a connected screen Layout zone. Only placement moves an Interactable Instance automatically.
 
 ---
 
