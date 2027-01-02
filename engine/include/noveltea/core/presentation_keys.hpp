@@ -14,6 +14,7 @@ namespace noveltea::core {
 
 using DesiredAudioInstanceId = StrongId<struct DesiredAudioInstanceTag>;
 using PresentationEnvironmentInstanceId = StrongId<struct PresentationEnvironmentInstanceTag>;
+using RenderSurfaceId = StrongId<struct RenderSurfaceIdTag>;
 
 struct RoomVisitInstanceTag;
 struct PresentationSessionTag;

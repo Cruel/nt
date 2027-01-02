@@ -772,6 +772,153 @@ TEST_CASE("A HUD connection follows its continuous Stage through Rooms and a loa
     (void)receiver(*restored.publication);
 }
 
+TEST_CASE("Camera feed bindings resolve Room aliases, share one continuous Stage, fail atomically "
+          "and round-trip saves",
+          "[layout][spatial][camera_feed]")
+{
+    Fixture fixture("interaction-program.json", {}, [](auto& document) {
+        document["resources"]["layouts"].push_back(core::json_access::parse(R"json({
+      "id":"feed-viewer","kind":"document",
+      "dependencies":{"data":[],"fonts":[],"images":[],"materials":[],"scripts":[],"stylesheets":[]},
+      "mount":{"defaultParent":"nt-layout-preview-mount","scopedStyles":true},
+      "scalePolicy":{"text":"inherit","ui":"inherit"},
+      "script":{"enabled":false,"namespace":null},"target":"default-ui",
+      "lua":{"kind":"inline","text":""},"rcss":{"kind":"inline","text":""},
+      "rml":{"kind":"inline","text":"<rml><body><nt-camera-feed port=\"closeup\"/></body></rml>"},
+      "contract":{"feeds":[{"id":"closeup"}],"inputs":[],"signals":[],"state":null,"hud":null}
+    })json")
+                                                       .value());
+        document["stages"] = core::json_access::parse(R"([
+          {"id":"shared","space":"canvas-2d","continuity":"continuous","nodes":[
+            {"id":"camera","camera":{"projection":"canvas-2d"}}],
+           "outputs":[
+            {"camera":{"compositionInstances":[],"terminal":["camera"]},
+             "target":{"kind":"viewport"}},
+            {"camera":{"compositionInstances":[],"terminal":["camera"]},
+             "target":{"kind":"surface","surface":"closeup","scale":1}}]}
+        ])")
+                                 .value();
+        document["roomStageMounts"] = core::json_access::parse(R"({
+          "start":[{"slotId":"here","stage":{"kind":"stage","id":"shared"}}],
+          "hall":[{"slotId":"there","stage":{"kind":"stage","id":"shared"}}],
+          "tower":[]
+        })")
+                                          .value();
+    });
+    auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+
+    const auto lua_run = execute_session_lua(fixture, R"(
+        local shared = { owner = 'continuous', stage_id = 'shared' }
+        local alias = { owner = 'active-room', slot_id = 'here' }
+        local function mount(id, feeds, opts)
+            local options = opts or { owner = 'session' }
+            options.feeds = feeds
+            return noveltea.layouts.mount(id, 'feed-viewer', options)
+        end
+        for i, bad in ipairs({
+            'nope',
+            { closeup = { mount = shared } },
+            { closeup = { surface = 'closeup' } },
+            { closeup = { mount = shared, surface = 'missing' } },
+            { closeup = { mount = shared, surface = 'closeup', extra = true } },
+            { closeup = { mount = { owner = 'active-room', slot_id = 'there' }, surface = 'closeup' } },
+            { undeclared = { mount = shared, surface = 'closeup' } },
+        }) do
+            local ok, err = mount('viewer-a', bad)
+            assert(not ok and err, 'expected bad feed rejection for case ' .. tostring(i))
+        end
+        -- Ineligible plane rejected.
+        local ok_plane = mount('viewer-plane',
+            { closeup = { mount = shared, surface = 'closeup' } },
+            { owner = 'session', plane = 'world-overlay' })
+        assert(not ok_plane, 'expected world-overlay rejection')
+
+        -- Two Mounts share one continuous Stage surface; Room alias normalizes to canonical key.
+        local ok_a, err_a = mount('viewer-a', { closeup = { mount = shared, surface = 'closeup' } })
+        assert(ok_a, 'viewer-a failed: ' .. tostring(err_a))
+        local ok_b, err_b = mount('viewer-b', { closeup = { mount = alias, surface = 'closeup' } })
+        assert(ok_b, 'viewer-b failed: ' .. tostring(err_b))
+    )",
+                                             "connect-camera-feeds");
+    if (!lua_run)
+        FAIL(lua_run.error().message);
+    REQUIRE(lua_run);
+
+    auto connected = dispatch_settled(*fixture.session, core::AdvanceTimeInput{});
+    REQUIRE(connected.diagnostics.empty());
+    REQUIRE(connected.publication);
+
+    const auto replace_run = execute_session_lua(fixture, R"(
+        local shared = { owner = 'continuous', stage_id = 'shared' }
+        -- Failed update leaves previous valid Mount untouched.
+        local ok_replace = noveltea.layouts.mount('viewer-a', 'feed-viewer', {
+            owner = 'session',
+            feeds = { closeup = { mount = shared, surface = 'missing' } },
+        })
+        assert(not ok_replace, 'expected missing surface rejection')
+        local state = noveltea.layouts.mounted('viewer-a', { owner = 'session' })
+        assert(state and state.feeds and state.feeds.closeup, 'viewer-a missing feeds state')
+        assert(state.feeds.closeup.surface == 'closeup', 'viewer-a wrong surface')
+        assert(state.feeds.closeup.mount.owner == 'continuous', 'viewer-a wrong owner')
+        assert(state.feeds.closeup.mount.stage_id == 'shared', 'viewer-a wrong stage_id')
+
+        local state_b = noveltea.layouts.mounted('viewer-b', { owner = 'session' })
+        assert(state_b and state_b.feeds and state_b.feeds.closeup, 'viewer-b missing feeds state')
+        assert(state_b.feeds.closeup.mount.owner == 'continuous', 'viewer-b wrong owner')
+        assert(state_b.feeds.closeup.mount.stage_id == 'shared', 'viewer-b wrong stage_id')
+    )",
+                                                 "verify-camera-feeds");
+    if (!replace_run)
+        FAIL(replace_run.error().message);
+    REQUIRE(replace_run);
+
+    const auto check_mounts = [](const runtime::RuntimePublication& pub) {
+        std::size_t found = 0;
+        for (const auto& layout : pub.presentation.layouts) {
+            if (layout.layout.text() != "feed-viewer")
+                continue;
+            REQUIRE(layout.feed_bindings.size() == 1);
+            CHECK(layout.feed_bindings[0].port == "closeup");
+            CHECK(layout.feed_bindings[0].mount ==
+                  core::continuous_stage_mount_key(core::StageId::create("shared").value()));
+            CHECK(layout.feed_bindings[0].surface.text() == "closeup");
+            ++found;
+        }
+        CHECK(found == 2);
+    };
+    check_mounts(*connected.publication);
+
+    const auto quicksave = core::TypedSaveSlotId::quicksave();
+    REQUIRE(
+        dispatch_settled(*fixture.session, core::SaveRuntimeInput{quicksave}).diagnostics.empty());
+    const auto encoded = fixture.saves.read_slot(quicksave).value();
+    const auto saved = core::json_access::parse(encoded).value();
+    std::size_t saved_feeds = 0;
+    for (const auto& layout : saved["presentation"]["mountedLayouts"].array_range())
+        if (layout.contains("feedBindings"))
+            saved_feeds += layout["feedBindings"].size();
+    CHECK(saved_feeds == 2);
+    CHECK(encoded.find("stage_occurrence") == std::string::npos);
+
+    REQUIRE(fixture.session->dispatch(core::LoadRuntimeInput{quicksave}).diagnostics.empty());
+    {
+        auto candidate = runtime::RuntimeSession::restore(
+            fixture.project, fixture.script_port, test_support::presentation_model(),
+            fixture.presentation, fixture.saves, quicksave, "en", fixture.runtime_budget, {}, {},
+            fixture.video_duration_lookup);
+        if (!candidate)
+            FAIL(candidate.error().front().code << ": " << candidate.error().front().message);
+        REQUIRE(candidate);
+    }
+    commit_load_candidate(fixture, quicksave);
+    auto restored = dispatch_settled(
+        *fixture.session, core::NavigateRoomInput{make_id<core::RoomExitIdTag>("north-exit")});
+    REQUIRE(restored.diagnostics.empty());
+    REQUIRE(restored.publication);
+    check_mounts(*restored.publication);
+}
+
 TEST_CASE("Semantic replay of a Stage Hotspot ignores disposable visual offsets", "[spatial]")
 {
     std::vector<core::RuntimeInputMessage> recording;

@@ -448,6 +448,9 @@ public:
     [[nodiscard]] core::Result<core::StageNodeKey, core::Diagnostics>
     resolve_hud_controller(const StageMountSelector& mount, const core::StageNodePath& path,
                            const core::LayoutId& layout) const;
+    [[nodiscard]] core::Result<core::StageMountKey, core::Diagnostics>
+    resolve_feed_binding(const StageMountSelector& mount,
+                         const core::RenderSurfaceId& surface) const;
     // The latest committed publication: resolved values with their saved overrides, without queued
     // commands, unfinished easing, motion, Controllers or Reactive Drivers.
     [[nodiscard]] core::Result<core::StageNodePath, core::Diagnostics>

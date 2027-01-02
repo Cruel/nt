@@ -445,7 +445,7 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
     OWNER,
   ],
   [
-    /^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:stage|bounds|visible|admitsInput|duringModalActivity|showHud)(?:\/|$)/,
+    /^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:stage|bounds|visible|admitsInput|duringModalActivity|showHud|feeds)(?:\/|$)/,
     OWNER,
   ],
   // #754: activity branches and payload bindings belong to the owning Scene program.
@@ -2015,7 +2015,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     profiles: '1bd1be66',
     project: 'da3be83d',
     rooms: '07e04572',
-    scenes: '673f2048',
+    scenes: 'a2d40ce9',
     schema: '63fb9bb9',
     scripts: 'ed763f32',
     sessionStages: '664fb502',

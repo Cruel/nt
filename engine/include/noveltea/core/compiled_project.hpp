@@ -2014,6 +2014,23 @@ enum class LayoutTransition : std::uint8_t {
     None,
     Fade
 };
+struct SetLayoutFeedMountSlot {
+    ScenePresentationOwner owner = ScenePresentationOwner::Invocation;
+    StageMountSlotId slot;
+    auto operator<=>(const SetLayoutFeedMountSlot&) const = default;
+};
+struct SetLayoutFeedContinuousMount {
+    StageId stage;
+    auto operator<=>(const SetLayoutFeedContinuousMount&) const = default;
+};
+using SetLayoutFeedMountSelector =
+    std::variant<SetLayoutFeedMountSlot, SetLayoutFeedContinuousMount>;
+struct SetLayoutFeedBinding {
+    std::string port;
+    SetLayoutFeedMountSelector mount;
+    RenderSurfaceId surface;
+    bool operator==(const SetLayoutFeedBinding&) const = default;
+};
 struct SetLayoutInstruction {
     SceneStepId id;
     std::optional<Condition> condition;
@@ -2027,6 +2044,7 @@ struct SetLayoutInstruction {
     PresentationInstructionWait wait;
     bool skippable;
     LayoutDuringModalActivity during_modal_activity{};
+    std::vector<SetLayoutFeedBinding> feeds = {};
 };
 struct BackgroundMaterialInstructionTarget {
     auto operator<=>(const BackgroundMaterialInstructionTarget&) const = default;

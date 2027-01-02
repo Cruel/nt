@@ -516,7 +516,8 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
     } else if (type == "set-layout") {
         result.merge_or_update(static_cast<const Json&>(
             fields(step, {"owner", "layout", "action", "scaleOverrides", "slot", "transition",
-                          "durationMs", "waitForCompletion", "skippable", "duringModalActivity"})));
+                          "durationMs", "waitForCompletion", "skippable", "duringModalActivity",
+                          "feeds"})));
     } else if (type == "mount-stage") {
         result.merge_or_update(static_cast<const Json&>(
             fields(step, {"owner", "slotId", "stage", "order", "bounds", "visible", "admitsInput",

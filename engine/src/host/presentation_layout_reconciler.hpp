@@ -54,6 +54,15 @@ public:
                      core::StageOccurrenceId node) const;
     // Whether the current revision still shows this panel document.
     [[nodiscard]] bool current_surface_document(const std::string& document) const;
+    struct ActiveFeedBinding {
+        std::string document_id;
+        std::optional<core::LayoutMountOccurrenceId> layout_occurrence;
+        std::string port;
+        core::StageMountKey mount;
+        core::RenderSurfaceId surface;
+    };
+    [[nodiscard]] bool has_feed_bindings() const noexcept;
+    [[nodiscard]] std::vector<ActiveFeedBinding> active_feed_bindings() const;
     void apply_transition_state(const PresentationTransitionBackend& transitions,
                                 StagePresentationBackend& world);
 
@@ -92,6 +101,7 @@ private:
         std::optional<core::PresentationSnapshotRevision> first_revision = std::nullopt;
         std::optional<core::PersistableValue> hud_defaults = std::nullopt;
         std::optional<core::compiled::NormalizedRect> activity_bounds = std::nullopt;
+        std::vector<core::LayoutFeedBinding> feed_bindings = {};
 
         [[nodiscard]] bool serves(core::PresentationSnapshotRevision value) const noexcept
         {

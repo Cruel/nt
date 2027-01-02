@@ -2280,6 +2280,20 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     skippable: z.boolean(),
     slot: z.enum(['hud', 'dialogue-box', 'overlay', 'custom']),
     duringModalActivity: z.enum(['hide', 'visible']).optional(),
+    feeds: z
+      .array(
+        strict({
+          port: z.string().min(1),
+          mount: z.discriminatedUnion('owner', [
+            strict({ owner: z.literal('invocation'), slotId: id }),
+            strict({ owner: z.literal('active-room'), slotId: id }),
+            strict({ owner: z.literal('runtime-session'), slotId: id }),
+            strict({ owner: z.literal('continuous'), stage: typedReference('stage') }),
+          ]),
+          surface: id,
+        }),
+      )
+      .optional(),
     transition: z.enum(['none', 'fade']),
     waitForCompletion: z.boolean(),
   }),

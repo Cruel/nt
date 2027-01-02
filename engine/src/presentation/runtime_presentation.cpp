@@ -2730,7 +2730,8 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
             mount.composition_group, mount.occurrence, std::move(*inputs.value_if()),
             mount.connected_signals, layout_definition->contract.state, std::move(state_values),
             std::move(material_textures), mount.trigger_context, std::nullopt, false,
-            mount.hud_controller, hud_defaults(*layout_definition)});
+            mount.hud_controller, hud_defaults(*layout_definition), std::nullopt,
+            mount.feed_bindings});
         if (const auto* placement_key = std::get_if<RoomPlacementLayoutMountKey>(&mount.key);
             placement_key != nullptr && result.camera) {
             const compiled::RoomPlacementRef placement_ref{placement_key->room,

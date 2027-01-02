@@ -462,6 +462,11 @@ public:
     [[nodiscard]] core::Result<core::StageNodeKey, core::Diagnostics>
     resolve_hud_controller(const StageMountSelector& selector, const core::StageNodePath& path,
                            const core::LayoutId& layout) const;
+    // The physical Stage Mount behind a camera feed connection. Requires an exact public
+    // SurfaceOutput name on the mounted Stage and never creates a Stage implicitly.
+    [[nodiscard]] core::Result<core::StageMountKey, core::Diagnostics>
+    resolve_feed_binding(const StageMountSelector& selector,
+                         const core::RenderSurfaceId& surface) const;
     // The latest committed publication: resolved values with their saved overrides, without queued
     // commands, unfinished easing, motion, Controllers or Reactive Drivers.
     [[nodiscard]] core::Result<core::StageNodePath, core::Diagnostics>

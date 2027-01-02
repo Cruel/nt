@@ -5154,6 +5154,28 @@ bool valid_inherited_stage_camera(const SpatialDefinitions& spatial, const Stage
            });
 }
 
+bool stage_has_surface_output(const Stage& stage, const RenderSurfaceId& surface) noexcept
+{
+    return std::ranges::any_of(stage.outputs, [&](const StageOutput& output) {
+        const auto* target = std::get_if<SurfaceOutput>(&output.target);
+        return target && target->surface == surface;
+    });
+}
+
+bool valid_continuous_stage_surface(const SpatialDefinitions& spatial, const StageMountKey& mount,
+                                    const RenderSurfaceId& surface)
+{
+    if (normalize_room_stage_mount(spatial, mount.owner, mount.slot) != mount)
+        return false;
+    const auto* owner = std::get_if<ContinuousStagePresentationOwner>(&mount.owner);
+    if (!owner)
+        return true;
+    const auto stage = spatial.stages.find(owner->stage);
+    return mount == continuous_stage_mount_key(owner->stage) && stage != spatial.stages.end() &&
+           stage->second.continuity == StageContinuity::Continuous &&
+           stage_has_surface_output(stage->second, surface);
+}
+
 bool valid_continuous_stage_node(const SpatialDefinitions& spatial, const StageNodeKey& key)
 {
     if (normalize_room_stage_mount(spatial, key.mount.owner, key.mount.slot) != key.mount)

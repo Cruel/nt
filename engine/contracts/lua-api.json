@@ -5551,7 +5551,7 @@
             "GameplayLayoutEvent",
             "Tooling"
           ],
-          "description": "Mounts or replaces a stable owner-scoped custom Layout instance. The option `hud = { mount = { owner, slot_id | stage_id }, node = \"path\" }` connects its HUD Channel to a public Stage Controller. The option `during_modal_activity` is \"hide\" (default) or \"visible\"; a visible Layout stays display-only while a Stage Activity runs.",
+          "description": "Mounts or replaces a stable owner-scoped custom Layout instance. The option `hud = { mount = { owner, slot_id | stage_id }, node = \"path\" }` connects its HUD Channel to a public Stage Controller. The option `feeds = { [port] = { mount = { owner, slot_id | stage_id }, surface = \"name\" } }` connects declared camera feed ports to public Stage Surface Outputs; invalid or missing bindings fail atomically without replacing the previous Mount. The option `during_modal_activity` is \"hide\" (default) or \"visible\"; a visible Layout stays display-only while a Stage Activity runs.",
           "capabilityGroup": "Presentation"
         },
         {

@@ -717,7 +717,8 @@ public:
     [[nodiscard]] Result<void, Diagnostics>
     set_layout(const CompiledProject& project, PresentationOwner owner, compiled::LayoutSlot slot,
                LayoutId layout, LayoutScaleOverrides scale_overrides = {},
-               LayoutDuringModalActivity during_modal_activity = {});
+               LayoutDuringModalActivity during_modal_activity = {},
+               std::vector<LayoutFeedBinding> feed_bindings = {});
     [[nodiscard]] Result<void, Diagnostics> clear_layout(compiled::LayoutSlot slot);
     [[nodiscard]] Result<void, Diagnostics> clear_layout(const PresentationOwner& owner,
                                                          compiled::LayoutSlot slot);

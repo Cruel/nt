@@ -6932,9 +6932,64 @@ private:
                                 error("spatial.missing_stage", "Unknown Scene mount Stage.",
                                       instruction_path + "/stage");
                         } else if constexpr (std::is_same_v<T, SetLayoutInstruction>) {
-                            if (instruction.layout)
+                            if (instruction.layout) {
                                 require(m_layouts, *instruction.layout, "layout",
                                         instruction_path + "/layout");
+                                if (const auto layout_it = std::ranges::find(
+                                        m_input.layouts, *instruction.layout, &LayoutResource::id);
+                                    layout_it != m_input.layouts.end()) {
+                                    const bool has_feed_rml =
+                                        std::holds_alternative<InlineLayoutSource>(
+                                            layout_it->rml) &&
+                                        rml_has_camera_feed_element(
+                                            std::get<InlineLayoutSource>(layout_it->rml).text);
+                                    if (instruction.slot == LayoutSlot::Overlay &&
+                                        (!layout_it->contract.feeds.empty() || has_feed_rml ||
+                                         !instruction.feeds.empty()))
+                                        error("layout.camera_feed_unsupported_context",
+                                              "WorldOverlay Layout slot cannot host camera feeds.",
+                                              instruction_path + "/slot");
+                                    for (std::size_t feed_i = 0; feed_i < instruction.feeds.size();
+                                         ++feed_i) {
+                                        const auto& binding = instruction.feeds[feed_i];
+                                        const auto feed_path =
+                                            item(instruction_path + "/feeds", feed_i);
+                                        const bool declared = std::ranges::any_of(
+                                            layout_it->contract.feeds,
+                                            [&](const LayoutFeedPortDefinition& port) {
+                                                return port.id == binding.port;
+                                            });
+                                        if (!declared)
+                                            error("runtime.undeclared_layout_feed_port",
+                                                  "SetLayout binds undeclared feed port '" +
+                                                      binding.port + "'.",
+                                                  feed_path + "/port");
+                                        if (const auto* continuous =
+                                                std::get_if<SetLayoutFeedContinuousMount>(
+                                                    &binding.mount)) {
+                                            const auto* spatial = m_input.spatial.get();
+                                            const auto stage =
+                                                spatial
+                                                    ? spatial->stages.find(continuous->stage)
+                                                    : std::map<StageId, Stage>::const_iterator{};
+                                            if (!spatial || stage == spatial->stages.end() ||
+                                                stage->second.continuity !=
+                                                    StageContinuity::Continuous ||
+                                                !stage_has_surface_output(stage->second,
+                                                                          binding.surface))
+                                                error("layout.camera_feed_missing_producer",
+                                                      "SetLayout camera feed targets an unknown "
+                                                      "continuous Stage surface '" +
+                                                          binding.surface.text() + "'.",
+                                                      feed_path + "/surface");
+                                        }
+                                    }
+                                }
+                            } else if (!instruction.feeds.empty()) {
+                                error("layout.camera_feed_unsupported_context",
+                                      "Hide Layout changes cannot bind camera feeds.",
+                                      instruction_path + "/feeds");
+                            }
                         } else if constexpr (std::is_same_v<T, MaterialParameterInstruction>) {
                             const auto* material = material_interface(instruction.material);
                             if (!material) {

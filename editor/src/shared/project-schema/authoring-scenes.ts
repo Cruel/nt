@@ -1,3 +1,4 @@
+import { layoutUsesCameraFeeds } from './authoring-layouts';
 import {
   playbackWaitSchema,
   stagePlaybackCommandSchema,
@@ -543,6 +544,17 @@ const layoutScaleOverridesSchema = strict({
   ui: z.enum(['inherit', 'ignore']).optional(),
   text: z.enum(['inherit', 'ignore']).optional(),
 });
+const setLayoutFeedMountSelectorSchema = z.discriminatedUnion('owner', [
+  strict({ owner: z.literal('invocation'), slotId: entityIdSchema }),
+  strict({ owner: z.literal('active-room'), slotId: entityIdSchema }),
+  strict({ owner: z.literal('runtime-session'), slotId: entityIdSchema }),
+  strict({ owner: z.literal('continuous'), stage: stageRefSchema }),
+]);
+const setLayoutFeedBindingSchema = strict({
+  port: layoutContractIdSchema,
+  mount: setLayoutFeedMountSelectorSchema,
+  surface: entityIdSchema,
+});
 const setLayoutStepSchema = strict({
   ...commonRuntimeStep,
   type: z.literal('set-layout'),
@@ -552,6 +564,7 @@ const setLayoutStepSchema = strict({
   action: z.enum(sceneLayoutActionValues),
   slot: z.enum(sceneLayoutSlotValues),
   duringModalActivity: z.enum(['hide', 'visible']).optional(),
+  feeds: z.array(setLayoutFeedBindingSchema).optional(),
   transition: z.enum(sceneLayoutTransitionValues),
   durationMs: z.number().int().nonnegative(),
   waitForCompletion: z.boolean(),
@@ -2366,6 +2379,68 @@ export function validateSceneData(
         diagnostics.push(
           diagnostic(`${path}/layout`, 'Show and swap Layout actions require a Layout.'),
         );
+      if (step.feeds && step.feeds.length > 0) {
+        if (step.action === 'hide')
+          diagnostics.push(
+            diagnostic(`${path}/feeds`, 'Hide Layout actions cannot bind camera feeds.'),
+          );
+        if (step.slot === 'overlay')
+          diagnostics.push(
+            diagnostic(`${path}/slot`, 'WorldOverlay Layout slot cannot bind camera feeds.'),
+          );
+        const layoutRecord = step.layout ? project.layouts[step.layout.$ref.id] : undefined;
+        const declaredFeeds = layoutRecord?.data.contract.feeds ?? {};
+        const seenPorts = new Set<string>();
+        step.feeds.forEach((binding, feedIndex) => {
+          const feedPath = `${path}/feeds/${feedIndex}`;
+          if (seenPorts.has(binding.port))
+            diagnostics.push(
+              diagnostic(
+                `${feedPath}/port`,
+                `Duplicate camera feed port binding '${binding.port}'.`,
+              ),
+            );
+          seenPorts.add(binding.port);
+          if (layoutRecord && !Object.prototype.hasOwnProperty.call(declaredFeeds, binding.port))
+            diagnostics.push(
+              diagnostic(
+                `${feedPath}/port`,
+                `Feed port '${binding.port}' is not declared by Layout '${layoutRecord.id}'.`,
+              ),
+            );
+          if (binding.mount.owner === 'continuous') {
+            const stageRecord = project.stages[binding.mount.stage.$ref.id];
+            if (!stageRecord) {
+              requireRecord('stages', binding.mount.stage.$ref.id, `${feedPath}/mount/stage`);
+            } else if (stageRecord.data.continuity !== 'continuous') {
+              diagnostics.push(
+                diagnostic(
+                  `${feedPath}/mount/stage`,
+                  `Continuous feed binding requires continuous Stage '${stageRecord.id}'.`,
+                ),
+              );
+            } else {
+              const hasSurface = (stageRecord.data.outputs ?? []).some(
+                (output) =>
+                  output.target.kind === 'surface' && output.target.surface === binding.surface,
+              );
+              if (!hasSurface)
+                diagnostics.push(
+                  diagnostic(
+                    `${feedPath}/surface`,
+                    `Stage '${stageRecord.id}' has no Surface Output named '${binding.surface}'.`,
+                  ),
+                );
+            }
+          }
+        });
+      } else if (step.slot === 'overlay' && step.layout) {
+        const layoutRecord = project.layouts[step.layout.$ref.id];
+        if (layoutRecord && layoutUsesCameraFeeds(layoutRecord.data))
+          diagnostics.push(
+            diagnostic(`${path}/slot`, 'WorldOverlay Layout slot cannot host camera feeds.'),
+          );
+      }
       if (step.transition === 'fade') {
         if (step.durationMs <= 0)
           diagnostics.push(

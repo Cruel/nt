@@ -3536,6 +3536,263 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                     <SelectItem value="visible">{t('stageMount.displayOnly')}</SelectItem>
                   </Select>
                 </Label>
+                {selected.action !== 'hide' &&
+                  selected.slot !== 'overlay' &&
+                  (() => {
+                    const layoutId = refId(selected.layout);
+                    const targetLayout =
+                      layoutId !== '__none__' ? project.layouts[layoutId] : undefined;
+                    const declaredPorts = Object.keys(targetLayout?.data.contract.feeds ?? {});
+                    const currentFeeds = selected.feeds ?? [];
+                    const portNames = Array.from(
+                      new Set([...declaredPorts, ...currentFeeds.map((entry) => entry.port)]),
+                    );
+                    if (portNames.length === 0) return null;
+                    const continuousStages = Object.values(project.stages).filter(
+                      (stage) => stage.data.continuity === 'continuous',
+                    );
+                    const updateFeed = (
+                      port: string,
+                      next: NonNullable<typeof selected.feeds>[number] | null,
+                    ) => {
+                      const filtered = currentFeeds.filter((entry) => entry.port !== port);
+                      const updated = next ? [...filtered, next] : filtered;
+                      const { feeds: _old, ...rest } = selected;
+                      replaceStep(updated.length > 0 ? { ...rest, feeds: updated } : rest);
+                    };
+                    return (
+                      <div className="space-y-2 rounded border border-border/60 p-2">
+                        <div className="text-xs font-medium">{t('stageMount.cameraFeeds')}</div>
+                        {portNames.map((port) => {
+                          const binding = currentFeeds.find((entry) => entry.port === port);
+                          const isDeclared = declaredPorts.includes(port);
+                          const continuousStage =
+                            binding?.mount.owner === 'continuous'
+                              ? project.stages[binding.mount.stage.$ref.id]
+                              : undefined;
+                          const stageSurfaces = (continuousStage?.data.outputs ?? [])
+                            .filter((output) => output.target.kind === 'surface')
+                            .map((output) =>
+                              output.target.kind === 'surface' ? output.target.surface : '',
+                            )
+                            .filter((name) => name.length > 0);
+                          const missingProducer =
+                            binding?.mount.owner === 'continuous' &&
+                            (!continuousStage ||
+                              continuousStage.data.continuity !== 'continuous' ||
+                              !stageSurfaces.includes(binding.surface));
+                          return (
+                            <div key={port} className="space-y-1.5 text-xs">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-mono">
+                                  {t('stageMount.feedPort', { port })}
+                                </span>
+                                {binding ? (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => updateFeed(port, null)}
+                                  >
+                                    {t('stageMount.feedRemove')}
+                                  </Button>
+                                ) : (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => {
+                                      const defaultStage = continuousStages[0];
+                                      const defaultSurface = (
+                                        defaultStage?.data.outputs ?? []
+                                      ).find((output) => output.target.kind === 'surface');
+                                      updateFeed(port, {
+                                        port,
+                                        mount:
+                                          defaultStage && defaultSurface?.target.kind === 'surface'
+                                            ? {
+                                                owner: 'continuous',
+                                                stage: {
+                                                  $ref: {
+                                                    collection: 'stages',
+                                                    id: defaultStage.id,
+                                                  },
+                                                },
+                                              }
+                                            : { owner: 'active-room', slotId: 'main' },
+                                        surface:
+                                          defaultSurface?.target.kind === 'surface'
+                                            ? defaultSurface.target.surface
+                                            : 'feed',
+                                      });
+                                    }}
+                                  >
+                                    {t('stageMount.feedBind')}
+                                  </Button>
+                                )}
+                              </div>
+                              {!isDeclared && (
+                                <div className="text-destructive">
+                                  {t('stageMount.feedUndeclaredPort')}
+                                </div>
+                              )}
+                              {binding && (
+                                <div className="grid gap-1.5">
+                                  <Select
+                                    value={binding.mount.owner}
+                                    onValueChange={(owner) => {
+                                      if (owner === 'continuous') {
+                                        const firstStage = continuousStages[0];
+                                        if (!firstStage) return;
+                                        const firstSurface = (firstStage.data.outputs ?? []).find(
+                                          (output) => output.target.kind === 'surface',
+                                        );
+                                        updateFeed(port, {
+                                          port,
+                                          mount: {
+                                            owner: 'continuous',
+                                            stage: {
+                                              $ref: { collection: 'stages', id: firstStage.id },
+                                            },
+                                          },
+                                          surface:
+                                            firstSurface?.target.kind === 'surface'
+                                              ? firstSurface.target.surface
+                                              : binding.surface,
+                                        });
+                                      } else {
+                                        updateFeed(port, {
+                                          port,
+                                          mount: {
+                                            owner: owner as
+                                              | 'invocation'
+                                              | 'active-room'
+                                              | 'runtime-session',
+                                            slotId:
+                                              binding.mount.owner === 'continuous'
+                                                ? 'main'
+                                                : binding.mount.slotId,
+                                          },
+                                          surface: binding.surface,
+                                        });
+                                      }
+                                    }}
+                                  >
+                                    <SelectItem value="invocation">
+                                      {t('stageMount.invocation')}
+                                    </SelectItem>
+                                    <SelectItem value="active-room">
+                                      {t('stageMount.room')}
+                                    </SelectItem>
+                                    <SelectItem value="runtime-session">
+                                      {t('stageMount.session')}
+                                    </SelectItem>
+                                    {continuousStages.length > 0 && (
+                                      <SelectItem value="continuous">
+                                        {t('stageMount.continuous')}
+                                      </SelectItem>
+                                    )}
+                                  </Select>
+                                  {binding.mount.owner === 'continuous' ? (
+                                    <>
+                                      <Select
+                                        value={binding.mount.stage.$ref.id}
+                                        onValueChange={(stageId) => {
+                                          if (!stageId) return;
+                                          const stageRecord = project.stages[stageId];
+                                          const firstSurface = (
+                                            stageRecord?.data.outputs ?? []
+                                          ).find((output) => output.target.kind === 'surface');
+                                          updateFeed(port, {
+                                            port,
+                                            mount: {
+                                              owner: 'continuous',
+                                              stage: {
+                                                $ref: { collection: 'stages', id: stageId },
+                                              },
+                                            },
+                                            surface:
+                                              firstSurface?.target.kind === 'surface'
+                                                ? firstSurface.target.surface
+                                                : binding.surface,
+                                          });
+                                        }}
+                                      >
+                                        {continuousStages.map((stage) => (
+                                          <SelectItem key={stage.id} value={stage.id}>
+                                            {stage.label}
+                                          </SelectItem>
+                                        ))}
+                                      </Select>
+                                      {stageSurfaces.length > 0 ? (
+                                        <Select
+                                          value={binding.surface}
+                                          onValueChange={(surface) => {
+                                            if (surface) updateFeed(port, { ...binding, surface });
+                                          }}
+                                        >
+                                          {stageSurfaces.map((name) => (
+                                            <SelectItem key={name} value={name}>
+                                              {name}
+                                            </SelectItem>
+                                          ))}
+                                        </Select>
+                                      ) : (
+                                        <Input
+                                          aria-label={t('stageMount.feedSurface')}
+                                          value={binding.surface}
+                                          onChange={(event) =>
+                                            updateFeed(port, {
+                                              ...binding,
+                                              surface: event.target.value,
+                                            })
+                                          }
+                                        />
+                                      )}
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Input
+                                        aria-label={t('stageMount.slot')}
+                                        value={binding.mount.slotId}
+                                        onChange={(event) =>
+                                          updateFeed(port, {
+                                            ...binding,
+                                            mount: {
+                                              owner: binding.mount.owner as
+                                                | 'invocation'
+                                                | 'active-room'
+                                                | 'runtime-session',
+                                              slotId: event.target.value,
+                                            },
+                                          })
+                                        }
+                                      />
+                                      <Input
+                                        aria-label={t('stageMount.feedSurface')}
+                                        value={binding.surface}
+                                        onChange={(event) =>
+                                          updateFeed(port, {
+                                            ...binding,
+                                            surface: event.target.value,
+                                          })
+                                        }
+                                      />
+                                    </>
+                                  )}
+                                  {missingProducer && (
+                                    <div className="text-destructive">
+                                      {t('stageMount.feedMissingProducer')}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
                 <Label>
                   Transition
                   <Select

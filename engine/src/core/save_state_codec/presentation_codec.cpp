@@ -4046,6 +4046,16 @@ jsoncons::json encode_presentation_records(const CompiledProject& project, const
                     {{"owner", encode_presentation_owner(value.hud_controller->owner)},
                      {"slot", value.hud_controller->slot.text()},
                      {"address", encode_stage_address(value.hud_controller->address)}}));
+        if (!value.feed_bindings.empty()) {
+            jsoncons::json feed_bindings = jsoncons::json::array();
+            for (const auto& binding : value.feed_bindings)
+                feed_bindings.push_back(
+                    jsoncons::json::object({{"port", binding.port},
+                                            {"owner", encode_presentation_owner(binding.owner)},
+                                            {"slot", binding.slot.text()},
+                                            {"surface", binding.surface.text()}}));
+            encoded.insert_or_assign("feedBindings", std::move(feed_bindings));
+        }
         layouts.push_back(std::move(encoded));
     }
 
@@ -4618,7 +4628,8 @@ decode_presentation_records(Decoder& d, const jsoncons::json& value, std::string
                        const std::string& entry_pointer) -> std::optional<SavedMountedLayout> {
                       if (!d.object(entry, entry_pointer,
                                     {"key", "owner", "layout", "policy", "compositionGroup",
-                                     "inputs", "connectedSignals", "hudController"}))
+                                     "inputs", "connectedSignals", "hudController",
+                                     "feedBindings"}))
                           return std::nullopt;
                       const auto* key_value = d.member(entry, "key", entry_pointer);
                       const auto* owner_value = d.member(entry, "owner", entry_pointer);
@@ -4704,7 +4715,48 @@ decode_presentation_records(Decoder& d, const jsoncons::json& value, std::string
                           hud_controller = SavedStageNodeKey{std::move(*hud_owner),
                                                              std::move(*slot), std::move(*address)};
                       }
-                      return key && owner && layout && policy && group && inputs && signals
+                      std::optional<std::vector<SavedLayoutFeedBinding>> feed_bindings =
+                          std::vector<SavedLayoutFeedBinding>{};
+                      if (const auto* feeds_value = json_access::member(entry, "feedBindings")) {
+                          feed_bindings = decode_required_array<SavedLayoutFeedBinding>(
+                              d, *feeds_value, child(entry_pointer, "feedBindings"),
+                              [&d](const jsoncons::json& feed, const std::string& feed_pointer)
+                                  -> std::optional<SavedLayoutFeedBinding> {
+                                  if (!d.object(feed, feed_pointer,
+                                                {"port", "owner", "slot", "surface"}))
+                                      return std::nullopt;
+                                  const auto* port_value = d.member(feed, "port", feed_pointer);
+                                  const auto* feed_owner_value =
+                                      d.member(feed, "owner", feed_pointer);
+                                  const auto* slot_value = d.member(feed, "slot", feed_pointer);
+                                  const auto* surface_value =
+                                      d.member(feed, "surface", feed_pointer);
+                                  auto port = port_value ? d.string(*port_value,
+                                                                    child(feed_pointer, "port"))
+                                                         : std::nullopt;
+                                  auto feed_owner =
+                                      feed_owner_value
+                                          ? decode_presentation_owner(d, *feed_owner_value,
+                                                                      child(feed_pointer, "owner"))
+                                          : std::nullopt;
+                                  auto slot = slot_value
+                                                  ? d.id<StageMountSlotId>(
+                                                        *slot_value, child(feed_pointer, "slot"))
+                                                  : std::nullopt;
+                                  auto surface =
+                                      surface_value
+                                          ? d.id<RenderSurfaceId>(*surface_value,
+                                                                  child(feed_pointer, "surface"))
+                                          : std::nullopt;
+                                  if (!port || port->empty() || !feed_owner || !slot || !surface)
+                                      return std::nullopt;
+                                  return SavedLayoutFeedBinding{
+                                      std::move(*port), std::move(*feed_owner), std::move(*slot),
+                                      std::move(*surface)};
+                              });
+                      }
+                      return key && owner && layout && policy && group && inputs && signals &&
+                                     feed_bindings
                                  ? std::optional<SavedMountedLayout>{{std::move(*key),
                                                                       std::move(*owner),
                                                                       std::move(*layout),
@@ -4713,7 +4765,8 @@ decode_presentation_records(Decoder& d, const jsoncons::json& value, std::string
                                                                           policy->scale_overrides),
                                                                       *group, std::move(*inputs),
                                                                       std::move(*signals),
-                                                                      std::move(hud_controller)}}
+                                                                      std::move(hud_controller),
+                                                                      std::move(*feed_bindings)}}
                                  : std::nullopt;
                   })
             : std::nullopt;

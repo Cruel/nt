@@ -1528,6 +1528,36 @@ bool valid_layout_record(const CompiledProject& project, const SaveState& save,
             return false;
         }
     }
+    if (!layout.feed_bindings.empty()) {
+        const auto* definition = project.find_layout(layout.layout);
+        if (!definition || std::holds_alternative<RoomOverlayLayoutMountKey>(layout.key) ||
+            std::holds_alternative<RoomPlacementLayoutMountKey>(layout.key) ||
+            (layout.policy.plane != PresentationPlane::GameUi &&
+             layout.policy.plane != PresentationPlane::Modal))
+            return false;
+        for (std::size_t index = 0; index < layout.feed_bindings.size(); ++index) {
+            const auto& binding = layout.feed_bindings[index];
+            const bool declared = std::ranges::any_of(
+                definition->contract.feeds,
+                [&](const LayoutFeedPortDefinition& port) { return port.id == binding.port; });
+            if (!declared)
+                return false;
+            for (std::size_t other = 0; other < index; ++other)
+                if (layout.feed_bindings[other].port == binding.port)
+                    return false;
+            if (const auto* continuous =
+                    std::get_if<SavedContinuousStagePresentationOwner>(&binding.owner)) {
+                if (!project.spatial() ||
+                    !valid_continuous_stage_surface(
+                        *project.spatial(),
+                        {ContinuousStagePresentationOwner{continuous->stage}, binding.slot},
+                        binding.surface))
+                    return false;
+            } else if (!valid_saved_owner(project, save, binding.owner)) {
+                return false;
+            }
+        }
+    }
     return std::visit(
         [&project, &save, &layout](const auto& key) {
             using T = std::decay_t<decltype(key)>;

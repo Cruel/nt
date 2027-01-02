@@ -3048,16 +3048,48 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     const auto source_room = m_room_presentation;
                     core::Result<void, core::Diagnostics> changed =
                         core::Result<void, core::Diagnostics>::success();
-                    if (value.action == core::compiled::LayoutAction::Hide)
+                    if (value.action == core::compiled::LayoutAction::Hide) {
                         changed = m_state.clear_layout(owner, value.slot);
-                    else if (value.layout)
-                        changed =
-                            m_state.set_layout(m_project, owner, value.slot, *value.layout,
-                                               value.scale_overrides, value.during_modal_activity);
-                    else
+                    } else if (value.layout) {
+                        std::vector<core::LayoutFeedBinding> feed_bindings;
+                        feed_bindings.reserve(value.feeds.size());
+                        for (const auto& binding : value.feeds) {
+                            if (const auto* continuous =
+                                    std::get_if<core::compiled::SetLayoutFeedContinuousMount>(
+                                        &binding.mount)) {
+                                feed_bindings.push_back(core::LayoutFeedBinding{
+                                    binding.port,
+                                    core::continuous_stage_mount_key(continuous->stage),
+                                    binding.surface});
+                            } else {
+                                const auto& slot =
+                                    std::get<core::compiled::SetLayoutFeedMountSlot>(binding.mount);
+                                auto mount_owner =
+                                    resolve_scene_presentation_owner(m_state, *frame, slot.owner);
+                                if (!mount_owner) {
+                                    changed = core::Result<void, core::Diagnostics>::failure(
+                                        mount_owner.error());
+                                    break;
+                                }
+                                const auto* spatial = m_project.spatial();
+                                const auto mount_key =
+                                    spatial
+                                        ? core::normalize_room_stage_mount(
+                                              *spatial, *mount_owner.value_if(), slot.slot)
+                                        : core::StageMountKey{*mount_owner.value_if(), slot.slot};
+                                feed_bindings.push_back(core::LayoutFeedBinding{
+                                    binding.port, mount_key, binding.surface});
+                            }
+                        }
+                        if (changed)
+                            changed = m_state.set_layout(
+                                m_project, owner, value.slot, *value.layout, value.scale_overrides,
+                                value.during_modal_activity, std::move(feed_bindings));
+                    } else {
                         changed = core::Result<void, core::Diagnostics>::failure(
                             execution_error("execution.invalid_scene_layout",
                                             "Scene layout action requires a Layout"));
+                    }
                     if (!changed)
                         return fault(changed.error());
                     if (m_state.mounted_layouts() == source_state.mounted_layouts())

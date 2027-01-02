@@ -2349,6 +2349,27 @@ RuntimeCommandGateway::resolve_hud_controller(const StageMountSelector& selector
     return Result::success(std::move(key));
 }
 
+core::Result<core::StageMountKey, core::Diagnostics>
+RuntimeCommandGateway::resolve_feed_binding(const StageMountSelector& selector,
+                                            const core::RenderSurfaceId& surface) const
+{
+    using Result = core::Result<core::StageMountKey, core::Diagnostics>;
+    auto resolved = resolve_desired_stage_mount(m_project, m_state, selector);
+    if (!resolved)
+        return Result::failure(resolved.error());
+    auto& mount = *resolved.value_if();
+    const auto* spatial = m_project.spatial();
+    const auto stage = spatial ? spatial->stages.find(mount.stage)
+                               : std::map<core::StageId, core::Stage>::const_iterator{};
+    if (!spatial || stage == spatial->stages.end() ||
+        !core::stage_has_surface_output(stage->second, surface))
+        return Result::failure(
+            gateway_error("layout.camera_feed_missing_producer",
+                          "The selected Stage does not declare a public Surface Output named '" +
+                              surface.text() + "'"));
+    return Result::success(mount.key);
+}
+
 core::Result<const core::MountedStageNode*, core::Diagnostics>
 RuntimeCommandGateway::published_stage_node(const StageMountSelector& mount,
                                             const core::StageNodePath& path) const
@@ -3144,6 +3165,40 @@ RuntimeCommandGateway::upsert_mounted_layout(core::DesiredMountedLayout value,
         return core::Result<void, core::Diagnostics>::failure(gateway_error(
             "runtime.presentation_operation_already_pending",
             "Only one finite Layout fade may be requested in one runtime command batch"));
+    if (!value.feed_bindings.empty()) {
+        const auto* layout_definition = m_project.find_layout(value.layout);
+        if (!layout_definition ||
+            std::holds_alternative<core::ShellPresentationOwner>(value.owner) ||
+            std::holds_alternative<core::RoomOverlayLayoutMountKey>(value.key) ||
+            std::holds_alternative<core::RoomPlacementLayoutMountKey>(value.key) ||
+            (value.policy.plane != core::PresentationPlane::GameUi &&
+             value.policy.plane != core::PresentationPlane::Modal))
+            return core::Result<void, core::Diagnostics>::failure(gateway_error(
+                "layout.camera_feed_unsupported_context",
+                "Camera feed bindings are allowed only on custom screen GameUi or Modal Mounts"));
+        for (std::size_t index = 0; index < value.feed_bindings.size(); ++index) {
+            const auto& binding = value.feed_bindings[index];
+            const bool declared = std::ranges::any_of(
+                layout_definition->contract.feeds, [&](const core::LayoutFeedPortDefinition& port) {
+                    return port.id == binding.port;
+                });
+            if (!declared)
+                return core::Result<void, core::Diagnostics>::failure(
+                    gateway_error("runtime.undeclared_layout_feed_port",
+                                  "Mounted Layout feed binding '" + binding.port +
+                                      "' is not declared by the Layout contract"));
+            if (std::holds_alternative<core::ShellPresentationOwner>(binding.mount.owner))
+                return core::Result<void, core::Diagnostics>::failure(
+                    gateway_error("runtime.invalid_layout_feed_binding",
+                                  "A camera feed binding cannot target a Shell owner"));
+            for (std::size_t other = 0; other < index; ++other) {
+                if (value.feed_bindings[other].port == binding.port)
+                    return core::Result<void, core::Diagnostics>::failure(gateway_error(
+                        "runtime.duplicate_layout_feed_binding",
+                        "Mounted Layout binds feed port '" + binding.port + "' more than once"));
+            }
+        }
+    }
     return enqueue(UpsertMountedLayoutCommand{std::move(value), entrance});
 }
 

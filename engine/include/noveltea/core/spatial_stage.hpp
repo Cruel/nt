@@ -31,7 +31,6 @@
 namespace noveltea::core {
 
 using InputRegionId = StrongId<struct InputRegionIdTag>;
-using RenderSurfaceId = StrongId<struct RenderSurfaceIdTag>;
 
 enum class StageSpace {
     Canvas2D,
@@ -2447,6 +2446,11 @@ lower_inline_room_stage(SpatialDefinitions& spatial, const CurrentRoomPresentati
                                                 const StageNodeAddress& camera);
 [[nodiscard]] bool valid_continuous_stage_node(const SpatialDefinitions& spatial,
                                                const StageNodeKey& key);
+[[nodiscard]] bool valid_continuous_stage_surface(const SpatialDefinitions& spatial,
+                                                  const StageMountKey& mount,
+                                                  const RenderSurfaceId& surface);
+[[nodiscard]] bool stage_has_surface_output(const Stage& stage,
+                                            const RenderSurfaceId& surface) noexcept;
 
 // Runtime overrides address public Stage mounts, not private Composition descendants.
 [[nodiscard]] const StageNode* find_public_composition_mount(const SpatialDefinitions& spatial,

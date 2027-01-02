@@ -124,6 +124,7 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
         bool dialogue_document = false;
         std::optional<core::PersistableValue> hud_defaults = std::nullopt;
         std::optional<core::compiled::NormalizedRect> activity_bounds = std::nullopt;
+        std::vector<core::LayoutFeedBinding> feed_bindings = {};
     };
 
     double camera_zoom = 1.0;
@@ -172,7 +173,8 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
              {},
              mount.dialogue_document,
              mount.hud_defaults,
-             mount.activity_bounds});
+             mount.activity_bounds,
+             mount.feed_bindings});
     }
     if (stage) {
         for (const auto& [node, pass] : stage->layout_surfaces) {
@@ -294,7 +296,8 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
                 existing->second.room_geometry == item.room_geometry &&
                 existing->second.surface_size == item.surface_size &&
                 existing->second.hud_defaults == item.hud_defaults &&
-                existing->second.activity_bounds == item.activity_bounds) {
+                existing->second.activity_bounds == item.activity_bounds &&
+                existing->second.feed_bindings == item.feed_bindings) {
                 auto reused = existing->second;
                 reused.key = item.key;
                 if (item.surface_node) {
@@ -373,7 +376,8 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
                                                                 item.surface_size,
                                                                 std::nullopt,
                                                                 item.hud_defaults,
-                                                                item.activity_bounds});
+                                                                item.activity_bounds,
+                                                                item.feed_bindings});
                 continue;
             }
             if (retained_match && retained_revision != retained.end() &&
@@ -412,7 +416,8 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
                                                                 item.surface_size,
                                                                 std::nullopt,
                                                                 item.hud_defaults,
-                                                                item.activity_bounds});
+                                                                item.activity_bounds,
+                                                                item.feed_bindings});
                 continue;
             }
 
@@ -444,7 +449,8 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
                                                             item.surface_size,
                                                             std::nullopt,
                                                             item.hud_defaults,
-                                                            item.activity_bounds});
+                                                            item.activity_bounds,
+                                                            item.feed_bindings});
         }
 
         for (const auto& [identity, previous] : m_current) {
@@ -509,6 +515,30 @@ bool PresentationLayoutReconciler::current_surface_document(const std::string& d
         return entry.second.surface_node &&
                m_realizer.document_id(entry.second.instance) == document;
     });
+}
+
+bool PresentationLayoutReconciler::has_feed_bindings() const noexcept
+{
+    return std::ranges::any_of(
+        m_current, [](const auto& entry) { return !entry.second.feed_bindings.empty(); });
+}
+
+std::vector<PresentationLayoutReconciler::ActiveFeedBinding>
+PresentationLayoutReconciler::active_feed_bindings() const
+{
+    std::vector<ActiveFeedBinding> result;
+    for (const auto& [_, layout] : m_current) {
+        if (layout.feed_bindings.empty())
+            continue;
+        const auto document = m_realizer.document_id(layout.instance);
+        if (!document)
+            continue;
+        for (const auto& binding : layout.feed_bindings) {
+            result.push_back(ActiveFeedBinding{*document, layout.occurrence, binding.port,
+                                               binding.mount, binding.surface});
+        }
+    }
+    return result;
 }
 
 void PresentationLayoutReconciler::release_retained(

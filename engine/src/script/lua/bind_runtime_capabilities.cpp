@@ -1675,6 +1675,56 @@ parse_hud_connection(const sol::optional<sol::table>& options)
     return Result::success(HudConnectionOption{std::move(*mount.value_if()), std::move(*node)});
 }
 
+struct FeedBindingOption {
+    std::string port;
+    runtime::StageMountSelector mount;
+    core::RenderSurfaceId surface;
+};
+
+// `feeds = { port_name = { mount = <Stage mount selector>, surface = "surface-id" }, ... }`
+core::Result<std::vector<FeedBindingOption>, core::Diagnostics>
+parse_feed_bindings(const sol::optional<sol::table>& options)
+{
+    using Result = core::Result<std::vector<FeedBindingOption>, core::Diagnostics>;
+    std::vector<FeedBindingOption> result;
+    if (!options)
+        return Result::success(std::move(result));
+    const auto raw = options->raw_get<sol::object>("feeds");
+    if (filter_nil(raw))
+        return Result::success(std::move(result));
+    if (raw.get_type() != sol::type::table)
+        return Result::failure(invalid("runtime.invalid_layout_feed_binding",
+                                       "feeds must be a table mapping port names to bindings"));
+    const auto table = raw.as<sol::table>();
+    for (const auto& [key, value] : table) {
+        if (key.get_type() != sol::type::string || value.get_type() != sol::type::table)
+            return Result::failure(
+                invalid("runtime.invalid_layout_feed_binding",
+                        "Each feed binding maps a port string to a table with mount and surface"));
+        const auto port = key.as<std::string>();
+        const auto entry = value.as<sol::table>();
+        if (port.empty() || !filter_fields(entry, {"mount", "surface"}))
+            return Result::failure(invalid("runtime.invalid_layout_feed_binding",
+                                           "Each feed binding takes exactly mount and surface"));
+        auto mount = parse_stage_mount_selector(entry.raw_get<sol::object>("mount"));
+        if (!mount)
+            return Result::failure(mount.error());
+        const auto surface_raw = entry.raw_get<sol::object>("surface");
+        if (surface_raw.get_type() != sol::type::string)
+            return Result::failure(invalid("runtime.invalid_layout_feed_binding",
+                                           "A feed binding names its Surface Output as a string"));
+        auto surface = parse_id<core::RenderSurfaceId>(surface_raw.as<std::string>());
+        if (!surface)
+            return Result::failure(surface.error());
+        result.push_back(
+            FeedBindingOption{port, std::move(*mount.value_if()), std::move(*surface.value_if())});
+    }
+    std::sort(
+        result.begin(), result.end(),
+        [](const FeedBindingOption& a, const FeedBindingOption& b) { return a.port < b.port; });
+    return Result::success(std::move(result));
+}
+
 using AudioSpatialOption = std::optional<core::compiled::AudioSpatialBinding>;
 
 core::Result<AudioSpatialOption, core::Diagnostics>
@@ -3427,6 +3477,7 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
             auto inputs = parse_layout_input_assignments(options);
             auto signals = parse_layout_signal_connections(options);
             auto hud = parse_hud_connection(options);
+            auto feeds = parse_feed_bindings(options);
             auto during_modal_activity = core::LayoutDuringModalActivity::Hide;
             if (const auto raw = options ? options->raw_get<sol::object>("during_modal_activity")
                                          : sol::object{};
@@ -3483,6 +3534,9 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                                 core::Result<void, core::Diagnostics>::failure(signals.error()));
             if (!hud)
                 return mutation(view, core::Result<void, core::Diagnostics>::failure(hud.error()));
+            if (!feeds)
+                return mutation(view,
+                                core::Result<void, core::Diagnostics>::failure(feeds.error()));
 
             core::MountedLayoutPolicy policy{
                 .plane = *plane.value_if(),
@@ -3502,31 +3556,42 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                 .exit_operation = std::nullopt,
                 .during_modal_activity = during_modal_activity};
             core::LayoutScaleOverrides scale_overrides{.ui = ui_scale, .text = text_scale};
-            return mutation(view,
-                            with_presentation_command(
-                                binding, runtime::RuntimeCapabilityGroup::Presentation,
-                                owner_value->scope, std::move(owner_value->room),
-                                [&](const runtime::RuntimeCapabilitySet& caps,
-                                    core::PresentationOwner resolved_owner) {
-                                    std::optional<core::StageNodeKey> hud_controller;
-                                    if (const auto& connection = *hud.value_if()) {
-                                        auto controller = caps.resolve_hud_controller(
-                                            connection->mount, connection->node, *layout_value);
-                                        if (!controller)
-                                            return core::Result<void, core::Diagnostics>::failure(
-                                                controller.error());
-                                        hud_controller = std::move(*controller.value_if());
-                                    }
-                                    return caps.upsert_mounted_layout(
-                                        core::DesiredMountedLayout{
-                                            core::ScopedLayoutMountKey{std::move(*instance_value)},
-                                            std::move(resolved_owner), std::move(*layout_value),
-                                            policy, scale_overrides, *composition.value_if(),
-                                            std::nullopt, std::move(*inputs.value_if()),
-                                            std::move(*signals.value_if()), std::nullopt,
-                                            std::nullopt, std::nullopt, std::move(hud_controller)},
-                                        std::move(*entrance.value_if()));
-                                }));
+            return mutation(
+                view,
+                with_presentation_command(
+                    binding, runtime::RuntimeCapabilityGroup::Presentation, owner_value->scope,
+                    std::move(owner_value->room),
+                    [&](const runtime::RuntimeCapabilitySet& caps,
+                        core::PresentationOwner resolved_owner) {
+                        std::optional<core::StageNodeKey> hud_controller;
+                        if (const auto& connection = *hud.value_if()) {
+                            auto controller = caps.resolve_hud_controller(
+                                connection->mount, connection->node, *layout_value);
+                            if (!controller)
+                                return core::Result<void, core::Diagnostics>::failure(
+                                    controller.error());
+                            hud_controller = std::move(*controller.value_if());
+                        }
+                        std::vector<core::LayoutFeedBinding> feed_bindings;
+                        feed_bindings.reserve(feeds.value_if()->size());
+                        for (const auto& option : *feeds.value_if()) {
+                            auto resolved = caps.resolve_feed_binding(option.mount, option.surface);
+                            if (!resolved)
+                                return core::Result<void, core::Diagnostics>::failure(
+                                    resolved.error());
+                            feed_bindings.push_back(core::LayoutFeedBinding{
+                                option.port, std::move(*resolved.value_if()), option.surface});
+                        }
+                        return caps.upsert_mounted_layout(
+                            core::DesiredMountedLayout{
+                                core::ScopedLayoutMountKey{std::move(*instance_value)},
+                                std::move(resolved_owner), std::move(*layout_value), policy,
+                                scale_overrides, *composition.value_if(), std::nullopt,
+                                std::move(*inputs.value_if()), std::move(*signals.value_if()),
+                                std::nullopt, std::nullopt, std::nullopt, std::move(hud_controller),
+                                std::move(feed_bindings)},
+                            std::move(*entrance.value_if()));
+                    }));
         });
     layouts.set_function(
         "unmount",
@@ -3603,6 +3668,36 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                 (*mounted)->policy.during_modal_activity == core::LayoutDuringModalActivity::Visible
                     ? "visible"
                     : "hide";
+            if (!(*mounted)->feed_bindings.empty()) {
+                sol::table feed_table = view.create_table();
+                for (const auto& feed : (*mounted)->feed_bindings) {
+                    sol::table entry = view.create_table();
+                    entry["surface"] = feed.surface.text();
+                    sol::table mount_table = view.create_table();
+                    if (const auto* continuous =
+                            std::get_if<core::ContinuousStagePresentationOwner>(
+                                &feed.mount.owner)) {
+                        mount_table["owner"] = "continuous";
+                        mount_table["stage_id"] = continuous->stage.text();
+                    } else if (std::holds_alternative<core::SessionPresentationOwner>(
+                                   feed.mount.owner)) {
+                        mount_table["owner"] = "runtime-session";
+                        mount_table["slot_id"] = feed.mount.slot.text();
+                    } else if (std::holds_alternative<core::CurrentRoomPresentationOwner>(
+                                   feed.mount.owner) ||
+                               std::holds_alternative<core::RoomPresentationOwner>(
+                                   feed.mount.owner)) {
+                        mount_table["owner"] = "active-room";
+                        mount_table["slot_id"] = feed.mount.slot.text();
+                    } else {
+                        mount_table["owner"] = "invocation";
+                        mount_table["slot_id"] = feed.mount.slot.text();
+                    }
+                    entry["mount"] = mount_table;
+                    feed_table[feed.port] = entry;
+                }
+                object["feeds"] = feed_table;
+            }
             return {sol::make_object(view, object), nil(view)};
         });
     noveltea["layouts"] = layouts;

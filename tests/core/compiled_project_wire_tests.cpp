@@ -2147,6 +2147,74 @@ TEST_CASE("A Controller hudLayout is a validated, packaged Layout dependency",
     CHECK(has_code(plain.error(), "stage.hud_layout_without_contract"));
 }
 
+TEST_CASE("SetLayout camera feed bindings decode, validate and leave saveContract unchanged",
+          "[layout][spatial][camera_feed]")
+{
+    auto base = fixture("scene-program");
+    const auto base_decoded = decode_compiled_project(base);
+    REQUIRE(base_decoded);
+    const auto expected_save_contract = base_decoded.value().save_contract();
+
+    auto document = base;
+    document["stages"].push_back(noveltea::core::json_access::parse(R"({
+      "id":"feed-stage","space":"canvas-2d","continuity":"continuous",
+      "nodes":[{"id":"camera","camera":{"projection":"canvas-2d"}}],
+      "outputs":[
+        {"camera":{"compositionInstances":[],"terminal":["camera"]},
+         "target":{"kind":"surface","surface":"closeup","scale":1}}]})")
+                                     .value());
+    const std::string layout_id = "feed-viewer";
+    document["resources"]["layouts"].push_back(noveltea::core::json_access::parse(R"json({
+      "id":"feed-viewer","kind":"document",
+      "dependencies":{"data":[],"fonts":[],"images":[],"materials":[],"scripts":[],"stylesheets":[]},
+      "mount":{"defaultParent":"nt-layout-preview-mount","scopedStyles":true},
+      "scalePolicy":{"text":"inherit","ui":"inherit"},
+      "script":{"enabled":false,"namespace":null},"target":"default-ui",
+      "lua":{"kind":"inline","text":""},"rcss":{"kind":"inline","text":""},
+      "rml":{"kind":"inline","text":"<rml><body><nt-camera-feed port=\"closeup\"/></body></rml>"},
+      "contract":{"feeds":[{"id":"closeup"}],"inputs":[],"signals":[],"state":null,"hud":null}
+    })json")
+                                                   .value());
+
+    auto& scene_events = document["definitions"]["scenes"][1]["program"]["events"];
+    const auto feed_event =
+        noveltea::core::json_access::parse(
+            R"({"completionDependencies":[],"id":"show-feed",)"
+            R"("timeline":{"durationMs":0,"startMs":0,"trackId":"main"},)"
+            R"("instruction":{"id":"show-feed","kind":"set-layout","owner":"runtime-session",)"
+            R"("action":"show","layout":{"kind":"layout","id":")" +
+            layout_id +
+            R"("},"slot":"custom","transition":"none","durationMs":0,"waitForCompletion":false,"skippable":false,)"
+            R"("feeds":[{"port":"closeup","surface":"closeup",)"
+            R"("mount":{"owner":"continuous","stage":{"kind":"stage","id":"feed-stage"}}}]}})")
+            .value();
+    scene_events.push_back(feed_event);
+    const auto valid = decode_compiled_project(document);
+    if (!valid)
+        FAIL(valid.error().front().code << ": " << valid.error().front().message);
+    REQUIRE(valid);
+    CHECK(valid.value().save_contract() == expected_save_contract);
+
+    auto bad_surface = document;
+    bad_surface["definitions"]["scenes"][1]["program"]["events"][scene_events.size() - 1]
+               ["instruction"]["feeds"][0]["surface"] = "missing";
+    const auto missing = decode_compiled_project(bad_surface);
+    REQUIRE_FALSE(missing);
+    CHECK(has_code(missing.error(), "layout.camera_feed_missing_producer"));
+
+    auto bad_overlay = document;
+    bad_overlay["definitions"]["scenes"][1]["program"]["events"][scene_events.size() - 1]
+               ["instruction"]["slot"] = "overlay";
+    CHECK_FALSE(decode_compiled_project(bad_overlay));
+
+    auto bad_hide = document;
+    auto& hide_step = bad_hide["definitions"]["scenes"][1]["program"]["events"]
+                              [scene_events.size() - 1]["instruction"];
+    hide_step["action"] = "hide";
+    hide_step["layout"] = nullptr;
+    CHECK_FALSE(decode_compiled_project(bad_hide));
+}
+
 TEST_CASE("Compiled Controller resources reject absent and wrong-kind dependencies",
           "[spatial][stage][controller]")
 {
@@ -3908,7 +3976,7 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
 
     SECTION("camera feed ports round-trip and reject unsupported contexts and bad markup")
     {
-        auto document = load_minimal_project();
+        auto document = fixture("resources");
         auto* layout = path_member(document, {"resources", "layouts", "0"});
         auto* title_layout = path_member(document, {"settings", "systemLayouts", "0", "layout"});
         REQUIRE(layout != nullptr);

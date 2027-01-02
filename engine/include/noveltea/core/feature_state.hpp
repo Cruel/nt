@@ -374,6 +374,13 @@ struct DesiredPresentationEnvironment {
     bool operator==(const DesiredPresentationEnvironment&) const = default;
 };
 
+struct LayoutFeedBinding {
+    std::string port;
+    StageMountKey mount;
+    RenderSurfaceId surface;
+    auto operator<=>(const LayoutFeedBinding&) const = default;
+};
+
 struct DesiredMountedLayout {
     MountedLayoutPresentationKey key;
     PresentationOwner owner;
@@ -389,6 +396,8 @@ struct DesiredMountedLayout {
     std::optional<LayoutReplacementGroupId> replacement_group = std::nullopt;
     // Public Controller Node of the physical Stage Mount that supplies this Mount's HUD Channel.
     std::optional<StageNodeKey> hud_controller = std::nullopt;
+    // Durable camera feed port connections to public Stage Surface Outputs.
+    std::vector<LayoutFeedBinding> feed_bindings = {};
     bool operator==(const DesiredMountedLayout&) const = default;
 };
 

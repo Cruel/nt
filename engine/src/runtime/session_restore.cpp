@@ -972,12 +972,29 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
                     StageNodeKey{{*target_owner.value_if(), target->slot}, target->address};
             }
         }
+        std::vector<LayoutFeedBinding> feed_bindings;
+        feed_bindings.reserve(saved.feed_bindings.size());
+        for (const auto& binding : saved.feed_bindings) {
+            if (const auto* continuous =
+                    std::get_if<SavedContinuousStagePresentationOwner>(&binding.owner)) {
+                feed_bindings.push_back(LayoutFeedBinding{
+                    binding.port,
+                    {ContinuousStagePresentationOwner{continuous->stage}, binding.slot},
+                    binding.surface});
+            } else {
+                auto target_owner = restore_presentation_owner(binding.owner, frame_ids, *state);
+                if (!target_owner)
+                    return Result<SessionState, Diagnostics>::failure(target_owner.error());
+                feed_bindings.push_back(LayoutFeedBinding{
+                    binding.port, {*target_owner.value_if(), binding.slot}, binding.surface});
+            }
+        }
         auto restored = state->upsert_mounted_layout(
-            project,
-            DesiredMountedLayout{saved.key, *owner.value_if(), saved.layout, saved.policy,
-                                 saved.scale_overrides, saved.composition_group, std::nullopt,
-                                 saved.inputs, saved.connected_signals, std::nullopt, std::nullopt,
-                                 std::nullopt, std::move(hud_controller)});
+            project, DesiredMountedLayout{saved.key, *owner.value_if(), saved.layout, saved.policy,
+                                          saved.scale_overrides, saved.composition_group,
+                                          std::nullopt, saved.inputs, saved.connected_signals,
+                                          std::nullopt, std::nullopt, std::nullopt,
+                                          std::move(hud_controller), std::move(feed_bindings)});
         if (!restored)
             return Result<SessionState, Diagnostics>::failure(restored.error());
     }

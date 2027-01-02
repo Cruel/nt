@@ -900,7 +900,12 @@ struct RuntimeUI::State {
         Rml::Context* context = nullptr;
         ui::rmlui::StageImageToken token;
         RenderSurfaceExtent extent;
+        RenderSurfaceFormat format = RenderSurfaceFormat::Rgba8;
+        RenderSurface surface_handle{};
+        const void* lease_ptr = nullptr;
+        std::optional<CameraFeedProducerIdentity> producer = std::nullopt;
     };
+    const bgfx_backend::RenderHost* stage_image_host = nullptr;
     // Empty whenever no camera feeds are connected (zero per-frame work or allocations).
     std::map<std::pair<std::string, std::string>, CameraFeedTokenEntry> camera_feed_tokens;
     std::map<std::string, RenderSurfaceLease, std::less<>> camera_feed_preview_leases;
@@ -4344,14 +4349,24 @@ void RuntimeUI::State::refresh_layout_camera_feeds(const std::string& id)
                             token_it =
                                 camera_feed_tokens
                                     .emplace(key, CameraFeedTokenEntry{rml_context, token,
-                                                                       preview_it->second->extent})
+                                                                       preview_it->second->extent,
+                                                                       preview_it->second->format,
+                                                                       preview_it->second->surface,
+                                                                       preview_it->second.get(),
+                                                                       std::nullopt})
                                     .first;
                         }
                     } else if (token_it->second.context != rml_context) {
                         host->retire_stage_image(token_it->second.context, token_it->second.token);
                         const auto token = host->issue_stage_image(rml_context, preview_it->second);
                         if (token.serial != 0) {
-                            token_it->second = {rml_context, token, preview_it->second->extent};
+                            token_it->second = {rml_context,
+                                                token,
+                                                preview_it->second->extent,
+                                                preview_it->second->format,
+                                                preview_it->second->surface,
+                                                preview_it->second.get(),
+                                                std::nullopt};
                         } else {
                             camera_feed_tokens.erase(token_it);
                             token_it = camera_feed_tokens.end();
@@ -4360,6 +4375,9 @@ void RuntimeUI::State::refresh_layout_camera_feeds(const std::string& id)
                         (void)host->replace_stage_image(rml_context, token_it->second.token,
                                                         preview_it->second);
                         token_it->second.extent = preview_it->second->extent;
+                        token_it->second.format = preview_it->second->format;
+                        token_it->second.surface_handle = preview_it->second->surface;
+                        token_it->second.lease_ptr = preview_it->second.get();
                     }
                     if (token_it != camera_feed_tokens.end()) {
                         feed.set_port_binding(
@@ -4385,12 +4403,19 @@ void RuntimeUI::State::refresh_layout_camera_feeds(const std::string& id)
 
 void RuntimeUI::set_stage_image_host(const bgfx_backend::RenderHost* host)
 {
-    if (m_state && m_state->host)
+    if (!m_state)
+        return;
+    if (m_state->stage_image_host != host) {
+        m_state->retire_all_camera_feeds();
+        m_state->stage_image_host = host;
+    }
+    if (m_state->host)
         m_state->host->set_stage_image_host(host);
 }
 
 void RuntimeUI::set_layout_camera_feed_image(const std::string& document_id,
-                                             const std::string& port, RenderSurfaceLease image)
+                                             const std::string& port, RenderSurfaceLease image,
+                                             std::optional<CameraFeedProducerIdentity> producer)
 {
     if (!m_state || !m_state->host || !m_state->document_registry || port.empty())
         return;
@@ -4402,7 +4427,8 @@ void RuntimeUI::set_layout_camera_feed_image(const std::string& document_id,
     }
     auto* rml_context = m_state->document_registry->document_context(document_id);
     const auto key = std::pair{document_id, port};
-    if (!image || !rml_context) {
+    if (!image || !rml_context || image->format != RenderSurfaceFormat::Rgba8 ||
+        image->extent.width == 0 || image->extent.height == 0) {
         if (const auto it = m_state->camera_feed_tokens.find(key);
             it != m_state->camera_feed_tokens.end()) {
             m_state->host->retire_stage_image(it->second.context, it->second.token);
@@ -4411,20 +4437,31 @@ void RuntimeUI::set_layout_camera_feed_image(const std::string& document_id,
         m_state->refresh_layout_camera_feeds(document_id);
         return;
     }
+    const auto make_entry = [&](ui::rmlui::StageImageToken token) {
+        return State::CameraFeedTokenEntry{rml_context,   token,          image->extent,
+                                           image->format, image->surface, image.get(),
+                                           producer};
+    };
     auto it = m_state->camera_feed_tokens.find(key);
     if (it == m_state->camera_feed_tokens.end()) {
         const auto token = m_state->host->issue_stage_image(rml_context, image);
         if (token.serial != 0)
-            m_state->camera_feed_tokens.emplace(
-                key, State::CameraFeedTokenEntry{rml_context, token, image->extent});
-    } else if (it->second.context == rml_context &&
+            m_state->camera_feed_tokens.emplace(key, make_entry(token));
+    } else if (it->second.context == rml_context && it->second.producer == producer &&
+               it->second.extent == image->extent && it->second.format == image->format &&
+               it->second.surface_handle == image->surface && it->second.lease_ptr == image.get()) {
+        return;
+    } else if (it->second.context == rml_context && it->second.producer == producer &&
+               it->second.extent == image->extent && it->second.format == image->format &&
                m_state->host->replace_stage_image(rml_context, it->second.token, image)) {
-        it->second.extent = image->extent;
+        it->second.surface_handle = image->surface;
+        it->second.lease_ptr = image.get();
+        return;
     } else {
         m_state->host->retire_stage_image(it->second.context, it->second.token);
         const auto token = m_state->host->issue_stage_image(rml_context, image);
         if (token.serial != 0)
-            it->second = {rml_context, token, image->extent};
+            it->second = make_entry(token);
         else
             m_state->camera_feed_tokens.erase(it);
     }

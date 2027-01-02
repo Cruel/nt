@@ -383,6 +383,95 @@ describe('authoring scenes', () => {
     );
   });
 
+  it('validates set-layout camera feed bindings and overlay restrictions', () => {
+    const project = createAuthoringProject();
+    project.layouts.viewer = {
+      id: 'viewer',
+      label: 'Viewer',
+      data: {
+        ...defaultLayoutData('Viewer', 'document'),
+        target: 'default-ui',
+        contract: {
+          inputs: {},
+          signals: {},
+          feeds: { closeup: {} },
+        },
+      },
+    };
+    project.stages.evidence = {
+      id: 'evidence',
+      label: 'Evidence',
+      data: {
+        space: 'world-3d',
+        continuity: 'continuous',
+        nodes: [],
+        outputs: [
+          {
+            camera: { terminal: ['cam'] },
+            target: { kind: 'surface', surface: 'closeup', scale: 1 },
+          },
+        ],
+      },
+    };
+    const valid = {
+      ...defaultSceneStep('set-layout'),
+      id: 'valid-feed',
+      action: 'show' as const,
+      slot: 'custom' as const,
+      layout: { $ref: { collection: 'layouts' as const, id: 'viewer' } },
+      feeds: [
+        {
+          port: 'closeup',
+          mount: {
+            owner: 'continuous' as const,
+            stage: { $ref: { collection: 'stages' as const, id: 'evidence' } },
+          },
+          surface: 'closeup',
+        },
+      ],
+    };
+    const invalid = {
+      ...defaultSceneStep('set-layout'),
+      id: 'bad-feed',
+      action: 'show' as const,
+      slot: 'overlay' as const,
+      layout: { $ref: { collection: 'layouts' as const, id: 'viewer' } },
+      feeds: [
+        {
+          port: 'closeup',
+          mount: {
+            owner: 'continuous' as const,
+            stage: { $ref: { collection: 'stages' as const, id: 'evidence' } },
+          },
+          surface: 'missing-surface',
+        },
+        {
+          port: 'closeup',
+          mount: { owner: 'active-room' as const, slotId: 'main' },
+          surface: 'feed',
+        },
+        {
+          port: 'undeclared',
+          mount: { owner: 'runtime-session' as const, slotId: 'main' },
+          surface: 'feed',
+        },
+      ],
+    };
+    const data = defaultSceneData('Opening');
+    data.events = [valid, invalid];
+    project.scenes.opening = { id: 'opening', label: 'Opening', data };
+    const diagnostics = validateSceneData(project, 'opening', project.scenes.opening);
+    expect(diagnostics.filter((entry) => entry.path.includes('/events/0/'))).toEqual([]);
+    expect(diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: '/scenes/opening/data/events/1/slot' }),
+        expect.objectContaining({ path: '/scenes/opening/data/events/1/feeds/0/surface' }),
+        expect.objectContaining({ path: '/scenes/opening/data/events/1/feeds/1/port' }),
+        expect.objectContaining({ path: '/scenes/opening/data/events/1/feeds/2/port' }),
+      ]),
+    );
+  });
+
   it('validates references, branch targets, and terminal targets', () => {
     const project = createAuthoringProject();
     const data = defaultSceneData('Opening');

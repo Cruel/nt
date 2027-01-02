@@ -305,6 +305,8 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
         RenderSurfaceExtent extent;
     };
     std::map<std::string, PreviewLayoutFeedImage, std::less<>> m_preview_layout_feeds;
+    // Only populated while at least one live screen Layout binds a camera feed port.
+    std::set<std::pair<std::string, std::string>> m_live_layout_feed_keys;
     void clear_preview_layout_feeds();
     RuntimePreviewController m_runtime_preview;
     DebugUI m_debug_ui;

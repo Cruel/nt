@@ -6356,6 +6356,53 @@ void Engine::Impl::render()
         if (!feed_passes.empty())
             (void)m_renderer.draw_stage_surface_passes(feed_passes);
     }
+    if (m_presentation_layouts.has_feed_bindings() || !m_live_layout_feed_keys.empty()) {
+        if (!stage_visible) {
+            for (const auto& [doc_id, port] : m_live_layout_feed_keys)
+                m_runtime_ui.set_layout_camera_feed_image(doc_id, port, nullptr);
+            m_live_layout_feed_keys.clear();
+        } else if (stage_passes_ready) {
+            const auto bindings = m_presentation_layouts.active_feed_bindings();
+            std::set<std::pair<std::string, std::string>> next_keys;
+            const auto revision = stage_backend.revision();
+            const auto target_revision =
+                rendering_full_world_transition && transition ? transition->target : revision;
+            const RealizedStageFrame* target_frame =
+                target_revision ? stage_backend.frame(*target_revision) : nullptr;
+            for (const auto& binding : bindings) {
+                const auto key = std::pair{binding.document_id, binding.port};
+                next_keys.insert(key);
+                RenderSurfaceLease lease;
+                std::optional<RuntimeUI::CameraFeedProducerIdentity> producer;
+                if (target_frame && target_frame->snapshot) {
+                    const auto mounted = std::ranges::find(target_frame->snapshot->stages,
+                                                           binding.mount, &core::MountedStage::key);
+                    if (mounted != target_frame->snapshot->stages.end()) {
+                        const auto output = std::ranges::find_if(
+                            target_frame->outputs, [&](const RealizedStageOutput& candidate) {
+                                return candidate.geometry.stage == mounted->key &&
+                                       candidate.surface_id == binding.surface;
+                            });
+                        if (output != target_frame->outputs.end() && output->surface &&
+                            output->surface->format == RenderSurfaceFormat::Rgba8) {
+                            lease = output->surface;
+                            producer = RuntimeUI::CameraFeedProducerIdentity{
+                                binding.layout_occurrence, mounted->key, output->geometry.camera,
+                                binding.surface};
+                        }
+                    }
+                }
+                m_runtime_ui.set_layout_camera_feed_image(binding.document_id, binding.port,
+                                                          std::move(lease), std::move(producer));
+            }
+            for (const auto& old_key : m_live_layout_feed_keys) {
+                if (!next_keys.contains(old_key))
+                    m_runtime_ui.set_layout_camera_feed_image(old_key.first, old_key.second,
+                                                              nullptr);
+            }
+            m_live_layout_feed_keys = std::move(next_keys);
+        }
+    }
     m_runtime_ui.end_frame(!screenshot_capture_frame);
     if (m_runtime_ui.active_text_direct_render_enabled()) {
         m_renderer.draw_active_text(m_runtime_ui.active_text_render_snapshot());

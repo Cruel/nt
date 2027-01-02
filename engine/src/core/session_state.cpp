@@ -4157,6 +4157,44 @@ Result<void, Diagnostics> SessionState::upsert_mounted_layout(const CompiledProj
         return Result<void, Diagnostics>::failure(feature_error(
             "runtime.invalid_hud_connection",
             "A HUD connection requires contract.hud and a public Controller Node path"));
+    if (!value.feed_bindings.empty()) {
+        if (std::holds_alternative<ShellPresentationOwner>(value.owner) ||
+            std::holds_alternative<RoomOverlayLayoutMountKey>(value.key) ||
+            std::holds_alternative<RoomPlacementLayoutMountKey>(value.key) ||
+            (value.policy.plane != PresentationPlane::GameUi &&
+             value.policy.plane != PresentationPlane::Modal))
+            return Result<void, Diagnostics>::failure(feature_error(
+                "layout.camera_feed_unsupported_context",
+                "Camera feed bindings are allowed only on custom screen GameUi or Modal Mounts"));
+        for (std::size_t index = 0; index < value.feed_bindings.size(); ++index) {
+            const auto& binding = value.feed_bindings[index];
+            const auto declared = std::ranges::any_of(
+                layout_definition->contract.feeds,
+                [&](const LayoutFeedPortDefinition& port) { return port.id == binding.port; });
+            if (!declared)
+                return Result<void, Diagnostics>::failure(
+                    feature_error("runtime.undeclared_layout_feed_port",
+                                  "Mounted Layout feed binding '" + binding.port +
+                                      "' is not declared by the Layout contract"));
+            if (std::holds_alternative<ShellPresentationOwner>(binding.mount.owner))
+                return Result<void, Diagnostics>::failure(
+                    feature_error("runtime.invalid_layout_feed_binding",
+                                  "A camera feed binding cannot target a Shell owner"));
+            if (const auto* continuous =
+                    std::get_if<ContinuousStagePresentationOwner>(&binding.mount.owner);
+                continuous && project.spatial() &&
+                !valid_continuous_stage_surface(*project.spatial(), binding.mount, binding.surface))
+                return Result<void, Diagnostics>::failure(feature_error(
+                    "runtime.invalid_layout_feed_binding",
+                    "Camera feed binding targets an unknown continuous Stage surface"));
+            for (std::size_t other = 0; other < index; ++other) {
+                if (value.feed_bindings[other].port == binding.port)
+                    return Result<void, Diagnostics>::failure(feature_error(
+                        "runtime.duplicate_layout_feed_binding",
+                        "Mounted Layout binds feed port '" + binding.port + "' more than once"));
+            }
+        }
+    }
 
     const auto mounted_layout = value.layout;
     const auto mounted_key = value.key;
@@ -4525,7 +4563,8 @@ Result<void, Diagnostics> SessionState::set_layout(const CompiledProject& projec
                                                    PresentationOwner owner,
                                                    compiled::LayoutSlot slot, LayoutId layout,
                                                    LayoutScaleOverrides scale_overrides,
-                                                   LayoutDuringModalActivity during_modal_activity)
+                                                   LayoutDuringModalActivity during_modal_activity,
+                                                   std::vector<LayoutFeedBinding> feed_bindings)
 {
     auto policy = reserved_layout_policy(slot);
     policy.during_modal_activity = during_modal_activity;
@@ -4540,7 +4579,12 @@ Result<void, Diagnostics> SessionState::set_layout(const CompiledProject& projec
                                                           : PresentationCompositionGroup::Interface,
                                                       std::nullopt,
                                                       {},
-                                                      {}});
+                                                      {},
+                                                      std::nullopt,
+                                                      std::nullopt,
+                                                      std::nullopt,
+                                                      std::nullopt,
+                                                      std::move(feed_bindings)});
 }
 
 Result<void, Diagnostics> SessionState::clear_layout(compiled::LayoutSlot slot)

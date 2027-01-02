@@ -213,6 +213,14 @@ Json scene_deps(const Json& instruction, const MessageIconIndex& index)
     } else if (kind == "set-layout" && str(instruction, "action") != "hide" &&
                truthy(get(instruction, "layout"))) {
         result.push_back(Json::object({{"kind", "layout"}, {"layout", instruction.at("layout")}}));
+        if (const auto feeds = get(instruction, "feeds"); feeds.is_array()) {
+            for (const auto& feed : feeds.array_range()) {
+                const auto mount = get(feed, "mount");
+                if (str(mount, "owner") == "continuous" && truthy(get(mount, "stage")))
+                    result.push_back(
+                        Json::object({{"kind", "stage"}, {"stage", mount.at("stage")}}));
+            }
+        }
     } else if (kind == "material-parameter") {
         result.push_back(
             Json::object({{"kind", "material"}, {"material", instruction.at("material")}}));

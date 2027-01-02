@@ -71,6 +71,32 @@ Controllers inside a mounted Composition cannot be reached. One Controller may s
 - A save keeps only the connection, as the physical Stage Mount and Node path. Values, writes and queued events are never saved
   or replayed.
 
+## Camera feed connections
+
+A custom screen `GameUi` or `Modal` Layout that declares `contract.feeds` binds each port to a public
+Stage `SurfaceOutput`, either in a Scene `set-layout` step's `feeds` list or in Lua:
+
+```lua
+noveltea.layouts.mount("evidence-viewer", "evidence-layout", {
+  feeds = {
+    closeup = { mount = { owner = "continuous", stage_id = "evidence-stage" }, surface = "closeup" },
+  },
+})
+```
+
+- `mount` uses the same public Stage selectors (`invocation`, `active-room`, `runtime-session`, or
+  `continuous`). Room aliases normalize to their canonical continuous Stage identity; private
+  Composition Nodes and implicit Stage creation are rejected.
+- `surface` must match an exact public `SurfaceOutput` name on the mounted Stage. Multiple elements
+  or Mounts bound to the same `{StageOccurrenceId, RenderSurfaceId}` share one completed
+  `RenderSurfaceLease` with zero pixel copy.
+- Saves persist only the durable declaration (`port`, owner, slot, `surface`). Tokens, leases and
+  occurrences are hydrated fresh after restore, cut, remount, resize or context change.
+- Producer loss disconnects the feed and displays the unavailable placeholder until a fresh
+  occurrence publishes the surface. Failed candidate admission preserves the previous document,
+  captures and leases.
+- Camera feeds are display-only in this layer and leave `sc2:` save-contract hashes unchanged.
+
 ## Activity overlays
 
 `run-stage-activity` mounts the primary Controller's `hudLayout` and connects it. No `noveltea.layouts.mount`

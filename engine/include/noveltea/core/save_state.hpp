@@ -390,6 +390,14 @@ struct SavedMountedStage {
     StageDuringModalActivity during_modal_activity = StageDuringModalActivity::Hide;
 };
 
+struct SavedLayoutFeedBinding {
+    std::string port;
+    SavedPresentationOwner owner;
+    StageMountSlotId slot;
+    RenderSurfaceId surface;
+    auto operator<=>(const SavedLayoutFeedBinding&) const = default;
+};
+
 struct SavedMountedLayout {
     MountedLayoutPresentationKey key;
     SavedPresentationOwner owner;
@@ -400,6 +408,7 @@ struct SavedMountedLayout {
     std::vector<LayoutInputAssignment> inputs;
     std::vector<LayoutSignalId> connected_signals;
     std::optional<SavedStageNodeKey> hud_controller = std::nullopt;
+    std::vector<SavedLayoutFeedBinding> feed_bindings = {};
 };
 
 struct SavedVisitLayoutStateOwner {

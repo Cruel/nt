@@ -77,6 +77,8 @@ struct PresentationMountedLayout {
     std::optional<PersistableValue> hud_defaults = std::nullopt;
     // Set only on a Stage Activity's overlay: the Activity rectangle in the game viewport.
     std::optional<compiled::NormalizedRect> activity_bounds = std::nullopt;
+    // Durable camera feed port bindings; resolved to live RenderSurfaceLeases by the host.
+    std::vector<LayoutFeedBinding> feed_bindings = {};
     bool operator==(const PresentationMountedLayout&) const = default;
 };
 

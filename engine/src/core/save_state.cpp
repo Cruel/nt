@@ -723,10 +723,29 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
                                                        target->mount.slot, target->address};
             }
         }
-        save.mounted_layouts.push_back(
-            SavedMountedLayout{layout.key, **owner.value_if(), layout.layout, layout.policy,
-                               layout.scale_overrides, layout.composition_group, layout.inputs,
-                               layout.connected_signals, std::move(hud_controller)});
+        std::vector<SavedLayoutFeedBinding> feed_bindings;
+        feed_bindings.reserve(layout.feed_bindings.size());
+        for (const auto& binding : layout.feed_bindings) {
+            if (const auto* continuous =
+                    std::get_if<ContinuousStagePresentationOwner>(&binding.mount.owner)) {
+                feed_bindings.push_back(SavedLayoutFeedBinding{
+                    binding.port, SavedContinuousStagePresentationOwner{continuous->stage},
+                    binding.mount.slot, binding.surface});
+            } else if (session.presentation_owner_is_active(binding.mount.owner)) {
+                auto target_owner =
+                    save_presentation_owner(session, frame_ids, binding.mount.owner);
+                if (!target_owner)
+                    return Result<SaveState, Diagnostics>::failure(target_owner.error());
+                if (*target_owner.value_if())
+                    feed_bindings.push_back(
+                        SavedLayoutFeedBinding{binding.port, **target_owner.value_if(),
+                                               binding.mount.slot, binding.surface});
+            }
+        }
+        save.mounted_layouts.push_back(SavedMountedLayout{
+            layout.key, **owner.value_if(), layout.layout, layout.policy, layout.scale_overrides,
+            layout.composition_group, layout.inputs, layout.connected_signals,
+            std::move(hud_controller), std::move(feed_bindings)});
     }
     for (const auto& slot : session.m_layout_state_slots) {
         auto saved_scope_owner = std::visit(

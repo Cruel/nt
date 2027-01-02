@@ -2570,7 +2570,7 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                    : std::nullopt;
     }
     if (*kind == "set-layout") {
-        SCENE_FIELDS("action", "duringModalActivity", "durationMs", "layout", "owner",
+        SCENE_FIELDS("action", "duringModalActivity", "durationMs", "feeds", "layout", "owner",
                      "scaleOverrides", "skippable", "slot", "transition", "waitForCompletion");
         const auto* action_value = decoder.member(value, "action", pointer);
         const auto* duration_value = decoder.member(value, "durationMs", pointer);
@@ -2653,12 +2653,104 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                 *raw, pointer_child(pointer, "duringModalActivity"),
                 {{"hide", LayoutDuringModalActivity::Hide},
                  {"visible", LayoutDuringModalActivity::Visible}});
-        return action && duration && layout_ok && modal && owner && scale_overrides_ok &&
-                       skippable && slot && transition && waits
+        std::vector<SetLayoutFeedBinding> feeds;
+        bool feeds_ok = true;
+        if (const auto* raw_feeds = json_access::member(value, "feeds")) {
+            const auto feeds_pointer = pointer_child(pointer, "feeds");
+            if (!raw_feeds->is_array()) {
+                decoder.error(k_code_type, "SetLayout feeds must be an array.", feeds_pointer);
+                feeds_ok = false;
+            } else {
+                const auto& items = raw_feeds->array_range();
+                std::size_t index = 0;
+                for (const auto& entry : items) {
+                    const auto entry_pointer = pointer_index(feeds_pointer, index++);
+                    if (!decoder.object(entry, entry_pointer, {"mount", "port", "surface"})) {
+                        feeds_ok = false;
+                        continue;
+                    }
+                    const auto* port_value = decoder.member(entry, "port", entry_pointer);
+                    const auto* mount_value = decoder.member(entry, "mount", entry_pointer);
+                    const auto* surface_value = decoder.member(entry, "surface", entry_pointer);
+                    auto port = port_value ? decoder.string(*port_value,
+                                                            pointer_child(entry_pointer, "port"))
+                                           : std::nullopt;
+                    auto surface =
+                        surface_value ? decoder.id<RenderSurfaceId>(
+                                            *surface_value, pointer_child(entry_pointer, "surface"))
+                                      : std::nullopt;
+                    std::optional<SetLayoutFeedMountSelector> mount;
+                    if (mount_value) {
+                        const auto mount_pointer = pointer_child(entry_pointer, "mount");
+                        const auto* mount_owner_value =
+                            decoder.member(*mount_value, "owner", mount_pointer);
+                        auto mount_owner =
+                            mount_owner_value
+                                ? decoder.string(*mount_owner_value,
+                                                 pointer_child(mount_pointer, "owner"))
+                                : std::nullopt;
+                        if (mount_owner == "continuous") {
+                            if (decoder.object(*mount_value, mount_pointer, {"owner", "stage"})) {
+                                if (const auto* stage_value =
+                                        decoder.member(*mount_value, "stage", mount_pointer)) {
+                                    if (auto stage_id = decode_reference<StageId>(
+                                            decoder, *stage_value,
+                                            pointer_child(mount_pointer, "stage"), "stage"))
+                                        mount = SetLayoutFeedContinuousMount{std::move(*stage_id)};
+                                }
+                            }
+                        } else if (mount_owner) {
+                            if (decoder.object(*mount_value, mount_pointer, {"owner", "slotId"})) {
+                                auto slot_owner = decode_scene_presentation_owner(
+                                    decoder, *mount_owner_value,
+                                    pointer_child(mount_pointer, "owner"));
+                                const auto* slot_id_value =
+                                    decoder.member(*mount_value, "slotId", mount_pointer);
+                                auto slot_id = slot_id_value
+                                                   ? decoder.id<StageMountSlotId>(
+                                                         *slot_id_value,
+                                                         pointer_child(mount_pointer, "slotId"))
+                                                   : std::nullopt;
+                                if (slot_owner && slot_id)
+                                    mount =
+                                        SetLayoutFeedMountSlot{*slot_owner, std::move(*slot_id)};
+                            }
+                        }
+                    }
+                    if (!port || port->empty() || !mount || !surface) {
+                        feeds_ok = false;
+                        continue;
+                    }
+                    if (std::ranges::any_of(feeds, [&](const SetLayoutFeedBinding& existing) {
+                            return existing.port == *port;
+                        })) {
+                        decoder.error(k_code_duplicate,
+                                      "SetLayout binds feed port '" + *port + "' more than once.",
+                                      pointer_child(entry_pointer, "port"));
+                        feeds_ok = false;
+                        continue;
+                    }
+                    feeds.push_back(SetLayoutFeedBinding{std::move(*port), std::move(*mount),
+                                                         std::move(*surface)});
+                }
+            }
+        }
+        if (action && *action == LayoutAction::Hide && !feeds.empty()) {
+            decoder.error(k_code_variant, "Hide Layout changes cannot bind camera feeds.",
+                          pointer_child(pointer, "feeds"));
+            feeds_ok = false;
+        }
+        if (slot && *slot == LayoutSlot::Overlay && !feeds.empty()) {
+            decoder.error(k_code_variant, "WorldOverlay Layout slot cannot bind camera feeds.",
+                          pointer_child(pointer, "feeds"));
+            feeds_ok = false;
+        }
+        return action && duration && feeds_ok && layout_ok && modal && owner &&
+                       scale_overrides_ok && skippable && slot && transition && waits
                    ? std::optional<SceneInstruction>(SetLayoutInstruction{
                          std::move(*id), std::move(condition), *owner, *action, std::move(layout),
                          std::move(scale_overrides), *slot, *transition, *duration, std::move(wait),
-                         *skippable, *modal})
+                         *skippable, *modal, std::move(feeds)})
                    : std::nullopt;
     }
     if (*kind == "material-parameter") {

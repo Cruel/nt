@@ -950,6 +950,16 @@ RuntimeCapabilitySet::resolve_hud_controller(const StageMountSelector& mount,
                           });
 }
 
+core::Result<core::StageMountKey, core::Diagnostics>
+RuntimeCapabilitySet::resolve_feed_binding(const StageMountSelector& mount,
+                                           const core::RenderSurfaceId& surface) const
+{
+    return invoke_checked(require_query(RuntimeCapabilityGroup::Presentation, "Feed binding"),
+                          [&](const RuntimeCommandGateway* gateway) {
+                              return gateway->resolve_feed_binding(mount, surface);
+                          });
+}
+
 core::Result<core::StageNodePath, core::Diagnostics>
 RuntimeCapabilitySet::stage_camera(const StageMountSelector& mount,
                                    const std::optional<core::StageOutputId>& output) const

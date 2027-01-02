@@ -604,6 +604,25 @@ bool valid_scene_instruction(const compiled::SceneInstruction& instruction) noex
                                   LayoutDuringModalActivity::Visible) ||
                     ((value.action == compiled::LayoutAction::Hide) != !value.layout.has_value()))
                     return false;
+                if (!value.feeds.empty()) {
+                    if (value.action == compiled::LayoutAction::Hide ||
+                        value.slot == compiled::LayoutSlot::Overlay)
+                        return false;
+                    for (std::size_t index = 0; index < value.feeds.size(); ++index) {
+                        const auto& binding = value.feeds[index];
+                        if (binding.port.empty())
+                            return false;
+                        if (const auto* slot =
+                                std::get_if<compiled::SetLayoutFeedMountSlot>(&binding.mount)) {
+                            if (!enum_at_most(slot->owner,
+                                              compiled::ScenePresentationOwner::RuntimeSession))
+                                return false;
+                        }
+                        for (std::size_t other = 0; other < index; ++other)
+                            if (value.feeds[other].port == binding.port)
+                                return false;
+                    }
+                }
                 return value.transition == compiled::LayoutTransition::None
                            ? value.duration_ms == 0 &&
                                  std::holds_alternative<ImmediateWait>(value.wait)
