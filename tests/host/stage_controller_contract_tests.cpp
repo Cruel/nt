@@ -871,7 +871,7 @@ struct FixedOutputs final : script::StageControllerOutputs {
         return blended;
     }
     std::optional<Hit> pick(const core::StageSnapshot&, const core::StageEvaluationSamples& samples,
-                            Vec2) const override
+                            const core::StageOutputSnapshot&, Vec2) const override
     {
         picked_with = samples;
         return hit;
@@ -1049,7 +1049,8 @@ assert(hit.region == "dial" and hit.node and hit.uv.x == 0.25 and hit.ray_distan
 assert(hit.local_position.z == 3 and hit.world_position.x == 4 and hit.surface_normal.z == 1)
 -- The full viewport took the input, so the inset below it cannot claim a hit.
 assert(select("#", ctx:pick_at(center, {output = "inset"})) == 1)
-fails("spatial.surface_pick_unsupported", ctx:pick_at(center, {output = "monitor"}))
+-- A Surface has its own pixels: 40 wide here.
+fails("spatial.point_outside_output", ctx:pick_at({x = 41, y = 10}, {output = "monitor"}))
 fails("spatial.point_outside_output", ctx:pick_at({x = 10, y = 10}, {output = "inset"}))
 )lua"));
         // The pick saw what this Controller wrote.
@@ -1857,6 +1858,155 @@ TEST_CASE("Stage Controller pointer lock has one eligible owner and never return
     REQUIRE(tick);
     (void)host.advance(occurrences.snapshot(), tick.value(), harness.issuer(), samples);
     CHECK(host.pointer_lock_state() == State::Released);
+}
+
+TEST_CASE("Stage Controllers receive forwarded camera feed input through one pointer path",
+          "[stage-controller-contract][camera_feed]")
+{
+    using Kind = WorldPointerEventKind;
+    ControllerStage fixture("controller");
+    add_module(fixture.document, "controller", R"(
+        local function note(name, event)
+          print(string.format('L:%s %s %g,%g %s %s %s%s', name, tostring(event.output), event.x,
+            event.y, tostring(event.inside), tostring(event.region), event.node and 'node' or '-',
+            event.local_position and ' detail' or ''))
+        end
+        return {
+          on_pointer_down = function(ctx, event)
+            note('down', event)
+            if event.primary then return ctx:capture_pointer() end
+          end,
+          on_pointer_move = function(ctx, event) note('move', event) end,
+          on_pointer_up = function(ctx, event) note('up', event) end,
+          on_key_down = function(ctx, key)
+            local p = ctx:pointer()
+            print('L:key ' .. key .. (p and string.format(' %g,%g', p.x, p.y) or ' nil') ..
+              (ctx:is_down('w') and ' held' or ''))
+          end,
+          on_action = function(ctx, name) print('L:action ' .. name) end,
+        }
+    )");
+    Harness harness(fixture.document);
+    assets::AssetManager sources;
+    std::vector<std::string> log;
+    StageControllerHost host;
+    REQUIRE(
+        host.initialize(harness.project(), sources, [&](const script::ScriptDebugMessage& message) {
+            if (message.message.starts_with("L:"))
+                log.push_back(message.message.substr(2));
+        }));
+    core::StageOccurrences occurrences;
+    const auto mount = controller_mount(harness.state(), fixture.stage_id);
+    REQUIRE(occurrences.recompose(*harness.project().spatial(), {mount}));
+    // Two forwarding Surfaces on a Stage whose own viewport takes no input.
+    auto snapshot = occurrences.snapshot();
+    REQUIRE_FALSE(snapshot.outputs.empty());
+    for (auto& output : snapshot.outputs)
+        if (auto* viewport = std::get_if<core::ViewportOutput>(&output.target))
+            viewport->admits_input = false;
+    const auto endpoint = [&](const char* name) {
+        return core::StageSurfaceEndpoint{mount.key, core::RenderSurfaceId::create(name).value()};
+    };
+    for (const char* name : {"closeup", "wide"}) {
+        auto output = snapshot.outputs.front();
+        core::SurfaceOutput target{.surface = endpoint(name).surface};
+        target.forward_input = true;
+        output.target = target;
+        snapshot.outputs.push_back(std::move(output));
+    }
+    const core::SpatialHitResult hit{find_node(snapshot, "child").occurrence,
+                                     core::InputRegionId::create("child").value(),
+                                     {},
+                                     {},
+                                     std::nullopt,
+                                     std::nullopt,
+                                     std::nullopt};
+    core::StageEvaluationSamples samples;
+    core::RuntimeClock clock;
+    auto tick = clock.advance(0.016, false, false);
+    REQUIRE(tick);
+    REQUIRE(host.advance(snapshot, tick.value(), harness.issuer(), samples).diagnostics.empty());
+    const auto send = [&](Kind kind, Vec2 at, const char* surface, bool inside, bool on_region,
+                          bool paused = false, bool primary = true) {
+        WorldPointerEvent event{.kind = kind,
+                                .reference_position = at,
+                                .primary = primary,
+                                .secondary = !primary,
+                                .admitted = true};
+        if (surface)
+            event.display = WorldPointerDisplay{endpoint(surface), inside};
+        const auto routed =
+            host.route_pointer(snapshot, event, on_region ? std::optional{hit} : std::nullopt,
+                               paused, harness.issuer(), samples);
+        for (const auto& diagnostic : routed.diagnostics)
+            FAIL_CHECK(diagnostic.message);
+        return routed.consumed;
+    };
+    const auto key = [&](core::StageControllerKey code, bool down) {
+        (void)host.route_key(snapshot, code, down, false, harness.issuer(), samples);
+    };
+    using Log = std::vector<std::string>;
+    const auto take = [&] { return std::exchange(log, {}); };
+
+    SECTION("a captured press stays with its display, Region and node")
+    {
+        CHECK(send(Kind::MouseDown, {12, 34}, "closeup", true, true));
+        CHECK(host.display_capture_active());
+        CHECK(send(Kind::MouseMove, {-20, 90}, "closeup", false, false));
+        // A second display cannot take over the gesture.
+        (void)send(Kind::MouseUp, {1, 1}, "wide", true, true);
+        CHECK(host.display_capture_active());
+        CHECK(send(Kind::MouseUp, {-20, 90}, "closeup", false, false));
+        CHECK_FALSE(host.capture_active());
+        const auto seen = take();
+        const auto with = [&](const std::string& text) { return std::ranges::count(seen, text); };
+        CHECK(with("down closeup 12,34 true child node detail") == 1);
+        CHECK(with("move closeup -20,90 false child node") == 1);
+        CHECK(with("up closeup -20,90 false child node") == 1);
+        CHECK(std::ranges::none_of(
+            seen, [](const auto& line) { return line.find("wide") != line.npos; }));
+        CHECK(seen.size() == 3);
+    }
+    SECTION("misses are consumed, and a blocked viewport stays blocked")
+    {
+        CHECK(send(Kind::MouseDown, {1, 1}, "closeup", true, false));
+        CHECK(send(Kind::MouseUp, {1, 1}, "closeup", true, false));
+        (void)send(Kind::MouseDown, {12, 34}, nullptr, true, true);
+        CHECK(take().empty());
+        // A Surface without consent never receives a forwarded event.
+        std::get<core::SurfaceOutput>(snapshot.outputs.back().target).forward_input = false;
+        (void)send(Kind::MouseDown, {12, 34}, "wide", true, true);
+        CHECK(take().empty());
+    }
+    SECTION("leaving ends hover and capture without a release or click")
+    {
+        (void)send(Kind::MouseDown, {12, 34}, "closeup", true, true);
+        (void)take();
+        host.leave_display();
+        CHECK_FALSE(host.capture_active());
+        host.focus_display(endpoint("closeup"));
+        key(core::StageControllerKey::B, true);
+        CHECK(take() == Log{"key b nil"});
+    }
+    SECTION("a gameplay pause stops forwarded input")
+    {
+        (void)send(Kind::MouseDown, {12, 34}, "closeup", true, true, true);
+        CHECK(take().empty());
+        CHECK_FALSE(host.capture_active());
+    }
+    SECTION("keys need the focused display and do not survive a transfer")
+    {
+        key(core::StageControllerKey::W, true);
+        CHECK(take().empty());
+        host.focus_display(endpoint("closeup"));
+        key(core::StageControllerKey::W, true);
+        host.focus_display(endpoint("wide"));
+        key(core::StageControllerKey::B, true);
+        CHECK(take() == Log{"key w nil held", "key b nil"});
+        host.focus_display(std::nullopt);
+        key(core::StageControllerKey::B, true);
+        CHECK(take().empty());
+    }
 }
 
 TEST_CASE("Stage Controller HUD writes are atomic and UI events keep their order",

@@ -14,7 +14,6 @@ enum class StageOutputFailure : std::uint8_t {
     Missing,
     Hidden,
     Unavailable, // Nothing displays the output, or its Camera has no valid view.
-    SurfacePick,
     PointOutside,
     PerspectiveSingularity,
     InvalidPoint,

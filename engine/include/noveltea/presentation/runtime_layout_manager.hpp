@@ -99,7 +99,7 @@ struct RuntimeMountedLayout {
     std::optional<core::PersistableValue> hud_values = std::nullopt;
     bool hud_connected = false;
     std::optional<core::compiled::NormalizedRect> activity_bounds = std::nullopt;
-    std::vector<std::string> declared_feed_ports{};
+    std::vector<core::LayoutFeedPortDefinition> declared_feed_ports{};
     bool allow_camera_feeds = false;
     core::LayoutSurfaceSize surface_size{};
     LayoutModalSuppression modal_suppression = LayoutModalSuppression::None;
@@ -245,11 +245,18 @@ public:
     // to decide input, pause, dismissal and visibility.
     [[nodiscard]] core::MountedLayoutPolicy
     effective_policy(const RuntimeMountedLayout& layout) const noexcept;
+    // None for a Layout that takes no part in screen input.
+    [[nodiscard]] core::LayoutInputMode
+    screen_input_mode(const RuntimeMountedLayout& layout) const noexcept;
     [[nodiscard]] const RuntimeMountedLayout* find(core::MountedLayoutInstanceId instance_id) const;
     [[nodiscard]] RuntimeLayoutInputPolicyEvaluation evaluate_input_policy() const noexcept;
     // Whether this Mount is live and may act on player input: visible, interactive and not below
     // the Layout that governs input.
     [[nodiscard]] bool has_input_authority(core::LayoutMountOccurrenceId occurrence) const noexcept;
+    // Whether this Mount's displays may send input to their producers: live, and no other Layout
+    // blocks gameplay. The Mount's own block does not count.
+    [[nodiscard]] bool
+    admits_display_input(core::LayoutMountOccurrenceId occurrence) const noexcept;
     [[nodiscard]] std::optional<RuntimeLayoutDismissal> escape_dismissal_target() const noexcept;
     [[nodiscard]] bool dismiss_escape_target(const RuntimeLayoutDismissal& dismissal);
 

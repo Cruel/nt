@@ -1144,8 +1144,10 @@ resolve_stage_surface_extent(const StageSurfaceSize& size, double viewport_width
 struct SurfaceOutput {
     RenderSurfaceId surface;
     StageSurfaceSize size = StageSurfaceScale{};
-    // Subtrees left out of this image. Picking and other outputs still see them.
+    // Subtrees left out of this image and of input through it. Other outputs still see them.
     std::vector<StageNodeAddress> exclude = {};
+    // Lets a consenting display send its pointer and focused keys to this Stage's Controllers.
+    bool forward_input = false;
     bool operator==(const SurfaceOutput&) const = default;
 };
 

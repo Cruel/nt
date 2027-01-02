@@ -135,6 +135,8 @@ struct LayoutHudContract {
 
 struct LayoutFeedPortDefinition {
     std::string id;
+    // Takes effect only when the connected Surface Output also consents.
+    bool forward_input = false;
     bool operator==(const LayoutFeedPortDefinition&) const = default;
 };
 

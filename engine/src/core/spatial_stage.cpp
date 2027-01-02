@@ -7708,6 +7708,8 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                            bounds.height * target_viewport.height};
         visible = viewport->visible;
         admits_input = viewport->admits_input && visible;
+    } else {
+        admits_input = std::get<SurfaceOutput>(output.target).forward_input;
     }
     CanvasStageOutputFrame frame{stage.key, output.camera, target_viewport, admits_input, {}, {}};
     frame.tone_mapping = stage.tone_mapping;
@@ -8083,6 +8085,8 @@ Result<WorldStageOutputFrame, Diagnostics> evaluate_world_output(
         target_viewport = viewport_output_rect(*viewport, target_viewport);
         visible = viewport->visible;
         admits_input = visible && viewport->admits_input;
+    } else {
+        admits_input = std::get<SurfaceOutput>(output.target).forward_input;
     }
     // Resolve all targets from the same logical transform snapshot. Controller
     // transforms never participate in authoritative targeting; editor workspace

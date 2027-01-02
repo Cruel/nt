@@ -46,6 +46,9 @@ context, so their Lua state and signals stay apart.
   release before dismissal or Exploration. Panel leave, touch cancellation, loss of focus/admission/owner,
   suspension and window leave cancel capture without firing a click; passive Save, unrelated publications
   and rejected candidates preserve live capture, while Load or Rollback clears disposable input.
+- A camera feed that forwards input has the same capture and focus rules, but `RuntimeUI` only maps the
+  point. The host delivers the event to the producer's Stage Controllers. See
+  [Forwarded input](LAYOUT_MOUNTS.md#forwarded-input).
 - Menus block gameplay input. The exceptions are rollback and rollforward from the Pause and Text Log screens,
   and jumps from the Text Log. `HostInputRouter` admits them, and the runtime still checks the target.
 - Reloading a document, or changing its policy, keeps its Mount identity, visibility, listeners and focus

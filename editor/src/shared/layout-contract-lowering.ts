@@ -82,9 +82,9 @@ export function lowerLayoutContractForWire(contract: LayoutContractData) {
         }
       : null,
     feeds: contract.feeds
-      ? Object.keys(contract.feeds)
-          .sort((left, right) => left.localeCompare(right))
-          .map((id) => ({ id }))
+      ? Object.entries(contract.feeds)
+          .sort(([left], [right]) => left.localeCompare(right))
+          .map(([id, port]) => ({ id, forwardInput: port.forwardInput ?? false }))
       : [],
   };
 }

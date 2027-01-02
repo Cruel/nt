@@ -6,8 +6,10 @@ namespace noveltea::host {
 
 StageControllerOutputSource::StageControllerOutputSource(const StagePresentationBackend& stages,
                                                          const StageTransitionBackend* transitions,
-                                                         std::function<bool()> input_blocked)
-    : m_stages(stages), m_transitions(transitions), m_input_blocked(std::move(input_blocked))
+                                                         std::function<bool()> input_blocked,
+                                                         Displayed displayed)
+    : m_stages(stages), m_transitions(transitions), m_input_blocked(std::move(input_blocked)),
+      m_displayed(std::move(displayed))
 {
 }
 
@@ -39,10 +41,18 @@ StageControllerOutputSource::displayed_view(const core::StageOutputSnapshot& out
 
 std::optional<script::StageControllerOutputs::Hit>
 StageControllerOutputSource::pick(const core::StageSnapshot& snapshot,
-                                  const core::StageEvaluationSamples& samples, Vec2 position) const
+                                  const core::StageEvaluationSamples& samples,
+                                  const core::StageOutputSnapshot& requested, Vec2 position) const
 {
-    if (m_input_blocked && m_input_blocked())
+    const auto* surface = std::get_if<core::SurfaceOutput>(&requested.target);
+    if (surface) {
+        const auto raster = viewport(requested);
+        if (!surface->forward_input || !raster || !m_displayed ||
+            !m_displayed(requested, position, *raster))
+            return std::nullopt;
+    } else if (m_input_blocked && m_input_blocked()) {
         return std::nullopt;
+    }
     const auto view =
         [&](const core::StageOutputSnapshot& output) -> std::optional<core::StageViewOverride> {
         if (!animates_view(output))
@@ -63,7 +73,8 @@ StageControllerOutputSource::pick(const core::StageSnapshot& snapshot,
         return lens ? displayed_view(output, {lens->projection, lens->world}, samples)
                     : std::nullopt;
     };
-    auto hit = m_stages.pick_logical(snapshot, samples, view, position);
+    auto hit =
+        m_stages.pick_logical(snapshot, samples, view, position, surface ? &requested : nullptr);
     return hit ? std::optional{Hit{hit->stage, hit->output, std::move(hit->hit)}} : std::nullopt;
 }
 

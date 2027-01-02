@@ -136,6 +136,9 @@ public:
     [[nodiscard]] bool view_valid() const noexcept;
     [[nodiscard]] const core::CameraFeedView& view() const noexcept;
     [[nodiscard]] core::CameraFeedMapping current_mapping() noexcept;
+    [[nodiscard]] std::optional<RenderSurfaceExtent> active_extent() const noexcept;
+    // Whether the bound port asks to forward input. Such a display can take focus.
+    [[nodiscard]] bool forwards_input() const noexcept { return m_forwards_input; }
 
 protected:
     void OnRender() override;
@@ -149,10 +152,11 @@ private:
     void update_placeholder();
 
     bool m_admitted = false;
-    std::vector<std::string> m_declared_ports;
+    std::vector<core::LayoutFeedPortDefinition> m_declared_ports;
     std::map<std::string, CameraFeedBinding, std::less<>> m_bindings;
     std::string m_port;
     bool m_port_declared = false;
+    bool m_forwards_input = false;
     bool m_view_valid = true;
     core::CameraFeedView m_view;
     std::optional<CameraFeedBinding> m_active_binding;

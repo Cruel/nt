@@ -99,6 +99,23 @@ bool admits_input(const core::StageSnapshot& snapshot, const core::MountedStage&
     });
 }
 
+bool admits_surface(const core::StageSnapshot& snapshot, const core::StageSurfaceEndpoint& endpoint)
+{
+    return std::ranges::any_of(snapshot.outputs, [&](const auto& output) {
+        const auto* surface = std::get_if<core::SurfaceOutput>(&output.target);
+        return output.stage == endpoint.stage && surface && surface->forward_input &&
+               surface->surface == endpoint.surface;
+    });
+}
+
+// Input from a display belongs to that display's producer alone, whatever its viewports admit.
+bool admits_input(const core::StageSnapshot& snapshot, const core::MountedStage& stage,
+                  const std::optional<core::StageSurfaceEndpoint>& display)
+{
+    return display ? stage.key == display->stage && admits_surface(snapshot, *display)
+                   : admits_input(snapshot, stage);
+}
+
 std::string lua_number(float value)
 {
     if (!std::isfinite(value))
@@ -418,7 +435,7 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
         const auto augmented =
             compose_transients(std::make_shared<const core::StageSnapshot>(snapshot));
         const bool target_live = std::ranges::any_of(augmented->stages, [&](const auto& stage) {
-            return admits_input(snapshot, stage) &&
+            return admits_input(snapshot, stage, m_capture->display) &&
                    std::ranges::any_of(stage.nodes, [&](const auto& node) {
                        return node.occurrence == m_capture->target;
                    });
@@ -635,6 +652,25 @@ void StageControllerHost::clear_input(bool gameplay_only) noexcept
     }
 }
 
+void StageControllerHost::focus_display(std::optional<core::StageSurfaceEndpoint> display)
+{
+    if (m_focused_display == display)
+        return;
+    m_focused_display = std::move(display);
+    for (auto& [_, occurrence] : m_occurrences)
+        occurrence.context->clear_held();
+}
+
+void StageControllerHost::leave_display() noexcept
+{
+    if (m_capture && m_capture->display)
+        m_capture.reset();
+    for (auto& [_, occurrence] : m_occurrences) {
+        occurrence.context->set_pointer(std::nullopt);
+        occurrence.context->set_pointer_target(std::nullopt);
+    }
+}
+
 core::StagePointerLockState StageControllerHost::pointer_lock_state() const noexcept
 {
     using State = core::StagePointerLockState;
@@ -828,10 +864,11 @@ StageControllerHost::cursor(const core::StageSnapshot& base_snapshot, Vec2 norma
 }
 
 void StageControllerHost::update_pointer(const core::StageSnapshot& snapshot,
-                                         std::optional<Vec2> pointer, bool gameplay_paused)
+                                         std::optional<Vec2> pointer, bool gameplay_paused,
+                                         const std::optional<core::StageSurfaceEndpoint>& display)
 {
     for (const auto& stage : snapshot.stages) {
-        const bool admitted = admits_input(snapshot, stage);
+        const bool admitted = admits_input(snapshot, stage, display);
         for (const auto& node : stage.nodes) {
             const auto found = m_occurrences.find(node.occurrence);
             if (found == m_occurrences.end())
@@ -852,7 +889,7 @@ void StageControllerHost::update_analog(const core::StageSnapshot& snapshot,
                                         bool gameplay_paused) noexcept
 {
     for (const auto& stage : snapshot.stages) {
-        const bool admitted = admits_input(snapshot, stage);
+        const bool admitted = admits_input(snapshot, stage, m_focused_display);
         for (const auto& node : stage.nodes) {
             const auto found = m_occurrences.find(node.occurrence);
             if (found == m_occurrences.end())
@@ -996,7 +1033,7 @@ StageControllerHost::route_key(const core::StageSnapshot& snapshot, core::StageC
     // Stage stack is bottom-to-top and nodes are parent-first. Reverse both
     // traversals so inner controllers and top overlays have first refusal.
     for (auto stage = snapshot.stages.rbegin(); stage != snapshot.stages.rend(); ++stage) {
-        const bool admitted = admits_input(snapshot, *stage);
+        const bool admitted = admits_input(snapshot, *stage, m_focused_display);
         for (auto node = stage->nodes.rbegin(); node != stage->nodes.rend(); ++node) {
             const auto found = m_occurrences.find(node->occurrence);
             if (found == m_occurrences.end())
@@ -1030,7 +1067,7 @@ StageControllerHost::route_key(const core::StageSnapshot& snapshot, core::StageC
             break;
         }
     }
-    if ((snapshot.activity || m_preview_activity) && !escape)
+    if ((snapshot.activity || m_preview_activity || m_focused_display) && !escape)
         result.consumed = true;
     return result;
 }
@@ -1046,7 +1083,7 @@ StageControllerHost::route_action(const core::StageSnapshot& snapshot, std::stri
         return result;
     std::vector<const core::MountedStageNode*> recipients;
     for (auto stage = snapshot.stages.rbegin(); stage != snapshot.stages.rend(); ++stage) {
-        const bool admitted = admits_input(snapshot, *stage);
+        const bool admitted = admits_input(snapshot, *stage, m_focused_display);
         for (auto node = stage->nodes.rbegin(); node != stage->nodes.rend(); ++node) {
             const auto found = m_occurrences.find(node->occurrence);
             if (found == m_occurrences.end())
@@ -1149,8 +1186,11 @@ StageControllerFrameResult StageControllerHost::route_pointer(
                                : std::nullopt;
     const auto& snapshot = augmented ? *augmented : base_snapshot;
     StageControllerFrameResult result;
+    const auto display = event.display ? std::optional{event.display->endpoint} : std::nullopt;
+    // A display keeps its input even when nothing inside the image takes it.
     result.consumed =
-        (snapshot.activity.has_value() || m_preview_activity.has_value()) && event.admitted;
+        (snapshot.activity.has_value() || m_preview_activity.has_value() || display.has_value()) &&
+        event.admitted;
     if (!event.admitted || event.kind == WorldPointerEventKind::Cancel) {
         clear_input();
         return result;
@@ -1159,7 +1199,7 @@ StageControllerFrameResult StageControllerHost::route_pointer(
                        event.kind == WorldPointerEventKind::TouchMove ||
                        event.kind == WorldPointerEventKind::TouchUp;
     if (!touch)
-        update_pointer(snapshot, event.reference_position, gameplay_paused);
+        update_pointer(snapshot, event.reference_position, gameplay_paused, display);
     const bool down = event.kind == WorldPointerEventKind::MouseDown ||
                       event.kind == WorldPointerEventKind::TouchDown;
     const bool up = event.kind == WorldPointerEventKind::MouseUp ||
@@ -1184,6 +1224,9 @@ StageControllerFrameResult StageControllerHost::route_pointer(
                       ",secondary=" + (event.secondary ? "true" : "false") +
                       ",touch=" + (touch ? "true" : "false") + ",locked=false" +
                       ",node=__nt_controller_ctx:pointer_target()";
+        if (event.display)
+            result += ",output=" + lua_literal(display->surface.text()) +
+                      ",inside=" + (event.display->inside ? "true" : "false");
         if (wheel)
             result += ",delta_x=" + lua_number(event.wheel_delta.x) +
                       ",delta_y=" + lua_number(event.wheel_delta.y);
@@ -1201,7 +1244,8 @@ StageControllerFrameResult StageControllerHost::route_pointer(
     };
     auto samples = base;
     if (m_capture) {
-        if (m_capture->pointer_id != event.pointer_id || m_capture->touch != touch) {
+        if (m_capture->pointer_id != event.pointer_id || m_capture->touch != touch ||
+            m_capture->display != display) {
             result.consumed = true;
             return result;
         }
@@ -1211,7 +1255,7 @@ StageControllerFrameResult StageControllerHost::route_pointer(
             return result;
         }
         for (const auto& stage : snapshot.stages) {
-            if (!admits_input(snapshot, stage))
+            if (!admits_input(snapshot, stage, display))
                 continue;
             const auto target = std::ranges::find_if(
                 stage.nodes, [&](const auto& node) { return node.occurrence == capture.target; });
@@ -1239,11 +1283,10 @@ StageControllerFrameResult StageControllerHost::route_pointer(
         return result;
     }
     if (!hit) {
-        result.consumed = snapshot.activity.has_value() || m_preview_activity.has_value();
         return result;
     }
     for (const auto& stage : snapshot.stages) {
-        if (!admits_input(snapshot, stage))
+        if (!admits_input(snapshot, stage, display))
             continue;
         auto target = std::ranges::find_if(
             stage.nodes, [&](const auto& node) { return node.occurrence == hit->node; });
@@ -1272,7 +1315,8 @@ StageControllerFrameResult StageControllerHost::route_pointer(
                 if (result.terminal() || consumed.value_or(false) || requested_capture) {
                     if (requested_capture && !result.terminal())
                         m_capture = PointerCapture{node->occurrence, hit->node, hit->region,
-                                                   event.pointer_id, touch,     event.primary};
+                                                   event.pointer_id, touch,     event.primary,
+                                                   display};
                     result.consumed = true;
                     return result;
                 }

@@ -89,7 +89,9 @@ transform or lens change moves the Node, so every output that uses that Camera s
 - To show a camera feed on a Node, give the Stage an output with
   `target: {kind: surface, surface: <id>}` and set `visualOutput: {surface: <id>}` (instead of
   `visual`) or `mesh.output` (instead of a texture or Material). List the showing Node in the
-  target's `exclude`, or the feed is rejected as feedback. Feeds are display-only.
+  target's `exclude`, or the feed is rejected as feedback. These feeds are display-only.
+  Only a custom screen Layout's `<nt-camera-feed>` can forward input: set `forwardInput: true` on both the
+  Surface target and the Layout's `contract.feeds` port.
   Add `mount: <slotId>` to show the output of another Stage mounted in the same Room, Session or
   Scene. Every Room that mounts the showing Stage must then provide that slot and output.
 - `audioSource` gives a Node its own sound, beside any drawable, and `audioListener` on the Stage chooses who hears it.

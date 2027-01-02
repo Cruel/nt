@@ -205,6 +205,24 @@ function SurfaceOutputFields({
           onCommit={(next) => onChange(next === 1 ? unsized : { ...unsized, scale: next })}
         />
       )}
+      <label className="flex items-center justify-between gap-2">
+        <span
+          className="text-[11px] text-muted-foreground"
+          title={t('stageInspector.outputs.forwardInputHint')}
+        >
+          {t('stageInspector.outputs.forwardInput')}
+        </span>
+        <input
+          type="checkbox"
+          aria-label={t('stageInspector.outputs.forwardInputAria', label)}
+          checked={target.forwardInput ?? false}
+          disabled={disabled}
+          onChange={(event) => {
+            const { forwardInput: _old, ...rest } = target;
+            onChange(event.currentTarget.checked ? { ...rest, forwardInput: true } : rest);
+          }}
+        />
+      </label>
       <div className="space-y-1">
         <span className="text-[11px] text-muted-foreground">
           {t('stageInspector.outputs.exclude')}

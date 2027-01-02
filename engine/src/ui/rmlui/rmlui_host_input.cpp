@@ -164,6 +164,81 @@ bool RmlUiHost::dispatch_transformed_event(const SDL_Event& event,
     return consumed;
 }
 
+RmlUiHost::ScreenHit
+RmlUiHost::topmost_element(Vec2 reference_point,
+                           const VisibleDocumentPredicate& has_visible_document)
+{
+    const PresentationTransform transform{m_presentation};
+    for (auto it = m_contexts.rbegin(); it != m_contexts.rend(); ++it) {
+        bool debugger_active = false;
+#if NOVELTEA_ENABLE_DEVTOOLS
+        debugger_active = it->context == m_debugger_host_context && debugger_snapshot().visible;
+#endif
+        if (!it->context || it->input_suspended || is_layout_surface_context(it->key) ||
+            it->key.input == core::LayoutInputMode::None ||
+            (!debugger_active && has_visible_document && !has_visible_document(it->context)))
+            continue;
+        const Vec2 point = transform.reference_to_context_logical(reference_point, it->metrics);
+        auto* element = it->context->GetElementAtPoint({point.x, point.y});
+        const bool hit = element && element != it->context->GetRootElement();
+        if (stops_lower_presentation_input(it->key.input, hit))
+            return {it->context, hit ? element : nullptr, point};
+    }
+    return {};
+}
+
+std::optional<Vec2> RmlUiHost::event_reference_point(const SDL_Event& event) const
+{
+    const PresentationTransform transform{m_presentation};
+    Vec2 host{};
+    switch (event.type) {
+    case SDL_EVENT_MOUSE_MOTION:
+        host = {event.motion.x, event.motion.y};
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        host = {event.button.x, event.button.y};
+        break;
+    case SDL_EVENT_MOUSE_WHEEL:
+        host = {event.wheel.mouse_x, event.wheel.mouse_y};
+        break;
+    case SDL_EVENT_FINGER_DOWN:
+    case SDL_EVENT_FINGER_UP:
+    case SDL_EVENT_FINGER_MOTION:
+    case SDL_EVENT_FINGER_CANCELED:
+        host =
+            transform.normalized_host_surface_to_host_logical({event.tfinger.x, event.tfinger.y});
+        break;
+    default:
+        return std::nullopt;
+    }
+    const auto normalized = transform.host_logical_to_normalized_game_viewport(host);
+    return normalized ? std::optional{transform.normalized_game_viewport_to_reference(*normalized)}
+                      : std::nullopt;
+}
+
+std::optional<Vec2> RmlUiHost::context_to_reference(const Rml::Context* context, Vec2 point) const
+{
+    const auto record = std::ranges::find(m_contexts, context, &ContextRecord::context);
+    if (record == m_contexts.end())
+        return std::nullopt;
+    const auto dimensions = context->GetDimensions();
+    if (!(point.x >= 0 && point.y >= 0 && point.x < static_cast<float>(dimensions.x) &&
+          point.y < static_cast<float>(dimensions.y)))
+        return std::nullopt;
+    const auto& scale = record->metrics.context_to_reference_scale;
+    return Vec2{point.x * scale.x, point.y * scale.y};
+}
+
+std::optional<Vec2> RmlUiHost::reference_to_context(const Rml::Context* context, Vec2 point) const
+{
+    const auto record = std::ranges::find(m_contexts, context, &ContextRecord::context);
+    return context && record != m_contexts.end()
+               ? std::optional{PresentationTransform{m_presentation}.reference_to_context_logical(
+                     point, record->metrics)}
+               : std::nullopt;
+}
+
 bool RmlUiHost::process_event_in_context(Rml::Context* context, const SDL_Event& event)
 {
     if (!context)

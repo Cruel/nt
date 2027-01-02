@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
+import { lowerLayoutContractForWire } from '../../shared/layout-contract-lowering';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { emptyMaterialApplication } from '../../shared/project-schema/authoring-material-applications';
 import {
@@ -518,7 +519,7 @@ describe('authoring layouts schema', () => {
         contract: {
           inputs: {},
           signals: {},
-          feeds: { evidence_cam: {} },
+          feeds: { evidence_cam: { forwardInput: true }, backdrop: {} },
         },
         rml: {
           sourceMode: 'inline',
@@ -530,6 +531,11 @@ describe('authoring layouts schema', () => {
       },
     };
     expect(validateLayoutData(project, 'viewer', project.layouts.viewer)).toEqual([]);
+    // A port that does not ask for input is display only, and the runtime always sees which.
+    expect(lowerLayoutContractForWire(project.layouts.viewer.data.contract).feeds).toEqual([
+      { id: 'backdrop', forwardInput: false },
+      { id: 'evidence_cam', forwardInput: true },
+    ]);
 
     // Undeclared literal port, bad fit, out-of-bounds crop, and WorldOverlay target fail.
     const badMarkup = validateLayoutData(project, 'viewer', {

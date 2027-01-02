@@ -4120,8 +4120,9 @@ std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std
                           pointer_child(path, "id"));
             return std::nullopt;
         }
-        if (!decoder.object(*target_value, tp,
-                            {"kind", "surface", "scale", "width", "height", "exclude"}))
+        if (!decoder.object(
+                *target_value, tp,
+                {"kind", "surface", "scale", "width", "height", "exclude", "forwardInput"}))
             return std::nullopt;
         const auto* surface_value = decoder.member(*target_value, "surface", tp);
         auto surface = surface_value ? decoder.id<RenderSurfaceId>(*surface_value,
@@ -4156,6 +4157,7 @@ std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std
                                                         return node_address(decoder, item, p);
                                                     }))
                 result.exclude = std::move(*nodes);
+        result.forward_input = boolean_field(decoder, *target_value, tp, "forwardInput", false);
         return StageOutput{std::move(*address), std::move(result), std::move(postprocess), pipeline,
                            bloom};
     }

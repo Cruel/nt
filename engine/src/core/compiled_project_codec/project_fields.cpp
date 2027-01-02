@@ -2820,15 +2820,20 @@ std::optional<LayoutResource> decode_layout(Decoder& decoder, const jsoncons::js
                 *feeds_value, pointer_child(contract_pointer, "feeds"),
                 [&](const jsoncons::json& item,
                     const std::string& item_pointer) -> std::optional<LayoutFeedPortDefinition> {
-                    if (!decoder.object(item, item_pointer, {"id"}))
+                    if (!decoder.object(item, item_pointer, {"forwardInput", "id"}))
                         return std::nullopt;
+                    const auto* forward_value = decoder.member(item, "forwardInput", item_pointer);
+                    const auto forward =
+                        forward_value ? decoder.boolean(*forward_value,
+                                                        pointer_child(item_pointer, "forwardInput"))
+                                      : std::nullopt;
                     const auto* id_value = decoder.member(item, "id", item_pointer);
                     auto port_id = id_value ? decoder.id<LayoutSignalId>(
                                                   *id_value, pointer_child(item_pointer, "id"))
                                             : std::nullopt;
-                    if (!port_id)
+                    if (!port_id || !forward)
                         return std::nullopt;
-                    return LayoutFeedPortDefinition{port_id->text()};
+                    return LayoutFeedPortDefinition{port_id->text(), *forward};
                 });
             if (feeds) {
                 Diagnostics feed_diagnostics;

@@ -801,7 +801,9 @@ the caller's Stage. `engine/src/core/stage_output_view.cpp` has the projection,
   `StageTransitionBackend::logical_view()` must follow the same order as `compose()`.
 - `pick_at()` runs the [Picking](#picking) rules over that state with the rasters already admitted. A hit counts
   only when the selected output is the one that takes input at that point. A Layout that blocks gameplay input
-  blocks it; individual elements of other Layouts do not. Brief Sprite-only animation, such as a Gesture or a
+  blocks it; individual elements of other Layouts do not. A Surface output hits only while an admitted,
+  unobstructed display shows that exact pixel (`RuntimeUI::camera_feed_exposes()`), and it uses the same
+  [Picking](#picking) rules as that display's pointer. Brief Sprite-only animation, such as a Gesture or a
   slide, does not move its regions here.
 
 The Editor draws the Colliders of selected Nodes as edit-only
@@ -882,16 +884,18 @@ Material), or cut themselves out with `compositing.mask.output`.
 - **Source mount:** without `mount`, the output belongs to the consumer's own Stage mount. `mount` names a
   Stage Mount Slot of the same Room, Session or Scene, never a Stage. Surfaces inside a mounted
   Composition's private Nodes have no address.
-- **Exclusions:** `exclude` lists Node addresses whose subtrees this output does not draw. Other outputs,
-  saved visibility and picking are unaffected. Viewport outputs have no exclusions.
+- **Exclusions:** `exclude` lists Node addresses whose subtrees this output neither draws nor picks. Other
+  outputs and saved visibility are unaffected. Viewport outputs have no exclusions.
 - **Order:** producers run before their consumers, then viewports in authored order. The order is computed
   after exclusions, counts hidden Nodes and covers every mount in the snapshot. Missing or duplicate
   producers, self-feedback and longer cycles are errors (`spatial.surface_*`,
   `spatial.missing_surface_producer`, `spatial.duplicate_surface_producer`).
 - **Reuse:** `StageSurfaceLeases` keeps an image for its mount occurrence, surface and size. A resize,
   camera cut, remount or changed source needs a new image before publication.
-- **Input:** feeds are display-only. A consumer may have an ordinary Input Region, but a hit on it is never
-  passed on to the feed's camera.
+- **Input:** feeds are display-only unless the Surface target sets `forwardInput` and a custom screen Layout's
+  feed port does too ([Forwarded input](../ui/LAYOUT_MOUNTS.md#forwarded-input)). A forwarding output collects
+  Input Regions for its displays but never joins viewport picking. Canvas and World consumers stay
+  display-only: a hit on their own Input Region is never passed on to the feed's camera.
 - **Sound:** a feed never supplies the Stage's Audio Listener. See
   [Stereo position](../runtime/AUDIO_PLAYBACK.md#stereo-position) for `audioListener`, which must name a Node
   the Stage itself owns.

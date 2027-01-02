@@ -490,8 +490,10 @@ Json layout_contract(const Json& source)
     Json feeds = Json::array();
     if (const auto raw_feeds = optional(source, "feeds");
         !raw_feeds.is_null() && raw_feeds.is_object()) {
-        for (const auto& [id, _] : raw_feeds.object_range())
-            feeds.push_back(Json::object({{"id", id}}));
+        for (const auto& [id, port] : raw_feeds.object_range())
+            feeds.push_back(Json::object(
+                {{"id", id},
+                 {"forwardInput", core::json_access::value_or(port, "forwardInput", false)}}));
     }
     return Json::object(
         {{"inputs", inputs},

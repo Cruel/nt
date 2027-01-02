@@ -63,9 +63,56 @@ struct RuntimeUiLayoutMountContext {
     std::optional<core::PersistableValue> hud_values = std::nullopt;
     bool hud_connected = false;
     std::optional<core::compiled::NormalizedRect> activity_bounds = std::nullopt;
-    std::vector<std::string> declared_feed_ports{};
+    std::vector<core::LayoutFeedPortDefinition> declared_feed_ports{};
     bool allow_camera_feeds = false;
     bool operator==(const RuntimeUiLayoutMountContext&) const = default;
+};
+
+// Why a camera feed takes input or stays a picture.
+enum class CameraFeedInputReason : std::uint8_t {
+    Admitted,
+    ConsumerDisplayOnly,
+    ProducerDisplayOnly,
+    Disconnected,
+    Blocked,
+    Masked,
+    InvalidTransform,
+    OutsideImage,
+};
+
+[[nodiscard]] constexpr std::string_view
+camera_feed_input_reason_name(CameraFeedInputReason reason) noexcept
+{
+    switch (reason) {
+    case CameraFeedInputReason::Admitted:
+        return "admitted";
+    case CameraFeedInputReason::ConsumerDisplayOnly:
+        return "consumer-display-only";
+    case CameraFeedInputReason::ProducerDisplayOnly:
+        return "producer-display-only";
+    case CameraFeedInputReason::Disconnected:
+        return "disconnected";
+    case CameraFeedInputReason::Blocked:
+        return "blocked";
+    case CameraFeedInputReason::Masked:
+        return "masked";
+    case CameraFeedInputReason::InvalidTransform:
+        return "invalid-transform";
+    case CameraFeedInputReason::OutsideImage:
+        return "outside-image";
+    }
+    return "unknown";
+}
+
+// The topmost feed under one pointer event. Only an event with a `producer` is delivered.
+struct RuntimeUiCameraFeedEvent {
+    // A display owns this event, delivered or not. Nothing else may act on it.
+    bool taken = false;
+    std::string port = {};
+    CameraFeedInputReason reason = CameraFeedInputReason::Admitted;
+    std::optional<core::StageSurfaceEndpoint> producer = std::nullopt;
+    Vec2 pixel{};
+    bool inside = true;
 };
 
 struct RuntimeUiEventResult {
@@ -78,6 +125,9 @@ struct RuntimeUiEventResult {
     std::vector<core::RuntimeInputMessage> runtime_inputs;
     std::vector<core::RuntimeShellCommand> shell_commands;
     std::vector<std::string> routed_layout_surface_documents = {};
+    std::optional<RuntimeUiCameraFeedEvent> camera_feed = std::nullopt;
+    // This key belongs to the Controllers behind the focused camera feed.
+    bool camera_feed_key = false;
 };
 
 // One connected Mount and its Controller's current values, borrowed for the call.

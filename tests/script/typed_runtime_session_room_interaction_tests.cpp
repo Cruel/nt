@@ -785,7 +785,7 @@ TEST_CASE("Camera feed bindings resolve Room aliases, share one continuous Stage
       "script":{"enabled":false,"namespace":null},"target":"default-ui",
       "lua":{"kind":"inline","text":""},"rcss":{"kind":"inline","text":""},
       "rml":{"kind":"inline","text":"<rml><body><nt-camera-feed port=\"closeup\"/></body></rml>"},
-      "contract":{"feeds":[{"id":"closeup"}],"inputs":[],"signals":[],"state":null,"hud":null}
+      "contract":{"feeds":[{"forwardInput":false,"id":"closeup"}],"inputs":[],"signals":[],"state":null,"hud":null}
     })json")
                                                        .value());
         document["stages"] = core::json_access::parse(R"([

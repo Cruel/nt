@@ -370,6 +370,33 @@ TEST_CASE("visible mounted Layout input policy is deterministic")
     CHECK(evaluation.governing_instance == normal_id.value());
 }
 
+TEST_CASE("A display's input passes its own Layout's block and no other", "[camera_feed]")
+{
+    FakeDocumentHost host;
+    noveltea::presentation::RuntimeLayoutManager manager;
+    manager.bind_document_host(&host);
+    const auto occurrence = noveltea::core::LayoutMountOccurrenceId::from_number(7);
+    auto viewer = custom_request("viewer", 1);
+    viewer.policy.input = noveltea::core::LayoutInputMode::BlockGameplay;
+    viewer.occurrence = occurrence;
+    auto blocker = custom_request("blocker", -10);
+    blocker.policy.input = noveltea::core::LayoutInputMode::BlockGameplay;
+    blocker.policy.visibility = noveltea::core::LayoutVisibility::Hidden;
+    const auto viewer_id = manager.mount(std::move(viewer));
+    const auto blocker_id = manager.mount(std::move(blocker));
+    REQUIRE(viewer_id);
+    REQUIRE(blocker_id);
+
+    CHECK(manager.admits_display_input(occurrence));
+    CHECK_FALSE(
+        manager.admits_display_input(noveltea::core::LayoutMountOccurrenceId::from_number(8)));
+    REQUIRE(manager.show(blocker_id.value()));
+    CHECK_FALSE(manager.admits_display_input(occurrence));
+    REQUIRE(manager.hide(blocker_id.value()));
+    REQUIRE(manager.hide(viewer_id.value()));
+    CHECK_FALSE(manager.admits_display_input(occurrence));
+}
+
 TEST_CASE("Escape dismissal respects topmost ordering and modal shielding")
 {
     FakeDocumentHost host;

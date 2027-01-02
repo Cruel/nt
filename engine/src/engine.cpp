@@ -466,6 +466,11 @@ Engine::Impl::Impl()
           [this] {
               return m_game_host.runtime_layouts().evaluate_input_policy().gameplay ==
                      presentation::GameplayInputDisposition::BlockedByLayout;
+          },
+          [this](const core::StageOutputSnapshot& output, Vec2 pixel, Rect) {
+              const auto* surface = std::get_if<core::SurfaceOutput>(&output.target);
+              return surface &&
+                     m_runtime_ui.camera_feed_exposes({output.stage, surface->surface}, pixel);
           }),
       m_audio(make_miniaudio_backend()),
       m_screenshot_service(m_renderer, *m_job_execution.executor),
@@ -2614,6 +2619,8 @@ bool Engine::Impl::initialize(const PlatformConfig& config, const EngineConfig& 
 #endif
         m_game_host.runtime_layouts().bind_document_host(&m_layout_realizer);
         m_runtime_ui.set_stage_image_host(&m_renderer.render_host());
+        m_runtime_ui.set_camera_feed_input_admission(
+            [this](const auto& producer) { return camera_feed_input_reason(producer); });
         m_runtime_ui.bind_layout_gameplay_admission([this]() {
             return m_game_host.runtime_layouts().evaluate_input_policy().gameplay ==
                    presentation::GameplayInputDisposition::Eligible;
@@ -3848,6 +3855,38 @@ void Engine::Impl::sync_pointer_lock()
     m_runtime_ui.set_cursor_suspended(acquired);
 }
 
+namespace {
+std::optional<WorldPointerEventKind> world_pointer_kind(host::NormalizedHostEventKind kind)
+{
+    switch (kind) {
+    case host::NormalizedHostEventKind::MouseMotion:
+        return WorldPointerEventKind::MouseMove;
+    case host::NormalizedHostEventKind::MouseButtonDown:
+        return WorldPointerEventKind::MouseDown;
+    case host::NormalizedHostEventKind::MouseButtonUp:
+        return WorldPointerEventKind::MouseUp;
+    case host::NormalizedHostEventKind::MouseWheel:
+        return WorldPointerEventKind::MouseWheel;
+    case host::NormalizedHostEventKind::TouchDown:
+        return WorldPointerEventKind::TouchDown;
+    case host::NormalizedHostEventKind::TouchMotion:
+        return WorldPointerEventKind::TouchMove;
+    case host::NormalizedHostEventKind::TouchUp:
+        return WorldPointerEventKind::TouchUp;
+    case host::NormalizedHostEventKind::TouchCanceled:
+    case host::NormalizedHostEventKind::PointerLeft:
+    case host::NormalizedHostEventKind::FocusLost:
+    case host::NormalizedHostEventKind::WindowMinimized:
+    case host::NormalizedHostEventKind::EnteredBackground:
+    case host::NormalizedHostEventKind::WindowResized:
+    case host::NormalizedHostEventKind::QuitRequested:
+        return WorldPointerEventKind::Cancel;
+    default:
+        return std::nullopt;
+    }
+}
+} // namespace
+
 void Engine::Impl::route_locked_pointer(const host::NormalizedHostEvent& event,
                                         bool gameplay_paused)
 {
@@ -3974,6 +4013,7 @@ void Engine::Impl::handle_events()
             break;
         }
         sync_layout_surface_eligibility();
+        std::optional<RuntimeUiCameraFeedEvent> camera_feed;
         auto routed = m_input_router.route(
             normalized,
             {
@@ -3994,6 +4034,8 @@ void Engine::Impl::handle_events()
                 .pointer_locked = m_pointer_locked,
                 .panel_has_focus = m_runtime_ui.has_layout_surface_focus(),
                 .panel_capture_pointer = m_runtime_ui.layout_surface_capture_pointer(),
+                .display_has_input = m_runtime_ui.focused_camera_feed().has_value() ||
+                                     m_runtime_ui.camera_feed_capture_pointer().has_value(),
             },
             {.debug =
                  [this, &event] {
@@ -4002,8 +4044,9 @@ void Engine::Impl::handle_events()
                              m_debug_ui.process_event(event, m_platform.surface()).consumed};
                  },
              .runtime_ui =
-                 [this, &event] {
+                 [this, &event, &camera_feed] {
                      auto processed = m_runtime_ui.process_event(event);
+                     camera_feed = std::move(processed.camera_feed);
                      return host::RuntimeUiInputResult{
                          .consumed = processed.consumed,
                          .wants_pointer = processed.wants_pointer,
@@ -4013,12 +4056,16 @@ void Engine::Impl::handle_events()
                              m_runtime_ui.last_event_active_text_pointer_target(),
                          .panel_consumed_key = processed.panel_consumed_key,
                          .focus_handoff = processed.focus_handoff,
+                         .display_pointer = camera_feed && camera_feed->taken,
+                         .display_key = processed.camera_feed_key,
                          .runtime_inputs = std::move(processed.runtime_inputs),
                          .shell_commands = std::move(processed.shell_commands)};
                  }});
 
         if (routed.canceled_touch)
             cancel_routed_touch(*routed.canceled_touch);
+        sync_camera_feed_input();
+        const bool display_pointer = camera_feed && camera_feed->taken;
         if (routed.release_pointer_lock)
             end_pointer_lock(core::StagePointerLockReason::Escape);
         dispatch_input_actions(routed.input_actions);
@@ -4052,6 +4099,7 @@ void Engine::Impl::handle_events()
                     if constexpr (std::is_same_v<T, host::RequestQuitHostAction>) {
                         m_platform.request_quit();
                     } else if constexpr (std::is_same_v<T, host::SuspendHostAction>) {
+                        m_runtime_ui.cancel_camera_feed_input(true);
                         m_runtime_ui.cancel_layout_surface_interaction(true, false);
                         if (m_game_host.suspend_host())
                             m_audio.pause();
@@ -4137,17 +4185,24 @@ void Engine::Impl::handle_events()
         const bool focused_controller_input_admitted =
             focused_controller_playing && !presentation_pointer_consumed &&
             routed.route_diagnostics.controller_input_admitted;
-        if (focused_preview_active || presentation_pointer_consumed ||
-            routed.debug_result.consumed || routed.runtime_ui_result.consumed ||
-            controller_ui_capture ||
-            (routed.route_diagnostics.gameplay_event &&
-             !routed.route_diagnostics.controller_input_admitted &&
-             routed.route_diagnostics.block_reason !=
-                 host::HostGameplayInputBlockReason::SemanticAction) ||
-            normalized.kind == host::NormalizedHostEventKind::FocusLost ||
-            normalized.kind == host::NormalizedHostEventKind::WindowMinimized ||
-            normalized.kind == host::NormalizedHostEventKind::EnteredBackground ||
-            normalized.kind == host::NormalizedHostEventKind::QuitRequested) {
+        // The page around a focused display also sees the mouse. That must not drop held keys.
+        const bool keeps_display_keys = m_focused_display && routed.pointer_update &&
+                                        routed.pointer_update->valid &&
+                                        routed.runtime_ui_result.consumed;
+        if (display_pointer || keeps_display_keys) {
+            if (routed.clear_analog_input)
+                m_game_host.clear_stage_controller_analog();
+        } else if (focused_preview_active || presentation_pointer_consumed ||
+                   routed.debug_result.consumed || routed.runtime_ui_result.consumed ||
+                   controller_ui_capture ||
+                   (routed.route_diagnostics.gameplay_event &&
+                    !routed.route_diagnostics.controller_input_admitted &&
+                    routed.route_diagnostics.block_reason !=
+                        host::HostGameplayInputBlockReason::SemanticAction) ||
+                   normalized.kind == host::NormalizedHostEventKind::FocusLost ||
+                   normalized.kind == host::NormalizedHostEventKind::WindowMinimized ||
+                   normalized.kind == host::NormalizedHostEventKind::EnteredBackground ||
+                   normalized.kind == host::NormalizedHostEventKind::QuitRequested) {
             m_game_host.clear_stage_controller_input();
         } else {
             if (routed.clear_analog_input)
@@ -4228,42 +4283,14 @@ void Engine::Impl::handle_events()
             m_stage_hotspots.cancel();
             m_runtime_ui.cancel_layout_surface_pointer();
             sync_world_hotspot_cursor();
+        } else if (display_pointer) {
+            // Nothing behind the display may hover, press or finish an older press.
+            m_stage_hotspots.cancel();
+            m_runtime_ui.cancel_layout_surface_pointer();
+            route_camera_feed_pointer(normalized, *camera_feed, controller_pause);
+            sync_world_hotspot_cursor();
         } else {
-            std::optional<WorldPointerEventKind> world_kind;
-            switch (normalized.kind) {
-            case host::NormalizedHostEventKind::MouseMotion:
-                world_kind = WorldPointerEventKind::MouseMove;
-                break;
-            case host::NormalizedHostEventKind::MouseButtonDown:
-                world_kind = WorldPointerEventKind::MouseDown;
-                break;
-            case host::NormalizedHostEventKind::MouseButtonUp:
-                world_kind = WorldPointerEventKind::MouseUp;
-                break;
-            case host::NormalizedHostEventKind::MouseWheel:
-                world_kind = WorldPointerEventKind::MouseWheel;
-                break;
-            case host::NormalizedHostEventKind::TouchDown:
-                world_kind = WorldPointerEventKind::TouchDown;
-                break;
-            case host::NormalizedHostEventKind::TouchMotion:
-                world_kind = WorldPointerEventKind::TouchMove;
-                break;
-            case host::NormalizedHostEventKind::TouchUp:
-                world_kind = WorldPointerEventKind::TouchUp;
-                break;
-            case host::NormalizedHostEventKind::TouchCanceled:
-            case host::NormalizedHostEventKind::PointerLeft:
-            case host::NormalizedHostEventKind::FocusLost:
-            case host::NormalizedHostEventKind::WindowMinimized:
-            case host::NormalizedHostEventKind::EnteredBackground:
-            case host::NormalizedHostEventKind::WindowResized:
-            case host::NormalizedHostEventKind::QuitRequested:
-                world_kind = WorldPointerEventKind::Cancel;
-                break;
-            default:
-                break;
-            }
+            auto world_kind = world_pointer_kind(normalized.kind);
             if (focused_room_preview && !focused_controller_playing && world_kind &&
                 *world_kind != WorldPointerEventKind::MouseMove &&
                 *world_kind != WorldPointerEventKind::Cancel)
@@ -4524,6 +4551,10 @@ void Engine::Impl::handle_events()
             }
         }
 #if NOVELTEA_ENABLE_DEVTOOLS
+        if (camera_feed && !camera_feed->port.empty()) {
+            spatial_trace.camera_feed_port = camera_feed->port;
+            spatial_trace.camera_feed_reason = camera_feed_input_reason_name(camera_feed->reason);
+        }
         append_input_trace(normalized, routed, world_trace_result, spatial_trace);
 #endif
         if (!routed.diagnostics.empty()) {
@@ -5429,8 +5460,89 @@ void Engine::Impl::sync_layout_surface_eligibility()
     }
 }
 
+CameraFeedInputReason
+Engine::Impl::camera_feed_input_reason(const RuntimeUI::CameraFeedProducerIdentity& producer)
+{
+    using Reason = CameraFeedInputReason;
+    const auto& publication = m_game_host.runtime_publication();
+    if (!publication || !publication->stages)
+        return Reason::Disconnected;
+    const auto& outputs = publication->stages->outputs;
+    const auto output = std::ranges::find_if(outputs, [&](const auto& item) {
+        const auto* surface = std::get_if<core::SurfaceOutput>(&item.target);
+        return item.stage == producer.stage_mount && item.camera == producer.camera_occurrence &&
+               surface && surface->surface == producer.surface;
+    });
+    if (output == outputs.end())
+        return Reason::Disconnected;
+    if (!std::get<core::SurfaceOutput>(output->target).forward_input)
+        return Reason::ProducerDisplayOnly;
+    const auto mode = input_action_context().mode;
+    const bool admitted =
+        m_preview_running && m_platform.has_input_focus() && !m_pointer_locked &&
+        !m_debug_ui.is_visible() && mode != host::HostActionMode::Inactive &&
+        mode != host::HostActionMode::Shell && mode != host::HostActionMode::HiddenUi &&
+        !m_runtime_ui.gameplay_ui_hidden() && producer.layout_occurrence &&
+        m_game_host.runtime_layouts().admits_display_input(*producer.layout_occurrence) &&
+        !m_game_host.running_game()->session().controller_replay_active();
+    return admitted ? Reason::Admitted : Reason::Blocked;
+}
+
+void Engine::Impl::sync_camera_feed_input()
+{
+    m_runtime_ui.reconcile_camera_feed_input();
+    if (m_runtime_ui.take_camera_feed_exit())
+        m_game_host.leave_stage_display();
+    if (m_runtime_ui.camera_feed_capture_pointer() && !m_game_host.stage_display_capture_active())
+        m_runtime_ui.hold_camera_feed_press(false);
+    auto focused = m_runtime_ui.focused_camera_feed();
+    if (focused == m_focused_display)
+        return;
+    m_focused_display = focused;
+    dispatch_input_actions(m_input_router.clear_held_actions(true));
+    m_input_router.clear_analog_state();
+    m_game_host.focus_stage_display(std::move(focused));
+}
+
+void Engine::Impl::route_camera_feed_pointer(const host::NormalizedHostEvent& event,
+                                             const RuntimeUiCameraFeedEvent& feed,
+                                             bool gameplay_paused)
+{
+    const auto kind = world_pointer_kind(event.kind);
+    if (!feed.producer || !kind || *kind == WorldPointerEventKind::Cancel)
+        return;
+    const bool touch = *kind == WorldPointerEventKind::TouchDown ||
+                       *kind == WorldPointerEventKind::TouchMove ||
+                       *kind == WorldPointerEventKind::TouchUp;
+    const WorldPointerEvent pointer{.kind = *kind,
+                                    .host_position = event.host_position,
+                                    .reference_position = feed.pixel,
+                                    .pointer_id = touch ? event.touch_id : 0,
+                                    .primary = touch || event.mouse_button == SDL_BUTTON_LEFT,
+                                    .admitted = true,
+                                    .secondary = !touch && event.mouse_button == SDL_BUTTON_RIGHT,
+                                    .wheel_delta = {event.wheel_x, event.wheel_y},
+                                    .button = touch ? std::uint8_t{1} : event.mouse_button,
+                                    .display = WorldPointerDisplay{*feed.producer, feed.inside}};
+    const auto hit = feed.inside ? m_stage_presentation.pick_surface(
+                                       feed.producer->stage, feed.producer->surface, feed.pixel)
+                                 : std::nullopt;
+    const auto* frame = m_stage_presentation.frame();
+    const auto motion = m_stage_presentation.controller_motion_sample();
+    const auto logical = controller_logical_samples();
+    (void)m_game_host.route_stage_controller_pointer(pointer, hit, gameplay_paused,
+                                                     logical ? &*logical
+                                                     : frame ? &frame->ambient_samples.eval
+                                                             : nullptr,
+                                                     motion ? &*motion : nullptr);
+    m_runtime_ui.hold_camera_feed_press(m_game_host.stage_display_capture_active());
+    if (!feed.inside && !m_game_host.stage_display_capture_active())
+        m_game_host.leave_stage_display();
+}
+
 void Engine::Impl::settle_layout_surface_pointer()
 {
+    sync_camera_feed_input();
     if (focused_stage_edit_active()) {
         m_runtime_ui.cancel_layout_surface_interaction(true, false);
         return;

@@ -36,6 +36,7 @@
 #include <RmlUi/Core/Variant.h>
 #include <sol/sol.hpp>
 #include "ui/rmlui/active_text_presenter.hpp"
+#include "ui/rmlui/rmlui_camera_feed_input.hpp"
 #include "ui/rmlui/rmlui_document_registry.hpp"
 #include "ui/rmlui/rmlui_file_interface.hpp"
 #include "ui/rmlui/rmlui_custom_components.hpp"
@@ -914,6 +915,67 @@ struct RuntimeUI::State {
     void refresh_layout_camera_feeds(const std::string& id);
     void retire_layout_camera_feeds(const std::string& id);
     void retire_all_camera_feeds();
+    struct CameraFeedDisplay {
+        std::string document_id;
+        std::uint64_t document_instance_id = 0;
+        std::string port;
+        Rml::ObserverPtr<Rml::Element> element;
+        CameraFeedProducerIdentity producer;
+    };
+    struct CameraFeedPress {
+        std::optional<CameraFeedDisplay> display; // Empty once cancelled.
+        std::uint64_t pointer_id = 0;
+        std::uint8_t button = 0;
+        bool touch = false;
+        bool captured = false;
+        [[nodiscard]] bool same_pointer(std::uint64_t id, bool is_touch) const noexcept
+        {
+            return pointer_id == id && touch == is_touch;
+        }
+    };
+    struct CameraFeedHit {
+        ui::rmlui::NtCameraFeedElement* feed = nullptr;
+        CameraFeedInputReason reason = CameraFeedInputReason::Disconnected;
+        std::optional<CameraFeedDisplay> display;
+        Vec2 pixel{};
+    };
+    CameraFeedInputAdmission camera_feed_admission;
+    std::optional<CameraFeedDisplay> camera_feed_hover;
+    // Presses that began on a display and wait for their release. At most one is captured, and it
+    // is the last. A cancelled press stays here so that its release is swallowed.
+    std::vector<CameraFeedPress> camera_feed_presses;
+    std::optional<CameraFeedDisplay> camera_feed_focus;
+    Rml::ObserverPtr<Rml::Element> camera_feed_prior_focus;
+    bool camera_feed_exited = false;
+    [[nodiscard]] bool has_visible_document(Rml::Context* context) const
+    {
+        return document_registry && document_registry->has_visible_document(context);
+    }
+    [[nodiscard]] std::pair<CameraFeedInputReason, std::optional<CameraFeedDisplay>>
+    camera_feed_display(ui::rmlui::NtCameraFeedElement& feed) const;
+    [[nodiscard]] ui::rmlui::NtCameraFeedElement*
+    resolve_camera_feed(const CameraFeedDisplay& display) const;
+    [[nodiscard]] CameraFeedHit camera_feed_at(Vec2 reference_point) const;
+    [[nodiscard]] CameraFeedPress* captured_camera_feed() noexcept
+    {
+        return !camera_feed_presses.empty() && camera_feed_presses.back().captured
+                   ? &camera_feed_presses.back()
+                   : nullptr;
+    }
+    void cancel_camera_feed_pointer();
+    void leave_camera_feed_hover();
+    void focus_camera_feed(ui::rmlui::NtCameraFeedElement& feed, const std::string& document_id);
+    void blur_camera_feed(bool restore_prior);
+    // Empty when RmlUi should see the event as usual.
+    [[nodiscard]] std::optional<RuntimeUiEventResult> route_camera_feed_key(const SDL_Event& event);
+    [[nodiscard]] bool camera_feed_input_active() const noexcept
+    {
+        return !camera_feed_tokens.empty() || camera_feed_hover || camera_feed_focus ||
+               !camera_feed_presses.empty();
+    }
+    [[nodiscard]] std::optional<RuntimeUiEventResult>
+    route_camera_feed_pointer(const SDL_Event& event,
+                              std::optional<RuntimeUiCameraFeedEvent>& hovered);
     // Live values by Mount occurrence, kept so a republished Mount does not flash its defaults.
     std::map<std::uint64_t, core::PersistableValue> live_huds;
     std::unordered_map<std::string, presentation::LayoutModalSuppression> modal_suppression;
@@ -3209,6 +3271,7 @@ void RuntimeUI::State::reconcile_layout_surface_state(bool restore_prior)
 
 void RuntimeUI::cancel_mouse_input()
 {
+    cancel_camera_feed_input(true);
     cancel_layout_surface_interaction(true, false);
     if (m_state && m_state->host)
         m_state->host->cancel_mouse_input();
@@ -3518,7 +3581,23 @@ RuntimeUiEventResult RuntimeUI::process_event(const SDL_Event& event)
     if (state.focused_layout_surface)
         state.reconcile_layout_surface_state(true);
 
+    std::optional<RuntimeUiCameraFeedEvent> hovered_feed;
+    if (state.camera_feed_input_active()) {
+        reconcile_camera_feed_input();
+        if (auto routed = state.route_camera_feed_pointer(event, hovered_feed)) {
+            m_last_event_consumed = routed->consumed;
+            routed->focus_handoff = state.last_event_focus_changed;
+            return std::move(*routed);
+        }
+        if (auto routed = state.route_camera_feed_key(event)) {
+            m_last_event_consumed = routed->consumed;
+            routed->focus_handoff = state.last_event_focus_changed;
+            return std::move(*routed);
+        }
+    }
+
     if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+        cancel_camera_feed_input(true);
         cancel_layout_surface_interaction(true, false);
     } else if (event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE) {
         cancel_layout_surface_pointer();
@@ -3610,6 +3689,16 @@ RuntimeUiEventResult RuntimeUI::process_event(const SDL_Event& event)
             if (state.focused_layout_surface)
                 state.blur_layout_surface_focus(!state.host->wants_keyboard_input());
         }
+    }
+    if (state.camera_feed_input_active()) {
+        // An ordinary press outside every display takes focus back, even on empty space.
+        if (state.camera_feed_focus && !hovered_feed &&
+            (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_FINGER_DOWN))
+            state.blur_camera_feed(false);
+        reconcile_camera_feed_input();
+        if (hovered_feed && hovered_feed->producer)
+            m_last_event_consumed = true;
+        result.camera_feed = std::move(hovered_feed);
     }
     result.consumed = m_last_event_consumed;
     result.focus_handoff = state.last_event_focus_changed;
@@ -4329,16 +4418,11 @@ void RuntimeUI::State::refresh_layout_camera_feeds(const std::string& id)
         return;
     }
     const auto& ctx = mount_it->second;
-    std::vector<core::LayoutFeedPortDefinition> declared;
-    declared.reserve(ctx.declared_feed_ports.size());
-    for (const auto& port : ctx.declared_feed_ports)
-        declared.push_back(core::LayoutFeedPortDefinition{port});
-
     auto* rml_context = document_registry->document_context(id);
     for_each_component<ui::rmlui::NtCameraFeedElement>(
         *doc, "nt-camera-feed", [&](ui::rmlui::NtCameraFeedElement& feed) {
-            feed.set_admission(true, &declared);
-            for (const auto& port_id : ctx.declared_feed_ports) {
+            feed.set_admission(true, &ctx.declared_feed_ports);
+            for (const auto& [port_id, _] : ctx.declared_feed_ports) {
                 const auto preview_it = camera_feed_preview_leases.find(port_id);
                 if (preview_it != camera_feed_preview_leases.end() && preview_it->second) {
                     const auto key = std::pair{id, port_id};
@@ -4399,6 +4483,467 @@ void RuntimeUI::State::refresh_layout_camera_feeds(const std::string& id)
                 }
             }
         });
+}
+
+std::pair<CameraFeedInputReason, std::optional<RuntimeUI::State::CameraFeedDisplay>>
+RuntimeUI::State::camera_feed_display(ui::rmlui::NtCameraFeedElement& feed) const
+{
+    using Reason = CameraFeedInputReason;
+    if (!feed.connected() || !document_registry)
+        return {Reason::Disconnected, std::nullopt};
+    const auto id = document_registry->document_id(feed.GetOwnerDocument());
+    if (!id)
+        return {Reason::Disconnected, std::nullopt};
+    const auto token = camera_feed_tokens.find({*id, std::string(feed.bound_port())});
+    // A preview image has no producer.
+    if (token == camera_feed_tokens.end() || !token->second.producer)
+        return {Reason::Disconnected, std::nullopt};
+    if (!feed.forwards_input())
+        return {Reason::ConsumerDisplayOnly, std::nullopt};
+    const auto reason =
+        camera_feed_admission ? camera_feed_admission(*token->second.producer) : Reason::Blocked;
+    if (reason != Reason::Admitted)
+        return {reason, std::nullopt};
+    auto* context = feed.GetContext();
+    if (!context || host->is_context_input_suspended(context) ||
+        document_registry->context_key_or_default(*id).input == core::LayoutInputMode::None ||
+        !feed.IsVisible(true))
+        return {Reason::Blocked, std::nullopt};
+    if (ui::rmlui::camera_feed_is_masked(feed))
+        return {Reason::Masked, std::nullopt};
+    if (!ui::rmlui::camera_feed_pixel_map(feed))
+        return {Reason::InvalidTransform, std::nullopt};
+    return {Reason::Admitted, CameraFeedDisplay{*id, document_registry->document_instance_id(*id),
+                                                std::string(feed.bound_port()),
+                                                feed.GetObserverPtr(), *token->second.producer}};
+}
+
+ui::rmlui::NtCameraFeedElement*
+RuntimeUI::State::resolve_camera_feed(const CameraFeedDisplay& display) const
+{
+    if (!document_registry || !host || !display.element ||
+        document_registry->document_instance_id(display.document_id) !=
+            display.document_instance_id)
+        return nullptr;
+    auto* feed = rmlui_dynamic_cast<ui::rmlui::NtCameraFeedElement*>(display.element.get());
+    if (!feed)
+        return nullptr;
+    const auto current = camera_feed_display(*feed).second;
+    return current && current->document_id == display.document_id &&
+                   current->port == display.port && current->producer == display.producer
+               ? feed
+               : nullptr;
+}
+
+RuntimeUI::State::CameraFeedHit RuntimeUI::State::camera_feed_at(Vec2 reference_point) const
+{
+    const auto top = host->topmost_element(
+        reference_point, [this](Rml::Context* context) { return has_visible_document(context); });
+    CameraFeedHit result;
+    result.feed =
+        top.element ? rmlui_dynamic_cast<ui::rmlui::NtCameraFeedElement*>(top.element) : nullptr;
+    if (!result.feed)
+        return result;
+    auto [reason, display] = camera_feed_display(*result.feed);
+    result.reason = reason;
+    if (!display)
+        return result;
+    const auto map = ui::rmlui::camera_feed_pixel_map(*result.feed);
+    const auto pixel = map ? map->to_pixel(top.point, false) : std::nullopt;
+    if (!pixel || !ui::rmlui::camera_feed_inside_rounded_clips(*result.feed, top.point)) {
+        result.reason = CameraFeedInputReason::OutsideImage;
+        return result;
+    }
+    result.pixel = *pixel;
+    result.display = std::move(display);
+    return result;
+}
+
+void RuntimeUI::State::leave_camera_feed_hover()
+{
+    if (!camera_feed_hover)
+        return;
+    camera_feed_hover.reset();
+    camera_feed_exited = true;
+}
+
+void RuntimeUI::State::cancel_camera_feed_pointer()
+{
+    leave_camera_feed_hover();
+    for (auto& press : camera_feed_presses) {
+        camera_feed_exited = camera_feed_exited || press.captured;
+        press.captured = false;
+        press.display.reset();
+    }
+}
+
+void RuntimeUI::State::focus_camera_feed(ui::rmlui::NtCameraFeedElement& feed,
+                                         const std::string& document_id)
+{
+    if (feed.GetContext()->GetFocusElement() == &feed)
+        return;
+    if (focused_layout_surface)
+        blur_layout_surface_focus(false);
+    Rml::ObserverPtr<Rml::Element> prior;
+    for (const auto& record : host->contexts()) {
+        if (!record.context || record.input_suspended ||
+            ui::rmlui::is_layout_surface_context(record.key))
+            continue;
+        auto* element = record.context->GetFocusElement();
+        if (!is_eligible_focus_element(record.context, element))
+            continue;
+        if (!prior && !rmlui_dynamic_cast<ui::rmlui::NtCameraFeedElement*>(element))
+            prior = element->GetObserverPtr();
+        if (record.context != feed.GetContext())
+            element->Blur();
+    }
+    const auto key = document_registry->context_key_or_default(document_id);
+    host->set_context_clock(key);
+    (void)with_active_layout_mount_document(document_id, [&] {
+        return action_gateway &&
+               action_gateway->dispatch_layout_event(key.owner, [&] { return feed.Focus(); });
+    });
+    if (prior)
+        camera_feed_prior_focus = std::move(prior);
+}
+
+void RuntimeUI::State::blur_camera_feed(bool restore_prior)
+{
+    if (!camera_feed_focus)
+        return;
+    const auto previous = std::move(*camera_feed_focus);
+    camera_feed_focus.reset();
+    last_event_focus_changed = true;
+    if (auto* element = previous.element.get();
+        element && element->GetContext() && element->GetContext()->GetFocusElement() == element)
+        element->Blur();
+    auto* prior = camera_feed_prior_focus.get();
+    if (restore_prior && prior && !has_any_screen_focus(*host) &&
+        is_eligible_focus_element(prior->GetContext(), prior) &&
+        !host->is_context_input_suspended(prior->GetContext()))
+        (void)prior->Focus();
+    camera_feed_prior_focus = {};
+}
+
+std::optional<RuntimeUiEventResult>
+RuntimeUI::State::route_camera_feed_pointer(const SDL_Event& event,
+                                            std::optional<RuntimeUiCameraFeedEvent>& hovered)
+{
+    bool touch = false, down = false, up = false, wheel = false;
+    std::uint64_t pointer_id = 0;
+    std::uint8_t button = 0;
+    Uint32 mouse = 0;
+    switch (event.type) {
+    case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+        cancel_camera_feed_pointer();
+        return std::nullopt;
+    case SDL_EVENT_MOUSE_MOTION:
+        mouse = event.motion.which;
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        mouse = event.button.which;
+        button = event.button.button;
+        down = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+        up = !down;
+        break;
+    case SDL_EVENT_MOUSE_WHEEL:
+        mouse = event.wheel.which;
+        wheel = true;
+        break;
+    case SDL_EVENT_FINGER_DOWN:
+    case SDL_EVENT_FINGER_UP:
+    case SDL_EVENT_FINGER_MOTION:
+    case SDL_EVENT_FINGER_CANCELED:
+        touch = true;
+        button = 1;
+        pointer_id = static_cast<std::uint64_t>(event.tfinger.fingerID);
+        down = event.type == SDL_EVENT_FINGER_DOWN;
+        up = event.type == SDL_EVENT_FINGER_UP;
+        break;
+    default:
+        return std::nullopt;
+    }
+    RuntimeUiEventResult consumed;
+    consumed.consumed = true;
+    consumed.wants_pointer = true;
+    consumed.camera_feed = RuntimeUiCameraFeedEvent{.taken = true};
+    const auto deliver = [&](const CameraFeedDisplay& display, Vec2 pixel, bool inside) {
+        consumed.camera_feed = RuntimeUiCameraFeedEvent{
+            true,
+            display.port,
+            CameraFeedInputReason::Admitted,
+            core::StageSurfaceEndpoint{display.producer.stage_mount, display.producer.surface},
+            pixel,
+            inside};
+        return consumed;
+    };
+    const auto reference = host->event_reference_point(event);
+    // SDL repeats a touch as a mouse. The finger event already carries it.
+    if (mouse == SDL_TOUCH_MOUSEID) {
+        const bool display = std::ranges::any_of(camera_feed_presses, &CameraFeedPress::touch) ||
+                             (reference && camera_feed_at(*reference).display);
+        return display ? std::optional{consumed} : std::nullopt;
+    }
+    if (event.type == SDL_EVENT_FINGER_CANCELED) {
+        const auto press = std::ranges::find_if(camera_feed_presses, [&](const auto& item) {
+            return item.same_pointer(pointer_id, true);
+        });
+        if (press == camera_feed_presses.end())
+            return std::nullopt;
+        camera_feed_exited = true;
+        camera_feed_presses.erase(press);
+        leave_camera_feed_hover();
+        return consumed;
+    }
+    const auto pressed = std::ranges::find_if(camera_feed_presses, [&](const auto& item) {
+        return item.same_pointer(pointer_id, touch) && (!(down || up) || item.button == button);
+    });
+    if (const auto* capture = captured_camera_feed()) {
+        if (!capture->same_pointer(pointer_id, touch) ||
+            ((down || up) && capture->button != button)) {
+            // Other contacts and buttons never replace the owner. One that began elsewhere still
+            // gets its release.
+            const bool known = pressed != camera_feed_presses.end();
+            if (up && !known)
+                return std::nullopt;
+            if (up)
+                camera_feed_presses.erase(pressed);
+            else if (down && !known)
+                camera_feed_presses.insert(camera_feed_presses.end() - 1,
+                                           {std::nullopt, pointer_id, button, touch});
+            return consumed;
+        }
+        const auto display = *capture->display;
+        auto* feed = resolve_camera_feed(display);
+        const auto map = feed ? ui::rmlui::camera_feed_pixel_map(*feed) : std::nullopt;
+        // Past the window or game edge the gesture ends, like any other lost pointer.
+        const auto point =
+            reference ? host->reference_to_context(feed ? feed->GetContext() : nullptr, *reference)
+                      : std::nullopt;
+        const auto pixel = map && point ? map->to_pixel(*point, true) : std::nullopt;
+        if (!pixel) {
+            cancel_camera_feed_pointer();
+            if (up)
+                camera_feed_presses.pop_back();
+            return consumed;
+        }
+        const auto shown = camera_feed_at(*reference);
+        const bool inside = shown.feed == feed && shown.display;
+        if (up) {
+            camera_feed_presses.pop_back();
+            // No exit notice: the producer still has to see this release before its pointer leaves.
+            if (!inside || touch)
+                camera_feed_hover.reset();
+        }
+        return deliver(display, *pixel, inside);
+    }
+    auto hit = reference ? camera_feed_at(*reference) : CameraFeedHit{};
+    if (up) {
+        if (pressed == camera_feed_presses.end())
+            return std::nullopt;
+        const auto press = std::move(*pressed);
+        camera_feed_presses.erase(pressed);
+        if (touch)
+            camera_feed_hover.reset();
+        if (hit.display && press.display &&
+            hit.display->element.get() == press.display->element.get())
+            return deliver(*hit.display, hit.pixel, true);
+        return consumed;
+    }
+    // A press that began elsewhere still owns the pointer, so a display under it stays a picture.
+    const bool foreign =
+        !touch && pressed == camera_feed_presses.end() && host->mouse_buttons_active();
+    if (down && pressed != camera_feed_presses.end())
+        camera_feed_presses.erase(pressed); // Its release never arrived.
+    if (!hit.display || foreign) {
+        leave_camera_feed_hover();
+        if (hit.feed)
+            hovered = RuntimeUiCameraFeedEvent{
+                false, std::string(hit.feed->bound_port()),
+                foreign && hit.display ? CameraFeedInputReason::Blocked : hit.reason};
+        // A touch that began on a display must not start scrolling something else.
+        return touch && !down && pressed != camera_feed_presses.end() ? std::optional{consumed}
+                                                                      : std::nullopt;
+    }
+    if (touch && !down && pressed == camera_feed_presses.end())
+        return std::nullopt;
+    if (camera_feed_hover && camera_feed_hover->element.get() != hit.display->element.get())
+        leave_camera_feed_hover();
+    camera_feed_hover = hit.display;
+    if (wheel)
+        return deliver(*hit.display, hit.pixel, true);
+    if (!down) {
+        auto moved = deliver(*hit.display, hit.pixel, true);
+        if (touch)
+            return moved;
+        hovered = std::move(moved.camera_feed);
+        return std::nullopt;
+    }
+    const auto display = *hit.display;
+    const auto pixel = hit.pixel;
+    camera_feed_presses.push_back({display, pointer_id, button, touch});
+    if (action_gateway)
+        action_gateway->begin_event_capture();
+    focus_camera_feed(*hit.feed, display.document_id);
+    if (action_gateway) {
+        consumed = action_gateway->finish_event_capture();
+        consumed.consumed = true;
+        consumed.wants_pointer = true;
+        consumed.camera_feed = RuntimeUiCameraFeedEvent{.taken = true};
+    }
+    // An onfocus handler may have closed the display.
+    if (!resolve_camera_feed(display)) {
+        cancel_camera_feed_pointer();
+        return consumed;
+    }
+    return deliver(display, pixel, true);
+}
+
+std::optional<RuntimeUiEventResult> RuntimeUI::State::route_camera_feed_key(const SDL_Event& event)
+{
+    const bool gamepad =
+        event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || event.type == SDL_EVENT_GAMEPAD_BUTTON_UP;
+    if (!gamepad && event.type != SDL_EVENT_KEY_DOWN && event.type != SDL_EVENT_KEY_UP &&
+        event.type != SDL_EVENT_TEXT_INPUT && event.type != SDL_EVENT_GAMEPAD_AXIS_MOTION)
+        return std::nullopt;
+    const bool escape =
+        gamepad ? event.gbutton.button == SDL_GAMEPAD_BUTTON_EAST
+                : (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) &&
+                      event.key.key == SDLK_ESCAPE;
+    const bool pressed =
+        event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    RuntimeUiEventResult result;
+    if (escape && pressed && (captured_camera_feed() || camera_feed_focus)) {
+        // The first press ends a gesture, the next one leaves the display.
+        if (captured_camera_feed())
+            cancel_camera_feed_pointer();
+        else
+            blur_camera_feed(true);
+        result.consumed = true;
+        result.panel_consumed_key = true;
+        return result;
+    }
+    if (!camera_feed_focus)
+        return std::nullopt;
+    if (!gamepad && event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_TAB)
+        return std::nullopt;
+    result.camera_feed_key = true;
+    result.consumed = event.type == SDL_EVENT_TEXT_INPUT;
+    return result;
+}
+
+void RuntimeUI::set_camera_feed_input_admission(CameraFeedInputAdmission admission)
+{
+    if (!m_state)
+        m_state = new State;
+    m_state->camera_feed_admission = std::move(admission);
+}
+
+void RuntimeUI::hold_camera_feed_press(bool held)
+{
+    if (!m_state || m_state->camera_feed_presses.empty())
+        return;
+    auto& press = m_state->camera_feed_presses.back();
+    press.captured = held && press.display;
+}
+
+void RuntimeUI::cancel_camera_feed_input(bool blur_focus)
+{
+    if (!m_state || !m_state->camera_feed_input_active())
+        return;
+    m_state->cancel_camera_feed_pointer();
+    if (blur_focus)
+        m_state->blur_camera_feed(false);
+}
+
+void RuntimeUI::reconcile_camera_feed_input()
+{
+    if (!m_state || !m_state->host || !m_state->camera_feed_input_active())
+        return;
+    auto& state = *m_state;
+    if (const auto* capture = state.captured_camera_feed();
+        capture && !state.resolve_camera_feed(*capture->display))
+        state.cancel_camera_feed_pointer();
+    if (state.camera_feed_hover && !state.resolve_camera_feed(*state.camera_feed_hover))
+        state.leave_camera_feed_hover();
+    for (const auto& record : state.host->contexts()) {
+        if (!record.context || record.input_suspended ||
+            ui::rmlui::is_layout_surface_context(record.key))
+            continue;
+        auto* element = record.context->GetFocusElement();
+        if (!is_eligible_focus_element(record.context, element))
+            continue;
+        auto* feed = rmlui_dynamic_cast<ui::rmlui::NtCameraFeedElement*>(element);
+        if (!feed)
+            continue;
+        auto display = state.camera_feed_display(*feed).second;
+        if (!display)
+            continue;
+        if (!state.camera_feed_focus ||
+            state.camera_feed_focus->element.get() != display->element.get() ||
+            state.camera_feed_focus->producer != display->producer) {
+            state.camera_feed_focus = std::move(display);
+            state.last_event_focus_changed = true;
+        }
+        return;
+    }
+    if (state.camera_feed_focus)
+        state.blur_camera_feed(true);
+}
+
+bool RuntimeUI::take_camera_feed_exit() noexcept
+{
+    return m_state && std::exchange(m_state->camera_feed_exited, false);
+}
+
+std::optional<core::StageSurfaceEndpoint> RuntimeUI::focused_camera_feed() const
+{
+    if (!m_state || !m_state->camera_feed_focus)
+        return std::nullopt;
+    const auto& producer = m_state->camera_feed_focus->producer;
+    return core::StageSurfaceEndpoint{producer.stage_mount, producer.surface};
+}
+
+std::optional<std::uint64_t> RuntimeUI::camera_feed_capture_pointer() const noexcept
+{
+    const auto* capture = m_state ? m_state->captured_camera_feed() : nullptr;
+    return capture ? std::optional{capture->pointer_id} : std::nullopt;
+}
+
+bool RuntimeUI::camera_feed_exposes(const core::StageSurfaceEndpoint& producer, Vec2 pixel) const
+{
+    if (!m_state || !m_state->host || !m_state->document_registry)
+        return false;
+    const auto& state = *m_state;
+    const auto* capture = m_state->captured_camera_feed();
+    for (const auto& [key, entry] : state.camera_feed_tokens) {
+        if (!entry.producer || entry.producer->stage_mount != producer.stage ||
+            entry.producer->surface != producer.surface)
+            continue;
+        auto* document = state.document_registry->document(key.first);
+        if (!document)
+            continue;
+        bool shown = false;
+        for_each_component<ui::rmlui::NtCameraFeedElement>(
+            *document, "nt-camera-feed", [&](ui::rmlui::NtCameraFeedElement& feed) {
+                // A captured gesture owns input, so other displays cannot answer meanwhile.
+                if (shown || feed.bound_port() != key.second ||
+                    (capture && capture->display->element.get() != &feed) ||
+                    !state.camera_feed_display(feed).second)
+                    return;
+                const auto map = ui::rmlui::camera_feed_pixel_map(feed);
+                const auto point = map ? map->to_context(pixel) : std::nullopt;
+                const auto reference =
+                    point ? state.host->context_to_reference(feed.GetContext(), *point)
+                          : std::nullopt;
+                shown = reference && state.camera_feed_at(*reference).feed == &feed &&
+                        ui::rmlui::camera_feed_inside_rounded_clips(feed, *point);
+            });
+        if (shown)
+            return true;
+    }
+    return false;
 }
 
 void RuntimeUI::set_stage_image_host(const bgfx_backend::RenderHost* host)
@@ -4466,6 +5011,23 @@ void RuntimeUI::set_layout_camera_feed_image(const std::string& document_id,
             m_state->camera_feed_tokens.erase(it);
     }
     m_state->refresh_layout_camera_feeds(document_id);
+}
+
+void ui::rmlui::RuntimeUiFacadeAccess::connect_camera_feed(
+    RuntimeUI& runtime_ui, const std::string& document_id, const std::string& port,
+    RenderSurfaceExtent extent, RuntimeUI::CameraFeedProducerIdentity producer)
+{
+    auto& state = *runtime_ui.m_state;
+    state.camera_feed_tokens.insert_or_assign(
+        std::pair{document_id, port}, RuntimeUI::State::CameraFeedTokenEntry{
+                                          state.document_registry->document_context(document_id),
+                                          StageImageToken{1},
+                                          extent,
+                                          RenderSurfaceFormat::Rgba8,
+                                          {},
+                                          nullptr,
+                                          std::move(producer)});
+    state.refresh_layout_camera_feeds(document_id);
 }
 
 void RuntimeUI::set_camera_feed_preview_image(const std::string& port, RenderSurfaceLease image)

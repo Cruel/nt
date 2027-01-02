@@ -4003,6 +4003,13 @@ void StageControllerContext::clear_input() noexcept
     m_pointer.reset();
 }
 
+void StageControllerContext::clear_held() noexcept
+{
+    m_held.clear();
+    m_held_actions.clear();
+    m_analog.clear();
+}
+
 void StageControllerContext::clear_analog() noexcept { m_analog.clear(); }
 
 void StageControllerContext::set_analog(const core::StageControllerAnalogState& state) noexcept
@@ -4526,8 +4533,6 @@ StageControllerContext::pick_at(const std::optional<core::StageOutputId>& select
     const auto output = mounted_output(selector);
     if (!output)
         return Result::failure(output.error());
-    if (std::holds_alternative<core::SurfaceOutput>(output.value()->target))
-        return Result::failure(core::StageOutputFailure::SurfacePick);
     const auto view = output_view(selector);
     if (!view)
         return Result::failure(view.error());
@@ -4544,7 +4549,8 @@ StageControllerContext::pick_at(const std::optional<core::StageOutputId>& select
                         samples.model_pose_inputs.insert_or_assign(node.occurrence,
                                                                    std::move(input));
     }
-    auto hit = m_outputs->pick(augmented ? *augmented : *m_snapshot, samples, position);
+    auto hit =
+        m_outputs->pick(augmented ? *augmented : *m_snapshot, samples, *output.value(), position);
     if (!hit || hit->stage != output.value()->stage ||
         hit->output != output.value()->authored_index)
         return Result::success(std::nullopt);

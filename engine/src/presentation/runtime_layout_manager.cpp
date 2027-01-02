@@ -659,23 +659,46 @@ RuntimeLayoutManager::effective_policy(const RuntimeMountedLayout& layout) const
     return policy;
 }
 
+core::LayoutInputMode
+RuntimeLayoutManager::screen_input_mode(const RuntimeMountedLayout& layout) const noexcept
+{
+    const auto policy = effective_policy(layout);
+    const bool idle_dialogue = layout.system_role == core::compiled::SystemLayoutRole::Dialogue &&
+                               !layout.semantic_owner && !m_dialogue_foreground;
+    return idle_dialogue ||
+                   layout.composition_group == core::PresentationCompositionGroup::LayoutSurface ||
+                   policy.visibility != core::LayoutVisibility::Visible
+               ? core::LayoutInputMode::None
+               : policy.input;
+}
+
+bool RuntimeLayoutManager::admits_display_input(
+    core::LayoutMountOccurrenceId occurrence) const noexcept
+{
+    bool live = false;
+    for (const auto& layout : m_mounted_layouts) {
+        const auto mode = screen_input_mode(layout);
+        if (layout.occurrence == occurrence)
+            live = mode != core::LayoutInputMode::None;
+        else if (mode == core::LayoutInputMode::BlockGameplay ||
+                 mode == core::LayoutInputMode::Modal)
+            return false;
+    }
+    return live;
+}
+
 RuntimeLayoutInputPolicyEvaluation RuntimeLayoutManager::evaluate_input_policy() const noexcept
 {
     const RuntimeMountedLayout* governing = nullptr;
     auto mode = core::LayoutInputMode::None;
     for (const auto& layout : m_mounted_layouts) {
-        const auto policy = effective_policy(layout);
-        if (layout.system_role == core::compiled::SystemLayoutRole::Dialogue &&
-            !layout.semantic_owner && !m_dialogue_foreground)
+        const auto input = screen_input_mode(layout);
+        if (input == core::LayoutInputMode::None)
             continue;
-        if (layout.composition_group == core::PresentationCompositionGroup::LayoutSurface ||
-            policy.visibility != core::LayoutVisibility::Visible ||
-            policy.input == core::LayoutInputMode::None)
-            continue;
-        if (!governing || input_strength(policy.input) > input_strength(mode) ||
-            (policy.input == mode && ordered_before(*governing, layout))) {
+        if (!governing || input_strength(input) > input_strength(mode) ||
+            (input == mode && ordered_before(*governing, layout))) {
             governing = &layout;
-            mode = policy.input;
+            mode = input;
         }
     }
     if (!governing)

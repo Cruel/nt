@@ -69,7 +69,7 @@ std::optional<Rect> StageInputController::owner_bounds(const Selection& selectio
 {
     const auto outputs = m_stages.input_outputs();
     for (auto output = outputs.rbegin(); output != outputs.rend(); ++output) {
-        if (!output->geometry.admits_input || !output->geometry.viewport.contains(m_pointer))
+        if (!output->admits_viewport_input() || !output->geometry.viewport.contains(m_pointer))
             continue;
         for (auto sprite = output->geometry.sprites.rbegin();
              sprite != output->geometry.sprites.rend(); ++sprite) {
@@ -111,7 +111,7 @@ StageInputController::target_socket_owner(const Selection& selection, bool& pres
     if (!frame)
         return std::nullopt;
     for (const auto& output : frame->outputs) {
-        if (!output.world || !output.world->geometry.admits_input)
+        if (!output.world || !output.admits_viewport_input())
             continue;
         for (const auto& region : output.world->geometry.regions)
             if (region.node == selection.node && region.region.id == selection.region) {

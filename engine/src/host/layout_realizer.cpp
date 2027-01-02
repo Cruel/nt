@@ -766,10 +766,6 @@ core::Result<void, core::Diagnostics> LayoutRealizer::stage_focused_preview_impl
                     connected_signals.push_back(signal.id);
             }
 
-            std::vector<std::string> declared_feed_ports;
-            declared_feed_ports.reserve(layout.contract.feeds.size());
-            for (const auto& port : layout.contract.feeds)
-                declared_feed_ports.push_back(port.id);
             const bool allow_camera_feeds =
                 focused_room == nullptr && layout.synthetic_semantic_mount &&
                 layout.mount_kind ==
@@ -801,7 +797,7 @@ core::Result<void, core::Diagnostics> LayoutRealizer::stage_focused_preview_impl
                 .room_geometry = std::nullopt,
                 .hud_values = layout.preview_hud,
                 .hud_connected = false,
-                .declared_feed_ports = std::move(declared_feed_ports),
+                .declared_feed_ports = layout.contract.feeds,
                 .allow_camera_feeds = allow_camera_feeds,
             };
             if (layout.mount_kind ==

@@ -208,6 +208,9 @@ public:
     void update_stage_controller_pointer(std::optional<Vec2> pointer, bool gameplay_paused);
     void update_stage_controller_analog(const core::StageControllerAnalogState& state,
                                         bool gameplay_paused) noexcept;
+    void focus_stage_display(std::optional<core::StageSurfaceEndpoint> display);
+    [[nodiscard]] bool stage_display_capture_active() const noexcept;
+    void leave_stage_display() noexcept;
     [[nodiscard]] bool route_stage_controller_pointer(
         const WorldPointerEvent& event, const std::optional<core::SpatialHitResult>& hit,
         bool gameplay_paused, const core::StageEvaluationSamples* samples,

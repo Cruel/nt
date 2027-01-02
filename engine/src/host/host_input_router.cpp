@@ -577,9 +577,11 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
     }
     if (semantic_active && !native_debug_shortcut && !result.debug_result.consumed) {
         const bool defer_panel_escape =
-            context.panel_has_focus && actions.mode == HostActionMode::ModalActivity &&
-            event.kind == NormalizedHostEventKind::KeyDown &&
-            event.controller_key == ControllerKey::Escape && !event.repeat;
+            actions.mode == HostActionMode::ModalActivity &&
+            event.kind == NormalizedHostEventKind::KeyDown && !event.repeat &&
+            ((event.controller_key == ControllerKey::Escape &&
+              (context.panel_has_focus || context.display_has_input)) ||
+             (event.controller_key == ControllerKey::GamepadEast && context.display_has_input));
         if (event.touch_generated_mouse ||
             (!defer_panel_escape && route_action_key(event, actions, new_press, true, result))) {
             consume_semantic_action(result);
@@ -708,7 +710,9 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
 
     const bool secondary_panel_touch = context.panel_capture_pointer && touch_event &&
                                        event.touch_id != *context.panel_capture_pointer;
+    const bool display_key = result.runtime_ui_result.display_key;
     const bool ui_hard_claimed = result.runtime_ui_result.scrollable_pointer_target ||
+                                 result.runtime_ui_result.display_pointer ||
                                  !result.runtime_ui_result.runtime_inputs.empty() ||
                                  !result.runtime_ui_result.shell_commands.empty();
     const bool ui_claimed = result.runtime_ui_result.consumed ||
@@ -717,8 +721,10 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
     const bool policy_blocked = hidden_preview || native_debug_shortcut ||
                                 result.debug_result.consumed ||
                                 (event.has_host_position && !projected_pointer) ||
-                                context.layout_admission.gameplay ==
-                                    presentation::GameplayInputDisposition::BlockedByLayout;
+                                // A focused display was admitted past its own Layout's block.
+                                (context.layout_admission.gameplay ==
+                                     presentation::GameplayInputDisposition::BlockedByLayout &&
+                                 !display_key);
     const bool action_blocked = policy_blocked || ui_claimed;
     const bool ui_tap = result.runtime_ui_result.consumed || result.runtime_ui_result.wants_pointer;
     const bool touch_owned = route_action_touch(
@@ -728,9 +734,9 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
     if (semantic_active && !action_blocked) {
         const bool controller_context = actions.mode == HostActionMode::ModalActivity ||
                                         actions.mode == HostActionMode::Exploration;
-        if ((!context.effective_pause.paused || controller_context) &&
+        if ((!context.effective_pause.paused || controller_context || display_key) &&
             !result.runtime_ui_result.wants_keyboard &&
-            route_action_key(event, actions, new_press, false, result))
+            route_action_key(event, actions, new_press, false, result, display_key))
             semantic_claimed = true;
         if (!context.effective_pause.paused && event.kind == NormalizedHostEventKind::MouseWheel &&
             event.wheel_y != 0.0f) {
@@ -753,7 +759,7 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
             diagnostics.block_reason = HostGameplayInputBlockReason::DevtoolsShortcut;
         } else if (result.debug_result.consumed) {
             diagnostics.block_reason = HostGameplayInputBlockReason::DebugOverlay;
-        } else if (result.runtime_ui_result.consumed ||
+        } else if (result.runtime_ui_result.consumed || display_key ||
                    result.runtime_ui_result.panel_consumed_key || secondary_panel_touch ||
                    (semantic_active && ui_claimed)) {
             diagnostics.block_reason = HostGameplayInputBlockReason::RuntimeUi;
@@ -769,7 +775,7 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
             diagnostics.gameplay_admitted = true;
         }
         diagnostics.controller_input_admitted =
-            (diagnostics.gameplay_admitted ||
+            (diagnostics.gameplay_admitted || (display_key && !policy_blocked) ||
              diagnostics.block_reason == HostGameplayInputBlockReason::EffectivePause) &&
             !(context.devtools_enabled && event.controller_key == core::StageControllerKey::F10) &&
             !result.runtime_ui_result.panel_consumed_key && !secondary_panel_touch &&
@@ -988,7 +994,8 @@ HostInputRouter::synchronize_actions(const HostActionRoutingContext& context)
 
 bool HostInputRouter::route_action_key(const NormalizedHostEvent& event,
                                        const HostActionRoutingContext& context, bool new_press,
-                                       bool priority, HostInputRouteResult& result)
+                                       bool priority, HostInputRouteResult& result,
+                                       bool controllers_only)
 {
     if (event.kind != NormalizedHostEventKind::KeyDown)
         return false;
@@ -1000,7 +1007,10 @@ bool HostInputRouter::route_action_key(const NormalizedHostEvent& event,
                  ? "cancel"
                  : "pause_menu";
     else if (event.controller_key != ControllerKey::Unknown) {
-        if (const auto* action = matching_action(context, event.controller_key))
+        if (const auto* action = controllers_only
+                                     ? matching_action(context, event.controller_key,
+                                                       core::InputActionContext::Controller)
+                                     : matching_action(context, event.controller_key))
             id = action->id;
     }
     const bool priority_action =

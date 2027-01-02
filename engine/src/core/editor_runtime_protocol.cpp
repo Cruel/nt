@@ -842,15 +842,22 @@ std::optional<LayoutContract> preview_layout_contract(const jsoncons::json& valu
             return std::nullopt;
         }
         const auto feed_path = std::string(path) + "/feeds/" + std::to_string(index);
-        exact_fields(*feed_value, {"id"}, diagnostics, feed_path);
+        exact_fields(*feed_value, {"forwardInput", "id"}, diagnostics, feed_path);
         const auto* id_value = json_access::member(*feed_value, "id");
         if (id_value == nullptr)
             return std::nullopt;
         auto id = preview_layout_contract_id<LayoutSignalId>(*id_value, diagnostics,
                                                              feed_path + "/id", limits);
-        if (!id)
+        const auto* forward_value = json_access::member(*feed_value, "forwardInput");
+        if (!id || forward_value == nullptr)
             return std::nullopt;
-        contract.feeds.push_back(LayoutFeedPortDefinition{id->text()});
+        if (!forward_value->is_bool()) {
+            diagnostics.push_back(error("editor_preview.wrong_type",
+                                        "Layout feed port forwardInput must be a boolean.",
+                                        feed_path + "/forwardInput"));
+            return std::nullopt;
+        }
+        contract.feeds.push_back(LayoutFeedPortDefinition{id->text(), forward_value->as<bool>()});
     }
     Diagnostics feed_diagnostics;
     if (!layout_feed_contract_valid(contract.feeds, &feed_diagnostics,

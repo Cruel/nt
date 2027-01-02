@@ -224,6 +224,10 @@ struct RuntimeUiInputResult {
     bool active_text_pointer_target = false;
     bool panel_consumed_key = false;
     bool focus_handoff = false;
+    // A camera feed display owns this pointer event.
+    bool display_pointer = false;
+    // This key belongs to the Controllers behind the focused camera feed.
+    bool display_key = false;
     HostRuntimeInputBatch runtime_inputs;
     HostShellCommandBatch shell_commands;
 };
@@ -271,6 +275,8 @@ struct HostInputRoutingContext {
     bool panel_has_focus = false;
     // The single pointer currently holding capture on a LayoutSurface, if any.
     std::optional<std::uint64_t> panel_capture_pointer = std::nullopt;
+    // A camera feed display holds focus or a pointer, so Escape and gamepad East end that first.
+    bool display_has_input = false;
 };
 
 struct RequestQuitHostAction {};
@@ -414,7 +420,8 @@ private:
     bool route_devtools_touch(const NormalizedHostEvent& event, HostInputRouteResult& result);
     void release_actions(std::vector<HostInputActionEvent>& events);
     bool route_action_key(const NormalizedHostEvent& event, const HostActionRoutingContext& context,
-                          bool new_press, bool priority, HostInputRouteResult& result);
+                          bool new_press, bool priority, HostInputRouteResult& result,
+                          bool controllers_only = false);
     bool route_action_touch(const NormalizedHostEvent& event,
                             const HostActionRoutingContext& context, bool blocked,
                             HostInputRouteResult& result, bool ui_tap = false,

@@ -4295,6 +4295,88 @@ TEST_CASE("Stage monitors share one completed local camera surface", "[spatial][
     }
 }
 
+TEST_CASE("A forwarding surface picks its own neutral view and never joins viewport input",
+          "[spatial][stage-backend][camera_feed]")
+{
+    FakeWorldResources resources;
+    std::uint64_t generation = 0;
+    const auto lease = [&](std::uint32_t width, std::uint32_t height) {
+        ++generation;
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{
+                {static_cast<std::uint16_t>(generation), generation},
+                {static_cast<std::uint16_t>(width), static_cast<std::uint16_t>(height)}}));
+    };
+    const auto allocate = [&](Rect viewport) {
+        return lease(static_cast<std::uint32_t>(viewport.width),
+                     static_cast<std::uint32_t>(viewport.height));
+    };
+    StagePresentationBackend backend(
+        resources, allocate, allocate, [&](const StageSurfaceSize& size, bool) {
+            const auto extent = resolve_stage_surface_extent(size, 100, 100, 8192).value();
+            return lease(extent.width, extent.height);
+        });
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}}});
+    const auto region = [](const char* name, Rect shape, float z) {
+        StageNode node{.id = id<StageNodeId>(name)};
+        node.transform.position.z = z;
+        node.attachments.emplace_back(
+            InputRegion{.id = id<InputRegionId>(name), .shape = shape, .admits_input = true});
+        return node;
+    };
+    const auto feed = id<RenderSurfaceId>("feed");
+    const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                              id<StageMountSlotId>("main")};
+    const auto stage_id = id<StageId>("producer");
+    // Input through the feed meets only what its image may show, so "glass" does not cover it.
+    SurfaceOutput target{feed, StageSurfaceScale{0.5}, {{{}, {id<StageNodeId>("glass")}}}};
+    std::uint64_t revision = 0;
+    const auto publish = [&](bool forward, bool viewport) {
+        target.forward_input = forward;
+        std::vector<StageOutput> outputs{{{{}, {camera.id}}, target}};
+        if (viewport)
+            outputs.push_back({{{}, {camera.id}}, ViewportOutput{}});
+        SpatialDefinitions definitions;
+        definitions.stages.emplace(stage_id, Stage{stage_id,
+                                                   StageSpace::Canvas2D,
+                                                   {camera, region("dial", {0, 0, 60, 60}, 0),
+                                                    region("glass", {40, 40, 20, 20}, 1)},
+                                                   outputs});
+        StageOccurrences occurrences;
+        REQUIRE(occurrences.recompose(definitions, {{mount, stage_id}}));
+        REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                                  PresentationSnapshotRevision::from_number(++revision),
+                                  {100, 100}));
+    };
+    const auto pick = [&](Vec2 pixel) -> std::string {
+        const auto hit = backend.pick_surface(mount, feed, pixel);
+        // Logical picks agree with what the display's pointer meets.
+        const auto& snapshot = *backend.frame()->snapshot;
+        const auto logical = backend.pick_logical(
+            snapshot, {}, [](const auto&) { return std::nullopt; }, pixel,
+            &snapshot.outputs.front());
+        CHECK(logical.has_value() == hit.has_value());
+        if (logical && hit)
+            CHECK(logical->hit.region == hit->region);
+        return hit ? std::string(hit->region.text()) : "";
+    };
+
+    publish(true, false);
+    CHECK(pick({10, 10}) == "dial");
+    CHECK(pick({25, 25}) == "dial");
+    CHECK(pick({40, 40}).empty());
+    CHECK_FALSE(backend.pick({10, 10}));
+
+    publish(true, true);
+    CHECK(pick({25, 25}) == "dial");
+    REQUIRE(backend.pick({50, 50}));
+    CHECK(backend.pick({50, 50})->region == id<InputRegionId>("glass"));
+
+    publish(false, true);
+    CHECK(pick({10, 10}).empty());
+}
+
 TEST_CASE("Sibling Stage mounts share one surface and never show a stale or unmasked image",
           "[spatial][stage-backend]")
 {

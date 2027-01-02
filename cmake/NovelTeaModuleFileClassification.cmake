@@ -589,6 +589,8 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/ui/rmlui/active_text_presenter.cpp
     engine/src/ui/rmlui/active_text_presenter.hpp
     engine/src/ui/rmlui/rmlui_bgfx_noveltea_adapter.cpp
+    engine/src/ui/rmlui/rmlui_camera_feed_input.cpp
+    engine/src/ui/rmlui/rmlui_camera_feed_input.hpp
     engine/src/ui/rmlui/rmlui_custom_components.cpp
     engine/src/ui/rmlui/rmlui_custom_components.hpp
     engine/src/ui/rmlui/rmlui_document_registry.cpp

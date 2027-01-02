@@ -31,6 +31,9 @@ struct TraceSpatialRouting {
     std::optional<std::string> layout_surface_candidate;
     std::vector<std::string> layout_surface_documents;
     bool layout_surface_consumed = false;
+    // The display under the pointer and why it does or does not forward input.
+    std::optional<std::string> camera_feed_port;
+    std::string camera_feed_reason;
 
     bool operator==(const TraceSpatialRouting&) const = default;
 };

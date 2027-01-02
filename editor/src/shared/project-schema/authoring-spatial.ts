@@ -1480,6 +1480,7 @@ export const spatialOutputSchema = z
             width: surfaceAxis.optional(),
             height: surfaceAxis.optional(),
             exclude: z.array(nodeAddress).optional(),
+            forwardInput: z.boolean().optional(),
           })
           .strict()
           .superRefine((target, ctx) => {

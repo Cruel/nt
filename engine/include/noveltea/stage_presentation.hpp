@@ -123,6 +123,11 @@ struct RealizedStageOutput {
     std::map<core::StageOccurrenceId, core::StageOccurrenceId> sprite_groups = {};
     std::map<core::StageOccurrenceId, std::size_t> node_order = {};
     std::optional<core::RenderSurfaceId> surface_id = std::nullopt;
+    // A forwarding surface collects Input Regions too, but only its displays can reach them.
+    [[nodiscard]] bool admits_viewport_input() const noexcept
+    {
+        return !surface_id && geometry.admits_input;
+    }
     RenderSurfaceLease surface = nullptr;
     RenderSurfaceLease filtered_canvas_viewport = nullptr;
     std::optional<StageSurfaceEffect> output_effect = std::nullopt;
@@ -742,7 +747,12 @@ public:
     // caller applies Screen UI admission.
     [[nodiscard]] std::optional<LogicalHit>
     pick_logical(const core::StageSnapshot& snapshot, const core::StageEvaluationSamples& samples,
-                 const LogicalView& displayed_view, Vec2 logical_position) const;
+                 const LogicalView& displayed_view, Vec2 logical_position,
+                 const core::StageOutputSnapshot* surface = nullptr) const;
+    // One forwarding surface at a point in its own pixels, over the last submitted picture.
+    [[nodiscard]] std::optional<core::SpatialHitResult>
+    pick_surface(const core::StageMountKey& stage, const core::RenderSurfaceId& surface,
+                 Vec2 pixel) const;
     void set_input_sample(std::vector<RealizedStageOutput> outputs,
                           std::shared_ptr<const RealizedStageFrame> resources = {});
     [[nodiscard]] std::span<const RealizedStageOutput> input_outputs() const noexcept;

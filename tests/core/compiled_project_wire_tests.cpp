@@ -2161,7 +2161,7 @@ TEST_CASE("SetLayout camera feed bindings decode, validate and leave saveContrac
       "nodes":[{"id":"camera","camera":{"projection":"canvas-2d"}}],
       "outputs":[
         {"camera":{"compositionInstances":[],"terminal":["camera"]},
-         "target":{"kind":"surface","surface":"closeup","scale":1}}]})")
+         "target":{"kind":"surface","surface":"closeup","scale":1,"forwardInput":true}}]})")
                                      .value());
     const std::string layout_id = "feed-viewer";
     document["resources"]["layouts"].push_back(noveltea::core::json_access::parse(R"json({
@@ -2172,7 +2172,7 @@ TEST_CASE("SetLayout camera feed bindings decode, validate and leave saveContrac
       "script":{"enabled":false,"namespace":null},"target":"default-ui",
       "lua":{"kind":"inline","text":""},"rcss":{"kind":"inline","text":""},
       "rml":{"kind":"inline","text":"<rml><body><nt-camera-feed port=\"closeup\"/></body></rml>"},
-      "contract":{"feeds":[{"id":"closeup"}],"inputs":[],"signals":[],"state":null,"hud":null}
+      "contract":{"feeds":[{"forwardInput":true,"id":"closeup"}],"inputs":[],"signals":[],"state":null,"hud":null}
     })json")
                                                    .value());
 
@@ -2194,6 +2194,29 @@ TEST_CASE("SetLayout camera feed bindings decode, validate and leave saveContrac
         FAIL(valid.error().front().code << ": " << valid.error().front().message);
     REQUIRE(valid);
     CHECK(valid.value().save_contract() == expected_save_contract);
+    CHECK(valid.value().layouts().back().contract.feeds.front().forward_input);
+    const auto forwards = [](const CompiledProject& project) {
+        return std::get<SurfaceOutput>(project.spatial()
+                                           ->stages.at(StageId::create("feed-stage").value())
+                                           .outputs.front()
+                                           .target)
+            .forward_input;
+    };
+    CHECK(forwards(valid.value()));
+
+    // The port always states its consent; the output's defaults to display only.
+    auto no_port_consent = document;
+    no_port_consent["resources"]["layouts"][document["resources"]["layouts"].size() - 1]["contract"]
+                   ["feeds"][0]
+                       .erase("forwardInput");
+    CHECK_FALSE(decode_compiled_project(no_port_consent));
+    auto display_only = document;
+    display_only["stages"][document["stages"].size() - 1]["outputs"][0]["target"].erase(
+        "forwardInput");
+    const auto quiet = decode_compiled_project(display_only);
+    REQUIRE(quiet);
+    CHECK_FALSE(forwards(quiet.value()));
+    CHECK(quiet.value().save_contract() == expected_save_contract);
 
     auto bad_surface = document;
     bad_surface["definitions"]["scenes"][1]["program"]["events"][scene_events.size() - 1]
@@ -3984,7 +4007,8 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
         *title_layout = nullptr;
 
         (*layout)["contract"] = jsoncons::json::object({
-            {"feeds", jsoncons::json::array({jsoncons::json::object({{"id", "evidence_cam"}})})},
+            {"feeds", jsoncons::json::array({jsoncons::json::object(
+                          {{"forwardInput", false}, {"id", "evidence_cam"}})})},
             {"inputs", jsoncons::json::array()},
             {"signals", jsoncons::json::array()},
             {"state", nullptr},

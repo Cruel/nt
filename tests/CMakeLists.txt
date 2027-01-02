@@ -1107,6 +1107,7 @@ catch_discover_tests(noveltea_ui_tests)
 # --- UI backend integration tests (direct RmlUi API use) ---
 
 add_executable(noveltea_ui_backend_tests
+    ui/camera_feed_input_tests.cpp
     ui/rmlui_adapter_contract_tests.cpp
     ui/rmlui_custom_components_tests.cpp
     ui/rmlui_file_interface_tests.cpp

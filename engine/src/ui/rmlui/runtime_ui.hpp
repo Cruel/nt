@@ -157,6 +157,22 @@ public:
         core::RenderSurfaceId surface;
         bool operator==(const CameraFeedProducerIdentity&) const = default;
     };
+    // Decides everything about a display's input that RmlUi cannot see.
+    using CameraFeedInputAdmission =
+        std::function<CameraFeedInputReason(const CameraFeedProducerIdentity&)>;
+    void set_camera_feed_input_admission(CameraFeedInputAdmission admission);
+    // Follows whether the producer's Controller still holds the press it was sent.
+    void hold_camera_feed_press(bool held);
+    void cancel_camera_feed_input(bool blur_focus);
+    // Drops hover, capture and focus that are no longer admitted, and adopts a newly focused feed.
+    void reconcile_camera_feed_input();
+    // True once after a display lost its hover or capture. The producer must drop its pointer.
+    [[nodiscard]] bool take_camera_feed_exit() noexcept;
+    [[nodiscard]] std::optional<core::StageSurfaceEndpoint> focused_camera_feed() const;
+    [[nodiscard]] std::optional<std::uint64_t> camera_feed_capture_pointer() const noexcept;
+    // Whether an admitted, unobstructed display shows this producer pixel right now.
+    [[nodiscard]] bool camera_feed_exposes(const core::StageSurfaceEndpoint& producer,
+                                           Vec2 pixel) const;
     void set_stage_image_host(const bgfx_backend::RenderHost* host);
     void
     set_layout_camera_feed_image(const std::string& document_id, const std::string& port,

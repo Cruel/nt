@@ -574,28 +574,29 @@ export const layoutHudContractSchema = withSchemaDocumentation(
   },
 );
 
-export const layoutContractFeedPortSchema = z.object({}).strict();
+export const layoutContractFeedPortSchema = z
+  .object({ forwardInput: z.boolean().optional() })
+  .strict();
 export type LayoutContractFeedPortData = z.infer<typeof layoutContractFeedPortSchema>;
 
 export const layoutContractFeedsSchema = withSchemaDocumentation(
   nativeOperation(
     'layout.feed-contract',
-    z
-      .record(layoutContractIdSchema, layoutContractFeedPortSchema)
-      .superRefine((feeds, context) => {
-        if (Object.keys(feeds).length > MAX_FEED_CONTRACT_PORTS) {
-          context.addIssue({
-            code: 'custom',
-            path: [],
-            message: `Layout contract may declare at most ${MAX_FEED_CONTRACT_PORTS} feed ports.`,
-          });
-        }
-      }),
+    z.record(layoutContractIdSchema, layoutContractFeedPortSchema).superRefine((feeds, context) => {
+      if (Object.keys(feeds).length > MAX_FEED_CONTRACT_PORTS) {
+        context.addIssue({
+          code: 'custom',
+          path: [],
+          message: `Layout contract may declare at most ${MAX_FEED_CONTRACT_PORTS} feed ports.`,
+        });
+      }
+    }),
   ),
   {
     constraints: [
       'A Layout contract may declare at most 32 named camera feed ports.',
       'Feed ports are valid only on custom screen GameUi or Modal Layouts (including eligible Activity overlays).',
+      "`forwardInput` lets players operate the connected Stage through its displays. It needs `forwardInput` on that Stage's Surface Output too.",
     ],
   },
 );
@@ -1466,10 +1467,26 @@ function validateCameraFeedRml(
       }
       onValue(parsed);
     };
-    parseCrop('crop-x', (v) => (cropX = v), () => (checkX = false));
-    parseCrop('crop-y', (v) => (cropY = v), () => (checkY = false));
-    parseCrop('crop-width', (v) => (cropW = v), () => (checkX = false));
-    parseCrop('crop-height', (v) => (cropH = v), () => (checkY = false));
+    parseCrop(
+      'crop-x',
+      (v) => (cropX = v),
+      () => (checkX = false),
+    );
+    parseCrop(
+      'crop-y',
+      (v) => (cropY = v),
+      () => (checkY = false),
+    );
+    parseCrop(
+      'crop-width',
+      (v) => (cropW = v),
+      () => (checkX = false),
+    );
+    parseCrop(
+      'crop-height',
+      (v) => (cropH = v),
+      () => (checkY = false),
+    );
     if (checkX && (cropX < 0 || cropW <= 0 || cropX + cropW > 1 + 1e-6)) {
       diagnostics.push(
         diagnostic(

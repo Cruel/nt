@@ -131,6 +131,16 @@ it('edits the size and exclusions of a surface output', () => {
   fireEvent.change(screen.getByLabelText('Output 1 size mode'), { target: { value: 'fixed' } });
   expect(committed()).toEqual({ kind: 'surface', surface: 'feed', width: 1024, height: 576 });
 
+  const forward = screen.getByLabelText('Output 1 forward input');
+  expect(forward).not.toBeChecked();
+  fireEvent.click(forward);
+  expect(committed()).toEqual({ ...target, forwardInput: true });
+  // Display only is the default, so withdrawing consent removes the field.
+  show({ ...target, forwardInput: true });
+  fireEvent.click(screen.getByLabelText('Output 1 forward input'));
+  expect(committed()).toEqual(target);
+
+  show(target);
   fireEvent.change(screen.getByLabelText('Output 1 hide a node'), {
     target: { value: 'desk/lamp' },
   });

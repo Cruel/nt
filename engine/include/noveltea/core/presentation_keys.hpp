@@ -72,6 +72,13 @@ struct StageMountKey {
     auto operator<=>(const StageMountKey&) const = default;
 };
 
+// A mounted Stage's named Surface Output, as a display addresses it.
+struct StageSurfaceEndpoint {
+    StageMountKey stage;
+    RenderSurfaceId surface;
+    bool operator==(const StageSurfaceEndpoint&) const = default;
+};
+
 [[nodiscard]] inline bool valid_dynamic_stage_owner(const PresentationOwner& owner)
 {
     return std::holds_alternative<SessionPresentationOwner>(owner) ||

@@ -1526,6 +1526,8 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                         if (const auto name = stage_output_name(output); !name.empty())
                             if (const auto id = StageOutputId::create(std::string(name)))
                                 select_drafted_camera(output, {*id.value_if()});
+                        if (auto* surface = std::get_if<SurfaceOutput>(&output.target))
+                            surface->forward_input = surface->forward_input && exploration;
                         if (auto* viewport = std::get_if<ViewportOutput>(&output.target)) {
                             if (primary_viewport) {
                                 if (camera)
@@ -1635,6 +1637,8 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
             catalog.bind_inputs(stage);
         const bool session = std::holds_alternative<SessionPresentationOwner>(desired->key.owner);
         for (auto& output : stage.outputs) {
+            if (auto* surface = std::get_if<SurfaceOutput>(&output.target))
+                surface->forward_input = surface->forward_input && desired->admits_input;
             auto* viewport = std::get_if<ViewportOutput>(&output.target);
             if (!viewport)
                 continue;

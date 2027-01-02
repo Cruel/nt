@@ -95,7 +95,32 @@ noveltea.layouts.mount("evidence-viewer", "evidence-layout", {
 - Producer loss disconnects the feed and displays the unavailable placeholder until a fresh
   occurrence publishes the surface. Failed candidate admission preserves the previous document,
   captures and leases.
-- Camera feeds are display-only in this layer and leave `sc2:` save-contract hashes unchanged.
+- Camera feeds leave `sc2:` save-contract hashes unchanged.
+
+### Forwarded input
+
+A feed is display-only until both ends opt in with `forwardInput: true`: the Stage's Surface Output target
+and the Layout's `contract.feeds` port. Both default to false. Then the pointer on the visible image, and
+the keys and gamepad while the feed has focus, go to the producing Stage's Controllers and to nothing else.
+
+- **Admission:** the producing Stage Mount must admit input and may not be a Room Stage during a modal
+  Activity. A Layout that blocks gameplay does not block its own feeds
+  (`RuntimeLayoutManager::admits_display_input()`), but any other blocking or modal Layout does. So do
+  Hide UI, a Shell menu, DevTools and a pointer lock. During a gameplay pause the feed keeps the event but
+  Controllers on the gameplay clock do not get it.
+- **Pointer:** the topmost element under the pointer wins, so a button over a feed keeps its press. A point
+  on a letterbox bar, outside a clip or rounded corner, under a mask, or below a perspective transform does
+  not reach the Stage. Inside the image a miss is still consumed.
+- **Recipient:** input reaches Controllers only. It never starts Exploration, Hotspots, another feed, a drag
+  or a pointer lock, and never crosses a second feed.
+- **Capture:** `ctx:capture_pointer()` pins the pointer, button, display, producer, Node and Region. Losing
+  any of them cancels the capture without `on_pointer_up`, and the real release is swallowed. Moves outside
+  the image keep coming with `inside = false` and unclamped pixels.
+- **Focus:** a press or Tab focuses a feed, hover never does. Tab moves on. Escape or gamepad East first
+  cancels a captured gesture, then leaves the feed. Held Controller input is cleared on every transfer.
+
+DevTools reports the port and the reason a feed took or refused an event (`CameraFeedInputReason`).
+[Camera feeds](../architecture/SPATIAL_STAGE_CONTRACTS.md#camera-feeds) has the Stage side.
 
 ## Activity overlays
 

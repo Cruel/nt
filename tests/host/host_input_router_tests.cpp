@@ -1880,5 +1880,72 @@ TEST_CASE("HostInputRouter coordinates focused panel Escape, lock priority and h
     CHECK(second.route_diagnostics.block_reason == HostGameplayInputBlockReason::RuntimeUi);
 }
 
+TEST_CASE("HostInputRouter sends focused camera feed input to Controllers only",
+          "[spatial][input-actions][camera_feed]")
+{
+    const auto surface = make_host_surface_metrics(1000, 1000, 1000, 1000);
+    const auto presentation = test_presentation();
+    const auto catalog = core::builtin_input_actions();
+    const auto settings = core::RuntimeUserSettings::defaults();
+    HostInputRoutingContext context{
+        .presentation = &presentation,
+        .actions = {.mode = HostActionMode::VN, .settings = &settings, .catalog = catalog}};
+    context.layout_admission.gameplay = presentation::GameplayInputDisposition::BlockedByLayout;
+    const auto key_event = [&](SDL_Keycode key, SDL_Scancode scancode) {
+        SDL_Event event{};
+        event.type = SDL_EVENT_KEY_DOWN;
+        event.key.key = key;
+        event.key.scancode = scancode;
+        return normalize_host_event(event, surface);
+    };
+    const HostInputConsumers feed_key{
+        .runtime_ui = [] { return RuntimeUiInputResult{.display_key = true}; }};
+
+    // Space would advance the Visual Novel text, but a focused feed owns it, and its own Layout's
+    // block does not stop it.
+    HostInputRouter router;
+    const auto space = router.route(key_event(SDLK_SPACE, SDL_SCANCODE_SPACE), context, feed_key);
+    CHECK(space.route_diagnostics.controller_input_admitted);
+    CHECK_FALSE(space.route_diagnostics.gameplay_admitted);
+    CHECK(space.input_actions.empty());
+
+    HostInputRouter unfocused;
+    const auto blocked =
+        unfocused.route(key_event(SDLK_SPACE, SDL_SCANCODE_SPACE), context, passive_consumers());
+    CHECK_FALSE(blocked.route_diagnostics.controller_input_admitted);
+
+    // The display already delivered its pointer event, so gameplay must not see it too.
+    SDL_Event press{};
+    press.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    press.button.button = SDL_BUTTON_LEFT;
+    press.button.x = press.button.y = 500;
+    context.layout_admission = {};
+    const auto pointer =
+        router.route(normalize_host_event(press, surface), context, {.runtime_ui = [] {
+                         return RuntimeUiInputResult{
+                             .consumed = true, .wants_pointer = true, .display_pointer = true};
+                     }});
+    CHECK_FALSE(pointer.route_diagnostics.gameplay_admitted);
+    CHECK_FALSE(pointer.route_diagnostics.controller_input_admitted);
+
+    // Escape and gamepad East leave the display before they can cancel a modal Activity.
+    context.actions.mode = HostActionMode::ModalActivity;
+    context.display_has_input = true;
+    SDL_Event east{};
+    east.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    east.gbutton.button = SDL_GAMEPAD_BUTTON_EAST;
+    for (const auto& event :
+         {key_event(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE), normalize_host_event(east, surface)}) {
+        HostInputRouter leaving;
+        const auto result = leaving.route(event, context, {.runtime_ui = [] {
+                                              return RuntimeUiInputResult{
+                                                  .consumed = true, .panel_consumed_key = true};
+                                          }});
+        CHECK(result.disposition == HostInputDisposition::Consumed);
+        CHECK(result.input_actions.empty());
+        CHECK(result.tooling_actions.empty());
+    }
+}
+
 } // namespace
 } // namespace noveltea::host

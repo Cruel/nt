@@ -8,7 +8,7 @@ data:
     inputs: {}
     signals: {}
     feeds:
-      evidence_cam: {}
+      evidence_cam: {forwardInput: true}
   lua:
     sourceMode: none
   mount:

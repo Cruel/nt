@@ -185,6 +185,13 @@ enum class WorldPointerEventKind : std::uint8_t {
     MouseWheel,
 };
 
+// Where a forwarded event came from. Its reference_position holds producer pixels, and lies outside
+// the image only during a capture.
+struct WorldPointerDisplay {
+    core::StageSurfaceEndpoint endpoint;
+    bool inside = true;
+};
+
 struct WorldPointerEvent {
     WorldPointerEventKind kind = WorldPointerEventKind::MouseMove;
     Vec2 host_position{};
@@ -199,6 +206,7 @@ struct WorldPointerEvent {
     Vec2 relative_motion{};
     // SDL button number (1=left/touch, 2=middle, 3=right); 0 derives from primary/secondary.
     std::uint8_t button = 0;
+    std::optional<WorldPointerDisplay> display = std::nullopt;
 };
 
 struct WorldPointerEventResult {

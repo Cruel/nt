@@ -880,7 +880,7 @@ void DirectCanvasDemand::add_frame(const RealizedStageFrame& frame)
     }
     for (const auto& output : frame.outputs)
         if (direct_canvas_output(output))
-            add_output(frame, output, output.geometry.admits_input ? highlight_quads : 0);
+            add_output(frame, output, output.admits_viewport_input() ? highlight_quads : 0);
         else
             add_grids(frame, output);
 }
@@ -2448,7 +2448,7 @@ StagePresentationBackend::prepare_highlights(RealizedStageFrame& frame,
 {
     using Result = core::Result<void, core::Diagnostics>;
     for (const auto& output : frame.outputs) {
-        if (!output.geometry.admits_input)
+        if (!output.admits_viewport_input())
             continue;
         for (const auto& target : output.geometry.regions) {
             const StageHotspotSelection selection{target.node, target.region.id};
@@ -2543,7 +2543,7 @@ StagePresentationBackend::pointer_outputs(const RealizedStageFrame& frame) const
         outputs.push_back(core::RipplePointerOutput{
             .stage = output.geometry.stage,
             .viewport = output.geometry.viewport,
-            .admits_input = !output.surface_id && output.geometry.admits_input,
+            .admits_input = output.admits_viewport_input(),
             .canvas = output.world ? nullptr : &output.geometry,
             .world = output.world ? &output.world->geometry : nullptr,
             .content_rect =
@@ -5482,7 +5482,7 @@ StagePresentationBackend::highlight(const RealizedStageFrame& source_frame,
                                     const StageHotspotSelection& selection, bool pressed) const
 {
     const auto* source = &source_frame;
-    if (!output.geometry.admits_input)
+    if (!output.admits_viewport_input())
         return std::nullopt;
     if (const auto found = source->region_highlights.find(selection);
         found != source->region_highlights.end()) {
@@ -6114,7 +6114,7 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
         [&](std::size_t index) {
             const auto& geometry = outputs[index].geometry;
             return core::StageStackInputOutput{geometry.stage, geometry.viewport,
-                                               geometry.admits_input};
+                                               outputs[index].admits_viewport_input()};
         },
         [&](std::size_t index) -> std::optional<core::SpatialHitResult> {
             const auto& output = outputs[index];
@@ -6124,10 +6124,23 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
     return selected ? std::optional{selected->hit} : std::nullopt;
 }
 
-std::optional<StagePresentationBackend::LogicalHit>
-StagePresentationBackend::pick_logical(const core::StageSnapshot& snapshot,
-                                       const core::StageEvaluationSamples& samples,
-                                       const LogicalView& displayed_view, Vec2 point) const
+std::optional<core::SpatialHitResult>
+StagePresentationBackend::pick_surface(const core::StageMountKey& stage,
+                                       const core::RenderSurfaceId& surface, Vec2 pixel) const
+{
+    const auto* current = input_resource_frame();
+    if (!current)
+        return std::nullopt;
+    for (const auto& output : input_outputs())
+        if (output.surface_id == surface && output.geometry.stage == stage)
+            return pick_realized_output(*current, output, &output.geometry,
+                                        output.world ? &output.world->geometry : nullptr, pixel);
+    return std::nullopt;
+}
+
+std::optional<StagePresentationBackend::LogicalHit> StagePresentationBackend::pick_logical(
+    const core::StageSnapshot& snapshot, const core::StageEvaluationSamples& samples,
+    const LogicalView& displayed_view, Vec2 point, const core::StageOutputSnapshot* surface) const
 {
     const auto* live = frame();
     const auto* resources = input_resource_frame();
@@ -6142,14 +6155,21 @@ StagePresentationBackend::pick_logical(const core::StageSnapshot& snapshot,
         });
         return found == outputs.end() ? nullptr : &*found;
     };
-    const Rect target{0, 0, live->viewport.width, live->viewport.height};
+    const Rect screen{0, 0, live->viewport.width, live->viewport.height};
     const auto selected = core::pick_admitting_stage_stack(
         &snapshot, snapshot.outputs.size(), point,
         [&](std::size_t index) {
             const auto& output = snapshot.outputs[index];
             const auto* viewport = std::get_if<core::ViewportOutput>(&output.target);
+            if (surface) {
+                const auto* target = std::get_if<core::SurfaceOutput>(&output.target);
+                return core::StageStackInputOutput{
+                    output.stage, stage_detail::output_target(output, screen),
+                    target && target->forward_input && output.stage == surface->stage &&
+                        output.authored_index == surface->authored_index};
+            }
             return core::StageStackInputOutput{
-                output.stage, viewport ? core::viewport_output_rect(*viewport, target) : Rect{},
+                output.stage, viewport ? core::viewport_output_rect(*viewport, screen) : Rect{},
                 viewport && viewport->visible && viewport->admits_input};
         },
         [&](std::size_t index) -> std::optional<core::SpatialHitResult> {
@@ -6163,6 +6183,8 @@ StagePresentationBackend::pick_logical(const core::StageSnapshot& snapshot,
                 return std::nullopt;
             const auto view = displayed_view ? displayed_view(output) : std::nullopt;
             const auto* shown = view ? &*view : nullptr;
+            // The live raster fixes a surface's size until a resize publishes a new one.
+            const auto target = surface ? raster->geometry.viewport : screen;
             if (stage->space == core::StageSpace::Canvas2D) {
                 const auto geometry = core::evaluate_canvas_output(
                     *stage, output, target, snapshot.desired, samples, shown);

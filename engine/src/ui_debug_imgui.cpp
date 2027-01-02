@@ -556,6 +556,10 @@ host::DebugUiFrameOutput DebugUI::end_frame(const devtools::DevtoolsSnapshot& sn
                                            input.spatial.layout_surface_consumed ? "yes" : "no");
                         for (const auto& document : input.spatial.layout_surface_documents)
                             ImGui::TextWrapped("  Routed panel: %s", document.c_str());
+                        if (input.spatial.camera_feed_port)
+                            ImGui::TextWrapped("  Camera feed %s: %s",
+                                               input.spatial.camera_feed_port->c_str(),
+                                               input.spatial.camera_feed_reason.c_str());
                         if (const auto& hit = input.spatial.hit) {
                             ImGui::TextWrapped("  Hit %llu/%s local=(%.2f, %.2f, %.2f)",
                                                static_cast<unsigned long long>(hit->node.number()),

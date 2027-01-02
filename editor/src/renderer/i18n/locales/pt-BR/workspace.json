@@ -1247,6 +1247,9 @@
       "surfaceWidth": "Largura em pixels da saída {{index}}",
       "surfaceHeight": "Altura em pixels da saída {{index}}",
       "pixelLimit": "Uma superfície pode ter no máximo 16.777.216 pixels.",
+      "forwardInput": "Encaminhar entrada",
+      "forwardInputHint": "Os jogadores podem operar este Stage pelas telas cuja porta também encaminha entrada.",
+      "forwardInputAria": "Encaminhar entrada da saída {{index}}",
       "exclude": "Ocultos desta câmera",
       "excludeAria": "Ocultar um nó da saída {{index}}",
       "excludeNode": "Ocultar um nó…",
@@ -4647,6 +4650,8 @@
   },
   "layouts": {
     "cameraFeeds": {
+      "forwardInput": "Encaminhar entrada",
+      "forwardInputHint": "Os jogadores podem operar o Stage conectado por esta porta quando a Surface Output também encaminha entrada.",
       "title": "Portas de feed de câmera",
       "description": "Declare portas de feed nomeadas que Layouts personalizados de tela GameUi ou Modal (incluindo sobreposições de Activity elegíveis) podem vincular com <nt-camera-feed port=\"...\"/>. As seleções de prévia permanecem isoladas nesta sessão do editor e nunca são persistidas nem publicadas no gameplay.",
       "help": "Atributos de marcação: port (ID declarado obrigatório), fit (contain padrão, cover, stretch), crop-x, crop-y, crop-width, crop-height (recorte superior esquerdo normalizado [0, 1]), flip-x, flip-y. Proibido em papéis fixos do sistema, Shell, alvos WorldOverlay, Layouts de Canvas e documentos LayoutSurface.",

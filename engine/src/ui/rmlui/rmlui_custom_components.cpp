@@ -627,12 +627,9 @@ NtCameraFeedElement::NtCameraFeedElement(const Rml::String& tag) : Rml::Element(
 void NtCameraFeedElement::set_admission(
     bool admitted, const std::vector<core::LayoutFeedPortDefinition>* declared_ports)
 {
-    std::vector<std::string> next_ports;
-    if (admitted && declared_ports) {
-        next_ports.reserve(declared_ports->size());
-        for (const auto& port : *declared_ports)
-            next_ports.push_back(port.id);
-    }
+    std::vector<core::LayoutFeedPortDefinition> next_ports;
+    if (admitted && declared_ports)
+        next_ports = *declared_ports;
     const bool changed = (m_admitted != admitted) || (m_declared_ports != next_ports);
     m_admitted = admitted;
     m_declared_ports = std::move(next_ports);
@@ -685,6 +682,11 @@ core::CameraFeedMapping NtCameraFeedElement::current_mapping() noexcept
                                              {static_cast<float>(m_active_binding->extent.width),
                                               static_cast<float>(m_active_binding->extent.height)},
                                              m_view);
+}
+
+std::optional<RenderSurfaceExtent> NtCameraFeedElement::active_extent() const noexcept
+{
+    return m_active_binding ? std::optional{m_active_binding->extent} : std::nullopt;
 }
 
 void NtCameraFeedElement::refresh_view_from_attributes()
@@ -741,9 +743,16 @@ void NtCameraFeedElement::refresh_view_from_attributes()
 
 void NtCameraFeedElement::refresh_active_binding()
 {
-    m_port_declared = m_admitted && !m_port.empty() &&
-                      std::find(m_declared_ports.begin(), m_declared_ports.end(), m_port) !=
-                          m_declared_ports.end();
+    const auto port =
+        std::ranges::find(m_declared_ports, m_port, &core::LayoutFeedPortDefinition::id);
+    m_port_declared = m_admitted && !m_port.empty() && port != m_declared_ports.end();
+    const bool forwards = m_port_declared && port->forward_input;
+    if (std::exchange(m_forwards_input, forwards) != forwards) {
+        if (forwards)
+            SetProperty(Rml::PropertyId::TabIndex, Rml::Property(Rml::Style::TabIndex::Auto));
+        else
+            RemoveProperty(Rml::PropertyId::TabIndex);
+    }
     std::optional<CameraFeedBinding> next;
     if (m_port_declared && m_view_valid) {
         if (const auto it = m_bindings.find(m_port); it != m_bindings.end())

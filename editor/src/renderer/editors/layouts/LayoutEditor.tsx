@@ -596,9 +596,7 @@ export function LayoutEditor({ tab }: WorkbenchEditorProps) {
       return;
     }
     if (Object.keys(existing).length >= MAX_FEED_CONTRACT_PORTS) {
-      setFeedDiagnostic(
-        t('layouts.cameraFeeds.limitReached', { max: MAX_FEED_CONTRACT_PORTS }),
-      );
+      setFeedDiagnostic(t('layouts.cameraFeeds.limitReached', { max: MAX_FEED_CONTRACT_PORTS }));
       return;
     }
     setFeedDiagnostic(null);
@@ -609,6 +607,19 @@ export function LayoutEditor({ tab }: WorkbenchEditorProps) {
         contract: { ...data.contract, feeds: { ...existing, [port]: {} } },
       },
       'Add layout camera feed port',
+    );
+  }
+
+  function setFeedPortForwarding(port: string, forwardInput: boolean) {
+    commit(
+      {
+        ...data,
+        contract: {
+          ...data.contract,
+          feeds: { ...data.contract.feeds, [port]: forwardInput ? { forwardInput } : {} },
+        },
+      },
+      'Edit layout camera feed port',
     );
   }
 
@@ -1196,6 +1207,18 @@ export function LayoutEditor({ tab }: WorkbenchEditorProps) {
                             ))}
                           </Select>
                         </div>
+                        <label className="flex items-center gap-2 text-xs">
+                          <input
+                            type="checkbox"
+                            aria-label={`${t('layouts.cameraFeeds.forwardInput')} (${port})`}
+                            title={t('layouts.cameraFeeds.forwardInputHint')}
+                            checked={data.contract.feeds?.[port]?.forwardInput ?? false}
+                            onChange={(event) =>
+                              setFeedPortForwarding(port, event.currentTarget.checked)
+                            }
+                          />
+                          {t('layouts.cameraFeeds.forwardInput')}
+                        </label>
                         <Button size="sm" variant="ghost" onClick={() => removeFeedPort(port)}>
                           {t('layouts.cameraFeeds.removePort')}
                         </Button>

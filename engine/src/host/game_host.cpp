@@ -2530,6 +2530,23 @@ void GameHost::clear_stage_controller_input() noexcept
         m_stage_controllers->clear_input();
 }
 
+void GameHost::focus_stage_display(std::optional<core::StageSurfaceEndpoint> display)
+{
+    if (m_stage_controllers)
+        m_stage_controllers->focus_display(std::move(display));
+}
+
+bool GameHost::stage_display_capture_active() const noexcept
+{
+    return m_stage_controllers && m_stage_controllers->display_capture_active();
+}
+
+void GameHost::leave_stage_display() noexcept
+{
+    if (m_stage_controllers)
+        m_stage_controllers->leave_display();
+}
+
 void GameHost::clear_stage_controller_analog() noexcept
 {
     if (m_stage_controllers)

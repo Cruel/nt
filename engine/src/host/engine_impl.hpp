@@ -119,6 +119,11 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     [[nodiscard]] std::optional<core::StagePointerLockReason> pointer_lock_blocker(bool preview);
     void end_pointer_lock(core::StagePointerLockReason reason);
     void route_locked_pointer(const host::NormalizedHostEvent& event, bool gameplay_paused);
+    [[nodiscard]] CameraFeedInputReason
+    camera_feed_input_reason(const RuntimeUI::CameraFeedProducerIdentity& producer);
+    void sync_camera_feed_input();
+    void route_camera_feed_pointer(const host::NormalizedHostEvent& event,
+                                   const RuntimeUiCameraFeedEvent& feed, bool gameplay_paused);
     void settle_layout_surface_pointer();
     void sync_layout_surface_eligibility();
     [[nodiscard]] core::Result<void, core::Diagnostics>
@@ -331,6 +336,7 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     Vec2 m_pointer_position{};
     bool m_pointer_valid = false;
     bool m_pointer_locked = false;
+    std::optional<core::StageSurfaceEndpoint> m_focused_display;
     // The Controller request the platform is working for. Zero for none.
     std::uint64_t m_platform_lock_request = 0;
     bool m_screen_ui_owns_pointer = false;

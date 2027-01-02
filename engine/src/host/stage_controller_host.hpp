@@ -157,7 +157,16 @@ public:
                  bool gameplay_paused, const runtime::RuntimeCapabilityIssuer& issuer,
                  const core::StageEvaluationSamples& base, bool read_only = false);
     void update_pointer(const core::StageSnapshot& snapshot, std::optional<Vec2> pointer,
-                        bool gameplay_paused);
+                        bool gameplay_paused,
+                        const std::optional<core::StageSurfaceEndpoint>& display = std::nullopt);
+    // Held keys, actions and analog input go only to the Controllers behind a focused display.
+    void focus_display(std::optional<core::StageSurfaceEndpoint> display);
+    [[nodiscard]] bool display_capture_active() const noexcept
+    {
+        return m_capture && m_capture->display;
+    }
+    // Ends display hover and capture without an up or click callback.
+    void leave_display() noexcept;
     void update_analog(const core::StageSnapshot& snapshot,
                        const core::StageControllerAnalogState& state,
                        bool gameplay_paused) noexcept;
@@ -243,8 +252,10 @@ private:
         std::uint64_t pointer_id;
         bool touch;
         bool primary;
+        std::optional<core::StageSurfaceEndpoint> display = std::nullopt;
     };
     std::optional<PointerCapture> m_capture;
+    std::optional<core::StageSurfaceEndpoint> m_focused_display;
     struct PointerLock {
         core::StageOccurrenceId owner;
         std::uint64_t request;

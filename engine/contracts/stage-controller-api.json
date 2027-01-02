@@ -386,7 +386,7 @@
           "returnConvention": "direct",
           "authority": "any",
           "facet": "input",
-          "description": "Reference-pixel pointer position `{x, y}`, or `nil` when no pointer is available or a pointer lock is held."
+          "description": "Pointer position `{x, y}`, or `nil` when no pointer is available or a pointer lock is held. It is in reference pixels, or in Surface pixels while the pointer is on a camera feed that forwards input to this Stage."
         },
         {
           "name": "emit_signal",
@@ -649,7 +649,7 @@
           ],
           "returnConvention": "query",
           "authority": "any",
-          "description": "Returns a `RegionPick` for the Input Region that a pointer at `position` would hit, or a single `nil`. It needs no pointer and sends no click. Masks, occlusion, region priority and input admission apply as for a real pointer. The result is `nil` when a blocking Layout or another output takes the input there. Errors: `spatial.surface_pick_unsupported`, `spatial.invalid_point`, `spatial.point_outside_output`, and the output errors of `viewport`."
+          "description": "Returns a `RegionPick` for the Input Region that a pointer at `position` would hit, or a single `nil`. It needs no pointer and sends no click. Masks, occlusion, region priority and input admission apply as for a real pointer. The result is `nil` when a blocking Layout or another output takes the input there. A Surface output hits only while a display that may forward its input shows that exact pixel. Errors: `spatial.invalid_point`, `spatial.point_outside_output`, and the output errors of `viewport`."
         },
         {
           "name": "capture_pointer",
@@ -1725,19 +1725,31 @@
   },
   "events": {
     "PointerEvent": {
-      "description": "Table passed to pointer and wheel exports. `presence` is `always`, `unlocked` (every event except a locked mouse event), `locked-move` (locked `on_pointer_move` only), `wheel` (wheel events only), `hit-target` (unlocked, callback target is the hit node) or `hit-detail` (unlocked, when the hit supplies it). Absent fields read as `nil`.",
+      "description": "Table passed to pointer and wheel exports. `presence` is `always`, `unlocked` (every event except a locked mouse event), `locked-move` (locked `on_pointer_move` only), `wheel` (wheel events only), `display` (events forwarded from a camera feed only), `hit-target` (unlocked, callback target is the hit node) or `hit-detail` (unlocked, when the hit supplies it). Absent fields read as `nil`.",
       "fields": [
         {
           "name": "x",
           "type": "number",
           "presence": "unlocked",
-          "description": "Reference-pixel X."
+          "description": "Reference-pixel X. With `output`, a pixel of that Surface from its left edge; a captured pointer may leave its bounds."
         },
         {
           "name": "y",
           "type": "number",
           "presence": "unlocked",
-          "description": "Reference-pixel Y."
+          "description": "Reference-pixel Y. With `output`, a pixel of that Surface from its top edge; a captured pointer may leave its bounds."
+        },
+        {
+          "name": "output",
+          "type": "string",
+          "presence": "display",
+          "description": "Surface name of the output whose camera feed forwarded this event. Use it as the `output` option of `pick_at` and `screen_to_ray`."
+        },
+        {
+          "name": "inside",
+          "type": "boolean",
+          "presence": "display",
+          "description": "Whether the pointer is on the visible feed image. A captured pointer outside it keeps `region` and `node` and supplies no hit detail."
         },
         {
           "name": "region",

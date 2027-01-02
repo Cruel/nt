@@ -286,6 +286,22 @@ describe('LayoutEditor', () => {
     expect(useCommandStore.getState().history.entries.at(-1)?.type).toBe('project.setSystemLayout');
   });
 
+  it('asks each camera feed port for its consent to forward input', async () => {
+    const project = createAuthoringProject();
+    const data = defaultLayoutData('Viewer', 'document');
+    project.layouts.main = {
+      id: 'main',
+      label: 'Viewer',
+      data: { ...data, contract: { ...data.contract, feeds: { evidence_cam: {} } } },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<LayoutEditor tab={tab} />);
+    const consent = screen.getByLabelText('Forward Input (evidence_cam)');
+    expect(consent).not.toBeChecked();
+    fireEvent.click(consent);
+    await waitFor(() => expect(consent).toBeChecked());
+  });
+
   it('prevents assigning the stateful document starter to a system role', async () => {
     const project = createAuthoringProject();
     project.layouts.main = {
@@ -297,7 +313,9 @@ describe('LayoutEditor', () => {
     render(<LayoutEditor tab={tab} />);
     expect(screen.getByRole('button', { name: 'Set as Title UI' })).toBeDisabled();
     expect(
-      screen.getByText(/System layouts cannot declare custom inputs, signals, state, HUD contracts, feed ports/),
+      screen.getByText(
+        /System layouts cannot declare custom inputs, signals, state, HUD contracts, feed ports/,
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Stateful UI (main)' })).not.toBeInTheDocument();
   });

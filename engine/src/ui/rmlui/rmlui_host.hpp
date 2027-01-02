@@ -31,6 +31,7 @@ struct SDL_Window;
 struct lua_State;
 
 namespace Rml {
+class Element;
 class Context;
 class RenderInterface;
 } // namespace Rml
@@ -154,6 +155,23 @@ public:
     [[nodiscard]] bool process_event(const SDL_Event& event,
                                      const VisibleDocumentPredicate& has_visible_document,
                                      const LayoutEventDispatch& dispatch_layout_event);
+    struct ScreenHit {
+        Rml::Context* context = nullptr;
+        Rml::Element* element = nullptr;
+        Vec2 point{}; // In the context's own pixels.
+    };
+    // The element that would take a pointer there. Dispatches nothing.
+    [[nodiscard]] ScreenHit topmost_element(Vec2 reference_point,
+                                            const VisibleDocumentPredicate& has_visible_document);
+    [[nodiscard]] std::optional<Vec2> event_reference_point(const SDL_Event& event) const;
+    [[nodiscard]] std::optional<Vec2> context_to_reference(const Rml::Context* context,
+                                                           Vec2 point) const;
+    [[nodiscard]] std::optional<Vec2> reference_to_context(const Rml::Context* context,
+                                                           Vec2 point) const;
+    [[nodiscard]] bool mouse_buttons_active() const noexcept
+    {
+        return !m_active_mouse_buttons.empty();
+    }
     [[nodiscard]] bool process_event_in_context(Rml::Context* context, const SDL_Event& event);
     [[nodiscard]] bool last_event_scrollable_pointer_target() const noexcept
     {

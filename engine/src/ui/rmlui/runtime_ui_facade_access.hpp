@@ -50,6 +50,11 @@ public:
                                                            const std::string& id,
                                                            const std::string& path);
 
+    // Connects a feed without a GPU image, which the tests' null renderer cannot issue.
+    static void connect_camera_feed(RuntimeUI& runtime_ui, const std::string& document_id,
+                                    const std::string& port, RenderSurfaceExtent extent,
+                                    RuntimeUI::CameraFeedProducerIdentity producer);
+
     static void bind_game_started_handler(RuntimeUI& runtime_ui, std::function<void()> handler);
     [[nodiscard]] static std::uintptr_t add_event_listener(RuntimeUI& runtime_ui,
                                                            const std::string& document_id,

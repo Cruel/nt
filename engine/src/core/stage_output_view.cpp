@@ -25,8 +25,6 @@ const char* stage_output_failure_code(StageOutputFailure failure) noexcept
         return "spatial.output_hidden";
     case StageOutputFailure::Unavailable:
         return "spatial.output_unavailable";
-    case StageOutputFailure::SurfacePick:
-        return "spatial.surface_pick_unsupported";
     case StageOutputFailure::PointOutside:
         return "spatial.point_outside_output";
     case StageOutputFailure::PerspectiveSingularity:

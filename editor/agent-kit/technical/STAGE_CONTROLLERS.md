@@ -158,7 +158,8 @@ if aimed and aimed.region == "painting" then ctx:emit_signal("looked-at") end
 - World Stages have `screen_to_ray`; its `origin` and `direction` fit `raycast`. Canvas Stages have `screen_to_world`. Pass the
   Node's `zpos` and `zzoom` in both Canvas directions when it has parallax.
 - `pick_at` tests Input Regions, not Colliders. It needs no pointer and sends no click. It returns `nil` when a blocking
-  Layout or another viewport takes the input at that point. Render Surfaces cannot be picked.
+  Layout or another viewport takes the input at that point. A Render Surface hits only where a
+  `<nt-camera-feed>` that forwards input shows that pixel.
 - Camera moves and lens changes made earlier in the same callback count. During a Camera blend, queries follow the blended
   picture.
 
@@ -187,6 +188,8 @@ Resource-creating or resource-referencing controller calls must stay within the 
 Use Project Input Actions (`ctx.input:is_action_down(action)` and `on_action(ctx, action, pressed)`) instead of raw key polling for remappable controls. Literal action names are validated during native compilation; unknown dynamic names return `nil, "stage.unknown_input_action"`.
 
 Pointer events dispatch after UI and Layout Surface admission, with the innermost controller containing the hit Input Region receiving first refusal. Returning `true` consumes without capturing; calling `ctx:capture_pointer()` in `on_pointer_down` consumes and captures until `ctx:release_pointer()`, UI consumption, focus loss, pause, unmount, or fault.
+
+A camera feed forwards input when the Surface target and the Layout's `contract.feeds` port both set `forwardInput: true`. Its events use the same callbacks with `event.output` (the Surface name), `x` and `y` in Surface pixels, and `event.inside`. A captured pointer outside the image keeps `region` and `node`, has `inside == false` and carries no hit detail. Keys and gamepad arrive only while the feed has focus, by a press or Tab.
 
 An Input Region with no `target` or `signal` starts off. Turn it on with `node:set_admits_input(region, true)`, for example in `on_mount`, before the Controller can receive its pointer events.
 

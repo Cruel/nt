@@ -54,10 +54,12 @@ public:
     [[nodiscard]] virtual std::optional<core::StageViewOverride>
     displayed_view(const core::StageOutputSnapshot& output, const core::StageViewOverride& live,
                    const core::StageEvaluationSamples& samples) const = 0;
-    // The ordinary input stack at one reference-pixel point, over the given logical state and the
-    // admitted rasters.
+    // The hit at one point of `output`, over the given logical state and the admitted rasters. A
+    // viewport uses the ordinary input stack at a reference-pixel point, so another output can
+    // answer. A surface uses its own pixels, and an admitted display must show that point.
     [[nodiscard]] virtual std::optional<Hit> pick(const core::StageSnapshot& snapshot,
                                                   const core::StageEvaluationSamples& samples,
+                                                  const core::StageOutputSnapshot& output,
                                                   Vec2 position) const = 0;
 };
 
@@ -345,6 +347,7 @@ public:
     }
     [[nodiscard]] CaptureRequest capture_request() const noexcept { return m_capture_request; }
     void clear_input() noexcept;
+    void clear_held() noexcept; // Everything but the pointer.
     void clear_analog() noexcept;
     void set_analog(const core::StageControllerAnalogState& state) noexcept;
     [[nodiscard]] float analog_axis(core::StageControllerAnalogAxis axis,
