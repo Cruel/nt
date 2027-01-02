@@ -169,6 +169,11 @@ public:
     [[nodiscard]] SpatialRenderCounters spatial_render_counters() const noexcept;
     // bgfx submission identity for diagnostic frame attribution, not a GPU completion fence.
     [[nodiscard]] std::uint32_t last_submitted_bgfx_frame() const noexcept;
+    // Opaque to callers. The RmlUi adapter uses it to sample leased Stage images.
+    [[nodiscard]] const bgfx_backend::RenderHost& render_host() const noexcept
+    {
+        return *m_render_host;
+    }
     void resize(const PresentationMetrics& presentation);
 #if defined(NOVELTEA_PLATFORM_ANDROID)
     // Rebind a newly created Android ANativeWindow without dropping game state or GPU resources.

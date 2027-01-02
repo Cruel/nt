@@ -384,6 +384,13 @@ a transition or another camera may still draw from it. Rigid models keep fixed b
 - RmlUi draws over the world without clearing it (`preserve_backbuffer`).
 - `--rmlui-snap`, or `?rmluiSnap=` on Web, sets pixel snapping to `none`, `geometry`, `text` or `all`
   for comparison. The default is `all`.
+- `StageImageElement` shows a completed Stage output inside RmlUi, with its own crop, flips and fit. It
+  has no RML tag yet, so only engine code can create one. `BgfxRenderInterface::issue_stage_image()`
+  returns a token for one context and one leased RGBA8 output, and the element compiles it through
+  the private shader name `kStageImageShader`. RCSS `shader()` cannot reach that name. Each display is
+  one draw in the UI's own pass, so clipping, stencil, transforms, layers and order work as for any
+  other element. `RenderHost::sampler_texture()` resolves the lease when the draw is submitted. A
+  missing, stale or unproduced image draws nothing and does not fail the UI frame.
 - ActiveText is drawn by the engine after the UI. RmlUi only supplies its box. See
   [Text](TEXT_IMPLEMENTATION.md).
 
@@ -406,7 +413,11 @@ Run `noveltea_render_backend_tests` first. For pixels, run the matching CTest:
 - `noveltea_texture_sampling_readback_verify`
 - `noveltea_presentation_readback_verify` (viewport fitting)
 
-Each one checks an image made by the test of the same name ending in `_capture`, so select both. To look at a change, use
+`noveltea_stage_image_witness` checks Stage images inside RmlUi, and its `_reference` variant repeats
+that on the other rmlui-bgfx render path. `node scripts/web-smoke.mjs --stage-image-only` runs the same
+checks in a browser against a `web-debug` build.
+
+Each readback test checks an image made by the test of the same name ending in `_capture`, so select both. To look at a change, use
 `noveltea render stage <id> --output stage.png` ([CLI](../editor/CLI.md)) or the sandbox with
 `--demo all`. For performance, see the
 [2D performance gate](../build/SPATIAL_QUALIFICATION.md).

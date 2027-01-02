@@ -3,6 +3,7 @@ set(NOVELTEA_SANDBOX_SOURCES
     sandbox_app.cpp
     sandbox_demo_harness.cpp
     tests/cursor_platform_smoke.cpp
+    tests/stage_image_witness.cpp
 )
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Android")
@@ -15,6 +16,8 @@ target_link_libraries(noveltea-sandbox PRIVATE
     noveltea_engine
     SDL3::SDL3
     bgfx::bgfx
+    RmlUi::Core
+    rmlui_bgfx::rmlui_bgfx
     noveltea_jsoncons
 )
 target_include_directories(noveltea-sandbox PRIVATE

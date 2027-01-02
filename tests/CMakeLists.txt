@@ -1192,6 +1192,17 @@ if(TARGET noveltea-sandbox)
     )
     target_link_libraries(noveltea_texture_sampling_readback_verifier PRIVATE
         noveltea_test_build_paths Catch2::Catch2WithMain)
+    find_program(NOVELTEA_STAGE_IMAGE_XVFB_RUN xvfb-run)
+    set(NOVELTEA_STAGE_IMAGE_COMMAND $<TARGET_FILE:noveltea-sandbox> --stage-image-witness)
+    if(NOVELTEA_STAGE_IMAGE_XVFB_RUN)
+        list(PREPEND NOVELTEA_STAGE_IMAGE_COMMAND "${NOVELTEA_STAGE_IMAGE_XVFB_RUN}" -a)
+    endif()
+    add_test(NAME noveltea_stage_image_witness COMMAND ${NOVELTEA_STAGE_IMAGE_COMMAND})
+    add_test(NAME noveltea_stage_image_witness_reference COMMAND ${NOVELTEA_STAGE_IMAGE_COMMAND})
+    set_tests_properties(noveltea_stage_image_witness_reference PROPERTIES
+        ENVIRONMENT "RMLUI_BGFX_RENDER_PATH=reference")
+    set_tests_properties(noveltea_stage_image_witness noveltea_stage_image_witness_reference
+        PROPERTIES TIMEOUT 60 LABELS "rmlui;gpu;presentation")
     add_test(
         NAME noveltea_rmlui_readback_capture
         COMMAND /bin/sh -c

@@ -23,6 +23,7 @@ function parseArgs(argv) {
     minPerfLines: 2,
     label: 'web-debug',
     glyphAtlasOnly: false,
+    stageImageOnly: false,
   };
 
   for (let i = 0; i < argv.length; ++i) {
@@ -46,6 +47,8 @@ function parseArgs(argv) {
       options.label = readValue(arg);
     } else if (arg === '--glyph-atlas-only') {
       options.glyphAtlasOnly = true;
+    } else if (arg === '--stage-image-only') {
+      options.stageImageOnly = true;
     } else if (arg === '--help' || arg === '-h') {
       console.log(`usage: node scripts/web-smoke.mjs [options]\n\n` +
         `Options:\n` +
@@ -54,7 +57,8 @@ function parseArgs(argv) {
         `  --frames <count>         Runtime frame count URL flag (default: 12)\n` +
         `  --min-perf-lines <count> Required captured [perf] lines (default: 2)\n` +
         `  --label <text>           Label printed in smoke output\n` +
-        `  --glyph-atlas-only       Qualify R8/SDF and decoration pixels independently\n`);
+        `  --glyph-atlas-only       Qualify R8/SDF and decoration pixels independently\n` +
+        `  --stage-image-only       Run only the leased Stage image witness\n`);
       process.exit(0);
     } else {
       fail(`unknown argument: ${arg}`);
@@ -235,8 +239,32 @@ const page = await browser.newPage({
   deviceScaleFactor: 1,
 });
 
+async function runStageImageWitness() {
+  const witnessPage = await browser.newPage({
+    viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1,
+  });
+  const lines = [];
+  witnessPage.on('console', (message) => lines.push(message.text()));
+  witnessPage.on('pageerror', (error) => lines.push(`page error: ${error}`));
+  await witnessPage.goto(`http://127.0.0.1:${port}/index.html?stageImageWitness=1`);
+  const result = () => lines.find((line) => /\[stage-image-witness\] (passed|FAILED)/.test(line));
+  const deadline = Date.now() + 60000;
+  while (!result() && Date.now() < deadline) await witnessPage.waitForTimeout(100);
+  await witnessPage.close();
+  const glErrors = lines.filter((line) => /GL_INVALID|page error/.test(line));
+  if (!result()?.includes('] passed') || glErrors.length > 0) {
+    fail(`Stage image witness failed:\n${lines.slice(-40).join('\n')}`);
+  }
+  for (const line of lines.filter((text) => text.includes('[stage-image-witness]'))) {
+    console.log(`[web-smoke] ${line}`);
+  }
+}
+
 try {
-  if (options.glyphAtlasOnly) {
+  if (!options.glyphAtlasOnly) await runStageImageWitness();
+  if (options.stageImageOnly) {
+    // The witness above is the whole run.
+  } else if (options.glyphAtlasOnly) {
     const phasesMatch = phases => {
       if (phases.some(([actual, reference]) => Math.abs(actual - reference) > 8)) {
         return false;

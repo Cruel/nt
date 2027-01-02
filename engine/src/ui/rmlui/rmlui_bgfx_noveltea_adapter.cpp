@@ -8,6 +8,7 @@
 #include "render/bgfx/bgfx_renderer_internal.hpp"
 #include "render/bgfx/bgfx_shader_loader.hpp"
 #include "render/bgfx/bgfx_shader_program_cache.hpp"
+#include "render/bgfx/render_host.hpp"
 #include "ui/rmlui/rmlui_file_interface.hpp"
 
 #include <RmlUi/Core/Core.h>
@@ -18,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdio>
@@ -352,6 +354,11 @@ struct BgfxRenderInterface::Adapter final : rmlui_bgfx::ShaderProvider,
     rmlui_bgfx::RmlUiMaterialShaderHandle
     compile_decorator_shader(const rmlui_bgfx::RmlUiMaterialShaderRequest& request) override
     {
+        if (compiling_stage_image) {
+            const std::uint64_t id = ++next_material_shader_id;
+            stage_image_shaders.emplace(id, *compiling_stage_image);
+            return rmlui_bgfx::RmlUiMaterialShaderHandle{id};
+        }
         if (!shader_materials) {
             warning(
                 "shader() decorator requested but no NovelTea shader/material project is bound");
@@ -400,11 +407,52 @@ struct BgfxRenderInterface::Adapter final : rmlui_bgfx::ShaderProvider,
     void release_decorator_shader(rmlui_bgfx::RmlUiMaterialShaderHandle shader) override
     {
         material_shader_records.erase(shader.id);
+        stage_image_shaders.erase(shader.id);
+    }
+
+    // True also when there is nothing to draw: false would fail the whole UI frame.
+    bool submit_stage_image(StageImageToken token,
+                            const rmlui_bgfx::RmlUiMaterialShaderDrawContext& context)
+    {
+        const auto image = stage_images.find(token.serial);
+        if (image == stage_images.end() || !stage_image_host)
+            return true;
+        const auto texture =
+            stage_image_host->sampler_texture(image->second.lease->surface, context.view);
+        if (!texture)
+            return true;
+        if (!bgfx::isValid(stage_image_program)) {
+            stage_image_program = load_program(rmlui_bgfx::SystemProgram::RmlUi);
+            if (!bgfx::isValid(stage_image_program))
+                return false;
+        }
+        if (context.scissor_enabled) {
+            const Rml::Rectanglei scissor = context.local_scissor;
+            bgfx::setScissor(uint16_t(scissor.Left()), uint16_t(scissor.Top()),
+                             uint16_t(scissor.Width()), uint16_t(scissor.Height()));
+        }
+        const float translate[4] = {context.translation.x, context.translation.y, 0.0f, 0.0f};
+        bgfx::setUniform(context.projection_uniform, context.projection);
+        bgfx::setUniform(context.transform_uniform, context.transform);
+        bgfx::setUniform(context.translate_uniform, translate);
+        bgfx::setTexture(0, sampler_handle("s_texColor"), texture.value(),
+                         bgfx_backend::bgfx_sampler_flags(MaterialTextureSampler::ClampLinear));
+        bgfx::setVertexBuffer(0, context.vertex_buffer);
+        bgfx::setIndexBuffer(context.index_buffer, 0, context.index_count);
+        bgfx::setState(context.premultiplied_blend_state |
+                       (context.msaa_enabled ? BGFX_STATE_MSAA : 0));
+        if (context.clip_mask_enabled)
+            bgfx::setStencil(context.stencil_state);
+        bgfx::submit(context.view, stage_image_program);
+        return true;
     }
 
     bool submit_decorator_shader(rmlui_bgfx::RmlUiMaterialShaderHandle shader,
                                  const rmlui_bgfx::RmlUiMaterialShaderDrawContext& context) override
     {
+        if (const auto image = stage_image_shaders.find(shader.id);
+            image != stage_image_shaders.end())
+            return submit_stage_image(image->second, context);
         const auto record_it = material_shader_records.find(shader.id);
         if (record_it == material_shader_records.end() || !shader_materials)
             return false;
@@ -688,6 +736,10 @@ struct BgfxRenderInterface::Adapter final : rmlui_bgfx::ShaderProvider,
         }
         uniforms.clear();
         material_shader_records.clear();
+        stage_image_shaders.clear();
+        if (bgfx::isValid(stage_image_program))
+            bgfx::destroy(stage_image_program);
+        stage_image_program = BGFX_INVALID_HANDLE;
     }
 
     void set_presentation(const PresentationMetrics& presentation,
@@ -723,6 +775,18 @@ struct BgfxRenderInterface::Adapter final : rmlui_bgfx::ShaderProvider,
         MaterialId material_id;
         Rml::Vector2f paint_dimensions;
     };
+
+    struct StageImage {
+        const Rml::Context* context = nullptr;
+        RenderSurfaceLease lease;
+    };
+
+    const bgfx_backend::RenderHost* stage_image_host = nullptr;
+    std::unordered_map<std::uint64_t, StageImage> stage_images;
+    std::unordered_map<std::uint64_t, StageImageToken> stage_image_shaders;
+    // Set only while CompileShader() forwards the private stage image name.
+    std::optional<StageImageToken> compiling_stage_image;
+    bgfx::ProgramHandle stage_image_program = BGFX_INVALID_HANDLE;
 
     const assets::AssetManager& assets;
     const ShaderMaterialProject* shader_materials = nullptr;
@@ -998,6 +1062,46 @@ void BgfxRenderInterface::set_material_parameters(
                                        camera_zoom);
 }
 
+void BgfxRenderInterface::set_stage_image_host(const bgfx_backend::RenderHost* host)
+{
+    m_adapter->stage_image_host = host;
+}
+
+namespace {
+// An HDR working target is linear. Only a resolved output may reach the UI.
+[[nodiscard]] bool display_ready(const RenderSurfaceLease& image) noexcept
+{
+    return image && image->format == RenderSurfaceFormat::Rgba8;
+}
+} // namespace
+
+StageImageToken BgfxRenderInterface::issue_stage_image(const Rml::Context& context,
+                                                       RenderSurfaceLease image)
+{
+    // Process-wide, so a serial means nothing to any other render interface.
+    static std::atomic<std::uint64_t> next_serial{0};
+    if (!display_ready(image))
+        return {};
+    const StageImageToken token{++next_serial};
+    m_adapter->stage_images.emplace(token.serial, Adapter::StageImage{&context, std::move(image)});
+    return token;
+}
+
+bool BgfxRenderInterface::replace_stage_image(StageImageToken token, RenderSurfaceLease image)
+{
+    const auto found = m_adapter->stage_images.find(token.serial);
+    if (found == m_adapter->stage_images.end() || !display_ready(image))
+        return false;
+    found->second.lease = std::move(image);
+    return true;
+}
+
+void BgfxRenderInterface::retire_stage_image(StageImageToken token)
+{
+    // RenderHost keeps the physical target out of reuse until the submitted frame is done.
+    m_adapter->stage_images.erase(token.serial);
+}
+
 Rml::CompiledGeometryHandle
 BgfxRenderInterface::CompileGeometry(Rml::Span<const Rml::Vertex> vertices,
                                      Rml::Span<const int> indices)
@@ -1149,6 +1253,17 @@ void BgfxRenderInterface::ReleaseFilter(Rml::CompiledFilterHandle filter)
 Rml::CompiledShaderHandle BgfxRenderInterface::CompileShader(const Rml::String& name,
                                                              const Rml::Dictionary& parameters)
 {
+    if (name == kStageImageShader) {
+        const StageImageToken token{Rml::Get(parameters, "token", std::uint64_t{0})};
+        const void* context = Rml::Get(parameters, "context", static_cast<void*>(nullptr));
+        const auto image = m_adapter->stage_images.find(token.serial);
+        if (image == m_adapter->stage_images.end() || image->second.context != context)
+            return 0;
+        m_adapter->compiling_stage_image = token;
+        const auto shader = m_core->CompileShader("shader", {{"value", Rml::Variant(name)}});
+        m_adapter->compiling_stage_image.reset();
+        return shader;
+    }
     const auto handle = m_core->CompileShader(name, parameters);
     if (m_capture_effects && name == "linear-gradient")
         m_effect_gradient_shaders.insert(handle);

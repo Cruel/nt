@@ -618,6 +618,8 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/ui/rmlui/runtime_ui_playback_driver.cpp
     engine/src/ui/rmlui/runtime_ui_playback_driver.hpp
     engine/src/ui/rmlui/runtime_ui.hpp
+    engine/src/ui/rmlui/stage_image_element.cpp
+    engine/src/ui/rmlui/stage_image_element.hpp
     engine/src/ui_debug_imgui.cpp
     engine/src/ui_debug_stub.cpp
     engine/src/ui/rmlui/runtime_ui.cpp

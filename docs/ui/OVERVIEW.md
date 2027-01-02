@@ -44,6 +44,7 @@ In `engine/src/ui/rmlui/`:
 - `rmlui_document_registry.cpp`: loading, baseline styles, built-in file names
 - `rmlui_custom_components.cpp`: `nt-*` elements
 - `rmlui_bgfx_noveltea_adapter.cpp`: drawing and Materials
+- `stage_image_element.cpp`: a live Stage image as an element, engine-only for now
 
 Elsewhere:
 

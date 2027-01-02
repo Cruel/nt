@@ -7,7 +7,9 @@
 #include "noveltea/core/runtime_clock.hpp"
 #include "noveltea/core/runtime_presentation_contracts.hpp"
 #include "noveltea/render/material.hpp"
+#include "noveltea/render/render_surface.hpp"
 #include "noveltea/surface.hpp"
+#include "ui/rmlui/stage_image_element.hpp"
 #include <rmlui_bgfx/config.hpp>
 #include <rmlui_bgfx/render_interface.hpp>
 
@@ -24,7 +26,10 @@
 
 namespace noveltea {
 struct ShaderMaterialProject;
+namespace bgfx_backend {
+class RenderHost;
 }
+} // namespace noveltea
 
 namespace noveltea::ui::rmlui {
 
@@ -120,6 +125,16 @@ public:
                                  std::span<const core::PresentationMaterialParameter> parameters,
                                  std::span<const core::PresentationMaterialTextureBinding> textures,
                                  const core::RuntimeClockUpdate& clocks, double camera_zoom);
+
+    // Completed Stage images for StageImageElement. The host resolves each lease at submission and
+    // must outlive this interface. An image that is missing, stale or not yet produced in this
+    // frame draws nothing and does not fail the frame.
+    void set_stage_image_host(const bgfx_backend::RenderHost* host);
+    [[nodiscard]] StageImageToken issue_stage_image(const Rml::Context& context,
+                                                    RenderSurfaceLease image);
+    // Shows a new completed output behind an existing token.
+    [[nodiscard]] bool replace_stage_image(StageImageToken token, RenderSurfaceLease image);
+    void retire_stage_image(StageImageToken token);
 
     Rml::CompiledGeometryHandle CompileGeometry(Rml::Span<const Rml::Vertex> vertices,
                                                 Rml::Span<const int> indices) override;
