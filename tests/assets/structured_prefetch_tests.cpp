@@ -7512,6 +7512,323 @@ TEST_CASE("mandatory gate deepens ordinary Room exits through Warm-budget-aware 
     }
 }
 
+TEST_CASE("ordinary Room topology memoizes redundant states without distorting distance or "
+          "carried facts",
+          "[assets][structured-prefetch][flow-prediction][room-lifecycle]")
+{
+    const auto make_base_document = []() {
+        auto document = read_compiled_project_golden("interaction-program");
+        for (auto& system_layout : document["settings"]["systemLayouts"].array_range())
+            system_layout["layout"] = nullptr;
+        for (auto& interactable : document["definitions"]["interactables"].array_range()) {
+            for (auto& region : interactable["presentation"]["inputRegions"].array_range())
+                region["highlight"] = jsoncons::json::object({{"kind", "none"}});
+        }
+        document["flowPrediction"]["dependencyGroups"] = jsoncons::json::array();
+        document["flowPrediction"]["slices"] = jsoncons::json::array();
+        document["flowPrediction"]["supplementalHints"] = jsoncons::json::array();
+        return document;
+    };
+
+    const auto add_image_asset = [](jsoncons::json& document, const std::string& asset_id) {
+        document["resources"]["assets"].push_back(
+            jsoncons::json::object({{"aliases", jsoncons::json::array()},
+                                    {"id", asset_id},
+                                    {"kind", "image"},
+                                    {"path", "assets/images/" + asset_id + ".png"},
+                                    {"sampling", "linear"},
+                                    {"width", 64},
+                                    {"height", 64}}));
+    };
+
+    const auto make_exit = [](std::string exit_id, std::string direction, std::string target_id,
+                              jsoncons::json condition =
+                                  jsoncons::json::object({{"kind", "always"}})) {
+        return jsoncons::json::object(
+            {{"condition", std::move(condition)},
+             {"direction", std::move(direction)},
+             {"id", std::move(exit_id)},
+             {"label",
+              jsoncons::json::object(
+                  {{"markup", "plain"},
+                   {"source", jsoncons::json::object({{"kind", "inline"}, {"text", "Go"}})}})},
+             {"onRejected", jsoncons::json::array()},
+             {"target", jsoncons::json::object({{"kind", "room"}, {"id", std::move(target_id)}})},
+             {"transition", nullptr}});
+    };
+
+    const auto append_room_lifecycle_slices =
+        [](jsoncons::json& prediction, const std::string& room_id, const std::string& asset_id,
+           jsoncons::json after_enter_program = jsoncons::json::array()) {
+            const auto group = prediction["dependencyGroups"].size();
+            prediction["dependencyGroups"].push_back(jsoncons::json::array({jsoncons::json::object(
+                {{"kind", "asset"},
+                 {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", asset_id}})}})}));
+            for (const char* stage :
+                 {"before-leave", "before-enter", "presentation", "after-leave", "after-enter"}) {
+                const bool is_presentation = std::string_view(stage) == "presentation";
+                const bool is_after_enter = std::string_view(stage) == "after-enter";
+                prediction["slices"].push_back(jsoncons::json::object(
+                    {{"point",
+                      jsoncons::json::object(
+                          {{"kind", "room-lifecycle"},
+                           {"room", jsoncons::json::object({{"kind", "room"}, {"id", room_id}})},
+                           {"stage", stage}})},
+                     {"dependencyGroups", is_presentation
+                                              ? jsoncons::json::array({jsoncons::json(group)})
+                                              : jsoncons::json::array()},
+                     {"conditionFalseSuccessor", nullptr},
+                     {"control",
+                      jsoncons::json::object({{"kind", "sequential"}, {"successor", nullptr}})},
+                     {"frontier", "normal"},
+                     {"program",
+                      is_after_enter ? std::move(after_enter_program) : jsoncons::json::array()}}));
+            }
+        };
+
+    SECTION("dense interconnected cyclic Room graph finishes well below structural_ceiling "
+            "without warnings")
+    {
+        auto document = make_base_document();
+        const auto room_template =
+            document["definitions"]["rooms"][document["definitions"]["rooms"].size() - 1];
+        auto& prediction = document["flowPrediction"];
+
+        constexpr std::size_t room_count = 9;
+        constexpr std::array directions{"north", "northeast", "east", "southeast",
+                                        "south", "southwest", "west", "northwest"};
+        for (std::size_t index = 0; index < room_count; ++index) {
+            const auto room_id = "dense-room-" + std::to_string(index);
+            const auto asset_id = "dense-image-" + std::to_string(index);
+            add_image_asset(document, asset_id);
+
+            auto room = room_template;
+            room["id"] = room_id;
+            room["exits"] = jsoncons::json::array();
+            for (std::size_t target = 0; target < room_count; ++target) {
+                if (target == index)
+                    continue;
+                room["exits"].push_back(make_exit("to-" + std::to_string(target),
+                                                  directions[room["exits"].size()],
+                                                  "dense-room-" + std::to_string(target)));
+            }
+            document["definitions"]["rooms"].push_back(std::move(room));
+            document["roomStageMounts"][room_id] = jsoncons::json::array();
+            append_room_lifecycle_slices(prediction, room_id, asset_id);
+        }
+
+        PlannerFixture fixture(nullptr, generous_budget());
+        auto package = package_from_document(std::move(document), "dense-room-topology.json");
+        const auto generation = fixture.manager.source_generation_on_owner();
+        assets::MandatoryAssetGate gate(fixture.manager);
+        REQUIRE(gate.bind_package_on_owner(package, "glsl-330", generation));
+
+        core::RuntimePresentationSnapshot snapshot;
+        snapshot.revision = core::PresentationSnapshotRevision::from_number(1);
+        snapshot.mode = core::PresentationRuntimeMode::Room;
+        snapshot.current_room = id<core::RoomId>("dense-room-0");
+        REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+                assets::MandatoryAssetGateDisposition::Failed);
+        fixture.run_until_idle();
+        REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
+        auto transaction = gate.take_ready_transaction_on_owner();
+        REQUIRE(transaction);
+        REQUIRE(transaction->commit_on_owner(false));
+        fixture.recorder.calls.clear();
+
+        runtime::FlowPredictionContext context;
+        context.current_room = id<core::RoomId>("dense-room-0");
+        context.prospective_room_entries.push_back(runtime::ProspectiveRoomEntryPredictionRoot{
+            .source_room = id<core::RoomId>("dense-room-0"),
+            .target_room = id<core::RoomId>("dense-room-1"),
+            .source_exit = id<core::RoomExitId>("to-1"),
+            .source_can_leave = core::Condition{},
+            .exit_condition = core::Condition{},
+            .target_can_enter = core::Condition{}});
+
+        const auto projection = runtime::FlowPredictor(package.project(), 64)
+                                    .predict(context.prospective_room_entries.front(), context);
+        CHECK_FALSE(projection.wave_limit_reached);
+        CHECK_FALSE(projection.structural_ceiling_reached);
+        CHECK(std::ranges::none_of(projection.diagnostics, [](const auto& diagnostic) {
+            return diagnostic.code == "assets.flow_prediction_structural_limit";
+        }));
+        for (std::size_t index = 0; index < room_count; ++index) {
+            const auto expected_asset = id<core::AssetId>("dense-image-" + std::to_string(index));
+            CHECK(std::ranges::any_of(projection.entries, [&](const auto& entry) {
+                const auto* dependency =
+                    std::get_if<core::compiled::FlowPredictionAssetDependency>(&entry.dependency);
+                return dependency != nullptr && dependency->asset == expected_asset;
+            }));
+        }
+
+        const auto diagnostics = gate.update_resident_room_prediction_on_owner(nullptr, context);
+        CHECK(std::ranges::none_of(diagnostics, [](const auto& diagnostic) {
+            return diagnostic.code == "assets.flow_prediction_structural_limit";
+        }));
+        CHECK(std::ranges::find(fixture.recorder.calls,
+                                "texture:project:/assets/images/dense-image-8.png") !=
+              fixture.recorder.calls.end());
+    }
+
+    SECTION("distinct carried Global Property states reaching the same Room explore separate exit "
+            "branches")
+    {
+        auto document = make_base_document();
+        const auto room_template =
+            document["definitions"]["rooms"][document["definitions"]["rooms"].size() - 1];
+        auto& prediction = document["flowPrediction"];
+
+        const auto add_room = [&](const std::string& room_id, const std::string& asset_id,
+                                  jsoncons::json exits,
+                                  jsoncons::json after_enter_program = jsoncons::json::array()) {
+            add_image_asset(document, asset_id);
+            auto room = room_template;
+            room["id"] = room_id;
+            room["exits"] = std::move(exits);
+            document["definitions"]["rooms"].push_back(std::move(room));
+            document["roomStageMounts"][room_id] = jsoncons::json::array();
+            append_room_lifecycle_slices(prediction, room_id, asset_id,
+                                         std::move(after_enter_program));
+        };
+
+        const auto set_flag_program = [](bool value) {
+            return jsoncons::json::array({jsoncons::json::object(
+                {{"kind", "set-global-property"},
+                 {"property", jsoncons::json::object({{"kind", "property"}, {"id", "flag"}})},
+                 {"value", jsoncons::json::object({{"kind", "boolean"}, {"value", value}})}})});
+        };
+
+        add_room("state-start", "state-img-start",
+                 jsoncons::json::array({make_exit("to-hub", "east", "state-hub")}));
+        add_room("state-hub", "state-img-hub",
+                 jsoncons::json::array({make_exit("to-branch-a", "north", "state-branch-a"),
+                                        make_exit("to-branch-b", "south", "state-branch-b")}));
+        add_room("state-branch-a", "state-img-a",
+                 jsoncons::json::array({make_exit("to-converge", "east", "state-converge")}),
+                 set_flag_program(false));
+        add_room("state-branch-b", "state-img-b",
+                 jsoncons::json::array({make_exit("to-converge", "east", "state-converge")}),
+                 set_flag_program(true));
+        add_room("state-converge", "state-img-converge",
+                 jsoncons::json::array(
+                     {make_exit("to-vault-false", "north", "state-vault-false",
+                                jsoncons::json::object(
+                                    {{"kind", "global-property-comparison"},
+                                     {"operator", "falsy"},
+                                     {"property", jsoncons::json::object(
+                                                      {{"kind", "property"}, {"id", "flag"}})}})),
+                      make_exit("to-vault-true", "south", "state-vault-true",
+                                jsoncons::json::object(
+                                    {{"kind", "global-property-comparison"},
+                                     {"operator", "truthy"},
+                                     {"property", jsoncons::json::object({{"kind", "property"},
+                                                                          {"id", "flag"}})}}))}));
+        add_room("state-vault-false", "state-img-vault-false", jsoncons::json::array());
+        add_room("state-vault-true", "state-img-vault-true", jsoncons::json::array());
+
+        auto package = package_from_document(std::move(document), "state-sensitive-topology.json");
+        runtime::FlowPredictionContext context;
+        context.current_room = id<core::RoomId>("state-start");
+        const runtime::ProspectiveRoomEntryPredictionRoot root{
+            .source_room = id<core::RoomId>("state-start"),
+            .target_room = id<core::RoomId>("state-hub"),
+            .source_exit = id<core::RoomExitId>("to-hub"),
+            .source_can_leave = core::Condition{},
+            .exit_condition = core::Condition{},
+            .target_can_enter = core::Condition{}};
+
+        const auto projection =
+            runtime::FlowPredictor(package.project(), 64).predict(root, context);
+        CHECK(std::ranges::none_of(projection.diagnostics, [](const auto& diagnostic) {
+            return diagnostic.code == "assets.flow_prediction_structural_limit";
+        }));
+        const auto has_asset = [&](const char* asset_name) {
+            return std::ranges::any_of(projection.entries, [&](const auto& entry) {
+                const auto* dependency =
+                    std::get_if<core::compiled::FlowPredictionAssetDependency>(&entry.dependency);
+                return dependency != nullptr && dependency->asset == id<core::AssetId>(asset_name);
+            });
+        };
+        CHECK(has_asset("state-img-vault-false"));
+        CHECK(has_asset("state-img-vault-true"));
+    }
+
+    SECTION("shorter direct Room path is not suppressed by an earlier longer path")
+    {
+        auto document = make_base_document();
+        const auto room_template =
+            document["definitions"]["rooms"][document["definitions"]["rooms"].size() - 1];
+        auto& prediction = document["flowPrediction"];
+
+        const auto add_room = [&](const std::string& room_id, const std::string& asset_id,
+                                  jsoncons::json exits) {
+            add_image_asset(document, asset_id);
+            auto room = room_template;
+            room["id"] = room_id;
+            room["exits"] = std::move(exits);
+            document["definitions"]["rooms"].push_back(std::move(room));
+            document["roomStageMounts"][room_id] = jsoncons::json::array();
+            append_room_lifecycle_slices(prediction, room_id, asset_id);
+        };
+
+        // List the longer detour exit BEFORE the direct shortcut to ensure best-first expansion
+        // preserves minimum execution distance for both the target and rooms beyond it.
+        add_room("dist-start", "dist-img-start",
+                 jsoncons::json::array({make_exit("to-hub", "east", "dist-hub")}));
+        add_room("dist-hub", "dist-img-hub",
+                 jsoncons::json::array({make_exit("to-detour-1", "north", "dist-detour-1"),
+                                        make_exit("to-target", "east", "dist-target")}));
+        add_room("dist-detour-1", "dist-img-detour-1",
+                 jsoncons::json::array({make_exit("to-detour-2", "east", "dist-detour-2")}));
+        add_room("dist-detour-2", "dist-img-detour-2",
+                 jsoncons::json::array({make_exit("to-target", "south", "dist-target")}));
+        add_room("dist-target", "dist-img-target",
+                 jsoncons::json::array({make_exit("to-beyond", "east", "dist-beyond")}));
+        add_room("dist-beyond", "dist-img-beyond", jsoncons::json::array());
+
+        auto package =
+            package_from_document(std::move(document), "distance-accurate-topology.json");
+        runtime::FlowPredictionContext context;
+        context.current_room = id<core::RoomId>("dist-start");
+        const runtime::ProspectiveRoomEntryPredictionRoot root{
+            .source_room = id<core::RoomId>("dist-start"),
+            .target_room = id<core::RoomId>("dist-hub"),
+            .source_exit = id<core::RoomExitId>("to-hub"),
+            .source_can_leave = core::Condition{},
+            .exit_condition = core::Condition{},
+            .target_can_enter = core::Condition{}};
+
+        const auto projection =
+            runtime::FlowPredictor(package.project(), 64).predict(root, context);
+        CHECK(std::ranges::none_of(projection.diagnostics, [](const auto& diagnostic) {
+            return diagnostic.code == "assets.flow_prediction_structural_limit";
+        }));
+        const auto min_distance = [&](const char* asset_name) -> std::optional<std::size_t> {
+            std::optional<std::size_t> best;
+            for (const auto& entry : projection.entries) {
+                const auto* dependency =
+                    std::get_if<core::compiled::FlowPredictionAssetDependency>(&entry.dependency);
+                if (dependency != nullptr && dependency->asset == id<core::AssetId>(asset_name))
+                    best =
+                        best ? std::min(*best, entry.execution_distance) : entry.execution_distance;
+            }
+            return best;
+        };
+        const auto detour_1 = min_distance("dist-img-detour-1");
+        const auto detour_2 = min_distance("dist-img-detour-2");
+        const auto target = min_distance("dist-img-target");
+        const auto beyond = min_distance("dist-img-beyond");
+        REQUIRE(detour_1);
+        REQUIRE(detour_2);
+        REQUIRE(target);
+        REQUIRE(beyond);
+        CHECK(*target == *detour_1);
+        CHECK(*beyond == *detour_2);
+        CHECK(*target < *detour_2);
+    }
+}
+
 TEST_CASE("rapid Room actions rank against multi-hop presentation on execution distance",
           "[assets][structured-prefetch][flow-prediction][room-lifecycle][resident-room][ranking]")
 {

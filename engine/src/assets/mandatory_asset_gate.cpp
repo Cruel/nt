@@ -1014,12 +1014,10 @@ struct MandatoryAssetGate::Impl {
         for (;;) {
             runtime::FlowPredictor predictor(package->project(), limit);
             auto projection = predictor.predict(root, context);
-            const auto structural =
-                std::ranges::find_if(projection.diagnostics, [](const auto& diagnostic) {
-                    return diagnostic.code == "assets.flow_prediction_structural_limit";
-                });
-            if (structural == projection.diagnostics.end() || !dependency_index ||
-                limit >= runtime::FlowPredictor::structural_ceiling)
+            // Only expand to deeper waves when traversal stopped strictly at the caller's wave
+            // horizon. Global structural_ceiling saturation cannot be relieved by raising limit.
+            if (!projection.wave_limit_reached || projection.structural_ceiling_reached ||
+                !dependency_index || limit >= runtime::FlowPredictor::structural_ceiling)
                 return projection;
 
             auto wave_plan = resolve_flow_prediction(*dependency_index, projection);
@@ -1039,15 +1037,49 @@ struct MandatoryAssetGate::Impl {
         }
     }
 
-    void append_adjacent_room_predictions(const core::RuntimePresentationSnapshot& snapshot)
+    struct AdjacentPredictionKey {
+        std::optional<core::RoomId> snapshot_room;
+        std::optional<core::RoomId> context_room;
+        std::vector<runtime::FlowPredictionGlobalProperty> global_properties;
+        std::vector<runtime::FlowPredictionConditionFact> condition_facts;
+        std::vector<runtime::ProspectiveRoomEntryPredictionRoot> prospective_room_entries;
+        std::vector<runtime::ResidentRoomPredictionRoot> future_resident_rooms;
+        bool operator==(const AdjacentPredictionKey&) const = default;
+    };
+
+    void clear_adjacent_prediction_cache() noexcept
     {
         adjacent_prediction_plan = {};
-        if (package == nullptr || !dependency_index || !snapshot.current_room)
+        adjacent_prediction_key.reset();
+        adjacent_prediction_budget_truncated = false;
+    }
+
+    void append_adjacent_room_predictions(const core::RuntimePresentationSnapshot& snapshot)
+    {
+        if (package == nullptr || !dependency_index || !snapshot.current_room) {
+            clear_adjacent_prediction_cache();
             return;
+        }
+        AdjacentPredictionKey next_key{
+            .snapshot_room = snapshot.current_room,
+            .context_room = prediction_context.current_room,
+            .global_properties = prediction_context.global_properties,
+            .condition_facts = prediction_context.condition_facts,
+            .prospective_room_entries = prediction_context.prospective_room_entries,
+            .future_resident_rooms = prediction_context.future_resident_rooms,
+        };
+        if (!adjacent_prediction_budget_truncated && adjacent_prediction_key &&
+            *adjacent_prediction_key == next_key)
+            return;
+
+        adjacent_prediction_plan = {};
+        adjacent_prediction_budget_truncated = false;
         for (const auto& root : prediction_context.prospective_room_entries) {
             if (!root.source_room || *root.source_room != *snapshot.current_room)
                 continue;
             auto projection = predict_useful(root, prediction_context);
+            adjacent_prediction_budget_truncated |=
+                projection.wave_limit_reached && !projection.structural_ceiling_reached;
             auto plan = resolve_flow_prediction(*dependency_index, projection);
             core::append_diagnostics(adjacent_prediction_plan.diagnostics,
                                      std::move(plan.diagnostics));
@@ -1065,6 +1097,7 @@ struct MandatoryAssetGate::Impl {
                 std::make_move_iterator(plan.opaque_frontiers.end()));
 #endif
         }
+        adjacent_prediction_key = std::move(next_key);
     }
 
     void rebuild_detached_predictions()
@@ -1440,6 +1473,8 @@ struct MandatoryAssetGate::Impl {
         }
     }
     PrefetchPlan adjacent_prediction_plan;
+    std::optional<AdjacentPredictionKey> adjacent_prediction_key;
+    bool adjacent_prediction_budget_truncated = false;
     std::optional<core::PresentationSnapshotRevision> snapshot_revision;
     std::shared_ptr<const core::StageSnapshot> published_stages;
     std::optional<core::RuntimePresentationSnapshot> pending_snapshot;
@@ -1500,7 +1535,7 @@ core::DiagnosticResult<void> MandatoryAssetGate::bind_package_on_owner(
         m_impl->dependency_index.reset();
         m_impl->collector.reset();
         m_impl->entry_prediction = {};
-        m_impl->adjacent_prediction_plan = {};
+        m_impl->clear_adjacent_prediction_cache();
         m_impl->active_scene_root.reset();
         m_impl->active_scene_prediction.reset();
         m_impl->active_dialogue_root.reset();
@@ -1532,7 +1567,7 @@ core::DiagnosticResult<void> MandatoryAssetGate::bind_package_on_owner(
     // The tracer uses the package entrypoint as its read-only prediction root. Submission still
     // waits for the normal mandatory publication commit boundary.
     m_impl->entry_prediction = m_impl->predict_useful(package.project().entrypoint(), {});
-    m_impl->adjacent_prediction_plan = {};
+    m_impl->clear_adjacent_prediction_cache();
     m_impl->active_scene_root.reset();
     m_impl->active_scene_prediction.reset();
     m_impl->active_dialogue_root.reset();
@@ -1581,7 +1616,7 @@ core::DiagnosticResult<void> MandatoryAssetGate::set_active_locale_on_owner(std:
         m_impl->resident_prediction =
             m_impl->predict_useful(*m_impl->resident_root, m_impl->prediction_context);
     m_impl->rebuild_detached_predictions();
-    m_impl->adjacent_prediction_plan = {};
+    m_impl->clear_adjacent_prediction_cache();
     if (m_impl->latest_snapshot)
         m_impl->append_adjacent_room_predictions(*m_impl->latest_snapshot);
     return core::DiagnosticResult<void>::success();
@@ -1614,7 +1649,7 @@ MandatoryAssetGate::set_voice_locale_on_owner(std::optional<std::string_view> lo
         m_impl->resident_prediction =
             m_impl->predict_useful(*m_impl->resident_root, m_impl->prediction_context);
     m_impl->rebuild_detached_predictions();
-    m_impl->adjacent_prediction_plan = {};
+    m_impl->clear_adjacent_prediction_cache();
     if (m_impl->latest_snapshot)
         m_impl->append_adjacent_room_predictions(*m_impl->latest_snapshot);
     // Voice selection changes future demand, not the current presentation or its pinned leases.
@@ -1644,7 +1679,7 @@ void MandatoryAssetGate::clear_package_on_owner() noexcept
     m_impl->dependency_index.reset();
     m_impl->collector.reset();
     m_impl->entry_prediction = {};
-    m_impl->adjacent_prediction_plan = {};
+    m_impl->clear_adjacent_prediction_cache();
     m_impl->active_scene_root.reset();
     m_impl->active_scene_prediction.reset();
     m_impl->active_dialogue_root.reset();
@@ -2140,18 +2175,20 @@ core::Diagnostics MandatoryAssetGate::update_active_scene_prediction_on_owner(
     if (!context_changed && (root_matches || absence_matches))
         return {};
 
+    std::optional<PrefetchPlan> computed_plan;
+    bool prediction_computed = false;
     if (context_changed && root_matches && m_impl->package != nullptr) {
         m_impl->active_scene_prediction = m_impl->predict_useful(*root, context);
-        auto current_plan = m_impl->speculative_plan();
-        if (previous_plan && equivalent_prefetch_plans(*previous_plan, current_plan)) {
-            auto diagnostics = m_impl->active_scene_prediction->diagnostics;
-            core::append_diagnostics(diagnostics, std::move(current_plan.diagnostics));
-            return diagnostics;
+        prediction_computed = true;
+        if (m_impl->dependency_index) {
+            computed_plan = m_impl->speculative_plan();
+            if (previous_plan && equivalent_prefetch_plans(*previous_plan, *computed_plan))
+                return computed_plan->diagnostics;
         }
     } else if (context_changed && absence_matches && previous_plan) {
-        auto current_plan = m_impl->speculative_plan();
-        if (equivalent_prefetch_plans(*previous_plan, current_plan))
-            return current_plan.diagnostics;
+        computed_plan = m_impl->speculative_plan();
+        if (equivalent_prefetch_plans(*previous_plan, *computed_plan))
+            return computed_plan->diagnostics;
     }
 
     m_impl->runtime_prediction_observed = true;
@@ -2161,20 +2198,22 @@ core::Diagnostics MandatoryAssetGate::update_active_scene_prediction_on_owner(
     m_impl->active_dialogue_prediction.reset();
     m_impl->active_scene_root =
         root != nullptr ? std::optional<runtime::ActiveScenePredictionRoot>{*root} : std::nullopt;
-    m_impl->active_scene_prediction.reset();
-    if (root != nullptr && m_impl->package != nullptr) {
-        m_impl->active_scene_prediction = m_impl->predict_useful(*root, context);
+    if (!prediction_computed) {
+        m_impl->active_scene_prediction.reset();
+        if (root != nullptr && m_impl->package != nullptr)
+            m_impl->active_scene_prediction = m_impl->predict_useful(*root, context);
     }
 
     core::Diagnostics diagnostics;
-    if (m_impl->active_scene_prediction)
-        diagnostics = m_impl->active_scene_prediction->diagnostics;
     if (m_impl->group || m_impl->transaction_active || m_impl->package == nullptr ||
-        !m_impl->dependency_index)
+        !m_impl->dependency_index) {
+        if (m_impl->active_scene_prediction)
+            diagnostics = m_impl->active_scene_prediction->diagnostics;
         return diagnostics;
+    }
 
-    auto plan = m_impl->speculative_plan();
-    core::append_diagnostics(diagnostics, std::move(plan.diagnostics));
+    auto plan = computed_plan ? std::move(*computed_plan) : m_impl->speculative_plan();
+    diagnostics = plan.diagnostics;
     if (auto error = m_impl->reconcile_prefetch_on_owner(
             std::move(plan),
             m_impl->latest_snapshot
@@ -2209,18 +2248,20 @@ core::Diagnostics MandatoryAssetGate::update_active_dialogue_prediction_on_owner
     if (!context_changed && (root_matches || absence_matches))
         return {};
 
+    std::optional<PrefetchPlan> computed_plan;
+    bool prediction_computed = false;
     if (context_changed && root_matches && m_impl->package != nullptr) {
         m_impl->active_dialogue_prediction = m_impl->predict_useful(*root, context);
-        auto current_plan = m_impl->speculative_plan();
-        if (previous_plan && equivalent_prefetch_plans(*previous_plan, current_plan)) {
-            auto diagnostics = m_impl->active_dialogue_prediction->diagnostics;
-            core::append_diagnostics(diagnostics, std::move(current_plan.diagnostics));
-            return diagnostics;
+        prediction_computed = true;
+        if (m_impl->dependency_index) {
+            computed_plan = m_impl->speculative_plan();
+            if (previous_plan && equivalent_prefetch_plans(*previous_plan, *computed_plan))
+                return computed_plan->diagnostics;
         }
     } else if (context_changed && absence_matches && previous_plan) {
-        auto current_plan = m_impl->speculative_plan();
-        if (equivalent_prefetch_plans(*previous_plan, current_plan))
-            return current_plan.diagnostics;
+        computed_plan = m_impl->speculative_plan();
+        if (equivalent_prefetch_plans(*previous_plan, *computed_plan))
+            return computed_plan->diagnostics;
     }
 
     m_impl->runtime_prediction_observed = true;
@@ -2231,20 +2272,22 @@ core::Diagnostics MandatoryAssetGate::update_active_dialogue_prediction_on_owner
     m_impl->active_dialogue_root = root != nullptr
                                        ? std::optional<runtime::ActiveDialoguePredictionRoot>{*root}
                                        : std::nullopt;
-    m_impl->active_dialogue_prediction.reset();
-    if (root != nullptr && m_impl->package != nullptr) {
-        m_impl->active_dialogue_prediction = m_impl->predict_useful(*root, context);
+    if (!prediction_computed) {
+        m_impl->active_dialogue_prediction.reset();
+        if (root != nullptr && m_impl->package != nullptr)
+            m_impl->active_dialogue_prediction = m_impl->predict_useful(*root, context);
     }
 
     core::Diagnostics diagnostics;
-    if (m_impl->active_dialogue_prediction)
-        diagnostics = m_impl->active_dialogue_prediction->diagnostics;
     if (m_impl->group || m_impl->transaction_active || m_impl->package == nullptr ||
-        !m_impl->dependency_index)
+        !m_impl->dependency_index) {
+        if (m_impl->active_dialogue_prediction)
+            diagnostics = m_impl->active_dialogue_prediction->diagnostics;
         return diagnostics;
+    }
 
-    auto plan = m_impl->speculative_plan();
-    core::append_diagnostics(diagnostics, std::move(plan.diagnostics));
+    auto plan = computed_plan ? std::move(*computed_plan) : m_impl->speculative_plan();
+    diagnostics = plan.diagnostics;
     if (auto error = m_impl->reconcile_prefetch_on_owner(
             std::move(plan),
             m_impl->latest_snapshot
@@ -2278,20 +2321,24 @@ core::Diagnostics MandatoryAssetGate::update_resident_room_prediction_on_owner(
     if (!context_changed && (root_matches || absence_matches))
         return {};
 
+    std::optional<PrefetchPlan> computed_plan;
+    bool prediction_computed = false;
     if (context_changed && root_matches && m_impl->package != nullptr) {
         m_impl->resident_prediction = m_impl->predict_useful(*root, context);
-        auto current_plan = m_impl->speculative_plan();
-        if (previous_plan && equivalent_prefetch_plans(*previous_plan, current_plan)) {
-            auto diagnostics = m_impl->resident_prediction->diagnostics;
-            core::append_diagnostics(diagnostics, std::move(current_plan.diagnostics));
-            return diagnostics;
+        prediction_computed = true;
+        if (m_impl->dependency_index) {
+            computed_plan = m_impl->speculative_plan();
+            if (previous_plan && equivalent_prefetch_plans(*previous_plan, *computed_plan))
+                return computed_plan->diagnostics;
         }
     } else if (context_changed && absence_matches && previous_plan) {
-        auto current_plan = m_impl->speculative_plan();
-        if (equivalent_prefetch_plans(*previous_plan, current_plan))
-            return current_plan.diagnostics;
+        computed_plan = m_impl->speculative_plan();
+        if (equivalent_prefetch_plans(*previous_plan, *computed_plan))
+            return computed_plan->diagnostics;
     }
 
+    if (!m_impl->runtime_prediction_observed)
+        computed_plan.reset();
     m_impl->runtime_prediction_observed = true;
     m_impl->active_scene_root.reset();
     m_impl->active_scene_prediction.reset();
@@ -2299,20 +2346,22 @@ core::Diagnostics MandatoryAssetGate::update_resident_room_prediction_on_owner(
     m_impl->active_dialogue_prediction.reset();
     m_impl->resident_root =
         root != nullptr ? std::optional<runtime::ResidentRoomPredictionRoot>{*root} : std::nullopt;
-    m_impl->resident_prediction.reset();
-    if (root != nullptr && m_impl->package != nullptr) {
-        m_impl->resident_prediction = m_impl->predict_useful(*root, context);
+    if (!prediction_computed) {
+        m_impl->resident_prediction.reset();
+        if (root != nullptr && m_impl->package != nullptr)
+            m_impl->resident_prediction = m_impl->predict_useful(*root, context);
     }
 
     core::Diagnostics diagnostics;
-    if (m_impl->resident_prediction)
-        diagnostics = m_impl->resident_prediction->diagnostics;
     if (m_impl->group || m_impl->transaction_active || m_impl->package == nullptr ||
-        !m_impl->dependency_index)
+        !m_impl->dependency_index) {
+        if (m_impl->resident_prediction)
+            diagnostics = m_impl->resident_prediction->diagnostics;
         return diagnostics;
+    }
 
-    auto plan = m_impl->speculative_plan();
-    core::append_diagnostics(diagnostics, std::move(plan.diagnostics));
+    auto plan = computed_plan ? std::move(*computed_plan) : m_impl->speculative_plan();
+    diagnostics = plan.diagnostics;
     if (auto error = m_impl->reconcile_prefetch_on_owner(
             std::move(plan),
             m_impl->latest_snapshot

@@ -1954,8 +1954,12 @@ PrefetchPlan resolve_flow_prediction(const StructuredAssetDependencyIndex& index
     plan.opaque_frontiers = projection.opaque_frontiers;
 #endif
     plan.diagnostics = projection.diagnostics;
-    std::map<CacheIdentity, SeenDescriptorState> seen;
-    auto append_descriptor = [&](StructuredAssetRequestDescriptor descriptor,
+    struct SeenCandidateState {
+        std::size_t candidate_index = 0;
+        bool retain_alpha_coverage = false;
+    };
+    std::map<CacheIdentity, SeenCandidateState> seen;
+    auto append_descriptor = [&](const StructuredAssetRequestDescriptor& descriptor,
                                  const runtime::FlowPredictionProjectionEntry& projected) {
         const auto incoming_prediction =
             projected.confidence == runtime::FlowPredictionConfidence::Expected
@@ -1964,50 +1968,51 @@ PrefetchPlan resolve_flow_prediction(const StructuredAssetDependencyIndex& index
         const auto identity = identity_of(descriptor.cache_key);
         const bool retain_alpha_coverage = descriptor_retain_alpha_coverage(descriptor);
         const auto [existing, inserted] = seen.try_emplace(
-            identity, SeenDescriptorState{.retain_alpha_coverage = retain_alpha_coverage});
+            identity, SeenCandidateState{.candidate_index = plan.candidates.size(),
+                                         .retain_alpha_coverage = retain_alpha_coverage});
         if (inserted && plan.candidates.size() >= prefetch_plan_structural_ceiling) {
             seen.erase(identity);
             plan.structural_limit_reached = true;
             return;
         }
         if (!inserted) {
-            existing->second.retain_alpha_coverage |= retain_alpha_coverage;
-            const auto candidate = std::find_if(
-                plan.candidates.begin(), plan.candidates.end(), [&](const auto& value) {
-                    return identity_of(value.descriptor.cache_key) == identity;
-                });
-            if (candidate != plan.candidates.end()) {
-                const auto rank = [](std::size_t distance, PrefetchPredictionKind prediction,
-                                     std::size_t order, std::size_t priority) {
-                    return std::tuple{
-                        distance, prediction == PrefetchPredictionKind::ExpectedNext ? 0u : 1u,
-                        prediction == PrefetchPredictionKind::ExpectedNext ? order : 0u, priority};
-                };
-                if (rank(projected.execution_distance, incoming_prediction,
-                         projected.execution_order, projected.dependency_priority) <
-                    rank(candidate->execution_distance, candidate->prediction,
-                         candidate->execution_order, candidate->dependency_priority)) {
-                    candidate->prediction = incoming_prediction;
-                    candidate->execution_distance = projected.execution_distance;
-                    candidate->execution_order = projected.execution_order;
-                    candidate->dependency_priority = projected.dependency_priority;
+            auto& candidate = plan.candidates[existing->second.candidate_index];
+            const auto rank = [](std::size_t distance, PrefetchPredictionKind prediction,
+                                 std::size_t order, std::size_t priority) {
+                return std::tuple{
+                    distance, prediction == PrefetchPredictionKind::ExpectedNext ? 0u : 1u,
+                    prediction == PrefetchPredictionKind::ExpectedNext ? order : 0u, priority};
+            };
+            if (rank(projected.execution_distance, incoming_prediction, projected.execution_order,
+                     projected.dependency_priority) <
+                rank(candidate.execution_distance, candidate.prediction, candidate.execution_order,
+                     candidate.dependency_priority)) {
+                candidate.prediction = incoming_prediction;
+                candidate.execution_distance = projected.execution_distance;
+                candidate.execution_order = projected.execution_order;
+                candidate.dependency_priority = projected.dependency_priority;
+            }
+            bool cost_changed = false;
+            if (retain_alpha_coverage && !existing->second.retain_alpha_coverage) {
+                existing->second.retain_alpha_coverage = true;
+                if (auto* texture =
+                        std::get_if<TextureAssetRequest>(&candidate.descriptor.request)) {
+                    texture->retain_alpha_coverage = true;
+                    cost_changed = true;
                 }
-                if (retain_alpha_coverage) {
-                    if (auto* texture =
-                            std::get_if<TextureAssetRequest>(&candidate->descriptor.request))
-                        texture->retain_alpha_coverage = true;
-                }
-                if (std::find(candidate->provenance.begin(), candidate->provenance.end(),
-                              projected.provenance) == candidate->provenance.end())
-                    candidate->provenance.push_back(projected.provenance);
-                const auto estimated = index.m_impl->estimate_cost(candidate->descriptor);
-                candidate->estimated_cost = estimated.cost;
-                candidate->cost_estimate = estimated.kind;
+            }
+            if (std::find(candidate.provenance.begin(), candidate.provenance.end(),
+                          projected.provenance) == candidate.provenance.end())
+                candidate.provenance.push_back(projected.provenance);
+            if (cost_changed) {
+                const auto estimated = index.m_impl->estimate_cost(candidate.descriptor);
+                candidate.estimated_cost = estimated.cost;
+                candidate.cost_estimate = estimated.kind;
             }
             return;
         }
         const auto estimated = index.m_impl->estimate_cost(descriptor);
-        plan.candidates.push_back({.descriptor = std::move(descriptor),
+        plan.candidates.push_back({.descriptor = descriptor,
                                    .prediction = incoming_prediction,
                                    .execution_distance = projected.execution_distance,
                                    .execution_order = projected.execution_order,
@@ -2017,62 +2022,105 @@ PrefetchPlan resolve_flow_prediction(const StructuredAssetDependencyIndex& index
                                    .provenance = {projected.provenance}});
     };
 
+    struct CachedSemanticExpansion {
+        std::vector<StructuredAssetRequestDescriptor> descriptors;
+        core::Diagnostics diagnostics;
+    };
+    using CharacterDependencyKey =
+        std::tuple<core::CharacterId, std::optional<core::CharacterPresentationProfileId>,
+                   std::optional<core::CharacterPoseId>, std::optional<core::CharacterExpressionId>,
+                   std::optional<core::CharacterAppearanceId>>;
+    using AudioDependencyKey = std::pair<core::AssetId, core::compiled::AudioPurpose>;
+
+    std::map<CharacterDependencyKey, CachedSemanticExpansion> character_cache;
+    std::unordered_map<core::LayoutId, CachedSemanticExpansion> layout_cache;
+    std::unordered_map<core::MaterialId, CachedSemanticExpansion> material_cache;
+    std::unordered_map<core::RoomId, CachedSemanticExpansion> room_cache;
+    std::map<AudioDependencyKey, CachedSemanticExpansion> audio_cache;
+
+    auto emit_cached = [&](const CachedSemanticExpansion& cached,
+                           const runtime::FlowPredictionProjectionEntry& projected) {
+        core::append_diagnostics(plan.diagnostics, cached.diagnostics);
+        for (const auto& descriptor : cached.descriptors) {
+            append_descriptor(descriptor, projected);
+            if (plan.structural_limit_reached)
+                break;
+        }
+    };
+
     for (const auto& projected : projection.entries) {
         if (plan.structural_limit_reached)
             break;
-        DescriptorAccumulator semantic_descriptors;
-        core::Diagnostics semantic_diagnostics;
         if (const auto* character_dependency =
                 std::get_if<core::compiled::FlowPredictionCharacterDependency>(
                     &projected.dependency)) {
-            index.m_impl->append_character(
-                semantic_descriptors, character_dependency->character,
-                character_dependency->profile_id, character_dependency->pose_id,
-                character_dependency->expression_id, character_dependency->appearance_id,
-                semantic_diagnostics, "Flow Prediction Character");
-            core::append_diagnostics(plan.diagnostics, std::move(semantic_diagnostics));
-            for (auto& descriptor : semantic_descriptors.take())
-                append_descriptor(std::move(descriptor), projected);
+            CharacterDependencyKey key{
+                character_dependency->character, character_dependency->profile_id,
+                character_dependency->pose_id, character_dependency->expression_id,
+                character_dependency->appearance_id};
+            auto [it, inserted] = character_cache.try_emplace(std::move(key));
+            if (inserted) {
+                DescriptorAccumulator semantic_descriptors;
+                index.m_impl->append_character(
+                    semantic_descriptors, character_dependency->character,
+                    character_dependency->profile_id, character_dependency->pose_id,
+                    character_dependency->expression_id, character_dependency->appearance_id,
+                    it->second.diagnostics, "Flow Prediction Character");
+                it->second.descriptors = semantic_descriptors.take();
+            }
+            emit_cached(it->second, projected);
             continue;
         }
         if (const auto* layout_dependency =
                 std::get_if<core::compiled::FlowPredictionLayoutDependency>(
                     &projected.dependency)) {
-            index.m_impl->append_layout(semantic_descriptors, layout_dependency->layout,
-                                        semantic_diagnostics, "Flow Prediction Layout");
-            core::append_diagnostics(plan.diagnostics, std::move(semantic_diagnostics));
-            for (auto& descriptor : semantic_descriptors.take())
-                append_descriptor(std::move(descriptor), projected);
+            auto [it, inserted] = layout_cache.try_emplace(layout_dependency->layout);
+            if (inserted) {
+                DescriptorAccumulator semantic_descriptors;
+                index.m_impl->append_layout(semantic_descriptors, layout_dependency->layout,
+                                            it->second.diagnostics, "Flow Prediction Layout");
+                it->second.descriptors = semantic_descriptors.take();
+            }
+            emit_cached(it->second, projected);
             continue;
         }
         if (const auto* material_dependency =
                 std::get_if<core::compiled::FlowPredictionMaterialDependency>(
                     &projected.dependency)) {
-            index.m_impl->append_material(semantic_descriptors, material_dependency->material,
-                                          semantic_diagnostics, "Flow Prediction Material");
-            core::append_diagnostics(plan.diagnostics, std::move(semantic_diagnostics));
-            for (auto& descriptor : semantic_descriptors.take())
-                append_descriptor(std::move(descriptor), projected);
+            auto [it, inserted] = material_cache.try_emplace(material_dependency->material);
+            if (inserted) {
+                DescriptorAccumulator semantic_descriptors;
+                index.m_impl->append_material(semantic_descriptors, material_dependency->material,
+                                              it->second.diagnostics, "Flow Prediction Material");
+                it->second.descriptors = semantic_descriptors.take();
+            }
+            emit_cached(it->second, projected);
             continue;
         }
         if (const auto* room_dependency =
                 std::get_if<core::compiled::FlowPredictionRoomDependency>(&projected.dependency)) {
-            DescriptorAccumulator room_descriptors;
-            core::Diagnostics room_diagnostics;
-            index.m_impl->append_room(room_descriptors, room_dependency->room, room_diagnostics);
-            core::append_diagnostics(plan.diagnostics, std::move(room_diagnostics));
-            for (auto& descriptor : room_descriptors.take())
-                append_descriptor(std::move(descriptor), projected);
+            auto [it, inserted] = room_cache.try_emplace(room_dependency->room);
+            if (inserted) {
+                DescriptorAccumulator room_descriptors;
+                index.m_impl->append_room(room_descriptors, room_dependency->room,
+                                          it->second.diagnostics);
+                it->second.descriptors = room_descriptors.take();
+            }
+            emit_cached(it->second, projected);
             continue;
         }
         if (const auto* audio_dependency =
                 std::get_if<core::compiled::FlowPredictionAudioDependency>(&projected.dependency)) {
-            index.m_impl->append_audio(semantic_descriptors, audio_dependency->asset,
-                                       audio_dependency->purpose, semantic_diagnostics,
-                                       "Flow Prediction Audio");
-            core::append_diagnostics(plan.diagnostics, std::move(semantic_diagnostics));
-            for (auto& descriptor : semantic_descriptors.take())
-                append_descriptor(std::move(descriptor), projected);
+            AudioDependencyKey key{audio_dependency->asset, audio_dependency->purpose};
+            auto [it, inserted] = audio_cache.try_emplace(std::move(key));
+            if (inserted) {
+                DescriptorAccumulator semantic_descriptors;
+                index.m_impl->append_audio(semantic_descriptors, audio_dependency->asset,
+                                           audio_dependency->purpose, it->second.diagnostics,
+                                           "Flow Prediction Audio");
+                it->second.descriptors = semantic_descriptors.take();
+            }
+            emit_cached(it->second, projected);
             continue;
         }
 

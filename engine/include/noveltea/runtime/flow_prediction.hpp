@@ -74,6 +74,8 @@ struct FlowPredictionProjection {
     std::vector<FlowPredictionOpaqueFrontier> opaque_frontiers;
     FlowPredictionContextRequirements context_requirements;
     core::Diagnostics diagnostics;
+    bool wave_limit_reached = false;
+    bool structural_ceiling_reached = false;
 };
 
 struct FlowPredictionGlobalProperty {

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 
 namespace noveltea::runtime {
@@ -642,44 +643,44 @@ RuntimeExecutor::resident_interaction_candidates(
                rule.slots.size() == verb->slots.size() &&
                std::all_of(rule.slots.begin(), rule.slots.end(), slot_has_candidate);
     };
-    const auto primary_direct_possible = [&](const core::compiled::VerbDefinition& verb) {
-        if (verb.binding_order.size() != 1)
-            return false;
+
+    std::vector<std::pair<core::InteractionRuleProgramRef, const core::compiled::VerbDefinition*>>
+        plausible_rules;
+    std::unordered_set<core::VerbId> primary_direct_verbs;
+    for (const auto& verb : m_project.verbs()) {
+        if (!plausible_verb(verb.identity.id) || verb.binding_order.size() != 1)
+            continue;
         const auto& first_slot = verb.binding_order.front();
         if (std::any_of(verb.offers.begin(), verb.offers.end(), [&](const auto& offer) {
                 return offer.primary && offer.slot_id == first_slot &&
                        selectors_have_candidate(offer.selectors);
             }))
-            return true;
-        return std::any_of(m_project.interactions().begin(), m_project.interactions().end(),
-                           [&](const auto& interaction) {
-                               return std::any_of(interaction.rules.begin(),
-                                                  interaction.rules.end(), [&](const auto& rule) {
-                                                      return rule.verb == verb.identity.id &&
-                                                             rule.offer && rule.offer->primary &&
-                                                             rule.offer->slot_id == first_slot &&
-                                                             rule_is_plausible(rule);
-                                                  });
-                           });
-    };
-    const auto append_candidate = [&](core::InteractionProgramRef program,
-                                      const core::compiled::VerbDefinition& verb) {
-        result.push_back(
-            ResidentInteractionPredictionCandidate{.program = std::move(program),
-                                                   .verb = verb.identity.id,
-                                                   .binding_count = verb.binding_order.size(),
-                                                   .primary = primary_direct_possible(verb)});
-    };
-
+            primary_direct_verbs.insert(verb.identity.id);
+    }
     for (const auto& interaction : m_project.interactions()) {
         for (const auto& rule : interaction.rules) {
             if (!rule_is_plausible(rule))
                 continue;
             const auto* verb = m_project.find_verb(rule.verb);
-            append_candidate(core::InteractionRuleProgramRef{interaction.identity.id, rule.id},
-                             *verb);
+            plausible_rules.emplace_back(
+                core::InteractionRuleProgramRef{interaction.identity.id, rule.id}, verb);
+            if (verb->binding_order.size() == 1 && rule.offer && rule.offer->primary &&
+                rule.offer->slot_id == verb->binding_order.front())
+                primary_direct_verbs.insert(verb->identity.id);
         }
     }
+
+    const auto append_candidate = [&](core::InteractionProgramRef program,
+                                      const core::compiled::VerbDefinition& verb) {
+        result.push_back(ResidentInteractionPredictionCandidate{
+            .program = std::move(program),
+            .verb = verb.identity.id,
+            .binding_count = verb.binding_order.size(),
+            .primary = primary_direct_verbs.contains(verb.identity.id)});
+    };
+
+    for (auto& [program, verb] : plausible_rules)
+        append_candidate(std::move(program), *verb);
 
     bool undefined_possible = false;
     for (const auto& verb : m_project.verbs()) {

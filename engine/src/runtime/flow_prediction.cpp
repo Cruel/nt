@@ -1,10 +1,14 @@
 #include "noveltea/runtime/flow_prediction.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <type_traits>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -805,16 +809,270 @@ ProjectedProperties merge_properties(const ProjectedProperties& left,
     return merged;
 }
 
-std::optional<std::size_t> find_slice(const core::compiled::FlowPredictionIndex& index,
+std::optional<std::size_t> find_slice(const core::CompiledProject& project,
                                       const core::compiled::FlowPredictionPoint& point)
 {
-    for (std::size_t slice_index = 0; slice_index < index.slices.size(); ++slice_index) {
-        const auto& slice = index.slices[slice_index];
-        if (slice.point == point ||
-            std::ranges::find(slice.resume_points, point) != slice.resume_points.end())
-            return slice_index;
+    return project.find_flow_prediction_slice(point);
+}
+
+void hash_combine(std::size_t& seed, std::size_t value) noexcept
+{
+    seed ^= value + 0x9e3779b97f4a7c15ULL + (seed << 6U) + (seed >> 2U);
+}
+
+bool runtime_values_equal_for_key(const core::RuntimeValue& left,
+                                  const core::RuntimeValue& right) noexcept
+{
+    if (left.index() != right.index())
+        return false;
+    if (const auto* left_number = std::get_if<double>(&left)) {
+        const auto* right_number = std::get_if<double>(&right);
+        if (std::isnan(*left_number) && std::isnan(*right_number))
+            return true;
+        return *left_number == *right_number;
     }
-    return std::nullopt;
+    return left == right;
+}
+
+std::size_t hash_runtime_value(const core::RuntimeValue& value) noexcept
+{
+    std::size_t seed = std::hash<std::size_t>{}(value.index());
+    std::visit(
+        [&](const auto& item) {
+            using T = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, bool>) {
+                hash_combine(seed, std::hash<bool>{}(item));
+            } else if constexpr (std::is_same_v<T, std::int64_t>) {
+                hash_combine(seed, std::hash<std::int64_t>{}(item));
+            } else if constexpr (std::is_same_v<T, double>) {
+                const double normalized = std::isnan(item) ? 0.0 : (item == 0.0 ? 0.0 : item);
+                hash_combine(seed,
+                             std::hash<std::uint64_t>{}(std::bit_cast<std::uint64_t>(normalized)));
+            } else if constexpr (std::is_same_v<T, std::string>) {
+                hash_combine(seed, std::hash<std::string>{}(item));
+            } else if constexpr (std::is_same_v<T, core::MessageRef>) {
+                hash_combine(seed, std::hash<core::MessageId>{}(item.id));
+            }
+        },
+        value);
+    return seed;
+}
+
+std::size_t hash_prediction_point(const core::compiled::FlowPredictionPoint& point) noexcept
+{
+    std::size_t seed = std::hash<std::size_t>{}(point.index());
+    std::visit(
+        [&](const auto& value) {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, core::compiled::SceneEntryPredictionPoint> ||
+                          std::is_same_v<T, core::compiled::SceneTerminalPredictionPoint>) {
+                hash_combine(seed, std::hash<core::SceneId>{}(value.scene));
+            } else if constexpr (std::is_same_v<T, core::compiled::SceneStepPredictionPoint>) {
+                hash_combine(seed, std::hash<core::SceneId>{}(value.scene));
+                hash_combine(seed, std::hash<core::SceneStepId>{}(value.step));
+            } else if constexpr (std::is_same_v<T, core::compiled::DialogueEntryPredictionPoint> ||
+                                 std::is_same_v<T,
+                                                core::compiled::DialogueTerminalPredictionPoint>) {
+                hash_combine(seed, std::hash<core::DialogueId>{}(value.dialogue));
+            } else if constexpr (std::is_same_v<T,
+                                                core::compiled::DialoguePositionPredictionPoint>) {
+                hash_combine(seed, std::hash<core::DialogueId>{}(value.dialogue));
+                hash_combine(seed, std::hash<core::DialogueBlockId>{}(value.block));
+                hash_combine(seed, value.segment
+                                       ? std::hash<core::DialogueSegmentId>{}(*value.segment)
+                                       : 0U);
+                hash_combine(seed,
+                             value.edge ? std::hash<core::DialogueEdgeId>{}(*value.edge) : 0U);
+                hash_combine(seed, static_cast<std::size_t>(value.stage));
+                hash_combine(seed, value.cursor);
+            } else if constexpr (std::is_same_v<T, core::compiled::RoomLifecyclePredictionPoint>) {
+                hash_combine(seed, std::hash<core::RoomId>{}(value.room));
+                hash_combine(seed, static_cast<std::size_t>(value.stage));
+            } else if constexpr (std::is_same_v<T,
+                                                core::compiled::InteractionRulePredictionPoint>) {
+                hash_combine(seed, std::hash<core::InteractionId>{}(value.interaction));
+                hash_combine(seed, std::hash<core::InteractionRuleId>{}(value.rule));
+            } else if constexpr (std::is_same_v<T, core::compiled::VerbDefaultPredictionPoint>) {
+                hash_combine(seed, std::hash<core::VerbId>{}(value.verb));
+            } else if constexpr (std::is_same_v<T, core::compiled::ResidentLayoutPredictionPoint>) {
+                hash_combine(seed, std::hash<core::LayoutId>{}(value.layout));
+            }
+        },
+        point);
+    return seed;
+}
+
+std::size_t hash_gameplay_identity(const core::GameplayIdentityOperand& owner) noexcept
+{
+    std::size_t seed = std::hash<std::size_t>{}(owner.index());
+    std::visit(
+        [&](const auto& item) {
+            using T = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, core::RoomId> || std::is_same_v<T, core::CharacterId> ||
+                          std::is_same_v<T, core::InteractableInstanceId>) {
+                hash_combine(seed, std::hash<T>{}(item));
+            } else if constexpr (std::is_same_v<T, core::RoomFeatureRef>) {
+                hash_combine(seed, std::hash<core::RoomId>{}(item.room));
+                hash_combine(seed, std::hash<core::FeatureId>{}(item.feature_id));
+            } else if constexpr (std::is_same_v<T, core::InteractableFeatureRef>) {
+                hash_combine(seed, std::hash<core::InteractableInstanceId>{}(item.interactable));
+                hash_combine(seed, std::hash<core::FeatureId>{}(item.feature_id));
+            } else if constexpr (std::is_same_v<T, core::InteractionSlotOperand>) {
+                hash_combine(seed, std::hash<core::VerbSlotId>{}(item.slot_id));
+            } else if constexpr (std::is_same_v<T, core::CommandResultOperand>) {
+                hash_combine(seed, std::hash<core::CommandResultBindingId>{}(item.binding_id));
+            } else if constexpr (std::is_same_v<T, core::InterruptPayloadOperand>) {
+                hash_combine(seed, std::hash<core::DialogueInterruptFieldId>{}(item.field));
+            }
+        },
+        owner);
+    return seed;
+}
+
+std::size_t hash_location_subject(const core::LocationSubjectOperand& subject) noexcept
+{
+    std::size_t seed = std::hash<std::size_t>{}(subject.index());
+    std::visit(
+        [&](const auto& item) {
+            using T = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, core::CharacterId> ||
+                          std::is_same_v<T, core::InteractableInstanceId>) {
+                hash_combine(seed, std::hash<T>{}(item));
+            } else if constexpr (std::is_same_v<T, core::InteractionSlotOperand>) {
+                hash_combine(seed, std::hash<core::VerbSlotId>{}(item.slot_id));
+            } else if constexpr (std::is_same_v<T, core::CommandResultOperand>) {
+                hash_combine(seed, std::hash<core::CommandResultBindingId>{}(item.binding_id));
+            } else if constexpr (std::is_same_v<T, core::InterruptPayloadOperand>) {
+                hash_combine(seed, std::hash<core::DialogueInterruptFieldId>{}(item.field));
+            }
+        },
+        subject);
+    return seed;
+}
+
+template<class T, class Eq>
+bool unordered_sets_equal(const std::vector<T>& left, const std::vector<T>& right, Eq&& eq)
+{
+    if (left.size() != right.size())
+        return false;
+    for (const auto& item : left) {
+        if (std::ranges::none_of(right, [&](const auto& candidate) { return eq(item, candidate); }))
+            return false;
+    }
+    return true;
+}
+
+struct TopologyStateKey {
+    core::RoomId room;
+    bool condition_facts_valid = false;
+    std::vector<ProjectedProperty> globals;
+    std::vector<ProjectedIdentityProperty> identity_properties;
+    std::vector<ProjectedTraitPresence> traits;
+    std::vector<ProjectedLocation> locations;
+    std::vector<core::Condition> invalidated_conditions;
+    std::vector<core::InteractionSubjectBinding> interaction_bindings;
+    std::vector<core::CommandResultBinding> command_results;
+
+    bool operator==(const TopologyStateKey& other) const
+    {
+        if (room != other.room || condition_facts_valid != other.condition_facts_valid ||
+            globals.size() != other.globals.size() ||
+            identity_properties.size() != other.identity_properties.size() ||
+            traits.size() != other.traits.size() || locations.size() != other.locations.size() ||
+            invalidated_conditions.size() != other.invalidated_conditions.size() ||
+            interaction_bindings != other.interaction_bindings ||
+            command_results != other.command_results)
+            return false;
+        for (std::size_t index = 0; index < globals.size(); ++index) {
+            if (globals[index].property != other.globals[index].property ||
+                !runtime_values_equal_for_key(globals[index].value, other.globals[index].value))
+                return false;
+        }
+        if (!unordered_sets_equal(
+                identity_properties, other.identity_properties,
+                [](const ProjectedIdentityProperty& a, const ProjectedIdentityProperty& b) {
+                    return a.owner == b.owner && a.property == b.property &&
+                           runtime_values_equal_for_key(a.value, b.value);
+                }))
+            return false;
+        if (!unordered_sets_equal(
+                traits, other.traits,
+                [](const ProjectedTraitPresence& a, const ProjectedTraitPresence& b) {
+                    return a.owner == b.owner && a.trait == b.trait && a.present == b.present;
+                }))
+            return false;
+        if (!unordered_sets_equal(locations, other.locations,
+                                  [](const ProjectedLocation& a, const ProjectedLocation& b) {
+                                      return a.subject == b.subject && a.location == b.location;
+                                  }))
+            return false;
+        if (!unordered_sets_equal(
+                invalidated_conditions, other.invalidated_conditions,
+                [](const core::Condition& a, const core::Condition& b) { return a == b; }))
+            return false;
+        return true;
+    }
+};
+
+struct TopologyStateKeyHash {
+    std::size_t operator()(const TopologyStateKey& key) const noexcept
+    {
+        std::size_t seed = std::hash<core::RoomId>{}(key.room);
+        hash_combine(seed, key.condition_facts_valid ? 1U : 0U);
+        hash_combine(seed, key.globals.size());
+        for (const auto& item : key.globals) {
+            hash_combine(seed, std::hash<core::PropertyId>{}(item.property));
+            hash_combine(seed, hash_runtime_value(item.value));
+        }
+        std::size_t identity_acc = 0;
+        for (const auto& item : key.identity_properties) {
+            std::size_t item_hash = hash_gameplay_identity(item.owner);
+            hash_combine(item_hash, std::hash<core::PropertyId>{}(item.property));
+            hash_combine(item_hash, hash_runtime_value(item.value));
+            identity_acc ^= item_hash;
+        }
+        hash_combine(seed, identity_acc);
+        std::size_t trait_acc = 0;
+        for (const auto& item : key.traits) {
+            std::size_t item_hash = hash_gameplay_identity(item.owner);
+            hash_combine(item_hash, std::hash<core::TraitId>{}(item.trait));
+            hash_combine(item_hash, item.present ? 1U : 0U);
+            trait_acc ^= item_hash;
+        }
+        hash_combine(seed, trait_acc);
+        std::size_t location_acc = 0;
+        for (const auto& item : key.locations) {
+            std::size_t item_hash = hash_location_subject(item.subject);
+            hash_combine(item_hash, item.location.index());
+            location_acc ^= item_hash;
+        }
+        hash_combine(seed, location_acc);
+        hash_combine(seed, key.invalidated_conditions.size());
+        hash_combine(seed, key.interaction_bindings.size());
+        hash_combine(seed, key.command_results.size());
+        return seed;
+    }
+};
+
+TopologyStateKey make_topology_state_key(const core::RoomId& room,
+                                         const ProjectedProperties& properties,
+                                         bool condition_facts_valid)
+{
+    TopologyStateKey key{
+        .room = room,
+        .condition_facts_valid = condition_facts_valid,
+        .globals = properties.globals,
+        .identity_properties = properties.identity_properties,
+        .traits = properties.traits,
+        .locations = properties.locations,
+        .invalidated_conditions = condition_facts_valid ? properties.invalidated_conditions
+                                                        : std::vector<core::Condition>{},
+        .interaction_bindings = properties.interaction_bindings,
+        .command_results = properties.command_results,
+    };
+    std::ranges::sort(key.globals, {},
+                      [](const ProjectedProperty& item) { return item.property.text(); });
+    return key;
 }
 
 core::compiled::FlowPredictionPoint entry_point(const core::SceneId& scene)
@@ -852,6 +1110,9 @@ public:
           m_traversal_limit(traversal_limit), m_root_kind(root_kind),
           m_root_room(std::move(root_room)), m_root_exit(std::move(root_exit))
     {
+        m_future_resident_by_room.reserve(m_context.future_resident_rooms.size());
+        for (const auto& resident : m_context.future_resident_rooms)
+            m_future_resident_by_room.try_emplace(resident.room, &resident);
     }
 
     struct Result {
@@ -875,9 +1136,7 @@ public:
                            .exit = m_root_exit,
                            .supplemental_hint_id = m_supplemental_hint_id},
         };
-        if (std::ranges::find(m_result.opaque_frontiers, frontier) ==
-            m_result.opaque_frontiers.end())
-            m_result.opaque_frontiers.push_back(std::move(frontier));
+        append_unique_opaque_frontier(std::move(frontier));
     }
 
     Result run_slice(std::size_t slice_index, std::size_t distance,
@@ -888,16 +1147,15 @@ public:
         // budget. Apply it per active path so one deep alternative cannot consume the entire
         // first wave and starve an equally-near sibling branch. Keep the independent generous
         // structural ceiling as the global safety guard against pathological fan-out.
-        if (m_active_slices.size() >= std::min(m_traversal_limit, recursion_safety_depth) ||
-            m_traversal_steps >= FlowPredictor::structural_ceiling) {
-            if (!m_structural_limit_reported) {
-                m_result.diagnostics.push_back(
-                    {.code = "assets.flow_prediction_structural_limit",
-                     .message = "Flow prediction stopped after reaching the structural safety "
-                                "ceiling",
-                     .severity = core::ErrorSeverity::Warning});
-                m_structural_limit_reported = true;
-            }
+        if (m_traversal_steps >= FlowPredictor::structural_ceiling) {
+            report_structural_ceiling();
+            return {std::move(properties), distance, condition_facts_valid};
+        }
+        if (m_active_slices.size() >= std::min(m_traversal_limit, recursion_safety_depth)) {
+            if (m_active_slices.size() >= recursion_safety_depth)
+                report_structural_ceiling();
+            else
+                report_wave_limit();
             return {std::move(properties), distance, condition_facts_valid};
         }
         if (slice_index >= m_index.slices.size()) {
@@ -1155,7 +1413,7 @@ public:
         const auto run_stage = [&](const core::RoomId& stage_room,
                                    core::compiled::RoomLifecyclePredictionStage stage) {
             const auto slice = find_slice(
-                m_index, core::compiled::RoomLifecyclePredictionPoint{stage_room, stage});
+                m_project, core::compiled::RoomLifecyclePredictionPoint{stage_room, stage});
             if (slice) {
                 result =
                     run_slice(*slice, result.max_distance, confidence, std::move(result.properties),
@@ -1270,6 +1528,18 @@ private:
                             .supplemental_hint_id = m_supplemental_hint_id}});
     }
 
+    void append_unique_opaque_frontier(FlowPredictionOpaqueFrontier frontier)
+    {
+        const std::size_t bucket_hash = hash_prediction_point(frontier.attachment_point);
+        auto& bucket = m_opaque_frontier_buckets[bucket_hash];
+        for (const std::size_t existing_index : bucket) {
+            if (m_result.opaque_frontiers[existing_index] == frontier)
+                return;
+        }
+        bucket.push_back(m_result.opaque_frontiers.size());
+        m_result.opaque_frontiers.push_back(std::move(frontier));
+    }
+
     void append_opaque_frontier()
     {
         if (m_active_slices.empty())
@@ -1285,9 +1555,7 @@ private:
                            .exit = m_root_exit,
                            .supplemental_hint_id = m_supplemental_hint_id},
         };
-        if (std::ranges::find(m_result.opaque_frontiers, frontier) ==
-            m_result.opaque_frontiers.end())
-            m_result.opaque_frontiers.push_back(std::move(frontier));
+        append_unique_opaque_frontier(std::move(frontier));
     }
 
     bool hint_active(const core::compiled::FlowPredictionSupplementalHint& hint) const noexcept
@@ -1340,12 +1608,12 @@ private:
                          FlowPredictionConfidence confidence, const ProjectedProperties& properties,
                          bool condition_facts_valid)
     {
-        for (const auto& hint : m_index.supplemental_hints) {
-            const auto* attachment =
-                std::get_if<core::compiled::FlowPredictionHintPointAttachment>(&hint.attachment);
-            if (attachment != nullptr && attachment->slice == slice_index)
-                run_hint(hint, distance, confidence, properties, condition_facts_valid);
-        }
+        const auto* hint_indices = m_project.flow_prediction_point_hints(slice_index);
+        if (hint_indices == nullptr)
+            return;
+        for (const std::size_t hint_index : *hint_indices)
+            run_hint(m_index.supplemental_hints[hint_index], distance, confidence, properties,
+                     condition_facts_valid);
     }
 
 public:
@@ -1353,12 +1621,12 @@ public:
                         std::size_t distance, FlowPredictionConfidence confidence,
                         const ProjectedProperties& properties, bool condition_facts_valid = true)
     {
-        for (const auto& hint : m_index.supplemental_hints) {
-            const auto* attachment =
-                std::get_if<core::compiled::FlowPredictionHintRoomAttachment>(&hint.attachment);
-            if (attachment != nullptr && attachment->room == room && attachment->scope == scope)
-                run_hint(hint, distance, confidence, properties, condition_facts_valid);
-        }
+        const auto* hint_indices = m_project.flow_prediction_room_hints(room, scope);
+        if (hint_indices == nullptr)
+            return;
+        for (const std::size_t hint_index : *hint_indices)
+            run_hint(m_index.supplemental_hints[hint_index], distance, confidence, properties,
+                     condition_facts_valid);
     }
 
     void run_future_room_resident_horizon(const core::RoomId& room, std::size_t distance,
@@ -1366,122 +1634,206 @@ public:
                                           const ProjectedProperties& properties,
                                           bool condition_facts_valid)
     {
-        const auto found = std::ranges::find_if(
-            m_context.future_resident_rooms,
-            [&](const ResidentRoomPredictionRoot& resident) { return resident.room == room; });
-        if (found == m_context.future_resident_rooms.end())
+        const auto found = m_future_resident_by_room.find(room);
+        if (found == m_future_resident_by_room.end())
             return;
+        const auto* resident = found->second;
 
         run_room_hints(room, core::compiled::FlowPredictionRoomHintScope::Resident, distance,
                        confidence, properties, condition_facts_valid);
-        for (const auto& action : found->actions) {
-            if (const auto slice = find_slice(m_index, resident_action_point(action))) {
+        for (const auto& action : resident->actions) {
+            if (const auto slice = find_slice(m_project, resident_action_point(action))) {
                 (void)run_slice(*slice, distance + resident_action_distance_offset(action),
                                 confidence, properties, false, condition_facts_valid);
             }
         }
-        for (const auto& layout : found->layouts) {
+        for (const auto& layout : resident->layouts) {
             if (const auto slice =
-                    find_slice(m_index, core::compiled::ResidentLayoutPredictionPoint{layout})) {
+                    find_slice(m_project, core::compiled::ResidentLayoutPredictionPoint{layout})) {
                 (void)run_slice(*slice, distance, confidence, properties, false,
                                 condition_facts_valid);
             }
         }
     }
 
-    void run_ordinary_room_topology(const core::RoomId& room, std::size_t distance,
-                                    const ProjectedProperties& properties,
-                                    bool condition_facts_valid = true)
+    void run_ordinary_room_topology(const core::RoomId& root_room, std::size_t root_distance,
+                                    const ProjectedProperties& root_properties,
+                                    bool root_condition_facts_valid = true)
     {
-        if (std::find(m_active_topology_rooms.begin(), m_active_topology_rooms.end(), room) !=
-            m_active_topology_rooms.end())
-            return;
-        if (m_active_topology_rooms.size() >= m_traversal_limit ||
-            m_traversal_steps >= FlowPredictor::structural_ceiling) {
-            report_structural_limit();
-            return;
-        }
+        // Expand Room topology in best-first (min-distance) order keyed by canonical
+        // (room, projected properties, condition_facts_valid). Each reachable state is expanded at
+        // most once at its minimum execution distance, avoiding combinatorial path explosion in
+        // cyclic or diamond exit graphs while preserving distinct carried-property states.
+        struct TopologyNode {
+            std::size_t distance = 0;
+            std::size_t hop_depth = 0;
+            std::size_t sequence = 0;
+            core::RoomId room;
+            ProjectedProperties properties;
+            bool condition_facts_valid = true;
+            bool resident_horizon_done = false;
+        };
+        struct TopologyNodeGreater {
+            bool operator()(const TopologyNode& left, const TopologyNode& right) const noexcept
+            {
+                return std::tie(left.distance, left.hop_depth, left.sequence) >
+                       std::tie(right.distance, right.hop_depth, right.sequence);
+            }
+        };
+        struct BestTopologyRank {
+            std::size_t distance = 0;
+            std::size_t hop_depth = 0;
+        };
 
-        const auto* source = m_project.find_room(room);
-        if (source == nullptr)
-            return;
-        m_active_topology_rooms.push_back(room);
-        const bool source_can_leave_hook_opaque =
-            std::ranges::any_of(source->script_hooks, [](const auto& hook) {
-                return hook.hook == core::compiled::RoomScriptHookKind::CanLeave;
-            });
+        const TopologyNodeGreater node_greater{};
+        std::vector<TopologyNode> heap;
+        std::unordered_map<TopologyStateKey, BestTopologyRank, TopologyStateKeyHash> best_seen;
+        std::unordered_set<TopologyStateKey, TopologyStateKeyHash> expanded;
+        std::size_t next_sequence = 0;
 
-        for (const auto& exit : source->exits) {
+        auto initial_properties = root_properties;
+        initial_properties.current_room = root_room;
+        auto initial_key =
+            make_topology_state_key(root_room, initial_properties, root_condition_facts_valid);
+        best_seen.emplace(std::move(initial_key), BestTopologyRank{root_distance, 0});
+        heap.push_back(TopologyNode{.distance = root_distance,
+                                    .hop_depth = 0,
+                                    .sequence = next_sequence++,
+                                    .room = root_room,
+                                    .properties = std::move(initial_properties),
+                                    .condition_facts_valid = root_condition_facts_valid,
+                                    .resident_horizon_done = true});
+
+        while (!heap.empty()) {
+            std::pop_heap(heap.begin(), heap.end(), node_greater);
+            auto node = std::move(heap.back());
+            heap.pop_back();
+
+            auto node_key =
+                make_topology_state_key(node.room, node.properties, node.condition_facts_valid);
+            if (!expanded.insert(std::move(node_key)).second)
+                continue;
+
+            if (!node.resident_horizon_done) {
+                run_future_room_resident_horizon(node.room, node.distance,
+                                                 FlowPredictionConfidence::Alternative,
+                                                 node.properties, node.condition_facts_valid);
+            }
+
             if (m_traversal_steps >= FlowPredictor::structural_ceiling) {
-                report_structural_limit();
+                report_structural_ceiling();
                 break;
             }
-            if (std::find(m_active_topology_rooms.begin(), m_active_topology_rooms.end(),
-                          exit.target) != m_active_topology_rooms.end())
+            if (node.hop_depth >= m_traversal_limit) {
+                report_wave_limit();
                 continue;
-            const auto* target = m_project.find_room(exit.target);
-            if (target == nullptr)
+            }
+
+            const auto* source = m_project.find_room(node.room);
+            if (source == nullptr)
                 continue;
-            ++m_traversal_steps;
-
-            auto branch_properties = properties;
-            bool branch_condition_facts_valid = condition_facts_valid;
-            auto branch_confidence = FlowPredictionConfidence::Alternative;
-            const auto evaluate_deeper_guard =
-                [&](const core::Condition& guard, bool opaque_hook,
-                    const core::compiled::FlowPredictionPoint& attachment_point) {
-                    const bool opaque_condition = condition_may_execute_opaque(
-                        guard, branch_properties, m_context, branch_condition_facts_valid);
-                    if (opaque_condition || opaque_hook)
-                        append_root_opaque_frontier(attachment_point);
-                    const auto evaluated = evaluate_condition(guard, branch_properties, m_context,
-                                                              branch_condition_facts_valid);
-                    if (evaluated == KnownCondition::False)
-                        return false;
-                    if (evaluated == KnownCondition::Unknown)
-                        branch_confidence = FlowPredictionConfidence::Alternative;
-                    if (opaque_condition || opaque_hook) {
-                        branch_properties.clear();
-                        branch_condition_facts_valid = false;
-                    }
-                    return true;
-                };
-
-            const core::compiled::FlowPredictionPoint source_guard_point =
-                core::compiled::RoomLifecyclePredictionPoint{
-                    room, core::compiled::RoomLifecyclePredictionStage::BeforeLeave};
-            const core::compiled::FlowPredictionPoint target_guard_point =
-                core::compiled::RoomLifecyclePredictionPoint{
-                    exit.target, core::compiled::RoomLifecyclePredictionStage::BeforeEnter};
-            const bool target_can_enter_hook_opaque =
-                std::ranges::any_of(target->script_hooks, [](const auto& hook) {
-                    return hook.hook == core::compiled::RoomScriptHookKind::CanEnter;
+            const bool source_can_leave_hook_opaque =
+                std::ranges::any_of(source->script_hooks, [](const auto& hook) {
+                    return hook.hook == core::compiled::RoomScriptHookKind::CanLeave;
                 });
-            if (!evaluate_deeper_guard(source->lifecycle.can_leave, source_can_leave_hook_opaque,
-                                       source_guard_point) ||
-                !evaluate_deeper_guard(exit.condition, false, source_guard_point) ||
-                !evaluate_deeper_guard(target->lifecycle.can_enter, target_can_enter_hook_opaque,
-                                       target_guard_point))
-                continue;
 
-            auto entered =
-                run_room_entry(exit.target, distance + 1, branch_confidence,
-                               std::move(branch_properties), branch_condition_facts_valid);
-            if (!entered.properties.current_room ||
-                *entered.properties.current_room == exit.target) {
-                entered.properties.current_room = exit.target;
-                run_future_room_resident_horizon(exit.target, entered.max_distance,
-                                                 branch_confidence, entered.properties,
-                                                 entered.condition_facts_valid);
-                run_ordinary_room_topology(exit.target, entered.max_distance, entered.properties,
-                                           entered.condition_facts_valid);
+            for (const auto& exit : source->exits) {
+                if (m_traversal_steps >= FlowPredictor::structural_ceiling) {
+                    report_structural_ceiling();
+                    break;
+                }
+                if (exit.target == node.room)
+                    continue;
+                const auto* target = m_project.find_room(exit.target);
+                if (target == nullptr)
+                    continue;
+                ++m_traversal_steps;
+
+                auto branch_properties = node.properties;
+                bool branch_condition_facts_valid = node.condition_facts_valid;
+                auto branch_confidence = FlowPredictionConfidence::Alternative;
+                const auto evaluate_deeper_guard =
+                    [&](const core::Condition& guard, bool opaque_hook,
+                        const core::compiled::FlowPredictionPoint& attachment_point) {
+                        const bool opaque_condition = condition_may_execute_opaque(
+                            guard, branch_properties, m_context, branch_condition_facts_valid);
+                        if (opaque_condition || opaque_hook)
+                            append_root_opaque_frontier(attachment_point);
+                        const auto evaluated = evaluate_condition(
+                            guard, branch_properties, m_context, branch_condition_facts_valid);
+                        if (evaluated == KnownCondition::False)
+                            return false;
+                        if (evaluated == KnownCondition::Unknown)
+                            branch_confidence = FlowPredictionConfidence::Alternative;
+                        if (opaque_condition || opaque_hook) {
+                            branch_properties.clear();
+                            branch_condition_facts_valid = false;
+                        }
+                        return true;
+                    };
+
+                const core::compiled::FlowPredictionPoint source_guard_point =
+                    core::compiled::RoomLifecyclePredictionPoint{
+                        node.room, core::compiled::RoomLifecyclePredictionStage::BeforeLeave};
+                const core::compiled::FlowPredictionPoint target_guard_point =
+                    core::compiled::RoomLifecyclePredictionPoint{
+                        exit.target, core::compiled::RoomLifecyclePredictionStage::BeforeEnter};
+                const bool target_can_enter_hook_opaque =
+                    std::ranges::any_of(target->script_hooks, [](const auto& hook) {
+                        return hook.hook == core::compiled::RoomScriptHookKind::CanEnter;
+                    });
+                if (!evaluate_deeper_guard(source->lifecycle.can_leave,
+                                           source_can_leave_hook_opaque, source_guard_point) ||
+                    !evaluate_deeper_guard(exit.condition, false, source_guard_point) ||
+                    !evaluate_deeper_guard(target->lifecycle.can_enter,
+                                           target_can_enter_hook_opaque, target_guard_point))
+                    continue;
+
+                auto entered =
+                    run_room_entry(exit.target, node.distance + 1, branch_confidence,
+                                   std::move(branch_properties), branch_condition_facts_valid);
+                if (!entered.properties.current_room ||
+                    *entered.properties.current_room == exit.target) {
+                    entered.properties.current_room = exit.target;
+                    auto target_key = make_topology_state_key(exit.target, entered.properties,
+                                                              entered.condition_facts_valid);
+                    if (expanded.contains(target_key))
+                        continue;
+                    const BestTopologyRank next_rank{entered.max_distance, node.hop_depth + 1};
+                    const auto existing = best_seen.find(target_key);
+                    if (existing != best_seen.end() &&
+                        std::tie(existing->second.distance, existing->second.hop_depth) <=
+                            std::tie(next_rank.distance, next_rank.hop_depth))
+                        continue;
+                    best_seen[std::move(target_key)] = next_rank;
+                    heap.push_back(
+                        TopologyNode{.distance = entered.max_distance,
+                                     .hop_depth = node.hop_depth + 1,
+                                     .sequence = next_sequence++,
+                                     .room = exit.target,
+                                     .properties = std::move(entered.properties),
+                                     .condition_facts_valid = entered.condition_facts_valid,
+                                     .resident_horizon_done = false});
+                    std::push_heap(heap.begin(), heap.end(), node_greater);
+                }
             }
         }
-        m_active_topology_rooms.pop_back();
     }
 
 private:
-    void report_structural_limit()
+    void report_wave_limit()
+    {
+        m_result.wave_limit_reached = true;
+        report_structural_limit_diagnostic();
+    }
+
+    void report_structural_ceiling()
+    {
+        m_result.structural_ceiling_reached = true;
+        report_structural_limit_diagnostic();
+    }
+
+    void report_structural_limit_diagnostic()
     {
         if (m_structural_limit_reported)
             return;
@@ -1666,7 +2018,7 @@ private:
                      FlowPredictionConfidence confidence, const ProjectedProperties& properties,
                      bool detached_root, bool condition_facts_valid)
     {
-        const auto child = find_slice(m_index, point);
+        const auto child = find_slice(m_project, point);
         if (child)
             return run_slice(*child, distance, confidence, properties, detached_root,
                              condition_facts_valid);
@@ -1837,19 +2189,20 @@ private:
     std::optional<core::RoomExitId> m_root_exit;
     std::optional<core::compiled::FlowPredictionPoint> m_root_point_override;
     std::vector<std::size_t> m_active_slices;
-    std::vector<core::RoomId> m_active_topology_rooms;
     std::vector<const core::compiled::FlowPredictionSupplementalHint*> m_active_hints;
+    std::unordered_map<core::RoomId, const ResidentRoomPredictionRoot*> m_future_resident_by_room;
+    std::unordered_map<std::size_t, std::vector<std::size_t>> m_opaque_frontier_buckets;
     std::optional<std::string> m_supplemental_hint_id;
     std::size_t m_next_execution_order = 0;
     std::size_t m_traversal_steps = 0;
     bool m_structural_limit_reported = false;
 };
 
-std::optional<std::size_t> find_room_stage(const core::compiled::FlowPredictionIndex& index,
+std::optional<std::size_t> find_room_stage(const core::CompiledProject& project,
                                            const core::RoomId& room,
                                            core::compiled::RoomLifecyclePredictionStage stage)
 {
-    return find_slice(index, core::compiled::RoomLifecyclePredictionPoint{room, stage});
+    return find_slice(project, core::compiled::RoomLifecyclePredictionPoint{room, stage});
 }
 
 } // namespace
@@ -1939,7 +2292,7 @@ FlowPredictionProjection FlowPredictor::predict(const core::compiled::Entrypoint
                 result.diagnostics = optional_index->diagnostics;
                 if (optional_index->slices.empty())
                     return result;
-                const auto root_slice = find_slice(*optional_index, entry_point(value));
+                const auto root_slice = find_slice(*m_project, entry_point(value));
                 if (!root_slice)
                     return result;
                 PredictionTraversal traversal(*m_project, *optional_index, result, context,
@@ -2030,7 +2383,7 @@ FlowPredictionProjection FlowPredictor::predict(const ProspectiveRoomEntryPredic
 
     auto run_stage = [&](const core::RoomId& room,
                          core::compiled::RoomLifecyclePredictionStage stage) {
-        if (const auto slice = find_room_stage(index, room, stage)) {
+        if (const auto slice = find_room_stage(*m_project, room, stage)) {
             auto stage_result = traversal.run_slice(
                 *slice, distance, confidence, std::move(properties), false, condition_facts_valid);
             properties = std::move(stage_result.properties);
@@ -2093,14 +2446,14 @@ FlowPredictionProjection FlowPredictor::predict(const ResidentRoomPredictionRoot
     traversal.run_room_hints(root.room, core::compiled::FlowPredictionRoomHintScope::Resident, 0,
                              FlowPredictionConfidence::Alternative, properties);
     for (const auto& action : root.actions) {
-        if (const auto slice = find_slice(index, resident_action_point(action))) {
+        if (const auto slice = find_slice(*m_project, resident_action_point(action))) {
             (void)traversal.run_slice(*slice, resident_action_distance_offset(action),
                                       FlowPredictionConfidence::Alternative, properties);
         }
     }
     for (const auto& layout : root.layouts) {
         if (const auto slice =
-                find_slice(index, core::compiled::ResidentLayoutPredictionPoint{layout})) {
+                find_slice(*m_project, core::compiled::ResidentLayoutPredictionPoint{layout})) {
             (void)traversal.run_slice(*slice, 0, FlowPredictionConfidence::Alternative, properties);
         }
     }
@@ -2129,7 +2482,7 @@ FlowPredictionProjection FlowPredictor::predict(const ActiveScenePredictionRoot&
     if (!root.position.stage_initialized) {
         const core::compiled::FlowPredictionPoint entry_point_value =
             core::compiled::SceneEntryPredictionPoint{root.scene};
-        if (const auto entry = find_slice(index, entry_point_value)) {
+        if (const auto entry = find_slice(*m_project, entry_point_value)) {
             traversal.set_root_point_override(entry_point_value);
             (void)traversal.run_slice(*entry, 0, FlowPredictionConfidence::Expected,
                                       std::move(properties));
@@ -2138,7 +2491,7 @@ FlowPredictionProjection FlowPredictor::predict(const ActiveScenePredictionRoot&
     }
 
     const auto step_slice = [&](const core::SceneStepId& step) {
-        return find_slice(index, core::compiled::SceneStepPredictionPoint{root.scene, step});
+        return find_slice(*m_project, core::compiled::SceneStepPredictionPoint{root.scene, step});
     };
     const auto run_position = [&](const std::optional<core::SceneStepId>& step,
                                   std::size_t distance, FlowPredictionConfidence confidence,
@@ -2148,7 +2501,7 @@ FlowPredictionProjection FlowPredictor::predict(const ActiveScenePredictionRoot&
                        root.scene, *step}}
                  : core::compiled::FlowPredictionPoint{
                        core::compiled::SceneTerminalPredictionPoint{root.scene}};
-        if (const auto slice = find_slice(index, point)) {
+        if (const auto slice = find_slice(*m_project, point)) {
             traversal.set_root_point_override(point);
             (void)traversal.run_slice(*slice, distance, confidence, std::move(projected));
         }
@@ -2266,7 +2619,7 @@ FlowPredictionProjection FlowPredictor::predict(const ActiveDialoguePredictionRo
             root.dialogue, root.position.block, root.position.segment, root.position.edge, stage,
             cursor};
     }
-    if (const auto slice = find_slice(index, point)) {
+    if (const auto slice = find_slice(*m_project, point)) {
         traversal.set_root_point_override(point);
         auto properties = initial_properties(context);
         if (root.position.stage == core::DialogueFramePosition::Stage::ApplySegmentEffects ||
@@ -2317,7 +2670,7 @@ FlowPredictionProjection FlowPredictor::predict(const ActiveInteractionPredictio
             }
         },
         root.program);
-    const auto slice = find_slice(index, point);
+    const auto slice = find_slice(*m_project, point);
     if (!slice)
         return result;
 
@@ -2370,7 +2723,7 @@ FlowPredictionProjection FlowPredictor::predict(const ActiveRoomTransitionPredic
 
     const auto run_future_stage = [&](const core::RoomId& room,
                                       core::compiled::RoomLifecyclePredictionStage stage) {
-        if (const auto slice = find_room_stage(index, room, stage)) {
+        if (const auto slice = find_room_stage(*m_project, room, stage)) {
             auto stage_result = traversal.run_slice(
                 *slice, distance, confidence, std::move(properties), false, condition_facts_valid);
             properties = std::move(stage_result.properties);
@@ -2383,7 +2736,7 @@ FlowPredictionProjection FlowPredictor::predict(const ActiveRoomTransitionPredic
                                       core::compiled::RoomLifecyclePredictionStage stage) {
         const core::compiled::FlowPredictionPoint point =
             core::compiled::RoomLifecyclePredictionPoint{room, stage};
-        const auto slice = find_slice(index, point);
+        const auto slice = find_slice(*m_project, point);
         if (!slice)
             return;
         traversal.set_root_point_override(point);

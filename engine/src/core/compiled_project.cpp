@@ -7,11 +7,115 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
+
+namespace noveltea::core::compiled {
+namespace {
+
+void hash_combine(std::size_t& seed, std::size_t value) noexcept
+{
+    seed ^= value + 0x9e3779b97f4a7c15ULL + (seed << 6U) + (seed >> 2U);
+}
+
+struct FlowPredictionPointHash {
+    std::size_t operator()(const FlowPredictionPoint& point) const noexcept
+    {
+        std::size_t seed = std::hash<std::size_t>{}(point.index());
+        std::visit(
+            [&](const auto& value) {
+                using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<T, SceneEntryPredictionPoint> ||
+                              std::is_same_v<T, SceneTerminalPredictionPoint>) {
+                    hash_combine(seed, std::hash<SceneId>{}(value.scene));
+                } else if constexpr (std::is_same_v<T, SceneStepPredictionPoint>) {
+                    hash_combine(seed, std::hash<SceneId>{}(value.scene));
+                    hash_combine(seed, std::hash<SceneStepId>{}(value.step));
+                } else if constexpr (std::is_same_v<T, DialogueEntryPredictionPoint> ||
+                                     std::is_same_v<T, DialogueTerminalPredictionPoint>) {
+                    hash_combine(seed, std::hash<DialogueId>{}(value.dialogue));
+                } else if constexpr (std::is_same_v<T, DialoguePositionPredictionPoint>) {
+                    hash_combine(seed, std::hash<DialogueId>{}(value.dialogue));
+                    hash_combine(seed, std::hash<DialogueBlockId>{}(value.block));
+                    hash_combine(
+                        seed, value.segment ? std::hash<DialogueSegmentId>{}(*value.segment) : 0U);
+                    hash_combine(seed, value.edge ? std::hash<DialogueEdgeId>{}(*value.edge) : 0U);
+                    hash_combine(seed, static_cast<std::size_t>(value.stage));
+                    hash_combine(seed, value.cursor);
+                } else if constexpr (std::is_same_v<T, RoomLifecyclePredictionPoint>) {
+                    hash_combine(seed, std::hash<RoomId>{}(value.room));
+                    hash_combine(seed, static_cast<std::size_t>(value.stage));
+                } else if constexpr (std::is_same_v<T, InteractionRulePredictionPoint>) {
+                    hash_combine(seed, std::hash<InteractionId>{}(value.interaction));
+                    hash_combine(seed, std::hash<InteractionRuleId>{}(value.rule));
+                } else if constexpr (std::is_same_v<T, VerbDefaultPredictionPoint>) {
+                    hash_combine(seed, std::hash<VerbId>{}(value.verb));
+                } else if constexpr (std::is_same_v<T, ResidentLayoutPredictionPoint>) {
+                    hash_combine(seed, std::hash<LayoutId>{}(value.layout));
+                }
+            },
+            point);
+        return seed;
+    }
+};
+
+struct RoomHintKey {
+    RoomId room;
+    FlowPredictionRoomHintScope scope = FlowPredictionRoomHintScope::EntryPath;
+    bool operator==(const RoomHintKey&) const = default;
+};
+
+struct RoomHintKeyHash {
+    std::size_t operator()(const RoomHintKey& key) const noexcept
+    {
+        std::size_t seed = std::hash<RoomId>{}(key.room);
+        hash_combine(seed, static_cast<std::size_t>(key.scope));
+        return seed;
+    }
+};
+
+} // namespace
+
+struct FlowPredictionLookup {
+    std::unordered_map<FlowPredictionPoint, std::size_t, FlowPredictionPointHash> slices;
+    std::unordered_map<std::size_t, std::vector<std::size_t>> point_hints;
+    std::unordered_map<RoomHintKey, std::vector<std::size_t>, RoomHintKeyHash> room_hints;
+};
+
+namespace {
+
+std::shared_ptr<const FlowPredictionLookup>
+build_flow_prediction_lookup(const FlowPredictionIndex& index)
+{
+    auto lookup = std::make_shared<FlowPredictionLookup>();
+    lookup->slices.reserve(index.slices.size());
+    for (std::size_t slice_index = 0; slice_index < index.slices.size(); ++slice_index) {
+        const auto& slice = index.slices[slice_index];
+        lookup->slices.try_emplace(slice.point, slice_index);
+        for (const auto& resume_point : slice.resume_points)
+            lookup->slices.try_emplace(resume_point, slice_index);
+    }
+    for (std::size_t hint_index = 0; hint_index < index.supplemental_hints.size(); ++hint_index) {
+        const auto& hint = index.supplemental_hints[hint_index];
+        if (const auto* point_attachment =
+                std::get_if<FlowPredictionHintPointAttachment>(&hint.attachment)) {
+            lookup->point_hints[point_attachment->slice].push_back(hint_index);
+        } else if (const auto* room_attachment =
+                       std::get_if<FlowPredictionHintRoomAttachment>(&hint.attachment)) {
+            lookup->room_hints[RoomHintKey{room_attachment->room, room_attachment->scope}]
+                .push_back(hint_index);
+        }
+    }
+    return lookup;
+}
+
+} // namespace
+} // namespace noveltea::core::compiled
 
 namespace noveltea::core {
 
@@ -1381,6 +1485,38 @@ CompiledProject::CompiledProject(compiled::CompiledProjectInput input,
     INDEX_DEFINITION(MapId, map, maps, MapDefinition, "map");
 #undef INDEX_DEFINITION
 #undef INDEX
+    if (m_flow_prediction)
+        m_flow_prediction_lookup = compiled::build_flow_prediction_lookup(*m_flow_prediction);
+}
+
+std::optional<std::size_t> CompiledProject::find_flow_prediction_slice(
+    const compiled::FlowPredictionPoint& point) const noexcept
+{
+    if (!m_flow_prediction_lookup)
+        return std::nullopt;
+    const auto found = m_flow_prediction_lookup->slices.find(point);
+    return found == m_flow_prediction_lookup->slices.end()
+               ? std::nullopt
+               : std::optional<std::size_t>{found->second};
+}
+
+const std::vector<std::size_t>*
+CompiledProject::flow_prediction_point_hints(std::size_t slice_index) const noexcept
+{
+    if (!m_flow_prediction_lookup)
+        return nullptr;
+    const auto found = m_flow_prediction_lookup->point_hints.find(slice_index);
+    return found == m_flow_prediction_lookup->point_hints.end() ? nullptr : &found->second;
+}
+
+const std::vector<std::size_t>* CompiledProject::flow_prediction_room_hints(
+    const RoomId& room, compiled::FlowPredictionRoomHintScope scope) const noexcept
+{
+    if (!m_flow_prediction_lookup)
+        return nullptr;
+    const auto found =
+        m_flow_prediction_lookup->room_hints.find(compiled::RoomHintKey{room, scope});
+    return found == m_flow_prediction_lookup->room_hints.end() ? nullptr : &found->second;
 }
 
 const compiled::LocalizationCatalog*

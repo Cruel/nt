@@ -66,8 +66,12 @@ Candidates are ranked by execution distance, not probability.
   an opaque Lua command discards the carried values.
 - For resident actions, primary one-click actions come first, then direct secondary actions, then
   actions that need several objects. In a future Room they rank after that Room's entry.
-- Room exits continue through later hops, using only facts already collected. Sibling exits are
-  separate paths, and cycles and depth are cut by the shared limits.
+- Room exits continue through later hops in best-first execution-distance order, using only facts
+  already collected. Each reachable `(room, projected state)` is expanded once at its minimum
+  distance so cycles and diamonds do not trigger exponential path blowups, while distinct carried
+  property states reaching the same Room are still explored. Wave depth limits are tracked
+  separately from the global structural ceiling so budget-aware waves do not retry after hitting the
+  ceiling.
 
 ## Authored hints
 

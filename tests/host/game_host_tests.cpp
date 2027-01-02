@@ -6704,10 +6704,12 @@ TEST_CASE("GameHost accepts Start when Flow prediction stops at its structural c
     assets.bind_font_loader(&fonts);
     auto project_assets = std::make_shared<assets::MemoryAssetSource>();
     auto document = noveltea::core::json_access::parse(minimal_compiled_project_fixture()).value();
-    // Every Room leads to every other one, so the loop-free paths outnumber the ceiling.
+    // Build a connected mesh with more distinct directed Room exits than FlowPredictor's
+    // structural_ceiling (600 * 8 = 4800 > 4096) so traversal genuinely hits the ceiling even
+    // with per-(room, state) memoization.
     constexpr std::array directions{"north", "northeast", "east", "southeast",
                                     "south", "southwest", "west", "northwest"};
-    constexpr std::size_t room_count = directions.size() + 1;
+    constexpr std::size_t room_count = 600;
     const auto room_id = [](std::size_t index) {
         return index == 0 ? std::string("start") : "hub-" + std::to_string(index);
     };
@@ -6716,12 +6718,11 @@ TEST_CASE("GameHost accepts Start when Flow prediction stops at its structural c
     for (std::size_t index = 0; index < room_count; ++index) {
         auto room = room_template;
         room["id"] = room_id(index);
-        for (std::size_t target = 0; target < room_count; ++target) {
-            if (target == index)
-                continue;
+        for (std::size_t offset = 0; offset < directions.size(); ++offset) {
+            const std::size_t target = (index + 1 + offset) % room_count;
             room["exits"].push_back(jsoncons::json::object(
                 {{"condition", jsoncons::json::object({{"kind", "always"}})},
-                 {"direction", directions[room["exits"].size()]},
+                 {"direction", directions[offset]},
                  {"id", "to-" + room_id(target)},
                  {"label", room_template["displayName"]},
                  {"onRejected", jsoncons::json::array()},

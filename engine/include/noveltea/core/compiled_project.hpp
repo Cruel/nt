@@ -3181,6 +3181,8 @@ struct FlowPredictionIndex {
     core::Diagnostics diagnostics;
 };
 
+struct FlowPredictionLookup;
+
 struct CompiledProjectInput {
     CompiledProjectInput(ProjectIdentity identity, RuntimeSettings settings, Entrypoint entrypoint,
                          ScriptId bootstrap_module, std::string save_contract,
@@ -3247,6 +3249,13 @@ public:
     {
         return m_flow_prediction;
     }
+    [[nodiscard]] std::optional<std::size_t>
+    find_flow_prediction_slice(const compiled::FlowPredictionPoint& point) const noexcept;
+    [[nodiscard]] const std::vector<std::size_t>*
+    flow_prediction_point_hints(std::size_t slice_index) const noexcept;
+    [[nodiscard]] const std::vector<std::size_t>*
+    flow_prediction_room_hints(const RoomId& room,
+                               compiled::FlowPredictionRoomHintScope scope) const noexcept;
     [[nodiscard]] const ScriptId& bootstrap_module() const noexcept { return m_bootstrap_module; }
     [[nodiscard]] const std::string& save_contract() const noexcept { return m_save_contract; }
     [[nodiscard]] const compiled::Localization& localization() const noexcept
@@ -3424,6 +3433,7 @@ private:
     compiled::RuntimeSettings m_settings;
     compiled::Entrypoint m_entrypoint;
     std::optional<compiled::FlowPredictionIndex> m_flow_prediction;
+    std::shared_ptr<const compiled::FlowPredictionLookup> m_flow_prediction_lookup;
     ScriptId m_bootstrap_module;
     std::string m_save_contract;
     compiled::Localization m_localization;
