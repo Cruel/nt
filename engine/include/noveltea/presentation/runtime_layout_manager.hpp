@@ -99,6 +99,7 @@ struct RuntimeMountedLayout {
     std::optional<core::PersistableValue> hud_values = std::nullopt;
     bool hud_connected = false;
     std::optional<core::compiled::NormalizedRect> activity_bounds = std::nullopt;
+    core::LayoutSurfaceSize surface_size{};
     LayoutModalSuppression modal_suppression = LayoutModalSuppression::None;
 };
 
@@ -151,6 +152,7 @@ struct RuntimeLayoutMountRequest {
     std::optional<core::PresentationLayoutRoomGeometry> room_geometry;
     std::optional<core::PersistableValue> hud_values = std::nullopt;
     std::optional<core::compiled::NormalizedRect> activity_bounds = std::nullopt;
+    core::LayoutSurfaceSize surface_size{};
 };
 
 class RuntimeLayoutManager {

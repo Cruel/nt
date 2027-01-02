@@ -32,6 +32,8 @@ data:
       layoutSurface:
         layout: monitor
         surface: monitor
+        width: 560
+        height: 320
         materialApplication: {material: tint, parameters: {}, textures: {}}
       inputRegion:
         shape: rect

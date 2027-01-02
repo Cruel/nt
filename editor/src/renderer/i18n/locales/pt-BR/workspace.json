@@ -974,7 +974,15 @@
     "layoutSurface": {
       "layout": "Layout",
       "surface": "ID da Superfície",
-      "material": "Material"
+      "width": "Largura (px)",
+      "height": "Altura (px)",
+      "material": "Material",
+      "costSummary": "GPU est.: {{total}} (cor {{color}}, rascunho {{scratch}}, material {{material}})",
+      "limitWarning": "A área do painel excede o limite de {{maxPixels}} pixels.",
+      "costWarning": "Alto custo de memória do painel ({{total}} por revisão ativa).",
+      "aspectWarning": "A proporção do painel ({{panelAspect}}) difere da proporção do plano ({{planeAspect}}).",
+      "overflowWarning": "O layout define dimensões fixas ({{fixedWidth}}×{{fixedHeight}}px) maiores que o painel ({{width}}×{{height}}px).",
+      "textScaleHint": "A herança de escala de texto está ativa; o ajuste do jogador pode redistribuir o texto neste painel."
     },
     "compositing": {
       "emission": {

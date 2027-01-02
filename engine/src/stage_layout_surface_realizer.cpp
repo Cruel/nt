@@ -8,19 +8,31 @@ prepare_layout_surface(SurfacePasses& panels, SurfacePasses& materials, const co
                        const SurfaceAllocator& surfaces, const SurfacePasses& kept_panels)
 {
     using Result = core::Result<void, core::Diagnostics>;
+    (void)viewport;
     if (draw.layout_surface && !panels.contains(draw.node)) {
+        if (!core::valid_layout_surface_size(draw.layout_surface->width,
+                                             draw.layout_surface->height))
+            return failure<void>("spatial.invalid_layout_surface_size",
+                                 "LayoutSurface requires integral positive width and height "
+                                 "within 8192 per axis and 16777216 pixels.");
         if (!surfaces)
             return failure<void>("stage.surface_allocator_unavailable",
                                  "LayoutSurface requires a color surface allocator");
-        LayoutSurfaceBatch batch{revision, draw.node, draw.layout_surface->layout};
+        const RenderSurfaceExtent extent{static_cast<std::uint16_t>(draw.layout_surface->width),
+                                         static_cast<std::uint16_t>(draw.layout_surface->height)};
+        const Rect panel_viewport{0, 0, static_cast<float>(extent.width),
+                                  static_cast<float>(extent.height)};
+        LayoutSurfaceBatch batch{revision, draw.node, draw.layout_surface->layout, extent};
         RenderSurfaceLease target;
         if (const auto kept = kept_panels.find(draw.node); kept != kept_panels.end()) {
-            target = kept->second.target;
-            batch.document_revision =
-                std::get<LayoutSurfaceBatch>(kept->second.content).document_revision;
+            const auto& kept_batch = std::get<LayoutSurfaceBatch>(kept->second.content);
+            if (kept_batch.layout == batch.layout && kept_batch.extent == batch.extent) {
+                target = kept->second.target;
+                batch.document_revision = kept_batch.document_revision;
+            }
         }
         if (!target) {
-            auto surface = surfaces(viewport);
+            auto surface = surfaces(panel_viewport);
             if (!surface)
                 return Result::failure(std::move(surface).error());
             if (!surface.value())
@@ -28,16 +40,25 @@ prepare_layout_surface(SurfacePasses& panels, SurfacePasses& materials, const co
                                      "LayoutSurface allocator returned an empty lease");
             target = std::move(surface).value();
         }
-        panels.emplace(draw.node, StageSurfacePass{std::move(target), viewport, std::move(batch)});
+        if (target->extent != extent)
+            return failure<void>("stage.layout_surface_extent_mismatch",
+                                 "LayoutSurface allocator returned an unexpected surface extent");
+        panels.emplace(draw.node,
+                       StageSurfacePass{std::move(target), panel_viewport, std::move(batch)});
         if (draw.layout_surface->material) {
-            auto material_target = surfaces(viewport);
+            auto material_target = surfaces(panel_viewport);
             if (!material_target)
                 return Result::failure(std::move(material_target).error());
             if (!material_target.value())
                 return failure<void>("stage.surface_allocator_invalid",
                                      "LayoutSurface Material allocator returned an empty lease");
-            materials.emplace(draw.node, StageSurfacePass{std::move(material_target).value(),
-                                                          viewport, LayoutSurfaceMaterialBatch{}});
+            if (material_target.value()->extent != extent)
+                return failure<void>(
+                    "stage.layout_surface_extent_mismatch",
+                    "LayoutSurface Material allocator returned an unexpected surface extent");
+            materials.emplace(draw.node,
+                              StageSurfacePass{std::move(material_target).value(), panel_viewport,
+                                               LayoutSurfaceMaterialBatch{}});
         }
     }
     return Result::success();

@@ -1855,7 +1855,7 @@ TEST_CASE("Reactive LayoutSurface Material follows finite Motion Track before pr
     panel.transform.position = {0, 0, -4};
     panel.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Plane, .size = {2, 2, 1}});
     panel.attachments.emplace_back(LayoutSurface{
-        id<LayoutId>("monitor"), id<RenderSurfaceId>("screen"),
+        id<LayoutId>("monitor"), id<RenderSurfaceId>("screen"), 256, 256,
         compiled::MaterialApplication{id<core::MaterialId>("panel-material"),
                                       {{"u_strength", compiled::MaterialParameterType::Float,
                                         compiled::MaterialApplicationLiteralSource{0.25}}},

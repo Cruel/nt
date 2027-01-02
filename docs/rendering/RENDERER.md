@@ -293,11 +293,14 @@ and drawing alike:
   reuses its interval. The scratch slot belongs to the producer and is not derived from its views.
 - `validate_stage_surface_passes()` charges every pass, including both transition endpoints. Preflight
   declares images that are already complete at view 663, at no cost.
-- `EffectWorkingSet` limits surfaces with an `effect` to 768 MiB, or to the GPU memory the driver
-  reports when that is lower (Vulkan, Direct3D 12 and NVIDIA Direct3D 11; OpenGL and Metal report none),
-  using checked arithmetic to count RGBA8 (4 B/px), RGBA16F (8 B/px), depth separately, MSAA and
-  resolve storage, intermediates, simultaneous endpoints and revisions that are still leased. Ordinary
-  surfaces, assets and idle targets are not counted. Rejections report demand, limit and contributors.
+- `EffectWorkingSet` limits surfaces with an `effect`, plus Layout panels (color, scratch and optional
+  Material target and scratch), to 768 MiB, or to the GPU memory the driver reports when that is
+  lower (Vulkan, Direct3D 12 and NVIDIA Direct3D 11; OpenGL and Metal report none), using checked
+  arithmetic to count RGBA8 (4 B/px), RGBA16F (8 B/px), depth separately, MSAA and resolve storage,
+  intermediates, simultaneous endpoints and revisions that are still leased. Ordinary surfaces,
+  assets and idle targets are not counted. Rejections report demand, limit and contributors.
+  Layout panels reserve from the 24-slot panel band across overlapping frames and reject candidates
+  over budget or beyond `maxTextureSize` / 8,192 per axis / 16,777,216 pixels before allocation.
 - Each limit has its own error: `stage.surface_pass_capacity` (producers),
   `stage.surface_view_capacity`, `stage.surface_view_unavailable` (device),
   `stage.effect_memory_capacity`, `stage.scratch_capacity`, `stage.transient_capacity` and

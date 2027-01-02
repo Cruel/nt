@@ -65,6 +65,8 @@ struct LifecycleContextKey {
     core::MountedLayoutOwner owner = core::MountedLayoutOwner::Gameplay;
     LayoutScaleDomain scale_domain = LayoutScaleDomain::UiInheritTextInherit;
     std::uint32_t compatibility_group = 0;
+    std::uint16_t surface_width = 0;
+    std::uint16_t surface_height = 0;
     bool operator==(const LifecycleContextKey&) const = default;
 };
 
@@ -77,7 +79,8 @@ struct LifecycleContextKey {
 [[nodiscard]] constexpr LifecycleContextKey
 make_lifecycle_context_key(const core::MountedLayoutPolicy& policy, std::uint32_t composition_group,
                            core::MountedLayoutOwner owner, core::LayoutScalePolicy scale_policy,
-                           std::uint32_t compatibility_group) noexcept
+                           std::uint32_t compatibility_group,
+                           core::LayoutSurfaceSize surface_size = {}) noexcept
 {
     return {.plane = policy.plane,
             .composition_group = composition_group,
@@ -85,7 +88,9 @@ make_lifecycle_context_key(const core::MountedLayoutPolicy& policy, std::uint32_
             .input = policy.input,
             .owner = owner,
             .scale_domain = layout_scale_domain(scale_policy),
-            .compatibility_group = compatibility_group};
+            .compatibility_group = compatibility_group,
+            .surface_width = static_cast<std::uint16_t>(surface_size.width),
+            .surface_height = static_cast<std::uint16_t>(surface_size.height)};
 }
 
 [[nodiscard]] inline LifecycleCompatibilityKey lifecycle_compatibility(
@@ -100,8 +105,9 @@ lifecycle_context_presentation_less(const LifecycleContextKey& lhs,
                                     const LifecycleContextKey& rhs) noexcept
 {
     return std::tie(lhs.plane, lhs.compatibility_group, lhs.composition_group, lhs.clock, lhs.input,
-                    lhs.owner) < std::tie(rhs.plane, rhs.compatibility_group, rhs.composition_group,
-                                          rhs.clock, rhs.input, rhs.owner);
+                    lhs.owner, lhs.surface_width, lhs.surface_height) <
+           std::tie(rhs.plane, rhs.compatibility_group, rhs.composition_group, rhs.clock, rhs.input,
+                    rhs.owner, rhs.surface_width, rhs.surface_height);
 }
 
 [[nodiscard]] constexpr bool

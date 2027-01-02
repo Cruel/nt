@@ -62,6 +62,8 @@ import {
   MAX_STAGE_OUTPUT_POSTPROCESS_PASSES,
   stageOutputPassClockValues,
   spatialOutputSchema,
+  MAX_STAGE_SURFACE_AXIS,
+  layoutSurfaceSizeError,
   stageSurfaceSourceSchema,
   spatialTransformSchema,
   compositingSchemaFor,
@@ -4216,8 +4218,15 @@ const stageNodeWireFields = strict({
   layoutSurface: strict({
     layout: layoutReferenceSchema,
     surface: id,
+    width: z.number().int().min(1).max(MAX_STAGE_SURFACE_AXIS),
+    height: z.number().int().min(1).max(MAX_STAGE_SURFACE_AXIS),
     materialApplication: stageNodeMaterialApplicationSchema.optional(),
-  }).optional(),
+  })
+    .superRefine((value, ctx) => {
+      const error = layoutSurfaceSizeError(value);
+      if (error) ctx.addIssue({ code: 'custom', path: [], message: error });
+    })
+    .optional(),
   text: strict({
     content: strict({
       markup: z.enum(['plain', 'active-text']),

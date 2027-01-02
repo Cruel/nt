@@ -1707,6 +1707,11 @@ private:
                     } else if (const auto* surface = std::get_if<LayoutSurface>(&attachment)) {
                         require(m_layouts, surface->layout, "layout",
                                 location + "/layoutSurface/layout");
+                        if (!valid_layout_surface_size(surface->width, surface->height))
+                            error("spatial.invalid_layout_surface_size",
+                                  "LayoutSurface requires integral positive width and height "
+                                  "within 8192 per axis and 16777216 pixels.",
+                                  location + "/layoutSurface");
                         material(surface->material,
                                  location + "/layoutSurface/materialApplication");
                     } else if (const auto* controller =

@@ -281,6 +281,8 @@ describe('stage-node-presets', () => {
         layoutSurface: {
           layout: { $ref: { collection: 'layouts', id: 'hud' } },
           surface: 'hud',
+          width: 512,
+          height: 512,
         },
       },
     ];
@@ -297,6 +299,8 @@ describe('stage-node-presets', () => {
     expect(node.layoutSurface).toEqual({
       layout: { $ref: { collection: 'layouts', id: 'hud' } },
       surface: 'hud-2',
+      width: 512,
+      height: 512,
     });
     expect(node.inputRegion).toEqual({
       shape: 'rect',
@@ -349,7 +353,12 @@ describe('stage-node-presets', () => {
         {
           id: 'panel',
           mesh: { primitive: 'plane' },
-          layoutSurface: { layout: { $ref: { collection: 'layouts', id: 'hud' } }, surface: 'hud' },
+          layoutSurface: {
+            layout: { $ref: { collection: 'layouts', id: 'hud' } },
+            surface: 'hud',
+            width: 512,
+            height: 512,
+          },
           inputRegion: { shape: 'rect', rect: { x: -0.5, y: -0.5, width: 1, height: 1 } },
           controller: { script: { $ref: { collection: 'scripts', id: 'main' } } },
         },

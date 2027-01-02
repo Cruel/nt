@@ -506,7 +506,9 @@ lower_interactable_input_region(const compiled::InteractableInputRegion& region,
 struct LayoutSurface {
     LayoutId layout;
     RenderSurfaceId surface;
-    std::optional<compiled::MaterialApplication> material;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::optional<compiled::MaterialApplication> material = std::nullopt;
     bool operator==(const LayoutSurface&) const = default;
 };
 
@@ -1103,9 +1105,6 @@ struct ViewportOutput {
     bool miss_pass_through = false;
     bool operator==(const ViewportOutput&) const = default;
 };
-
-inline constexpr std::uint32_t max_stage_surface_axis = 8192;
-inline constexpr std::uint64_t max_stage_surface_pixels = 16'777'216;
 
 struct StageSurfaceExtent {
     std::uint32_t width = 0;

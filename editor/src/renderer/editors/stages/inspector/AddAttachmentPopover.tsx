@@ -411,6 +411,8 @@ export function AddAttachmentPopover({
         layoutSurface: {
           layout: { $ref: { collection: 'layouts', id: referenceId } },
           surface,
+          width: 512,
+          height: 512,
         },
       };
     }

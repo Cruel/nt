@@ -278,6 +278,28 @@ struct LayoutStateSlot {
     bool operator==(const LayoutStateSlot&) const = default;
 };
 
+inline constexpr std::uint32_t max_stage_surface_axis = 8192;
+inline constexpr std::uint64_t max_stage_surface_pixels = 16'777'216;
+
+struct LayoutSurfaceSize {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    bool operator==(const LayoutSurfaceSize&) const = default;
+};
+
+[[nodiscard]] constexpr bool valid_layout_surface_size(std::uint32_t width,
+                                                       std::uint32_t height) noexcept
+{
+    return width > 0 && height > 0 && width <= max_stage_surface_axis &&
+           height <= max_stage_surface_axis &&
+           std::uint64_t{width} * height <= max_stage_surface_pixels;
+}
+
+[[nodiscard]] constexpr bool valid_layout_surface_size(LayoutSurfaceSize size) noexcept
+{
+    return valid_layout_surface_size(size.width, size.height);
+}
+
 enum class PresentationCompositionGroup : std::uint8_t {
     World,
     Interface,

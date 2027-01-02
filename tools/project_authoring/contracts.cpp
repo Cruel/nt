@@ -242,6 +242,7 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "spatial.light-patch",
                                                    "spatial.parameter-patch",
                                                    "spatial.surface-output",
+                                                   "spatial.layout-surface-size",
                                                    "layout.contract-input",
                                                    "layout.hud-contract",
                                                    "layout.state-shape",
@@ -2327,6 +2328,15 @@ class Validator {
                 }
             };
             visit(visit, value->at("nodes"), path + "/nodes");
+        } else if (id == "spatial.layout-surface-size") {
+            if (!value || !value->is_object())
+                return;
+            if (value->contains("width") && value->contains("height") &&
+                value->at("width").is_number() && value->at("height").is_number() &&
+                value->at("width").as<double>() * value->at("height").as<double>() >
+                    static_cast<double>(core::max_stage_surface_pixels))
+                issue(errors, path, "semantic." + id,
+                      "A surface can have at most 16777216 pixels.");
         } else if (id == "spatial.surface-output") {
             if (!value || !value->is_object())
                 return;

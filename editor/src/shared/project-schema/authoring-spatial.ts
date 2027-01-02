@@ -1006,13 +1006,33 @@ const inputRegion = z
   })
   .strict();
 export const stageNamedInputRegionSchema = inputRegion.extend({ id: entityIdSchema });
-const layoutSurface = z
-  .object({
-    layout: layoutRefSchema,
-    surface: entityIdSchema,
-    materialApplication: stageMaterialApplicationSchema.optional(),
-  })
-  .strict();
+export const MAX_STAGE_SURFACE_AXIS = 8192;
+export const MAX_STAGE_SURFACE_PIXELS = 16_777_216;
+export const MAX_STAGE_SURFACE_SCALE = 2;
+const surfaceAxis = z.number().int().min(1).max(MAX_STAGE_SURFACE_AXIS);
+
+export function layoutSurfaceSizeError(size: { width: number; height: number }): string | null {
+  return size.width * size.height > MAX_STAGE_SURFACE_PIXELS
+    ? 'A surface can have at most 16777216 pixels.'
+    : null;
+}
+
+const layoutSurface = nativeOperation(
+  'spatial.layout-surface-size',
+  z
+    .object({
+      layout: layoutRefSchema,
+      surface: entityIdSchema,
+      width: surfaceAxis,
+      height: surfaceAxis,
+      materialApplication: stageMaterialApplicationSchema.optional(),
+    })
+    .strict()
+    .superRefine((value, ctx) => {
+      const error = layoutSurfaceSizeError(value);
+      if (error) ctx.addIssue({ code: 'custom', path: [], message: error });
+    }),
+);
 
 const dropNodeAddressSchema = z
   .object({
@@ -1323,10 +1343,6 @@ export const stageNodeSchema: z.ZodType<StageNodeData> = z
   )
   .meta({ title: 'StageNode' });
 
-export const MAX_STAGE_SURFACE_AXIS = 8192;
-export const MAX_STAGE_SURFACE_PIXELS = 16_777_216;
-export const MAX_STAGE_SURFACE_SCALE = 2;
-const surfaceAxis = z.number().int().min(1).max(MAX_STAGE_SURFACE_AXIS);
 export function stageSurfaceSizeError(size: {
   scale?: number;
   width?: number;
@@ -1336,9 +1352,7 @@ export function stageSurfaceSizeError(size: {
     return 'A fixed surface size needs both width and height.';
   if (size.width === undefined || size.height === undefined) return null;
   if (size.scale !== undefined) return 'Use either a scale or a fixed surface size.';
-  return size.width * size.height > MAX_STAGE_SURFACE_PIXELS
-    ? 'A surface can have at most 16777216 pixels.'
-    : null;
+  return layoutSurfaceSizeError({ width: size.width, height: size.height });
 }
 
 const nodeAddress = z

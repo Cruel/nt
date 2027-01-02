@@ -145,6 +145,7 @@ struct EffectSurfaceAllocation {
     enum class Kind : std::uint8_t {
         Output,
         Scratch,
+        LayoutScratch,
         Intermediate,
         // Published and unpublished buffers of one persistent simulation slot.
         Simulation,
@@ -269,7 +270,8 @@ public:
             if (item.kind == EffectSurfaceAllocation::Kind::Output) {
                 ++output_count;
                 output_bytes += item_bytes;
-            } else if (item.kind == EffectSurfaceAllocation::Kind::Scratch) {
+            } else if (item.kind == EffectSurfaceAllocation::Kind::Scratch ||
+                       item.kind == EffectSurfaceAllocation::Kind::LayoutScratch) {
                 ++scratch_count;
                 scratch_bytes += item_bytes;
             } else if (item.kind == EffectSurfaceAllocation::Kind::Intermediate) {
@@ -286,8 +288,9 @@ public:
                           static_cast<double>(value) / (1024.0 * 1024.0));
             return std::string(buffer);
         };
-        static constexpr const char* kind_names[]{"output", "scratch", "intermediate", "simulation",
-                                                  "simulation scratch"};
+        static constexpr const char* kind_names[]{"output",         "scratch",
+                                                  "layout scratch", "intermediate",
+                                                  "simulation",     "simulation scratch"};
         const char* kind_name = kind_names[static_cast<std::size_t>(requested.kind)];
         static constexpr const char* format_names[]{"RGBA8", "RGBA16F", "RGBA32F"};
         const char* fmt_name = format_names[static_cast<std::size_t>(requested.format)];

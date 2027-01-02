@@ -662,9 +662,28 @@ build_stage_viewport_inspection_snapshot(
         snap.surfaces.push_back({kind, std::move(label), lease->extent.width, lease->extent.height,
                                  bytes, filters, world});
         ++snap.surface_pool_used;
-        if (std::holds_alternative<LayoutSurfaceBatch>(pass.content) ||
-            std::holds_alternative<LayoutSurfaceMaterialBatch>(pass.content))
+        if (std::holds_alternative<LayoutSurfaceBatch>(pass.content)) {
+            const auto scratch =
+                EffectSurfaceAllocation{.kind = EffectSurfaceAllocation::Kind::LayoutScratch,
+                                        .extent = lease->extent,
+                                        .format = RenderSurfaceFormat::Rgba8,
+                                        .depth = false}
+                    .bytes();
+            snap.effect_working_set_bytes += bytes + scratch;
             return;
+        }
+        if (std::holds_alternative<LayoutSurfaceMaterialBatch>(pass.content)) {
+            const auto scratch =
+                EffectSurfaceAllocation{.kind = EffectSurfaceAllocation::Kind::Scratch,
+                                        .extent = lease->extent,
+                                        .format = lease->format,
+                                        .depth = false}
+                    .bytes();
+            ++snap.producer_used;
+            snap.view_used = static_cast<std::uint16_t>(snap.view_used + 2);
+            snap.effect_working_set_bytes += bytes + scratch;
+            return;
+        }
         ++snap.producer_used;
         snap.view_used = static_cast<std::uint16_t>(snap.view_used + cost.passes);
         if (pass.effect)

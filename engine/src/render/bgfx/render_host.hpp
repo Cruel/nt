@@ -258,6 +258,8 @@ public:
     // public generation-checked surface pool and its admission capacity.
     [[nodiscard]] core::DiagnosticResult<RenderSurfaceResource>
     layout_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent);
+    [[nodiscard]] bool layout_surface_scratch_matches(std::uint16_t slot,
+                                                      RenderSurfaceExtent extent) const noexcept;
     [[nodiscard]] core::DiagnosticResult<RenderSurfaceResource>
     stage_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent, bool depth,
                           RenderSurfaceFormat format = RenderSurfaceFormat::Rgba8,

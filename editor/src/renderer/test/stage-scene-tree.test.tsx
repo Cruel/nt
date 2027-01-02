@@ -138,7 +138,12 @@ describe('StageSceneTree', () => {
     await waitFor(() => expect(nodes()[2]?.children?.map((n) => n.id)).toEqual(['hud']));
     expect(nodes()[2]?.children?.[0]).toMatchObject({
       mesh: { primitive: 'plane', size: [1, 1, 1] },
-      layoutSurface: { layout: { $ref: { collection: 'layouts', id: 'hud' } }, surface: 'hud' },
+      layoutSurface: {
+        layout: { $ref: { collection: 'layouts', id: 'hud' } },
+        surface: 'hud',
+        width: 512,
+        height: 512,
+      },
       inputRegion: { shape: 'rect', rect: { x: -0.5, y: -0.5, width: 1, height: 1 } },
     });
 

@@ -120,6 +120,7 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
             core::PresentationCompositionGroup::Interface;
         std::optional<core::PresentationLayoutRoomGeometry> room_geometry;
         std::optional<core::StageOccurrenceId> surface_node = std::nullopt;
+        core::LayoutSurfaceSize surface_size{};
         bool dialogue_document = false;
         std::optional<core::PersistableValue> hud_defaults = std::nullopt;
         std::optional<core::compiled::NormalizedRect> activity_bounds = std::nullopt;
@@ -168,6 +169,7 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
              mount.composition_group,
              mount.room_geometry,
              std::nullopt,
+             {},
              mount.dialogue_document,
              mount.hud_defaults,
              mount.activity_bounds});
@@ -216,7 +218,8 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
                 .trigger_context = {},
                 .composition_group = core::PresentationCompositionGroup::LayoutSurface,
                 .room_geometry = {},
-                .surface_node = node};
+                .surface_node = node,
+                .surface_size = {panel.extent.width, panel.extent.height}};
             desired.push_back(std::move(item));
         }
     }
@@ -267,7 +270,8 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
                                  [&](const auto& value) {
                                      return value.semantic_owner == item.semantic_owner &&
                                             value.key == item.key &&
-                                            value.surface_node == item.surface_node;
+                                            value.surface_node == item.surface_node &&
+                                            value.surface_size == item.surface_size;
                                  });
                 if (found != retained_revision->second.end())
                     retained_match = static_cast<std::size_t>(
@@ -288,6 +292,7 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
                 existing->second.trigger_context == item.trigger_context &&
                 existing->second.composition_group == item.composition_group &&
                 existing->second.room_geometry == item.room_geometry &&
+                existing->second.surface_size == item.surface_size &&
                 existing->second.hud_defaults == item.hud_defaults &&
                 existing->second.activity_bounds == item.activity_bounds) {
                 auto reused = existing->second;
@@ -325,6 +330,7 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
             request.room_geometry = item.room_geometry;
             request.hud_values = item.hud_defaults;
             request.activity_bounds = item.activity_bounds;
+            request.surface_size = item.surface_size;
             request.source =
                 builtin_inventory
                     ? presentation::RuntimeLayoutSource{presentation::RuntimeLayoutBuiltinSource{
@@ -364,6 +370,7 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
                                                                 snapshot.revision,
                                                                 item.room_geometry,
                                                                 item.surface_node,
+                                                                item.surface_size,
                                                                 std::nullopt,
                                                                 item.hud_defaults,
                                                                 item.activity_bounds});
@@ -402,6 +409,7 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
                                                                 snapshot.revision,
                                                                 item.room_geometry,
                                                                 item.surface_node,
+                                                                item.surface_size,
                                                                 std::nullopt,
                                                                 item.hud_defaults,
                                                                 item.activity_bounds});
@@ -433,6 +441,7 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
                                                             snapshot.revision,
                                                             item.room_geometry,
                                                             item.surface_node,
+                                                            item.surface_size,
                                                             std::nullopt,
                                                             item.hud_defaults,
                                                             item.activity_bounds});

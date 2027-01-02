@@ -222,7 +222,7 @@ public:
     bool load_builtin(const std::string& id, RuntimeLayoutBuiltinDocument,
                       const core::MountedLayoutPolicy&, LayoutCompositionGroup,
                       core::MountedLayoutOwner, core::LayoutScalePolicy,
-                      LayoutContextCompatibilityGroup) override
+                      LayoutContextCompatibilityGroup, core::LayoutSurfaceSize) override
     {
         calls.push_back("load-builtin:" + id);
         return load(id);
@@ -231,7 +231,7 @@ public:
     bool load_path(const std::string& document_id, const std::string& logical_path,
                    const core::MountedLayoutPolicy&, LayoutCompositionGroup,
                    core::MountedLayoutOwner, core::LayoutScalePolicy,
-                   LayoutContextCompatibilityGroup) override
+                   LayoutContextCompatibilityGroup, core::LayoutSurfaceSize) override
     {
         calls.push_back("load-path:" + document_id + ":" + logical_path);
         return load(document_id);
@@ -242,7 +242,8 @@ public:
                      const core::MountedLayoutPolicy& presentation_policy,
                      LayoutCompositionGroup composition_group, core::MountedLayoutOwner owner,
                      core::LayoutScalePolicy scale_policy,
-                     LayoutContextCompatibilityGroup compatibility_group) override
+                     LayoutContextCompatibilityGroup compatibility_group,
+                     core::LayoutSurfaceSize) override
     {
         calls.push_back("load-memory:" + document_id + ":" + source_url);
         loaded_rml = rml;
@@ -258,7 +259,8 @@ public:
                       const core::MountedLayoutPolicy& presentation_policy,
                       LayoutCompositionGroup composition_group, core::MountedLayoutOwner,
                       core::LayoutScalePolicy scale_policy,
-                      LayoutContextCompatibilityGroup compatibility_group) override
+                      LayoutContextCompatibilityGroup compatibility_group,
+                      core::LayoutSurfaceSize) override
     {
         calls.push_back("policy:" + document_id + ":" + std::to_string(composition_group));
         context_policies.push_back({document_id, presentation_policy, composition_group,
@@ -733,8 +735,8 @@ TEST_CASE("PresentationLayoutReconciler admits diegetic documents with their Sta
     core::StageNode panel{.id = core::StageNodeId::create("panel").value()};
     panel.attachments.emplace_back(
         core::Mesh{.primitive = core::MeshPrimitive::Plane, .size = {2, 2, 1}});
-    panel.attachments.emplace_back(
-        core::LayoutSurface{layout, core::RenderSurfaceId::create("screen").value(), std::nullopt});
+    panel.attachments.emplace_back(core::LayoutSurface{
+        layout, core::RenderSurfaceId::create("screen").value(), 256, 256, std::nullopt});
     core::SpatialDefinitions definitions;
     definitions.stages.emplace(stage_id,
                                core::Stage{stage_id,
@@ -755,7 +757,7 @@ TEST_CASE("PresentationLayoutReconciler admits diegetic documents with their Sta
         node, StageSurfacePass{std::make_shared<RetainedRenderSurface>(
                                    RetainedRenderSurface{{1, 1}, {100, 100}}),
                                {0, 0, 100, 100},
-                               LayoutSurfaceBatch{source.revision, node, layout}});
+                               LayoutSurfaceBatch{source.revision, node, layout, {256, 256}}});
     REQUIRE(reconciler.reconcile(source, {}, &frame));
     const auto document = reconciler.surface_document(source.revision, node);
     REQUIRE(document);
@@ -2853,7 +2855,9 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
              {"layoutSurface",
               jsoncons::json::object(
                   {{"layout", jsoncons::json::object({{"kind", "layout"}, {"id", "record"}})},
-                   {"surface", "panel-surface"}})}}));
+                   {"surface", "panel-surface"},
+                   {"width", 256},
+                   {"height", 256}})}}));
         explicit_room["spatial"]["layouts"] = jsoncons::json::array({layout});
         backend.on_show = {};
         submit(6);
@@ -3208,7 +3212,9 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                   {"layoutSurface",
                    jsoncons::json::object(
                        {{"layout", jsoncons::json::object({{"kind", "layout"}, {"id", "record"}})},
-                        {"surface", "panel-surface"}})}})});
+                        {"surface", "panel-surface"},
+                        {"width", 256},
+                        {"height", 256}})}})});
         world_document["layouts"] = jsoncons::json::array({layout});
         backend.on_show = {};
         stage_admission_succeeds = false;
@@ -4193,7 +4199,9 @@ TEST_CASE("FocusedPreviewPresenter reconciles same-manifest Stage edits in place
                                                      {"materials", jsoncons::json::object()}})}})});
     document["stages"][0]["nodes"][2]["layoutSurface"] = jsoncons::json::object(
         {{"layout", jsoncons::json::object({{"kind", "layout"}, {"id", "hud"}})},
-         {"surface", "hud-surface"}});
+         {"surface", "hud-surface"},
+         {"width", 256},
+         {"height", 256}});
     const auto completions_before_layout = completions.size();
     REQUIRE(presenter.apply(make_stage_request("layout-add", 9, "rev-9", expanded_resources, 2)));
     CHECK(completions.size() == completions_before_layout);

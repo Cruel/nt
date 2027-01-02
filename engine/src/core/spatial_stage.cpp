@@ -4030,9 +4030,13 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                         return fail<void>("stage.invalid_activity_contract",
                                           "Invalid activity outcome declaration");
             }
-        } else if (std::holds_alternative<LayoutSurface>(attachment)) {
+        } else if (const auto* surface = std::get_if<LayoutSurface>(&attachment)) {
             add_count(A::layoutSurface);
             ++layout_count;
+            if (!valid_layout_surface_size(surface->width, surface->height))
+                return fail<void>("spatial.invalid_layout_surface_size",
+                                  "LayoutSurface requires integral positive width and height "
+                                  "within 8192 per axis and 16777216 pixels.");
         }
     }
     if (node.composition)

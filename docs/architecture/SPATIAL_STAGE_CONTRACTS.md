@@ -885,14 +885,19 @@ its own producers until the outgoing revision retires.
 
 ## Layout surfaces
 
-A `layoutSurface` shows a Layout on a World Node with a plane Mesh that has no Material of its own. One
-rectangular Input Region makes it interactive and may cover part of the panel; without one it is
-display-only. The hit's UV maps into the
-full Layout. Panel documents never take screen-space input. Capture ends when the ray leaves the panel.
+A `layoutSurface` shows a Layout on a World Node with a plane Mesh that has no Material of its own.
+Every panel authors integral positive `width` and `height` logical pixels (up to 8,192 per axis and
+16,777,216 pixels total, subject to stricter device limits). It renders at one framebuffer texel per
+logical pixel with UI scale fixed at `1`, respecting the Layout's `scalePolicy.text` (`inherit` or
+`ignore`) independent of window size, DPI and player UI scale. One rectangular Input Region makes it
+interactive and may cover part of the panel; without one it is display-only. The hit's UV maps into
+the full Layout, clamped to valid edge pixels. Panel documents never take screen-space input. Capture
+ends when the ray leaves the panel.
 
 A new presentation revision mounts new panel documents, so a transition can keep showing the old ones. A
-revision that changes only Model playback has nothing to keep apart: it shows the same document and image,
-and hover, clicks and document state carry on.
+revision that changes only Model playback (or resizes the window without changing panel dimensions)
+has nothing to keep apart: it shows the same document and image, and hover, clicks and document state
+carry on.
 
 ## Reactive Drivers
 

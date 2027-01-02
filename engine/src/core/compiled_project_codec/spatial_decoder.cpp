@@ -3175,15 +3175,35 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
     }
     if (const auto* item = field(value, "layoutSurface")) {
         const auto p = pointer_child(path, "layoutSurface");
-        if (decoder.object(*item, p, {"layout", "surface", "materialApplication"})) {
+        if (decoder.object(*item, p,
+                           {"layout", "surface", "width", "height", "materialApplication"})) {
             auto layout = reference_field<LayoutId>(decoder, *item, p, "layout", "layout", true);
             const auto* surface_value = decoder.member(*item, "surface", p);
             auto surface = surface_value ? decoder.id<RenderSurfaceId>(*surface_value,
                                                                        pointer_child(p, "surface"))
                                          : std::nullopt;
-            if (layout && surface)
+            const auto* width_value = decoder.member(*item, "width", p);
+            const auto* height_value = decoder.member(*item, "height", p);
+            auto width = width_value ? decoder.integer<std::uint32_t>(*width_value,
+                                                                      pointer_child(p, "width"))
+                                     : std::nullopt;
+            auto height = height_value ? decoder.integer<std::uint32_t>(*height_value,
+                                                                        pointer_child(p, "height"))
+                                       : std::nullopt;
+            if (width && (*width == 0 || *width > core::max_stage_surface_axis))
+                decoder.error(k_code_type, "LayoutSurface width must be an integer in [1, 8192].",
+                              pointer_child(p, "width"));
+            if (height && (*height == 0 || *height > core::max_stage_surface_axis))
+                decoder.error(k_code_type, "LayoutSurface height must be an integer in [1, 8192].",
+                              pointer_child(p, "height"));
+            if (width && height && *width > 0 && *height > 0 &&
+                *width <= core::max_stage_surface_axis && *height <= core::max_stage_surface_axis &&
+                !core::valid_layout_surface_size(*width, *height))
+                decoder.error(k_code_type, "A surface can have at most 16777216 pixels.", p);
+            if (layout && surface && width && height &&
+                core::valid_layout_surface_size(*width, *height))
                 result.attachments.emplace_back(
-                    LayoutSurface{*layout, *surface, material(decoder, *item, p)});
+                    LayoutSurface{*layout, *surface, *width, *height, material(decoder, *item, p)});
         }
     }
     if (const auto* item = field(value, "dropSurface"))

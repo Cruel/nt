@@ -520,6 +520,8 @@ export function buildPresetStageNode(options: {
         layoutSurface: {
           layout: { $ref: { collection: 'layouts', id: referenceId } },
           surface,
+          width: 512,
+          height: 512,
         },
         inputRegion: {
           shape: 'rect',

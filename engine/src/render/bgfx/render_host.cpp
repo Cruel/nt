@@ -836,12 +836,21 @@ std::uint16_t RenderHost::editor_bounds_texture(RenderSurface surface) const
 }
 #endif
 
+bool RenderHost::layout_surface_scratch_matches(std::uint16_t slot,
+                                                RenderSurfaceExtent extent) const noexcept
+{
+    if (!m_initialized || slot >= m_layout_surface_scratch.size())
+        return false;
+    const auto& scratch = m_layout_surface_scratch[slot];
+    return scratch.resource.has_value() && scratch.extent == extent;
+}
+
 core::DiagnosticResult<RenderSurfaceResource>
 RenderHost::layout_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent)
 {
     using Result = core::DiagnosticResult<RenderSurfaceResource>;
-    if (!m_initialized || slot >= m_layout_surface_scratch.size() || !extent.width ||
-        !extent.height)
+    if (!m_initialized || slot >= m_layout_surface_scratch.size() ||
+        !core::valid_layout_surface_size(extent.width, extent.height))
         return Result::failure(
             {"stage.layout_surface_scratch_invalid", "Invalid LayoutSurface scratch reservation"});
     auto& scratch = m_layout_surface_scratch[slot];

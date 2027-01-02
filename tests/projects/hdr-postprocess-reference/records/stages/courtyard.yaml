@@ -49,7 +49,7 @@ data:
     - id: notice-board
       transform: {position: [1, -1.2, 0]}
       mesh: {primitive: plane, size: [2.4, 1.6, 1]}
-      layoutSurface: {layout: notice, surface: notice}
+      layoutSurface: {layout: notice, surface: notice, width: 768, height: 512}
     - id: street-name
       transform: {position: [-7.4, 3.4, 0]}
       text: {style: body, pixelsPerMeter: 80, bounds: {x: 0, "y": 0, width: 320, height: 60}, content: "Lantern Court"}

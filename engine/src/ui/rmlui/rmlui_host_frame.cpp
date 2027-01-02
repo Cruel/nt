@@ -331,6 +331,11 @@ core::Result<void, core::Diagnostics> RmlUiHost::submit_layout_surface(Rml::Cont
         !extent.height || framebuffer == UINT16_MAX)
         return Result::failure({{.code = "stage.layout_producer_missing",
                                  .message = "Invalid LayoutSurface context or framebuffer"}});
+    if (record->metrics.layout_size.width != static_cast<int>(extent.width) ||
+        record->metrics.layout_size.height != static_cast<int>(extent.height))
+        return Result::failure({{.code = "stage.layout_surface_extent_mismatch",
+                                 .message = "LayoutSurface framebuffer extent does not match "
+                                            "its fixed logical dimensions"}});
     const auto renderer = std::ranges::find_if(m_plane_renderers, [&](const auto& value) {
         return value.layout_surface && value.layout_surface_slot == record->key.compatibility_group;
     });
@@ -340,8 +345,8 @@ core::Result<void, core::Diagnostics> RmlUiHost::submit_layout_surface(Rml::Cont
     auto presentation = m_presentation;
     presentation.ui_raster.size = {extent.width, extent.height};
     auto metrics = record->metrics;
-    metrics.ui_raster_scale = {static_cast<float>(extent.width) / metrics.layout_size.width,
-                               static_cast<float>(extent.height) / metrics.layout_size.height};
+    metrics.ui_raster_scale = {1.0f, 1.0f};
+    metrics.font_raster_scale = 1.0f;
     auto& backend = *renderer->bgfx;
     backend.configure_context(presentation, metrics);
     backend.set_output_framebuffer(bgfx::FrameBufferHandle{framebuffer}, presentation, true);

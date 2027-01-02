@@ -2477,8 +2477,18 @@ TEST_CASE("LayoutSurface renders premultiplied RmlUi into a projected World mesh
                              .presentation = presentation.value()}));
     auto* context = host.context_for({.plane = PresentationPlane::WorldContent,
                                       .composition_group = static_cast<std::uint32_t>(
-                                          PresentationCompositionGroup::LayoutSurface)});
+                                          PresentationCompositionGroup::LayoutSurface),
+                                      .surface_width = size,
+                                      .surface_height = size});
     REQUIRE(context);
+    const auto* panel_metrics = host.context_metrics(context);
+    REQUIRE(panel_metrics);
+    CHECK(panel_metrics->layout_size.width == static_cast<int>(size));
+    CHECK(panel_metrics->layout_size.height == static_cast<int>(size));
+    CHECK(panel_metrics->requested_ui_scale == Catch::Approx(1.0f));
+    CHECK(panel_metrics->ui_raster_scale.x == Catch::Approx(1.0f));
+    CHECK(panel_metrics->ui_raster_scale.y == Catch::Approx(1.0f));
+    CHECK(panel_metrics->font_raster_scale == Catch::Approx(1.0f));
     auto* document = context->LoadDocumentFromMemory(
         "<rml><head><style>body { margin: 0; width: 128px; height: 128px; background-color: "
         "rgba(255,0,0,128); }</style></head><body></body></rml>");
@@ -2500,7 +2510,9 @@ TEST_CASE("LayoutSurface renders premultiplied RmlUi into a projected World mesh
     std::vector<StageSurfacePass> passes{
         {panel.value(), viewport,
          LayoutSurfaceBatch{PresentationSnapshotRevision::from_number(1),
-                            StageOccurrenceId::from_number(1), LayoutId::create("panel").value()}},
+                            StageOccurrenceId::from_number(1),
+                            LayoutId::create("panel").value(),
+                            {size, size}}},
         {world.value(), viewport,
          WorldMeshBatch{*camera,
                         {{.shape = Rect{-4, -4, 8, 8}, .world = at(-5), .color = {0, 1, 0, 1}},
@@ -2732,7 +2744,7 @@ TEST_CASE("LayoutSurface routes UV pointer input and restores the cursor on exit
     REQUIRE(ui.load_document_from_memory_for_layout(
         "panel", kDocument, "preview://panel.rml", true, policy,
         static_cast<std::uint32_t>(noveltea::core::PresentationCompositionGroup::LayoutSurface),
-        noveltea::core::MountedLayoutOwner::Gameplay, {}, 0));
+        noveltea::core::MountedLayoutOwner::Gameplay, {}, 0, {640, 360}));
     int activations = 0;
     int leaves = 0;
     REQUIRE(RuntimeUiFacadeAccess::add_event_listener(ui, "panel", "action", "click",
@@ -2805,6 +2817,10 @@ TEST_CASE("LayoutSurface routes UV pointer input and restores the cursor on exit
     event.pointer_id = 17;
     CHECK(ui.process_layout_surface_pointer(event, "panel", uv).consumed);
     CHECK(activations == 2);
+    // Clamping keeps edge UVs at valid pixels without crashing or losing the document.
+    event.kind = noveltea::WorldPointerEventKind::MouseMove;
+    CHECK(ui.process_layout_surface_pointer(event, "panel", noveltea::Vec2{0.0f, 0.0f}).consumed);
+    CHECK(ui.process_layout_surface_pointer(event, "panel", noveltea::Vec2{1.0f, 1.0f}).consumed);
     ui.bind_input_sink(nullptr);
 }
 

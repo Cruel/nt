@@ -478,13 +478,17 @@ Rml::Context* RmlUiHost::context_for(ContextKey key, bool run_initializer)
     if (found != m_contexts.end())
         return found->context;
 
-    const std::string name = "runtime-" + std::to_string(static_cast<unsigned>(key.plane)) + "-" +
-                             std::to_string(key.composition_group) + "-" +
-                             std::to_string(static_cast<unsigned>(key.clock)) + "-" +
-                             std::to_string(static_cast<unsigned>(key.input)) + "-" +
-                             std::to_string(static_cast<unsigned>(key.owner)) + "-" +
-                             std::to_string(static_cast<unsigned>(key.scale_domain)) + "-" +
-                             std::to_string(key.compatibility_group);
+    const std::string name =
+        "runtime-" + std::to_string(static_cast<unsigned>(key.plane)) + "-" +
+        std::to_string(key.composition_group) + "-" +
+        std::to_string(static_cast<unsigned>(key.clock)) + "-" +
+        std::to_string(static_cast<unsigned>(key.input)) + "-" +
+        std::to_string(static_cast<unsigned>(key.owner)) + "-" +
+        std::to_string(static_cast<unsigned>(key.scale_domain)) + "-" +
+        std::to_string(key.compatibility_group) +
+        (is_layout_surface_context(key)
+             ? "-" + std::to_string(key.surface_width) + "x" + std::to_string(key.surface_height)
+             : std::string{});
     auto metrics = resolve_context_environment(key, m_presentation, m_user_settings);
     if (!metrics) {
         std::fprintf(stderr, "[runtime_ui] invalid context environment for %s: %s\n", name.c_str(),
@@ -596,6 +600,28 @@ RmlUiHost::resolve_context_environment(ContextKey key, const PresentationMetrics
         return core::Result<ResolvedContextMetrics, std::string>::success(std::move(metrics));
     }
 #endif
+
+    if (is_layout_surface_context(key)) {
+        if (!core::valid_layout_surface_size(key.surface_width, key.surface_height))
+            return core::Result<ResolvedContextMetrics, std::string>::failure(
+                "LayoutSurface requires integral positive width and height within 8192 per axis "
+                "and 16777216 pixels");
+        const float text_scale = static_cast<float>(settings.text_scale());
+        if (!std::isfinite(text_scale) || text_scale <= 0.0f)
+            return core::Result<ResolvedContextMetrics, std::string>::failure(
+                "effective runtime text scale must fit a positive finite float value");
+        ResolvedContextMetrics metrics;
+        metrics.requested_ui_scale = 1.0f;
+        metrics.text_scale_factor = inherits_text_scale(key.scale_domain) ? text_scale : 1.0f;
+        metrics.layout_size = {static_cast<int>(key.surface_width),
+                               static_cast<int>(key.surface_height)};
+        metrics.media_query_size = metrics.layout_size;
+        metrics.reference_to_context_scale = {1.0f, 1.0f};
+        metrics.context_to_reference_scale = {1.0f, 1.0f};
+        metrics.ui_raster_scale = {1.0f, 1.0f};
+        metrics.font_raster_scale = 1.0f;
+        return core::Result<ResolvedContextMetrics, std::string>::success(std::move(metrics));
+    }
 
     const float ui_scale = static_cast<float>(settings.ui_scale());
     const float text_scale = static_cast<float>(settings.text_scale());

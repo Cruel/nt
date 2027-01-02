@@ -46,27 +46,34 @@ public:
         virtual ~Backend() = default;
 
         [[nodiscard]] virtual bool document_exists(const std::string& document_id) const = 0;
-        [[nodiscard]] virtual bool load_builtin(
-            const std::string& document_id, presentation::RuntimeLayoutBuiltinDocument document,
-            const core::MountedLayoutPolicy& policy, LayoutCompositionGroup composition_group,
-            core::MountedLayoutOwner owner, core::LayoutScalePolicy scale_policy,
-            LayoutContextCompatibilityGroup compatibility_group) = 0;
+        [[nodiscard]] virtual bool load_builtin(const std::string& document_id,
+                                                presentation::RuntimeLayoutBuiltinDocument document,
+                                                const core::MountedLayoutPolicy& policy,
+                                                LayoutCompositionGroup composition_group,
+                                                core::MountedLayoutOwner owner,
+                                                core::LayoutScalePolicy scale_policy,
+                                                LayoutContextCompatibilityGroup compatibility_group,
+                                                core::LayoutSurfaceSize surface_size = {}) = 0;
         [[nodiscard]] virtual bool
         load_path(const std::string& document_id, const std::string& logical_path,
                   const core::MountedLayoutPolicy& policy, LayoutCompositionGroup composition_group,
                   core::MountedLayoutOwner owner, core::LayoutScalePolicy scale_policy,
-                  LayoutContextCompatibilityGroup compatibility_group) = 0;
+                  LayoutContextCompatibilityGroup compatibility_group,
+                  core::LayoutSurfaceSize surface_size = {}) = 0;
         [[nodiscard]] virtual bool
         load_memory(const std::string& document_id, const std::string& rml,
                     const std::string& source_url, const core::MountedLayoutPolicy& policy,
                     LayoutCompositionGroup composition_group, core::MountedLayoutOwner owner,
                     core::LayoutScalePolicy scale_policy,
-                    LayoutContextCompatibilityGroup compatibility_group) = 0;
-        [[nodiscard]] virtual bool
-        apply_policy(const std::string& document_id, const core::MountedLayoutPolicy& policy,
-                     LayoutCompositionGroup composition_group, core::MountedLayoutOwner owner,
-                     core::LayoutScalePolicy scale_policy,
-                     LayoutContextCompatibilityGroup compatibility_group) = 0;
+                    LayoutContextCompatibilityGroup compatibility_group,
+                    core::LayoutSurfaceSize surface_size = {}) = 0;
+        [[nodiscard]] virtual bool apply_policy(const std::string& document_id,
+                                                const core::MountedLayoutPolicy& policy,
+                                                LayoutCompositionGroup composition_group,
+                                                core::MountedLayoutOwner owner,
+                                                core::LayoutScalePolicy scale_policy,
+                                                LayoutContextCompatibilityGroup compatibility_group,
+                                                core::LayoutSurfaceSize surface_size = {}) = 0;
         [[nodiscard]] virtual bool set_visible(const std::string& document_id, bool visible) = 0;
         // Applied before set_visible, so a hidden ambient document never shows a frame.
         virtual void set_modal_suppression(const std::string& document_id,

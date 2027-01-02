@@ -150,19 +150,20 @@ public:
         const std::string& id, const std::string& path, bool show,
         const core::MountedLayoutPolicy& policy, std::uint32_t composition_group = 0,
         core::MountedLayoutOwner owner = core::MountedLayoutOwner::Gameplay,
-        core::LayoutScalePolicy scale_policy = {}, std::uint32_t compatibility_group = 0);
+        core::LayoutScalePolicy scale_policy = {}, std::uint32_t compatibility_group = 0,
+        core::LayoutSurfaceSize surface_size = {});
     bool load_document_from_memory_for_layout(
         const std::string& id, const std::string& rml, const std::string& source_url, bool show,
         const core::MountedLayoutPolicy& policy, std::uint32_t composition_group = 0,
         core::MountedLayoutOwner owner = core::MountedLayoutOwner::Gameplay,
-        core::LayoutScalePolicy scale_policy = {}, std::uint32_t compatibility_group = 0);
-    bool
-    load_builtin_for_layout(presentation::RuntimeLayoutBuiltinDocument builtin_document, bool show,
-                            const core::MountedLayoutPolicy& policy,
-                            std::uint32_t composition_group = 0,
-                            core::MountedLayoutOwner owner = core::MountedLayoutOwner::Gameplay,
-                            core::LayoutScalePolicy scale_policy = {},
-                            std::uint32_t compatibility_group = 0, const std::string& id = {});
+        core::LayoutScalePolicy scale_policy = {}, std::uint32_t compatibility_group = 0,
+        core::LayoutSurfaceSize surface_size = {});
+    bool load_builtin_for_layout(
+        presentation::RuntimeLayoutBuiltinDocument builtin_document, bool show,
+        const core::MountedLayoutPolicy& policy, std::uint32_t composition_group = 0,
+        core::MountedLayoutOwner owner = core::MountedLayoutOwner::Gameplay,
+        core::LayoutScalePolicy scale_policy = {}, std::uint32_t compatibility_group = 0,
+        const std::string& id = {}, core::LayoutSurfaceSize surface_size = {});
     [[nodiscard]] bool can_publish_layouts(const std::vector<std::string>& ordered,
                                            const std::vector<std::string>& retired) const;
     void set_system_layout_documents(
@@ -173,7 +174,8 @@ public:
                              std::uint32_t composition_group = 0,
                              core::MountedLayoutOwner owner = core::MountedLayoutOwner::Gameplay,
                              core::LayoutScalePolicy scale_policy = {},
-                             std::uint32_t compatibility_group = 0);
+                             std::uint32_t compatibility_group = 0,
+                             core::LayoutSurfaceSize surface_size = {});
     [[nodiscard]] bool has_document(const std::string& id) const;
     bool reload_documents_and_styles();
     bool reset_backend();

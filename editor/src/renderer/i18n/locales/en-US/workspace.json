@@ -974,7 +974,15 @@
     "layoutSurface": {
       "layout": "Layout",
       "surface": "Surface ID",
-      "material": "Material"
+      "width": "Width (px)",
+      "height": "Height (px)",
+      "material": "Material",
+      "costSummary": "Est. GPU: {{total}} (color {{color}}, scratch {{scratch}}, material {{material}})",
+      "limitWarning": "Panel area exceeds the {{maxPixels}} pixel limit.",
+      "costWarning": "High panel memory cost ({{total}} per live revision).",
+      "aspectWarning": "Panel aspect ({{panelAspect}}) differs from plane mesh aspect ({{planeAspect}}).",
+      "overflowWarning": "Layout specifies fixed dimensions ({{fixedWidth}}×{{fixedHeight}}px) larger than the panel ({{width}}×{{height}}px).",
+      "textScaleHint": "Text scale inheritance is enabled; player text scale may reflow text inside this panel."
     },
     "compositing": {
       "emission": {

@@ -266,6 +266,7 @@ struct TypedFocusedRoomLayoutDefinition {
     std::optional<PersistableValue> preview_state;
     std::optional<PersistableValue> preview_hud;
     std::optional<StageOccurrenceId> surface_node = std::nullopt;
+    LayoutSurfaceSize surface_size{};
 };
 
 struct TypedFocusedRoomLuaAdmission {

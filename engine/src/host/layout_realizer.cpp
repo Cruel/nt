@@ -35,42 +35,46 @@ public:
                       const core::MountedLayoutPolicy& policy,
                       LayoutCompositionGroup composition_group, core::MountedLayoutOwner owner,
                       core::LayoutScalePolicy scale_policy,
-                      LayoutContextCompatibilityGroup compatibility_group) override
+                      LayoutContextCompatibilityGroup compatibility_group,
+                      core::LayoutSurfaceSize surface_size) override
     {
         return m_runtime_ui.load_builtin_for_layout(document, false, policy, composition_group,
                                                     owner, scale_policy, compatibility_group,
-                                                    document_id);
+                                                    document_id, surface_size);
     }
 
     bool load_path(const std::string& document_id, const std::string& logical_path,
                    const core::MountedLayoutPolicy& policy,
                    LayoutCompositionGroup composition_group, core::MountedLayoutOwner owner,
                    core::LayoutScalePolicy scale_policy,
-                   LayoutContextCompatibilityGroup compatibility_group) override
+                   LayoutContextCompatibilityGroup compatibility_group,
+                   core::LayoutSurfaceSize surface_size) override
     {
         return m_runtime_ui.load_document_for_layout(document_id, logical_path, false, policy,
                                                      composition_group, owner, scale_policy,
-                                                     compatibility_group);
+                                                     compatibility_group, surface_size);
     }
 
     bool load_memory(const std::string& document_id, const std::string& rml,
                      const std::string& source_url, const core::MountedLayoutPolicy& policy,
                      LayoutCompositionGroup composition_group, core::MountedLayoutOwner owner,
                      core::LayoutScalePolicy scale_policy,
-                     LayoutContextCompatibilityGroup compatibility_group) override
+                     LayoutContextCompatibilityGroup compatibility_group,
+                     core::LayoutSurfaceSize surface_size) override
     {
         return m_runtime_ui.load_document_from_memory_for_layout(
             document_id, rml, source_url, false, policy, composition_group, owner, scale_policy,
-            compatibility_group);
+            compatibility_group, surface_size);
     }
 
     bool apply_policy(const std::string& document_id, const core::MountedLayoutPolicy& policy,
                       LayoutCompositionGroup composition_group, core::MountedLayoutOwner owner,
                       core::LayoutScalePolicy scale_policy,
-                      LayoutContextCompatibilityGroup compatibility_group) override
+                      LayoutContextCompatibilityGroup compatibility_group,
+                      core::LayoutSurfaceSize surface_size) override
     {
         return m_runtime_ui.apply_layout_policy(document_id, policy, composition_group, owner,
-                                                scale_policy, compatibility_group);
+                                                scale_policy, compatibility_group, surface_size);
     }
 
     bool set_visible(const std::string& document_id, bool visible) override
@@ -860,14 +864,14 @@ core::Result<void, core::Diagnostics> LayoutRealizer::stage_focused_preview_impl
             loaded = m_backend.load_path(document_id, "system:/ui/runtime/runtime_game.rml",
                                          staging_policy, composition_group,
                                          core::MountedLayoutOwner::Gameplay, layout.scale_policy,
-                                         compatibility_group);
+                                         compatibility_group, layout.surface_size);
             break;
         case core::editor::TypedFocusedRoomLayoutDefinition::SourceKind::Authored:
             loaded = authored_document && !authored_document->empty() &&
                      m_backend.load_memory(document_id, *authored_document, layout.source_url,
                                            staging_policy, composition_group,
                                            core::MountedLayoutOwner::Gameplay, layout.scale_policy,
-                                           compatibility_group);
+                                           compatibility_group, layout.surface_size);
             break;
         }
         if (!loaded || !m_backend.set_visible(document_id, false)) {
@@ -1247,7 +1251,7 @@ LayoutRealizer::apply_policy(core::MountedLayoutInstanceId instance,
         return core::Result<void, core::Diagnostics>::failure(std::move(scale_policy).error());
     if (!m_backend.apply_policy(realized.document_id, policy, composition_group,
                                 realized.desired.mounted.owner, *scale_policy.value_if(),
-                                realized.compatibility_group)) {
+                                realized.compatibility_group, realized.desired.surface_size)) {
         const LayoutRealizationSource source = realized.desired.source;
         return core::Result<void, core::Diagnostics>::failure(
             {diagnostic("layout_realizer.policy_failed", "policy", &realized.desired, &source,
@@ -1500,7 +1504,8 @@ LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recrea
                 existing->second.desired.mounted.policy.clock == mounted.policy.clock &&
                 existing->second.desired.mounted.policy.input == mounted.policy.input &&
                 existing->second.desired.mounted.owner == mounted.owner &&
-                existing->second.scale_policy == candidate.realized.scale_policy) {
+                existing->second.scale_policy == candidate.realized.scale_policy &&
+                existing->second.desired.surface_size == desired_layout.surface_size) {
                 candidate.realized.compatibility_group = existing->second.compatibility_group;
             } else {
                 std::size_t slot = 0;
@@ -1645,7 +1650,8 @@ LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recrea
         published(m_backend.set_mount_context(realized.document_id, realized.desired));
         published(m_backend.apply_policy(realized.document_id, realized.desired.mounted.policy,
                                          realized.composition_group, realized.desired.mounted.owner,
-                                         realized.scale_policy, realized.compatibility_group));
+                                         realized.scale_policy, realized.compatibility_group,
+                                         realized.desired.surface_size));
     }
     published(m_backend.apply_order(next_order));
     for (const auto& candidate : candidates) {
@@ -1892,20 +1898,22 @@ bool LayoutRealizer::load_candidate(const CandidateLayout& candidate)
     bool loaded = false;
     switch (candidate.prepared.kind) {
     case PreparedSource::Kind::Builtin:
-        loaded = m_backend.load_builtin(realized.document_id, candidate.prepared.builtin,
-                                        staging_policy, group, realized.desired.mounted.owner,
-                                        realized.scale_policy, realized.compatibility_group);
+        loaded =
+            m_backend.load_builtin(realized.document_id, candidate.prepared.builtin, staging_policy,
+                                   group, realized.desired.mounted.owner, realized.scale_policy,
+                                   realized.compatibility_group, realized.desired.surface_size);
         break;
     case PreparedSource::Kind::Path:
         loaded = m_backend.load_path(realized.document_id, candidate.prepared.logical_path,
                                      staging_policy, group, realized.desired.mounted.owner,
-                                     realized.scale_policy, realized.compatibility_group);
+                                     realized.scale_policy, realized.compatibility_group,
+                                     realized.desired.surface_size);
         break;
     case PreparedSource::Kind::Memory:
         loaded = m_backend.load_memory(realized.document_id, candidate.prepared.rml,
                                        candidate.prepared.source_url, staging_policy, group,
                                        realized.desired.mounted.owner, realized.scale_policy,
-                                       realized.compatibility_group);
+                                       realized.compatibility_group, realized.desired.surface_size);
         break;
     }
     if (!loaded) {

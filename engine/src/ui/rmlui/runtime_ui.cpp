@@ -3429,12 +3429,13 @@ bool RuntimeUI::load_document_for_layout(const std::string& id, const std::strin
                                          std::uint32_t composition_group,
                                          core::MountedLayoutOwner owner,
                                          core::LayoutScalePolicy scale_policy,
-                                         std::uint32_t compatibility_group)
+                                         std::uint32_t compatibility_group,
+                                         core::LayoutSurfaceSize surface_size)
 {
     if (!m_state || !m_state->document_registry)
         return false;
     const State::ContextKey key = ui::rmlui::make_lifecycle_context_key(
-        policy, composition_group, owner, scale_policy, compatibility_group);
+        policy, composition_group, owner, scale_policy, compatibility_group, surface_size);
     const bool loaded = m_state->with_active_layout_mount_document(
         id, [&]() { return m_state->document_registry->load_path(id, path, show, key); });
     if (loaded) {
@@ -3447,18 +3448,16 @@ bool RuntimeUI::load_document_for_layout(const std::string& id, const std::strin
     return loaded;
 }
 
-bool RuntimeUI::load_document_from_memory_for_layout(const std::string& id, const std::string& rml,
-                                                     const std::string& source_url, bool show,
-                                                     const core::MountedLayoutPolicy& policy,
-                                                     std::uint32_t composition_group,
-                                                     core::MountedLayoutOwner owner,
-                                                     core::LayoutScalePolicy scale_policy,
-                                                     std::uint32_t compatibility_group)
+bool RuntimeUI::load_document_from_memory_for_layout(
+    const std::string& id, const std::string& rml, const std::string& source_url, bool show,
+    const core::MountedLayoutPolicy& policy, std::uint32_t composition_group,
+    core::MountedLayoutOwner owner, core::LayoutScalePolicy scale_policy,
+    std::uint32_t compatibility_group, core::LayoutSurfaceSize surface_size)
 {
     if (!m_state || !m_state->document_registry)
         return false;
     const State::ContextKey key = ui::rmlui::make_lifecycle_context_key(
-        policy, composition_group, owner, scale_policy, compatibility_group);
+        policy, composition_group, owner, scale_policy, compatibility_group, surface_size);
     const bool loaded = m_state->with_active_layout_mount_document(id, [&]() {
         return m_state->document_registry->load_memory(id, rml, source_url, show, key);
     });
@@ -3477,12 +3476,13 @@ bool RuntimeUI::load_builtin_for_layout(RuntimeLayoutBuiltinDocument builtin_doc
                                         std::uint32_t composition_group,
                                         core::MountedLayoutOwner owner,
                                         core::LayoutScalePolicy scale_policy,
-                                        std::uint32_t compatibility_group, const std::string& id)
+                                        std::uint32_t compatibility_group, const std::string& id,
+                                        core::LayoutSurfaceSize surface_size)
 {
     if (!m_state || !m_state->document_registry)
         return false;
     const State::ContextKey key = ui::rmlui::make_lifecycle_context_key(
-        policy, composition_group, owner, scale_policy, compatibility_group);
+        policy, composition_group, owner, scale_policy, compatibility_group, surface_size);
     std::string runtime_document_path;
     if (builtin_document == RuntimeLayoutBuiltinDocument::GameHud && m_state->template_resolver)
         runtime_document_path = m_state->template_resolver->resolve_runtime_document();
@@ -3587,13 +3587,14 @@ bool RuntimeUI::apply_layout_policy(const std::string& document_id,
                                     const core::MountedLayoutPolicy& policy,
                                     std::uint32_t composition_group, core::MountedLayoutOwner owner,
                                     core::LayoutScalePolicy scale_policy,
-                                    std::uint32_t compatibility_group)
+                                    std::uint32_t compatibility_group,
+                                    core::LayoutSurfaceSize surface_size)
 {
     if (!m_state || !m_state->document_registry)
         return false;
     auto* previous_context = m_state->document_registry->document_context(document_id);
     const State::ContextKey desired = ui::rmlui::make_lifecycle_context_key(
-        policy, composition_group, owner, scale_policy, compatibility_group);
+        policy, composition_group, owner, scale_policy, compatibility_group, surface_size);
     const bool applied = m_state->with_active_layout_mount_document(document_id, [&]() {
         return m_state->document_registry->recreate_in_context(document_id, desired);
     });

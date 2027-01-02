@@ -1910,6 +1910,18 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 potentially_visible.insert(node.occurrence);
         }
         if (stage->space == core::StageSpace::World3D) {
+            const SurfaceAllocator panel_surfaces = [this](Rect area) {
+                if (m_output_surfaces) {
+                    const core::StageSurfaceSize fixed{
+                        core::StageSurfaceExtent{static_cast<std::uint32_t>(area.width),
+                                                 static_cast<std::uint32_t>(area.height)}};
+                    return m_output_surfaces(fixed, false);
+                }
+                return m_surfaces ? m_surfaces(area)
+                                  : failure<RenderSurfaceLease>(
+                                        "stage.surface_allocator_unavailable",
+                                        "LayoutSurface requires a color surface allocator");
+            };
             // Prepare visual/mesh leases for all nodes that ambient visibility tracks can reveal
             // so toggling visible=true later always finds resident leases.
             if (!force_visible.visibility.empty()) {
@@ -1919,7 +1931,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                     return Result::failure(std::move(base_eval).error());
                 auto collected = collect_world_sprites(
                     base_eval.value(), visuals, panel_material_keys, candidate->layout_surfaces,
-                    candidate->layout_surface_materials, full_viewport, revision, m_surfaces,
+                    candidate->layout_surface_materials, full_viewport, revision, panel_surfaces,
                     kept_panels);
                 if (!collected)
                     return Result::failure(std::move(collected).error());
@@ -1936,7 +1948,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             if (force_visible.visibility.empty()) {
                 auto collected = collect_world_sprites(
                     *world, visuals, panel_material_keys, candidate->layout_surfaces,
-                    candidate->layout_surface_materials, full_viewport, revision, m_surfaces,
+                    candidate->layout_surface_materials, full_viewport, revision, panel_surfaces,
                     kept_panels);
                 if (!collected)
                     return Result::failure(std::move(collected).error());
@@ -2758,8 +2770,7 @@ StagePresentationBackend::reconcile(std::shared_ptr<const core::StageSnapshot> s
                 m_revision != revision && metadata && previous_metadata &&
                 detail::same_except_model_playback(*previous_metadata, *metadata);
             if (m_revision == revision || playback_only)
-                kept_panels = keep_panel_documents(*previous, playback_only && !m_resources_dirty &&
-                                                                  previous->viewport == viewport);
+                kept_panels = keep_panel_documents(*previous, playback_only && !m_resources_dirty);
         }
         auto prepared = prepare(std::move(snapshot), viewport, revision, previous,
                                 m_resources_dirty, metadata, false, kept_panels);
@@ -3853,7 +3864,9 @@ StagePresentationBackend::resize(Size viewport, bool raster_changed, const Admis
                 const auto found = frame->layout_surfaces.find(node);
                 if (found != frame->layout_surfaces.end() &&
                     std::get<LayoutSurfaceBatch>(found->second.content).document_revision ==
-                        std::get<LayoutSurfaceBatch>(kept.content).document_revision)
+                        std::get<LayoutSurfaceBatch>(kept.content).document_revision &&
+                    std::get<LayoutSurfaceBatch>(found->second.content).extent ==
+                        std::get<LayoutSurfaceBatch>(kept.content).extent)
                     kept.target = found->second.target;
             }
         }

@@ -368,6 +368,7 @@ RuntimeLayoutManager::PublicationDraft::mount(RuntimeLayoutMountRequest request)
         .room_geometry = std::move(request.room_geometry),
         .hud_values = std::move(request.hud_values),
         .activity_bounds = request.activity_bounds,
+        .surface_size = request.surface_size,
     });
     m_next_instance_id = m_next_instance_id == std::numeric_limits<std::uint64_t>::max()
                              ? 0
@@ -425,6 +426,7 @@ RuntimeLayoutManager::PublicationDraft::update(core::MountedLayoutInstanceId id,
         .room_geometry = std::move(request.room_geometry),
         .hud_values = std::move(request.hud_values),
         .activity_bounds = request.activity_bounds,
+        .surface_size = request.surface_size,
     };
     m_changed = true;
     return UpdateResult::success();

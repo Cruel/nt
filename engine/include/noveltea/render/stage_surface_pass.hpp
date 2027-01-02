@@ -175,6 +175,7 @@ struct LayoutSurfaceBatch {
     core::PresentationSnapshotRevision revision;
     core::StageOccurrenceId node;
     core::LayoutId layout;
+    RenderSurfaceExtent extent{};
     // Revision that mounted the document, when a later revision keeps showing it.
     std::optional<core::PresentationSnapshotRevision> document_revision = std::nullopt;
 };

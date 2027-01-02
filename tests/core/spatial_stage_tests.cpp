@@ -2824,8 +2824,8 @@ TEST_CASE("LayoutSurface panels use same-node plane geometry and mesh UVs", "[sp
 {
     auto panel = node("monitor");
     panel.transform.position = {0, 0, -4};
-    panel.attachments.emplace_back(
-        LayoutSurface{id<LayoutId>("monitor"), id<RenderSurfaceId>("screen"), std::nullopt});
+    panel.attachments.emplace_back(LayoutSurface{
+        id<LayoutId>("monitor"), id<RenderSurfaceId>("screen"), 512, 256, std::nullopt});
     CHECK_FALSE(validate_stage_node(panel, StageSpace::World3D));
     panel.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Box, .size = {2, 2, 1}});
     CHECK_FALSE(validate_stage_node(panel, StageSpace::World3D));
@@ -2858,6 +2858,23 @@ TEST_CASE("LayoutSurface panels use same-node plane geometry and mesh UVs", "[sp
     REQUIRE(hit->uv);
     CHECK(hit->uv->x == Approx(0.75f));
     CHECK(hit->uv->y == Approx(0.5f));
+
+    // Exact axis and area limits succeed; zero, over-axis and over-area fail.
+    auto check_size = [&](std::uint32_t width, std::uint32_t height) {
+        auto candidate = panel;
+        auto& ls = std::get<LayoutSurface>(candidate.attachments.front());
+        ls.width = width;
+        ls.height = height;
+        return bool(validate_stage_node(candidate, StageSpace::World3D));
+    };
+    CHECK(check_size(1, 1));
+    CHECK(check_size(8192, 2048));
+    CHECK(check_size(2048, 8192));
+    CHECK_FALSE(check_size(0, 64));
+    CHECK_FALSE(check_size(64, 0));
+    CHECK_FALSE(check_size(8193, 1));
+    CHECK_FALSE(check_size(1, 8193));
+    CHECK_FALSE(check_size(8192, 2049));
 }
 
 TEST_CASE("Saved Stage keys remap owners and distinguish direct and nested siblings", "[spatial]")
@@ -4296,8 +4313,8 @@ TEST_CASE("Material applications respect effective Stage space", "[spatial]")
     SECTION("LayoutSurface Material remains valid on a primitive plane")
     {
         std::get<Mesh>(mesh.attachments.front()).material.reset();
-        mesh.attachments.emplace_back(LayoutSurface{layout, id<RenderSurfaceId>("surface"),
-                                                    compiled::MaterialApplication{material}});
+        mesh.attachments.emplace_back(LayoutSurface{layout, id<RenderSurfaceId>("surface"), 512,
+                                                    512, compiled::MaterialApplication{material}});
         source.stages.emplace(world, Stage{world, StageSpace::World3D, {mesh}, {}});
         CHECK(FeatureContractGraph::compile(source, resources));
     }
@@ -4557,7 +4574,9 @@ TEST_CASE("Deformation needs a grid, a stable group rectangle and values inside 
     auto panel = plane;
     panel.attachments.emplace_back(
         LayoutSurface{.layout = LayoutId::create("panel").value(),
-                      .surface = RenderSurfaceId::create("panel").value()});
+                      .surface = RenderSurfaceId::create("panel").value(),
+                      .width = 256,
+                      .height = 256});
     CHECK(code(panel, StageSpace::World3D) == "spatial.attachment_conflict");
     plane.attachments.front() = Mesh{};
     CHECK_FALSE(code(plane, StageSpace::World3D).empty());
@@ -5847,10 +5866,12 @@ TEST_CASE("Compositing targets drawables and completed groups with a sparse Blen
     auto duplicate = authored({visual}, add);
     duplicate.attachments.emplace_back(Compositing{});
     CHECK(code(duplicate, StageSpace::Canvas2D) == "spatial.attachment_conflict");
-    auto panel = authored(
-        {Mesh{.primitive = MeshPrimitive::Plane, .transparent = true},
-         LayoutSurface{.layout = id<LayoutId>("panel"), .surface = id<RenderSurfaceId>("panel")}},
-        normal);
+    auto panel = authored({Mesh{.primitive = MeshPrimitive::Plane, .transparent = true},
+                           LayoutSurface{.layout = id<LayoutId>("panel"),
+                                         .surface = id<RenderSurfaceId>("panel"),
+                                         .width = 256,
+                                         .height = 256}},
+                          normal);
     CHECK(code(panel, StageSpace::World3D) == "spatial.attachment_conflict");
 
     // The group is the only target: its own drawable must not be blended twice.

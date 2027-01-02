@@ -222,6 +222,8 @@ function createBaseProject(space: 'canvas-2d' | 'world-3d') {
                 layoutSurface: {
                   layout: { $ref: { collection: 'layouts', id: 'panel' } },
                   surface: 'main-screen',
+                  width: 512,
+                  height: 256,
                 },
               },
               {
@@ -700,6 +702,17 @@ describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
           ?.surface,
       ).toBe('hud-panel'),
     );
+    expect(screen.getByText(/Est\. GPU:/)).toBeInTheDocument();
+    const widthInput = screen.getByLabelText('Width (px)');
+    fireEvent.change(widthInput, { target: { value: '256' } });
+    fireEvent.blur(widthInput);
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[3]?.layoutSurface
+          ?.width,
+      ).toBe(256),
+    );
+    expect(screen.getByText(/Panel aspect/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'painted-crate' }));
     const readPaintedMesh = () =>
       useProjectStore

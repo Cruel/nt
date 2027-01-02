@@ -3024,6 +3024,7 @@ export function StageEditor({
                       <StageLayoutSurfaceInspector
                         key={`layoutSurface:${selection.key}`}
                         layoutSurface={node.layoutSurface}
+                        meshSize={node.mesh?.primitive === 'plane' ? node.mesh.size : undefined}
                         project={project}
                         disabled={nodeReadOnly}
                         onCommit={(nextLayoutSurface) =>

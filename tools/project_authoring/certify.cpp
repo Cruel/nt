@@ -209,20 +209,23 @@ int main(int argc, char** argv)
             R"({"id":"canvas","label":"Canvas","data":{"space":"canvas-2d","nodes":[{"id":"bill","transform":{"billboard":"full"}}]}})");
         const auto layout_panel_ok = noveltea::authoring::validate_spatial_source(
             "stages",
-            R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"screen","mesh":{"primitive":"plane","size":[1,1,1]},"layoutSurface":{"layout":"hud","surface":"screen"},"inputRegions":[{"id":"hit","shape":"bounds"}]}]}})");
+            R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"screen","mesh":{"primitive":"plane","size":[1,1,1]},"layoutSurface":{"layout":"hud","surface":"screen","width":512,"height":512},"inputRegions":[{"id":"hit","shape":"bounds"}]}]}})");
         const auto layout_panel_bad_box = noveltea::authoring::validate_spatial_source(
             "stages",
-            R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"screen","mesh":{"primitive":"box","size":[1,1,1]},"layoutSurface":{"layout":"hud","surface":"screen"}}]}})");
+            R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"screen","mesh":{"primitive":"box","size":[1,1,1]},"layoutSurface":{"layout":"hud","surface":"screen","width":512,"height":512}}]}})");
+        const auto layout_panel_missing_size = noveltea::authoring::validate_spatial_source(
+            "stages",
+            R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"screen","mesh":{"primitive":"plane","size":[1,1,1]},"layoutSurface":{"layout":"hud","surface":"screen"}}]}})");
         const auto malformed_node_fields = noveltea::authoring::validate_spatial_source(
             "stages",
-            R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"bad","transform":"nope","mesh":{"primitive":123},"layoutSurface":{"layout":"hud","surface":"screen"},"inputRegions":["bad"]}]}})");
+            R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"bad","transform":"nope","mesh":{"primitive":123},"layoutSurface":{"layout":"hud","surface":"screen","width":0,"height":1.5},"inputRegions":["bad"]}]}})");
         if (conflicting_drawables.accepted || !separate_drawables.accepted ||
             mesh_mat_transparent.accepted || comp_conflict.accepted || !comp_valid.accepted ||
             !canvas_overlay.accepted || canvas_billboard.accepted ||
             canvas_billboard.diagnostics.empty() ||
             canvas_billboard.diagnostics.front().message.ends_with(": ") ||
             !layout_panel_ok.accepted || layout_panel_bad_box.accepted ||
-            malformed_node_fields.accepted) {
+            layout_panel_missing_size.accepted || malformed_node_fields.accepted) {
             std::cerr << noveltea::authoring::validation_result_json(separate_drawables) << '\n'
                       << noveltea::authoring::validation_result_json(canvas_billboard) << '\n'
                       << noveltea::authoring::validation_result_json(layout_panel_ok) << '\n';

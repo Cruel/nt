@@ -3621,6 +3621,7 @@ FocusedPreviewPresenter::prepare_stage_state(
                     auto definition = standalone_layout_definition(*layout, std::move(prefix));
                     definition.instance_id = "surface-" + std::to_string(node.occurrence.number());
                     definition.surface_node = node.occurrence;
+                    definition.surface_size = {panel->width, panel->height};
                     mounted_layouts.push_back(std::move(definition));
                 }
             }

@@ -565,7 +565,7 @@ TEST_CASE("Engine settles a stationary LayoutSurface pointer after raster resize
         {"id":"monitor","transform":{"position":[0,0,-4]},
          "mesh":{"primitive":"plane","size":[2,2,1]},
          "inputRegion":{"shape":"bounds"},
-         "layoutSurface":{"layout":{"kind":"layout","id":"panel"},"surface":"panel-color"}}
+         "layoutSurface":{"layout":{"kind":"layout","id":"panel"},"surface":"panel-color","width":128,"height":128}}
       ]}
     ])JSON")
                             .value();

@@ -66,15 +66,21 @@ StageSurfaceExecutor::allocate_stage_output_surface(const core::StageSurfaceSize
                                          .depth = with_depth};
     const auto bytes = output.checked_bytes();
     const auto limit = std::min(m_render_host->effect_memory_limit(), EffectWorkingSet::capacity);
-    const auto simulations = m_render_host->simulations.allocations();
-    auto retained = *m_output_surface_bytes;
-    for (const auto& allocation : simulations)
+    auto existing = m_render_host->simulations.allocations();
+    std::uint64_t retained = *m_output_surface_bytes;
+    for (const auto& allocation : existing)
         retained += allocation.bytes();
+    for (const auto& allocation : m_effect_memory.allocations()) {
+        if (allocation.kind == EffectSurfaceAllocation::Kind::Output || allocation.is_simulation())
+            continue;
+        existing.push_back(allocation);
+        retained += allocation.bytes();
+    }
     const auto demand = bytes ? checked_add_u64(retained, *bytes) : std::nullopt;
     if (!demand || *demand > limit)
         return Result::failure(
             {{.code = "stage.effect_memory_capacity",
-              .message = EffectWorkingSet::format_capacity_error(demand, limit, simulations, output,
+              .message = EffectWorkingSet::format_capacity_error(demand, limit, existing, output,
                                                                  bytes, *m_output_surface_bytes)}});
     return lease_stage_surface(extent, with_depth, *bytes, format);
 }
@@ -329,10 +335,18 @@ StageSurfaceExecutor::plan_surfaces(std::span<const StageSurfacePass> passes, Pl
                !m_render_host->live(allocation.surface);
     });
     retire_simulation_charges(plan.effects);
-    const auto panels = std::ranges::count_if(passes, [](const auto& pass) {
-        return std::holds_alternative<LayoutSurfaceBatch>(pass.content);
-    });
-    if (panels > layout_surface_producer_capacity)
+    std::vector<RenderSurface> panel_targets;
+    for (const auto& pass : passes) {
+        if (std::holds_alternative<LayoutSurfaceBatch>(pass.content) && pass.target &&
+            std::ranges::find(panel_targets, pass.target->surface) == panel_targets.end())
+            panel_targets.push_back(pass.target->surface);
+    }
+    for (const auto& submission : m_layout_surface_submissions) {
+        if (submission.target &&
+            std::ranges::find(panel_targets, submission.target->surface) == panel_targets.end())
+            panel_targets.push_back(submission.target->surface);
+    }
+    if (panel_targets.size() > layout_surface_producer_capacity)
         return Result::failure({{.code = "stage.layout_surface_pass_capacity",
                                  .message = "LayoutSurface producer reservations are exhausted"}});
     const auto* caps = bgfx::getCaps();
@@ -379,10 +393,35 @@ StageSurfaceExecutor::plan_surfaces(std::span<const StageSurfacePass> passes, Pl
                 declaration.inputs.push_back(map.surface);
         }
 
+        const auto charge = [&](EffectSurfaceAllocation allocation) {
+            plan.frame_effects.push_back(allocation);
+            return plan.effects.charge(allocation);
+        };
         if (layout || shadow) {
             if (shadow && plan.shadow_producers >= shadow_producer_capacity)
                 return Result::failure({{.code = "stage.shadow_pass_capacity",
                                          .message = "Shadow producer view budget exhausted"}});
+            if (layout) {
+                if (!core::valid_layout_surface_size(extent.width, extent.height))
+                    return Result::failure(
+                        {{.code = "spatial.invalid_layout_surface_size",
+                          .message = "LayoutSurface requires integral positive width and height "
+                                     "within 8192 per axis and 16777216 pixels."}});
+                if (auto charged = charge({.kind = EffectSurfaceAllocation::Kind::Output,
+                                           .surface = target,
+                                           .extent = extent,
+                                           .format = pass.target->format,
+                                           .depth = false});
+                    !charged)
+                    return Result::failure({charged.error()});
+                if (auto charged = charge({.kind = EffectSurfaceAllocation::Kind::LayoutScratch,
+                                           .surface = target,
+                                           .extent = extent,
+                                           .format = RenderSurfaceFormat::Rgba8,
+                                           .depth = false});
+                    !charged)
+                    return Result::failure({charged.error()});
+            }
             declaration.first_view =
                 layout ? layout_surface_view_begin
                        : static_cast<std::uint16_t>(shadow_producer_begin + plan.shadow_producers);
@@ -397,11 +436,9 @@ StageSurfaceExecutor::plan_surfaces(std::span<const StageSurfacePass> passes, Pl
             continue;
         }
 
-        const auto charge = [&](EffectSurfaceAllocation allocation) {
-            plan.frame_effects.push_back(allocation);
-            return plan.effects.charge(allocation);
-        };
-        if (pass.effect) {
+        const bool panel_material =
+            std::holds_alternative<LayoutSurfaceMaterialBatch>(pass.content);
+        if (pass.effect || panel_material) {
             auto charged = charge({.kind = EffectSurfaceAllocation::Kind::Output,
                                    .surface = target,
                                    .extent = extent,
@@ -457,6 +494,14 @@ StageSurfaceExecutor::plan_surfaces(std::span<const StageSurfacePass> passes, Pl
                      producer_allocations(pass, effective_pipeline, interval.scratch_slot))
                     if (auto charged = charge(allocation); !charged)
                         return Result::failure({charged.error()});
+            } else if (panel_material) {
+                if (auto charged = charge({.kind = EffectSurfaceAllocation::Kind::Scratch,
+                                           .scratch_slot = interval.scratch_slot,
+                                           .extent = extent,
+                                           .format = pass.target->format,
+                                           .depth = false});
+                    !charged)
+                    return Result::failure({charged.error()});
             }
             declaration.first_view = interval.first_view;
             declaration.final_view = interval.final_view;
@@ -713,9 +758,55 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::render_layout_surfac
     }
 
     const auto extent = pass.target->extent;
+    const auto* caps = bgfx::getCaps();
+    if (!caps || !core::valid_layout_surface_size(extent.width, extent.height) ||
+        extent.width > caps->limits.maxTextureSize || extent.height > caps->limits.maxTextureSize)
+        return recover({{.code = "stage.layout_surface_scratch_invalid",
+                         .message = "LayoutSurface extent exceeds supported surface limits"}});
+    const EffectSurfaceAllocation scratch_allocation{
+        .kind = EffectSurfaceAllocation::Kind::LayoutScratch,
+        .surface = target,
+        .extent = extent,
+        .format = RenderSurfaceFormat::Rgba8,
+        .depth = false};
+    if (!m_render_host->layout_surface_scratch_matches(slot, extent)) {
+        auto candidate_effects = m_effect_memory;
+        candidate_effects.set_device_limit(m_render_host->effect_memory_limit());
+        candidate_effects.release_if([&](const auto& allocation) {
+            return allocation.kind == EffectSurfaceAllocation::Kind::Output &&
+                   !m_render_host->live(allocation.surface);
+        });
+        retire_simulation_charges(candidate_effects);
+        std::uint64_t tracked_output_bytes = 0;
+        for (const auto& allocation : candidate_effects.allocations()) {
+            if (allocation.kind == EffectSurfaceAllocation::Kind::Output)
+                tracked_output_bytes += allocation.bytes();
+        }
+        const std::uint64_t untracked_output_bytes =
+            *m_output_surface_bytes > tracked_output_bytes
+                ? *m_output_surface_bytes - tracked_output_bytes
+                : 0;
+        const auto limit =
+            std::min(m_render_host->effect_memory_limit(), EffectWorkingSet::capacity);
+        const auto scratch_bytes = scratch_allocation.checked_bytes();
+        const auto demand =
+            scratch_bytes ? checked_add_u64(candidate_effects.bytes() + untracked_output_bytes,
+                                            *scratch_bytes)
+                          : std::nullopt;
+        if (!demand || *demand > limit)
+            return recover({{.code = "stage.effect_memory_capacity",
+                             .message = EffectWorkingSet::format_capacity_error(
+                                 demand, limit, candidate_effects.allocations(), scratch_allocation,
+                                 scratch_bytes, untracked_output_bytes)}});
+    }
     auto allocated = m_render_host->layout_surface_scratch(slot, extent);
     if (!allocated)
         return recover({allocated.error()});
+    m_effect_memory.set_device_limit(m_render_host->effect_memory_limit());
+    if (auto charged = m_effect_memory.charge(scratch_allocation); !charged)
+        return recover({charged.error()});
+    if (std::ranges::find(m_frame_effects, scratch_allocation) == m_frame_effects.end())
+        m_frame_effects.push_back(scratch_allocation);
     const auto scratch = allocated.value();
     // The host owns scratch for this slot. Retain the exact published/candidate
     // generation through bgfx::frame(), even if admission subsequently rolls back.

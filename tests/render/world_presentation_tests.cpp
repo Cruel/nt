@@ -3994,8 +3994,8 @@ TEST_CASE("LayoutSurface leases are shared by cameras and admitted atomically",
     StageNode panel{.id = id<StageNodeId>("panel")};
     panel.transform.position = {0, 0, -4};
     panel.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Plane, .size = {2, 2, 1}});
-    panel.attachments.emplace_back(
-        LayoutSurface{id<LayoutId>("monitor"), id<RenderSurfaceId>("screen"), std::nullopt});
+    panel.attachments.emplace_back(LayoutSurface{
+        id<LayoutId>("monitor"), id<RenderSurfaceId>("screen"), 256, 256, std::nullopt});
     bool authored_material = false;
     SECTION("built-in panel binding") {}
     SECTION("authored panel Material is evaluated before projection")
@@ -4057,7 +4057,8 @@ TEST_CASE("LayoutSurface leases are shared by cameras and admitted atomically",
     CHECK(backend.frame()->layout_surfaces.begin()->second.target->surface == surface);
     const auto before_resize = backend.generation();
     REQUIRE_FALSE(backend.resize({200, 100}, true, [&](const auto& candidate) {
-        CHECK(candidate.layout_surfaces.begin()->second.target->extent.width == 200);
+        CHECK(candidate.layout_surfaces.begin()->second.target->extent.width == 256);
+        CHECK(candidate.layout_surfaces.begin()->second.target->extent.height == 256);
         CHECK(candidate.layout_surfaces.begin()->second.target->surface != surface);
         return Result<void, Diagnostics>::failure(
             {{.code = "test.panel_admission", .message = "Rejected resized panel"}});
@@ -4065,7 +4066,8 @@ TEST_CASE("LayoutSurface leases are shared by cameras and admitted atomically",
     CHECK(backend.generation() == before_resize);
     CHECK(backend.frame()->layout_surfaces.begin()->second.target->surface == surface);
     REQUIRE(backend.resize({200, 100}));
-    CHECK(backend.frame()->layout_surfaces.begin()->second.target->extent.width == 200);
+    CHECK(backend.frame()->layout_surfaces.begin()->second.target->extent.width == 256);
+    CHECK(backend.frame()->layout_surfaces.begin()->second.target->extent.height == 256);
     CHECK(backend.frame()->layout_surfaces.begin()->second.target->surface != surface);
 }
 
@@ -4090,8 +4092,8 @@ TEST_CASE("Model playback keeps a LayoutSurface document and image across revisi
     StageNode panel{.id = id<StageNodeId>("panel")};
     panel.transform.position = {0, 0, -4};
     panel.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Plane, .size = {2, 2, 1}});
-    panel.attachments.emplace_back(
-        LayoutSurface{id<LayoutId>("monitor"), id<RenderSurfaceId>("screen"), std::nullopt});
+    panel.attachments.emplace_back(LayoutSurface{
+        id<LayoutId>("monitor"), id<RenderSurfaceId>("screen"), 256, 256, std::nullopt});
     const auto stage_id = id<StageId>("world");
     SpatialDefinitions definitions;
     definitions.stages.emplace(stage_id, Stage{stage_id,
@@ -4129,11 +4131,12 @@ TEST_CASE("Model playback keeps a LayoutSurface document and image across revisi
         CHECK(pass().target == image);
     }
 
-    // Every retained revision needs the resized image, but one document can render only one.
+    // Resizing the window keeps the panel's authored logical extent and shares its image across
+    // retained revisions of the same document.
     REQUIRE(backend.resize({200, 100}));
     CHECK(batch().document_revision == first);
-    CHECK(pass().target != image);
-    CHECK(pass().target->extent.width == 200);
+    CHECK(pass().target->extent.width == 256);
+    CHECK(pass().target->extent.height == 256);
     CHECK(backend.frame(first)->layout_surfaces.begin()->second.target == pass().target);
     REQUIRE(backend.resize({100, 100}));
 

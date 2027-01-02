@@ -53,6 +53,7 @@ export const nativeOperationCatalog = {
   'scene.stage-camera-selection': 'refinement',
   'scene.stage-transform-change': 'refinement',
   'spatial.camera-id': 'refinement',
+  'spatial.layout-surface-size': 'refinement',
   'spatial.model-node-visibility-count': 'refinement',
   'spatial.model-playback-command': 'refinement',
   'spatial.controller': 'refinement',

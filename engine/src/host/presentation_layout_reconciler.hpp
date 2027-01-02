@@ -87,6 +87,7 @@ private:
             core::PresentationSnapshotRevision::from_number(0);
         std::optional<core::PresentationLayoutRoomGeometry> room_geometry;
         std::optional<core::StageOccurrenceId> surface_node = std::nullopt;
+        core::LayoutSurfaceSize surface_size{};
         // Set when a panel document has served every revision from this one to `revision`.
         std::optional<core::PresentationSnapshotRevision> first_revision = std::nullopt;
         std::optional<core::PersistableValue> hud_defaults = std::nullopt;
