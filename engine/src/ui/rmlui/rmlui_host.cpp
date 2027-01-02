@@ -1,4 +1,5 @@
 #include "ui/rmlui/rmlui_host.hpp"
+#include "ui/rmlui/rmlui_input_sdl3.hpp"
 
 #include "host/cursor_presentation.hpp"
 #include "render/bgfx/bgfx_renderer_internal.hpp"
@@ -788,13 +789,22 @@ void RmlUiHost::set_context_input_suspended(Rml::Context* context, bool suspende
         // Leave before release, so the release cannot click the button under the pointer.
         context->ProcessMouseLeave();
         for (const auto button : m_active_mouse_buttons)
-            context->ProcessMouseButtonUp(static_cast<int>(button) - 1, 0);
+            context->ProcessMouseButtonUp(convert_mouse_button(button), 0);
+        if (!m_active_touches.empty() && !is_layout_surface_context(found->key))
+            context->ProcessMouseButtonUp(0, 0);
         if (m_cursor_authority) {
             m_cursor_authority->clear(host::CursorRequestSource::RmlUi, found->cursor_source_id);
             m_cursor_authority->resolve();
         }
     }
     found->input_suspended = suspended;
+}
+
+bool RmlUiHost::is_context_input_suspended(Rml::Context* context) const noexcept
+{
+    const auto found = std::find_if(m_contexts.begin(), m_contexts.end(),
+                                    [&](const auto& value) { return value.context == context; });
+    return found != m_contexts.end() && found->input_suspended;
 }
 
 void RmlUiHost::set_context_presentation_order(Rml::Context* context,

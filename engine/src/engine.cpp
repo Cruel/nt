@@ -3972,6 +3972,7 @@ void Engine::Impl::handle_events()
         default:
             break;
         }
+        sync_layout_surface_eligibility();
         auto routed = m_input_router.route(
             normalized,
             {
@@ -3990,6 +3991,8 @@ void Engine::Impl::handle_events()
                 .shell_screen = m_game_host.system_layouts().current_screen(),
                 .cinematic_active = m_game_host.runtime_presentation().cinematic_claims_skip(),
                 .pointer_locked = m_pointer_locked,
+                .panel_has_focus = m_runtime_ui.has_layout_surface_focus(),
+                .panel_capture_pointer = m_runtime_ui.layout_surface_capture_pointer(),
             },
             {.debug =
                  [this, &event] {
@@ -4007,6 +4010,8 @@ void Engine::Impl::handle_events()
                          .scrollable_pointer_target = processed.scrollable_pointer_target,
                          .active_text_pointer_target =
                              m_runtime_ui.last_event_active_text_pointer_target(),
+                         .panel_consumed_key = processed.panel_consumed_key,
+                         .focus_handoff = processed.focus_handoff,
                          .runtime_inputs = std::move(processed.runtime_inputs),
                          .shell_commands = std::move(processed.shell_commands)};
                  }});
@@ -4046,6 +4051,7 @@ void Engine::Impl::handle_events()
                     if constexpr (std::is_same_v<T, host::RequestQuitHostAction>) {
                         m_platform.request_quit();
                     } else if constexpr (std::is_same_v<T, host::SuspendHostAction>) {
+                        m_runtime_ui.cancel_layout_surface_interaction(true, false);
                         if (m_game_host.suspend_host())
                             m_audio.pause();
                     } else if constexpr (std::is_same_v<T, host::ResumeHostAction>) {
@@ -4283,7 +4289,8 @@ void Engine::Impl::handle_events()
                                   (focused_stage_preview && !routed.runtime_ui_result.consumed &&
                                    !routed.debug_result.consumed && m_pointer_valid),
                     .secondary = !touch && normalized.mouse_button == SDL_BUTTON_RIGHT,
-                    .wheel_delta = {normalized.wheel_x, normalized.wheel_y}};
+                    .wheel_delta = {normalized.wheel_x, normalized.wheel_y},
+                    .button = touch ? std::uint8_t{1} : normalized.mouse_button};
                 std::optional<std::string> panel_document;
                 std::optional<Vec2> panel_uv;
                 std::optional<core::SpatialHitResult> stage_hit;
@@ -4313,6 +4320,19 @@ void Engine::Impl::handle_events()
 #endif
                 auto panel = m_runtime_ui.process_layout_surface_pointer(
                     pointer_event, std::move(panel_document), panel_uv);
+                if (panel.focus_handoff) {
+                    dispatch_input_actions(m_input_router.clear_held_actions(true));
+                    m_input_router.clear_analog_state();
+                    m_game_host.clear_stage_controller_input();
+                    m_preview_host.clear_focused_controller_input();
+                } else if (!panel.consumed && m_runtime_ui.has_layout_surface_focus() &&
+                           (pointer_event.kind == WorldPointerEventKind::MouseDown ||
+                            pointer_event.kind == WorldPointerEventKind::TouchDown)) {
+                    m_runtime_ui.blur_layout_surface_focus(true);
+                    dispatch_input_actions(m_input_router.clear_held_actions(true));
+                    m_game_host.clear_stage_controller_input();
+                    m_preview_host.clear_focused_controller_input();
+                }
                 if (pointer_event.admitted)
                     for (auto& input : panel.runtime_inputs)
                         routed.runtime_inputs.push_back(std::move(input));
@@ -5384,12 +5404,37 @@ void Engine::Impl::resize_stage_presentation()
         m_stage_presentation.set_input_sample(std::move(*admission_sample));
 }
 
+void Engine::Impl::sync_layout_surface_eligibility()
+{
+    if (!m_runtime_ui.has_active_layout_surface_interaction())
+        return;
+    const auto mode = input_action_context().mode;
+    const bool blocked_by_layout = m_game_host.runtime_layouts().evaluate_input_policy().gameplay ==
+                                   presentation::GameplayInputDisposition::BlockedByLayout;
+    const bool eligible = m_preview_running && m_platform.has_input_focus() && !m_pointer_locked &&
+                          !m_debug_ui.is_visible() && !blocked_by_layout &&
+                          !m_runtime_ui.gameplay_ui_hidden() &&
+                          mode != host::HostActionMode::Shell &&
+                          mode != host::HostActionMode::HiddenUi && !focused_stage_edit_active();
+    const bool restore_prior = !m_pointer_locked && !m_debug_ui.is_visible() &&
+                               !blocked_by_layout && mode != host::HostActionMode::Shell &&
+                               m_platform.has_input_focus();
+    m_runtime_ui.sync_layout_surface_eligibility(
+        eligible, current_effective_gameplay_pause().paused, restore_prior);
+    if (m_runtime_ui.last_event_focus_changed()) {
+        dispatch_input_actions(m_input_router.clear_held_actions(true));
+        m_game_host.clear_stage_controller_input();
+        m_preview_host.clear_focused_controller_input();
+    }
+}
+
 void Engine::Impl::settle_layout_surface_pointer()
 {
     if (focused_stage_edit_active()) {
-        m_runtime_ui.cancel_layout_surface_pointer();
+        m_runtime_ui.cancel_layout_surface_interaction(true, false);
         return;
     }
+    sync_layout_surface_eligibility();
     const auto* frame = using_stage() ? active_stage().frame() : nullptr;
     if (!frame || frame->layout_surfaces.empty() || !m_preview_running) {
         m_runtime_ui.cancel_layout_surface_pointer();
@@ -5419,6 +5464,9 @@ void Engine::Impl::settle_layout_surface_pointer()
 #endif
         .actions = input_action_context(),
         .shell_screen = m_game_host.system_layouts().current_screen(),
+        .pointer_locked = m_pointer_locked,
+        .panel_has_focus = m_runtime_ui.has_layout_surface_focus(),
+        .panel_capture_pointer = m_runtime_ui.layout_surface_capture_pointer(),
     };
     auto routed = m_input_router.route(
         host::normalize_host_event(motion, m_platform.surface()), context,
@@ -5436,6 +5484,8 @@ void Engine::Impl::settle_layout_surface_pointer()
                      .scrollable_pointer_target = result.scrollable_pointer_target,
                      .active_text_pointer_target =
                          m_runtime_ui.last_event_active_text_pointer_target(),
+                     .panel_consumed_key = result.panel_consumed_key,
+                     .focus_handoff = result.focus_handoff,
                      .runtime_inputs = std::move(result.runtime_inputs),
                      .shell_commands = std::move(result.shell_commands)};
              }});
@@ -6508,6 +6558,7 @@ void Engine::Impl::set_preview_running(bool running)
 {
     m_preview_running = running;
     if (!m_preview_running) {
+        m_runtime_ui.cancel_layout_surface_interaction(true, false);
         m_input_router.reset();
         m_focused_stage_input.cancel();
         m_stage_hotspots.cancel();

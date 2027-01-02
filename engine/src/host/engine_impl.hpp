@@ -120,6 +120,7 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     void end_pointer_lock(core::StagePointerLockReason reason);
     void route_locked_pointer(const host::NormalizedHostEvent& event, bool gameplay_paused);
     void settle_layout_surface_pointer();
+    void sync_layout_surface_eligibility();
     [[nodiscard]] core::Result<void, core::Diagnostics>
     render_stage_layout_surface(const StageSurfacePass& pass, const std::string& document,
                                 bool preflight);

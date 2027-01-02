@@ -87,6 +87,7 @@ public:
     [[nodiscard]] bool apply_order(const std::vector<std::string>& ordered_document_ids);
 
     [[nodiscard]] Rml::ElementDocument* document(const std::string& id) const noexcept;
+    [[nodiscard]] std::uint64_t document_instance_id(const std::string& id) const noexcept;
     [[nodiscard]] std::optional<std::string>
     document_id(const Rml::ElementDocument* document) const;
     [[nodiscard]] Rml::Element* element(const std::string& document_id,
@@ -116,6 +117,7 @@ private:
 
     struct DocumentRecord {
         Rml::ElementDocument* document = nullptr;
+        std::uint64_t instance_id = 0;
         DocumentSource source;
         ContextKey context = default_context_key();
         bool runtime_input = false;
@@ -158,6 +160,7 @@ private:
     std::vector<std::string> m_ordered_document_ids;
     std::unordered_map<std::uintptr_t, ListenerRecord> m_listeners;
     std::uintptr_t m_next_listener_id = 1;
+    std::uint64_t m_next_document_instance_id = 1;
 };
 
 } // namespace ui::rmlui

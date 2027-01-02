@@ -101,7 +101,20 @@ public:
     process_layout_surface_pointer(const WorldPointerEvent& event,
                                    std::optional<std::string> document, std::optional<Vec2> uv);
     void cancel_layout_surface_pointer();
+    void cancel_layout_surface_interaction(bool blur_focus = true, bool restore_prior = true);
+    void blur_layout_surface_focus(bool restore_prior = true);
+    void sync_layout_surface_eligibility(bool eligible, bool gameplay_paused,
+                                         bool restore_prior = true);
+    [[nodiscard]] bool has_layout_surface_capture() const noexcept;
+    [[nodiscard]] std::optional<std::uint64_t> layout_surface_capture_pointer() const noexcept;
+    [[nodiscard]] bool has_layout_surface_focus() const noexcept;
+    [[nodiscard]] bool has_active_layout_surface_interaction() const noexcept;
+    [[nodiscard]] std::optional<core::LayoutClockDomain>
+    layout_surface_focus_clock() const noexcept;
     [[nodiscard]] std::optional<std::string> hovered_layout_surface() const;
+    [[nodiscard]] std::optional<std::string> focused_layout_surface() const;
+    [[nodiscard]] bool last_event_panel_consumed_key() const noexcept;
+    [[nodiscard]] bool last_event_focus_changed() const noexcept;
     void cancel_mouse_input();
     void set_cursor_suspended(bool suspended);
     void resize(const PresentationMetrics& presentation);

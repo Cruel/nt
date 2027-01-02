@@ -37,6 +37,15 @@ context, so their Lua state and signals stay apart.
 - Focus on the context root or on a document body is not keyboard capture. Only a focused element in a
   visible document takes keys from the game. RmlUi keeps focus on an element after it is hidden, so the check
   includes the element and its parents.
+- A LayoutSurface panel owns at most one captured `(document occurrence, pointer, button)` at a time; a
+  second contact cannot move hover, replace capture or complete the press. `RmlUiDocumentRegistry` assigns a
+  monotonic instance ID so replacing a panel under the same name never inherits hover, capture or focus.
+  Deliberate primary activation focuses a visible control separately from hover, routes keyboard/text input
+  to the focused panel context (below DevTools, pointer lock, Shell menus and Hide UI), and clears held
+  input on handoff. Escape cancels capture, blurs the panel, restores prior eligible focus and consumes its
+  release before dismissal or Exploration. Panel leave, touch cancellation, loss of focus/admission/owner,
+  suspension and window leave cancel capture without firing a click; passive Save, unrelated publications
+  and rejected candidates preserve live capture, while Load or Rollback clears disposable input.
 - Menus block gameplay input. The exceptions are rollback and rollforward from the Pause and Text Log screens,
   and jumps from the Text Log. `HostInputRouter` admits them, and the runtime still checks the target.
 - Reloading a document, or changing its policy, keeps its Mount identity, visibility, listeners and focus

@@ -222,6 +222,8 @@ struct RuntimeUiInputResult {
     bool wants_keyboard = false;
     bool scrollable_pointer_target = false;
     bool active_text_pointer_target = false;
+    bool panel_consumed_key = false;
+    bool focus_handoff = false;
     HostRuntimeInputBatch runtime_inputs;
     HostShellCommandBatch shell_commands;
 };
@@ -264,6 +266,11 @@ struct HostInputRoutingContext {
     bool cinematic_active = false;
     // The platform delivers relative mouse input to one Controller.
     bool pointer_locked = false;
+    // A visible LayoutSurface control owns keyboard focus (lower priority than
+    // lock/devtools/shell).
+    bool panel_has_focus = false;
+    // The single pointer currently holding capture on a LayoutSurface, if any.
+    std::optional<std::uint64_t> panel_capture_pointer = std::nullopt;
 };
 
 struct RequestQuitHostAction {};
@@ -385,6 +392,8 @@ public:
     // The host also synchronizes at publication/frame boundaries without physical input.
     [[nodiscard]] std::vector<HostInputActionEvent>
     synchronize_actions(const HostActionRoutingContext& context);
+    // Clears held semantic actions on focus handoff; physically held keys stay claimed until KeyUp.
+    [[nodiscard]] std::vector<HostInputActionEvent> clear_held_actions(bool claim_keys = true);
     [[nodiscard]] HostActionMode action_mode() const noexcept { return m_action_mode; }
     void clear_pointer() noexcept { m_pointer_valid = false; }
     void clear_analog_state() noexcept

@@ -164,18 +164,33 @@ bool RmlUiHost::dispatch_transformed_event(const SDL_Event& event,
     return consumed;
 }
 
+bool RmlUiHost::process_event_in_context(Rml::Context* context, const SDL_Event& event)
+{
+    if (!context)
+        return false;
+    Rml::Context* previous_cursor_context = m_active_cursor_context;
+    m_active_cursor_context = context;
+    const bool result = process_sdl_event(*context, m_window, event);
+    m_active_cursor_context = previous_cursor_context;
+    return result;
+}
+
 void RmlUiHost::cancel_mouse_input()
 {
+    const bool release_touch = !m_active_touches.empty();
     for (auto& record : m_contexts) {
         if (!record.context)
             continue;
         // Leave must precede release, without reprojection onto the old captured button.
         record.context->ProcessMouseLeave();
         for (const auto button : m_active_mouse_buttons)
-            record.context->ProcessMouseButtonUp(static_cast<int>(button) - 1, 0);
+            record.context->ProcessMouseButtonUp(convert_mouse_button(button), 0);
+        if (release_touch && !is_layout_surface_context(record.key))
+            record.context->ProcessMouseButtonUp(0, 0);
     }
     SDL_CaptureMouse(false);
     m_active_mouse_buttons.clear();
+    m_active_touches.clear();
     m_mouse_capture_reference.reset();
     m_reference_pointer.reset();
     m_pointer_inside = false;

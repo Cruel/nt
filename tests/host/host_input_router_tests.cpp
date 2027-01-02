@@ -1769,5 +1769,116 @@ TEST_CASE("HostInputRouter gives locked mouse input and the first Escape to the 
     CHECK(ui_calls == 1);
 }
 
+TEST_CASE("HostInputRouter coordinates focused panel Escape, lock priority and held-key handoff",
+          "[spatial][input-actions]")
+{
+    const auto surface = make_host_surface_metrics(1000, 1000, 1000, 1000);
+    const auto presentation = test_presentation();
+    const auto catalog = core::builtin_input_actions();
+    const auto settings = core::RuntimeUserSettings::defaults();
+    HostInputRoutingContext context{.presentation = &presentation,
+                                    .actions = {.mode = HostActionMode::ModalActivity,
+                                                .settings = &settings,
+                                                .catalog = catalog},
+                                    .panel_has_focus = true};
+    HostInputRouter router;
+
+    const auto key_event = [&](SDL_EventType type, SDL_Keycode key, SDL_Scancode scancode,
+                               bool repeat = false) {
+        SDL_Event event{};
+        event.type = type;
+        event.key.key = key;
+        event.key.scancode = scancode;
+        event.key.repeat = repeat;
+        return normalize_host_event(event, surface);
+    };
+
+    int ui_calls = 0;
+    const HostInputConsumers panel_consumes_key{.runtime_ui = [&] {
+        ++ui_calls;
+        return RuntimeUiInputResult{
+            .consumed = true, .wants_keyboard = true, .panel_consumed_key = true};
+    }};
+
+    // Pointer lock Escape takes priority over panel focus and consumes repeats and release.
+    context.pointer_locked = true;
+    const auto lock_down =
+        router.route(key_event(SDL_EVENT_KEY_DOWN, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE), context,
+                     panel_consumes_key);
+    CHECK(lock_down.release_pointer_lock);
+    CHECK(lock_down.input_actions.empty());
+    CHECK(lock_down.tooling_actions.empty());
+    CHECK(ui_calls == 0);
+    context.pointer_locked = false;
+    const auto lock_repeat =
+        router.route(key_event(SDL_EVENT_KEY_DOWN, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE, true), context,
+                     panel_consumes_key);
+    const auto lock_up = router.route(key_event(SDL_EVENT_KEY_UP, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE),
+                                      context, panel_consumes_key);
+    CHECK(lock_repeat.disposition == HostInputDisposition::Consumed);
+    CHECK(lock_up.disposition == HostInputDisposition::Consumed);
+    CHECK(ui_calls == 0);
+
+    // Without lock, panel Escape wins over ModalActivity cancel and claims KeyUp.
+    const auto panel_escape =
+        router.route(key_event(SDL_EVENT_KEY_DOWN, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE), context,
+                     panel_consumes_key);
+    CHECK(panel_escape.disposition == HostInputDisposition::Consumed);
+    CHECK(panel_escape.input_actions.empty());
+    CHECK(panel_escape.tooling_actions.empty());
+    CHECK(ui_calls == 1);
+    context.panel_has_focus = false;
+    const auto panel_escape_up =
+        router.route(key_event(SDL_EVENT_KEY_UP, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE), context,
+                     passive_consumers());
+    CHECK(panel_escape_up.disposition == HostInputDisposition::Consumed);
+    CHECK(panel_escape_up.input_actions.empty());
+
+    // Inactive mode never falls back to quit/dismissal when the panel consumes Escape.
+    context.actions.mode = HostActionMode::Inactive;
+    context.panel_has_focus = true;
+    const auto inactive_escape =
+        router.route(key_event(SDL_EVENT_KEY_DOWN, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE), context,
+                     panel_consumes_key);
+    CHECK(inactive_escape.disposition == HostInputDisposition::Consumed);
+    CHECK(inactive_escape.tooling_actions.empty());
+    (void)router.route(key_event(SDL_EVENT_KEY_UP, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE), context,
+                       passive_consumers());
+
+    // Focus handoff releases held semantic actions and claims their keys until KeyUp.
+    context.actions.mode = HostActionMode::VN;
+    context.panel_has_focus = false;
+    const auto move_key = key_event(SDL_EVENT_KEY_DOWN, SDLK_SPACE, SDL_SCANCODE_SPACE);
+    const auto held = router.route(move_key, context, passive_consumers());
+    REQUIRE(held.input_actions ==
+            std::vector<HostInputActionEvent>{{"continue", true, HostActionMode::VN}});
+    const auto handoff = router.route(
+        key_event(SDL_EVENT_KEY_DOWN, SDLK_A, SDL_SCANCODE_A), context, {.runtime_ui = [] {
+            return RuntimeUiInputResult{
+                .consumed = true, .panel_consumed_key = true, .focus_handoff = true};
+        }});
+    CHECK(handoff.clear_analog_input);
+    CHECK(handoff.input_actions ==
+          std::vector<HostInputActionEvent>{{"continue", false, HostActionMode::VN}});
+    const auto released_after_handoff = router.route(
+        key_event(SDL_EVENT_KEY_UP, SDLK_SPACE, SDL_SCANCODE_SPACE), context, passive_consumers());
+    CHECK(released_after_handoff.disposition == HostInputDisposition::Consumed);
+    CHECK(released_after_handoff.input_actions.empty());
+
+    // A secondary touch cannot leak to gameplay while a panel holds pointer capture.
+    context.actions.mode = HostActionMode::Exploration;
+    context.panel_capture_pointer = 17;
+    SDL_Event second_finger{};
+    second_finger.type = SDL_EVENT_FINGER_DOWN;
+    second_finger.tfinger.fingerID = 18;
+    second_finger.tfinger.x = 0.5f;
+    second_finger.tfinger.y = 0.5f;
+    const auto second =
+        router.route(normalize_host_event(second_finger, surface), context, passive_consumers());
+    CHECK_FALSE(second.route_diagnostics.gameplay_admitted);
+    CHECK_FALSE(second.route_diagnostics.controller_input_admitted);
+    CHECK(second.route_diagnostics.block_reason == HostGameplayInputBlockReason::RuntimeUi);
+}
+
 } // namespace
 } // namespace noveltea::host

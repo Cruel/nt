@@ -2824,6 +2824,263 @@ TEST_CASE("LayoutSurface routes UV pointer input and restores the cursor on exit
     ui.bind_input_sink(nullptr);
 }
 
+TEST_CASE("LayoutSurface enforces exact occurrence, button, focus handoff and lifecycle clearing",
+          "[spatial]")
+{
+    noveltea::test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    constexpr char kScreenDoc[] = R"RML(
+<rml>
+  <head><title>Screen</title>
+    <style>
+      body { margin: 0; width: 640px; height: 360px; pointer-events: none; }
+      #screen-input { position: absolute; left: 400px; top: 20px; width: 180px; height: 40px; pointer-events: auto; }
+      #overlay-btn { position: absolute; left: 400px; top: 80px; width: 180px; height: 40px; pointer-events: auto; }
+    </style>
+  </head>
+  <body><input id="screen-input" type="text"/><button id="overlay-btn">Close</button></body>
+</rml>)RML";
+    constexpr char kKeypadDoc[] = R"RML(
+<rml>
+  <head><title>Keypad</title>
+    <style>
+      body { margin: 0; width: 640px; height: 360px; }
+      #k1 { position: absolute; left: 10px; top: 10px; width: 100px; height: 60px; }
+      #k2 { position: absolute; left: 130px; top: 10px; width: 100px; height: 60px; }
+    </style>
+  </head>
+  <body><button id="k1">1</button><button id="k2">2</button></body>
+</rml>)RML";
+    auto policy = noveltea::core::room_overlay_policy(0, true);
+    policy.plane = noveltea::core::PresentationPlane::WorldContent;
+    constexpr auto kSurfaceGroup =
+        static_cast<std::uint32_t>(noveltea::core::PresentationCompositionGroup::LayoutSurface);
+    REQUIRE(RuntimeUiFacadeAccess::load_document_from_memory(ui, "screen", kScreenDoc,
+                                                             "preview://screen.rml", true));
+    REQUIRE(ui.load_document_from_memory_for_layout(
+        "panel", kKeypadDoc, "preview://panel.rml", true, policy, kSurfaceGroup,
+        noveltea::core::MountedLayoutOwner::Gameplay, {}, 0, {640, 360}));
+    const auto mount_instance = noveltea::core::ScopedLayoutInstanceId::create("panel-instance");
+    REQUIRE(mount_instance);
+    noveltea::RuntimeUiLayoutMountContext mount{
+        .owner = noveltea::core::PresentationOwner{noveltea::core::SessionPresentationOwner{
+            noveltea::core::PresentationSessionId::from_number(1)}},
+        .key = noveltea::core::MountedLayoutPresentationKey{noveltea::core::ScopedLayoutMountKey{
+            mount_instance.value()}},
+        .occurrence = noveltea::core::LayoutMountOccurrenceId::from_number(1)};
+    ui.set_layout_mount_context("panel", mount);
+
+    int k1_clicks = 0;
+    int k2_clicks = 0;
+    int k1_keys = 0;
+    REQUIRE(RuntimeUiFacadeAccess::add_event_listener(ui, "panel", "k1", "click",
+                                                      [&] { ++k1_clicks; }) != 0);
+    REQUIRE(RuntimeUiFacadeAccess::add_event_listener(ui, "panel", "k2", "click",
+                                                      [&] { ++k2_clicks; }) != 0);
+    REQUIRE(RuntimeUiFacadeAccess::add_event_listener(ui, "panel", "k1", "keydown",
+                                                      [&] { ++k1_keys; }) != 0);
+    RecordingRuntimeUiInputSink input_sink;
+    ui.bind_input_sink(&input_sink);
+    ui.begin_frame({});
+    auto* driver = noveltea::ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
+    REQUIRE(driver);
+    const auto center_uv = [&](const std::string& doc, const std::string& id) {
+        auto* el = driver->element(doc, id);
+        REQUIRE(el);
+        const auto dims = el->GetContext()->GetDimensions();
+        const auto off = el->GetAbsoluteOffset(Rml::BoxArea::Content);
+        const auto sz = el->GetBox().GetSize(Rml::BoxArea::Content);
+        return noveltea::Vec2{(off.x + sz.x * 0.5f) / static_cast<float>(dims.x),
+                              (off.y + sz.y * 0.5f) / static_cast<float>(dims.y)};
+    };
+    const auto k1_uv = center_uv("panel", "k1");
+    const auto k2_uv = center_uv("panel", "k2");
+    auto* screen_input = driver->element("screen", "screen-input");
+    REQUIRE(screen_input);
+    REQUIRE(screen_input->Focus());
+
+    // Hover stays separate from focus.
+    CHECK(ui.process_layout_surface_pointer(
+                {.kind = noveltea::WorldPointerEventKind::MouseMove, .admitted = true}, "panel",
+                k1_uv)
+              .consumed);
+    CHECK_FALSE(ui.has_layout_surface_focus());
+    CHECK(screen_input->IsPseudoClassSet("focus"));
+
+    // Middle-button capture cannot be replaced or released by right or left buttons.
+    CHECK(ui.process_layout_surface_pointer({.kind = noveltea::WorldPointerEventKind::MouseDown,
+                                             .pointer_id = 0,
+                                             .admitted = true,
+                                             .button = SDL_BUTTON_MIDDLE},
+                                            "panel", k1_uv)
+              .consumed);
+    CHECK(ui.has_layout_surface_capture());
+    CHECK_FALSE(ui.has_layout_surface_focus());
+    (void)ui.process_layout_surface_pointer({.kind = noveltea::WorldPointerEventKind::MouseUp,
+                                             .pointer_id = 0,
+                                             .primary = true,
+                                             .admitted = true,
+                                             .button = SDL_BUTTON_LEFT},
+                                            "panel", k1_uv);
+    CHECK(ui.has_layout_surface_capture());
+    CHECK(k1_clicks == 0);
+    (void)ui.process_layout_surface_pointer({.kind = noveltea::WorldPointerEventKind::MouseUp,
+                                             .pointer_id = 0,
+                                             .admitted = true,
+                                             .button = SDL_BUTTON_MIDDLE},
+                                            "panel", k1_uv);
+    CHECK_FALSE(ui.has_layout_surface_capture());
+
+    // Deliberate primary press focuses k1, blurs screen-input, and routes keys to k1.
+    const auto pressed =
+        ui.process_layout_surface_pointer({.kind = noveltea::WorldPointerEventKind::MouseDown,
+                                           .pointer_id = 0,
+                                           .primary = true,
+                                           .admitted = true,
+                                           .button = SDL_BUTTON_LEFT},
+                                          "panel", k1_uv);
+    CHECK(pressed.focus_handoff);
+    CHECK(ui.has_layout_surface_focus());
+    CHECK_FALSE(screen_input->IsPseudoClassSet("focus"));
+    SDL_Event key_a{};
+    key_a.type = SDL_EVENT_KEY_DOWN;
+    key_a.key.key = SDLK_A;
+    key_a.key.scancode = SDL_SCANCODE_A;
+    const auto key_res = ui.process_event(key_a);
+    CHECK(key_res.consumed);
+    CHECK(key_res.panel_consumed_key);
+    CHECK(k1_keys == 1);
+
+    // Passive republish with the same occurrence preserves capture; Escape cancels & restores.
+    ui.set_layout_mount_context("panel", mount);
+    noveltea::RuntimeUiGameplayValues pub;
+    pub.revision = 1;
+    pub.view.mode = "running";
+    REQUIRE(ui.apply_gameplay_ui_values(pub));
+    CHECK(ui.has_layout_surface_capture());
+    SDL_Event esc{};
+    esc.type = SDL_EVENT_KEY_DOWN;
+    esc.key.key = SDLK_ESCAPE;
+    esc.key.scancode = SDL_SCANCODE_ESCAPE;
+    const auto esc_res = ui.process_event(esc);
+    CHECK(esc_res.consumed);
+    CHECK(esc_res.panel_consumed_key);
+    CHECK(esc_res.focus_handoff);
+    CHECK_FALSE(ui.has_layout_surface_capture());
+    CHECK_FALSE(ui.has_layout_surface_focus());
+    CHECK(k1_clicks == 0);
+    CHECK(screen_input->IsPseudoClassSet("focus"));
+
+    // Cancellation near k2 never fires a click on either target.
+    (void)ui.process_layout_surface_pointer({.kind = noveltea::WorldPointerEventKind::MouseDown,
+                                             .pointer_id = 0,
+                                             .primary = true,
+                                             .admitted = true,
+                                             .button = SDL_BUTTON_LEFT},
+                                            "panel", k1_uv);
+    (void)ui.process_layout_surface_pointer({.kind = noveltea::WorldPointerEventKind::MouseMove,
+                                             .pointer_id = 0,
+                                             .primary = true,
+                                             .admitted = true},
+                                            "panel", k2_uv);
+    ui.cancel_layout_surface_interaction(true, true);
+    CHECK(k1_clicks == 0);
+    CHECK(k2_clicks == 0);
+    CHECK(screen_input->IsPseudoClassSet("focus"));
+
+    // Gameplay pause clears Gameplay-clock panel capture and focus, restoring screen-input.
+    (void)ui.process_layout_surface_pointer({.kind = noveltea::WorldPointerEventKind::MouseDown,
+                                             .pointer_id = 0,
+                                             .primary = true,
+                                             .admitted = true,
+                                             .button = SDL_BUTTON_LEFT},
+                                            "panel", k1_uv);
+    REQUIRE(ui.has_layout_surface_capture());
+    REQUIRE(ui.has_layout_surface_focus());
+    ui.sync_layout_surface_eligibility(true, true, true);
+    CHECK_FALSE(ui.has_layout_surface_capture());
+    CHECK_FALSE(ui.has_layout_surface_focus());
+    CHECK(k1_clicks == 0);
+    CHECK(screen_input->IsPseudoClassSet("focus"));
+
+    // Load/Rollback replacement clears disposable capture and focus without leaking a click.
+    (void)ui.process_layout_surface_pointer({.kind = noveltea::WorldPointerEventKind::MouseDown,
+                                             .pointer_id = 0,
+                                             .primary = true,
+                                             .admitted = true,
+                                             .button = SDL_BUTTON_LEFT},
+                                            "panel", k1_uv);
+    REQUIRE(ui.has_layout_surface_capture());
+    pub.revision = 2;
+    REQUIRE(ui.replace_gameplay_ui_values(pub));
+    CHECK_FALSE(ui.has_layout_surface_capture());
+    CHECK_FALSE(ui.has_layout_surface_focus());
+    CHECK(k1_clicks == 0);
+
+    // Replacing the panel under the same name invalidates the prior capture and never clicks.
+    (void)ui.process_layout_surface_pointer({.kind = noveltea::WorldPointerEventKind::MouseDown,
+                                             .pointer_id = 0,
+                                             .primary = true,
+                                             .admitted = true,
+                                             .button = SDL_BUTTON_LEFT},
+                                            "panel", k1_uv);
+    REQUIRE(ui.has_layout_surface_capture());
+    int replacement_clicks = 0;
+    REQUIRE(ui.load_document_from_memory_for_layout(
+        "panel", kKeypadDoc, "preview://panel.rml", true, policy, kSurfaceGroup,
+        noveltea::core::MountedLayoutOwner::Gameplay, {}, 0, {640, 360}));
+    CHECK_FALSE(ui.has_layout_surface_capture());
+    CHECK_FALSE(ui.has_layout_surface_focus());
+    REQUIRE(RuntimeUiFacadeAccess::add_event_listener(ui, "panel", "k1", "click",
+                                                      [&] { ++replacement_clicks; }) != 0);
+    (void)ui.process_layout_surface_pointer({.kind = noveltea::WorldPointerEventKind::MouseUp,
+                                             .pointer_id = 0,
+                                             .primary = true,
+                                             .admitted = true,
+                                             .button = SDL_BUTTON_LEFT},
+                                            "panel", k1_uv);
+    CHECK(replacement_clicks == 0);
+    CHECK(k1_clicks == 0);
+
+    // Mount occurrence change under the same document ID cancels live capture.
+    (void)ui.process_layout_surface_pointer({.kind = noveltea::WorldPointerEventKind::MouseDown,
+                                             .pointer_id = 0,
+                                             .primary = true,
+                                             .admitted = true,
+                                             .button = SDL_BUTTON_LEFT},
+                                            "panel", k1_uv);
+    REQUIRE(ui.has_layout_surface_capture());
+    mount.occurrence = noveltea::core::LayoutMountOccurrenceId::from_number(2);
+    ui.set_layout_mount_context("panel", mount);
+    CHECK_FALSE(ui.has_layout_surface_capture());
+    CHECK_FALSE(ui.has_layout_surface_focus());
+
+    // Clicking an obscuring screen overlay control blurs panel focus without clobbering it.
+    (void)ui.process_layout_surface_pointer({.kind = noveltea::WorldPointerEventKind::MouseDown,
+                                             .pointer_id = 0,
+                                             .primary = true,
+                                             .admitted = true,
+                                             .button = SDL_BUTTON_LEFT},
+                                            "panel", k1_uv);
+    REQUIRE(ui.has_layout_surface_focus());
+    const auto overlay_uv = center_uv("screen", "overlay-btn");
+    SDL_Event overlay_move{};
+    overlay_move.type = SDL_EVENT_MOUSE_MOTION;
+    overlay_move.motion.x = overlay_uv.x * 1280.f;
+    overlay_move.motion.y = overlay_uv.y * 720.f;
+    (void)ui.process_event(overlay_move);
+    SDL_Event overlay_down{};
+    overlay_down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    overlay_down.button.button = SDL_BUTTON_LEFT;
+    overlay_down.button.x = overlay_uv.x * 1280.f;
+    overlay_down.button.y = overlay_uv.y * 720.f;
+    CHECK(ui.process_event(overlay_down).consumed);
+    CHECK_FALSE(ui.has_layout_surface_focus());
+    CHECK_FALSE(screen_input->IsPseudoClassSet("focus"));
+    ui.bind_input_sink(nullptr);
+}
+
 TEST_CASE("RuntimeUI input sink rebinding preserves gameplay revision and shell bindings")
 {
     noveltea::test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});

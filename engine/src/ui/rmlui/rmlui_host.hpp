@@ -149,6 +149,7 @@ public:
     [[nodiscard]] bool process_event(const SDL_Event& event,
                                      const VisibleDocumentPredicate& has_visible_document,
                                      const LayoutEventDispatch& dispatch_layout_event);
+    [[nodiscard]] bool process_event_in_context(Rml::Context* context, const SDL_Event& event);
     [[nodiscard]] bool last_event_scrollable_pointer_target() const noexcept
     {
         return m_last_event_scrollable_pointer_target;
@@ -222,6 +223,7 @@ public:
         std::vector<core::PresentationMaterialTextureBinding> textures, double camera_zoom);
     // Keeps focus and document state for when input returns.
     void set_context_input_suspended(Rml::Context* context, bool suspended);
+    [[nodiscard]] bool is_context_input_suspended(Rml::Context* context) const noexcept;
     void set_context_presentation_order(Rml::Context* context,
                                         std::optional<std::int32_t> order) noexcept;
 

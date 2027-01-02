@@ -197,6 +197,8 @@ struct WorldPointerEvent {
     // A locked mouse event has no position. It carries relative motion instead.
     bool locked = false;
     Vec2 relative_motion{};
+    // SDL button number (1=left/touch, 2=middle, 3=right); 0 derives from primary/secondary.
+    std::uint8_t button = 0;
 };
 
 struct WorldPointerEventResult {

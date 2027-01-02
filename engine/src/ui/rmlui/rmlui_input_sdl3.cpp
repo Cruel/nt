@@ -281,7 +281,7 @@ int get_key_modifier_state()
     return result;
 }
 
-static int convert_mouse_button(uint8_t button)
+int convert_mouse_button(std::uint8_t button) noexcept
 {
     if (button == SDL_BUTTON_LEFT)
         return 0;

@@ -576,8 +576,12 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
         }
     }
     if (semantic_active && !native_debug_shortcut && !result.debug_result.consumed) {
+        const bool defer_panel_escape =
+            context.panel_has_focus && actions.mode == HostActionMode::ModalActivity &&
+            event.kind == NormalizedHostEventKind::KeyDown &&
+            event.controller_key == ControllerKey::Escape && !event.repeat;
         if (event.touch_generated_mouse ||
-            route_action_key(event, actions, new_press, true, result)) {
+            (!defer_panel_escape && route_action_key(event, actions, new_press, true, result))) {
             consume_semantic_action(result);
             return result;
         }
@@ -653,6 +657,19 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
         !canceled_action_touch && consumers.runtime_ui) {
         result.route_diagnostics.runtime_ui_processed = true;
         result.runtime_ui_result = consumers.runtime_ui();
+        if (result.runtime_ui_result.focus_handoff) {
+            auto released = clear_held_actions(true);
+            for (auto& action : released)
+                if (std::ranges::find(result.input_actions, action) == result.input_actions.end())
+                    result.input_actions.push_back(std::move(action));
+            m_gamepad_states.clear();
+            m_active_gamepad.reset();
+            result.clear_analog_input = true;
+        }
+        if (result.runtime_ui_result.panel_consumed_key &&
+            event.kind == NormalizedHostEventKind::KeyDown) {
+            m_action_keys[physical_key].claimed = true;
+        }
         append_shell_command_actions(result.runtime_ui_result.shell_commands,
                                      result.tooling_actions);
     }
@@ -689,10 +706,14 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
                                                        .valid = m_pointer_valid};
     }
 
+    const bool secondary_panel_touch = context.panel_capture_pointer && touch_event &&
+                                       event.touch_id != *context.panel_capture_pointer;
     const bool ui_hard_claimed = result.runtime_ui_result.scrollable_pointer_target ||
                                  !result.runtime_ui_result.runtime_inputs.empty() ||
                                  !result.runtime_ui_result.shell_commands.empty();
-    const bool ui_claimed = result.runtime_ui_result.consumed || ui_hard_claimed;
+    const bool ui_claimed = result.runtime_ui_result.consumed ||
+                            result.runtime_ui_result.panel_consumed_key || secondary_panel_touch ||
+                            ui_hard_claimed;
     const bool policy_blocked = hidden_preview || native_debug_shortcut ||
                                 result.debug_result.consumed ||
                                 (event.has_host_position && !projected_pointer) ||
@@ -732,7 +753,9 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
             diagnostics.block_reason = HostGameplayInputBlockReason::DevtoolsShortcut;
         } else if (result.debug_result.consumed) {
             diagnostics.block_reason = HostGameplayInputBlockReason::DebugOverlay;
-        } else if (result.runtime_ui_result.consumed || (semantic_active && ui_claimed)) {
+        } else if (result.runtime_ui_result.consumed ||
+                   result.runtime_ui_result.panel_consumed_key || secondary_panel_touch ||
+                   (semantic_active && ui_claimed)) {
             diagnostics.block_reason = HostGameplayInputBlockReason::RuntimeUi;
         } else if (is_pointer_event(event.kind) && event.has_host_position && !projected_pointer) {
             diagnostics.block_reason = HostGameplayInputBlockReason::OutsidePresentation;
@@ -749,6 +772,7 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
             (diagnostics.gameplay_admitted ||
              diagnostics.block_reason == HostGameplayInputBlockReason::EffectivePause) &&
             !(context.devtools_enabled && event.controller_key == core::StageControllerKey::F10) &&
+            !result.runtime_ui_result.panel_consumed_key && !secondary_panel_touch &&
             !(is_pointer_event(event.kind) ? result.runtime_ui_result.wants_pointer
                                            : result.runtime_ui_result.wants_keyboard);
 
@@ -823,7 +847,7 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
 
     if (!semantic_active && !hidden_preview && event.kind == NormalizedHostEventKind::KeyDown &&
         (event.key == NormalizedHostKey::Escape || event.key == NormalizedHostKey::SystemBack) &&
-        !event.repeat && !result.debug_result.consumed) {
+        !event.repeat && !result.debug_result.consumed && !result.runtime_ui_result.consumed) {
         result.tooling_actions.emplace_back(RouteSystemEscapeAction{});
         if (context.escape_dismissal)
             result.tooling_actions.emplace_back(
@@ -912,6 +936,26 @@ void HostInputRouter::release_actions(std::vector<HostInputActionEvent>& events)
         if (std::ranges::find(events, released) == events.end())
             events.push_back(std::move(released));
     }
+}
+
+std::vector<HostInputActionEvent> HostInputRouter::clear_held_actions(bool claim_keys)
+{
+    std::vector<HostInputActionEvent> events;
+    for (auto& [key, state] : m_action_keys) {
+        (void)key;
+        if (!state.held)
+            continue;
+        auto released = std::move(*state.held);
+        state.held.reset();
+        released.pressed = false;
+        if (std::ranges::find(events, released) == events.end())
+            events.push_back(std::move(released));
+        if (claim_keys)
+            state.claimed = true;
+    }
+    cancel_action_touch();
+    m_action_touch.reset();
+    return events;
 }
 
 std::vector<HostInputActionEvent>

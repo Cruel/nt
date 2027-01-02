@@ -90,6 +90,11 @@ changes. SDL desktop windows answer at once. Web answers later. Android answers 
   event to the owner without a position, and publishes no pointer update or wheel action.
 - The first physical Escape press releases the lock. Its repeats and its release are consumed. This runs before
   semantic mapping, so it can never cancel or pause. Gamepad East and Android Back are not intercepted.
+- Focused `LayoutSurface` panels sit below pointer lock, DevTools, Shell and Hide UI. Their Escape press
+  blurs focus, cancels capture and claims the physical key through release before `ModalActivity` cancel,
+  layout dismissal or Exploration; focus handoff calls `HostInputRouter::clear_held_actions()` and clears
+  gamepad analog state. A secondary touch while a panel holds `panel_capture_pointer` cannot leak to
+  gameplay or Stage Controllers.
 - A button pressed under the lock also has its release consumed after the lock ends, so it cannot click.
 - Acquisition cancels hover, presses and captures in RmlUi, Layout Surfaces and world input.
   `CursorAuthority` keeps its requests but realizes nothing until release, then resolves at once.

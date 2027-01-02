@@ -249,20 +249,23 @@ bool RmlUiDocumentRegistry::replace(const std::string& id, DocumentSource source
             }
             rebound.emplace_back(&listener, target);
         }
-        if (auto* current_context = document_context(id)) {
-            if (auto* focused = current_context->GetFocusElement();
-                focused && focused->GetOwnerDocument() == found->second.document) {
-                focused_element_id = focused->GetId();
+        if (!is_layout_surface_context(context)) {
+            if (auto* current_context = document_context(id)) {
+                if (auto* focused = current_context->GetFocusElement();
+                    focused && focused->GetOwnerDocument() == found->second.document) {
+                    focused_element_id = focused->GetId();
+                }
             }
         }
         detach_custom_listeners(id, false);
         retire(found->second);
-        found->second = DocumentRecord{replacement, std::move(source), context, runtime_input};
+        found->second = DocumentRecord{replacement, m_next_document_instance_id++,
+                                       std::move(source), context, runtime_input};
     } else {
-        found =
-            m_documents
-                .emplace(id, DocumentRecord{replacement, std::move(source), context, runtime_input})
-                .first;
+        found = m_documents
+                    .emplace(id, DocumentRecord{replacement, m_next_document_instance_id++,
+                                                std::move(source), context, runtime_input})
+                    .first;
     }
 
     remember_order(id);
@@ -316,16 +319,19 @@ bool RmlUiDocumentRegistry::recreate_in_context(const std::string& id, ContextKe
     const bool visible =
         suppressed ? found->second.suppression->visible : found->second.document->IsVisible();
     std::string focused_element_id;
-    if (auto* current_context = document_context(id)) {
-        if (auto* focused = current_context->GetFocusElement();
-            focused && focused->GetOwnerDocument() == found->second.document) {
-            focused_element_id = focused->GetId();
+    if (!is_layout_surface_context(context)) {
+        if (auto* current_context = document_context(id)) {
+            if (auto* focused = current_context->GetFocusElement();
+                focused && focused->GetOwnerDocument() == found->second.document) {
+                focused_element_id = focused->GetId();
+            }
         }
     }
 
     detach_custom_listeners(id, false);
     retire(found->second);
     found->second.document = replacement;
+    found->second.instance_id = m_next_document_instance_id++;
     found->second.suppression.reset();
     found->second.context = context;
     attach_runtime_input(found->second);
@@ -368,10 +374,12 @@ bool RmlUiDocumentRegistry::reload_all()
         reload.suppressed = found->second.suppression.has_value();
         reload.visible = reload.suppressed ? found->second.suppression->visible
                                            : found->second.document->IsVisible();
-        if (auto* context = document_context(id)) {
-            if (auto* focused = context->GetFocusElement();
-                focused && focused->GetOwnerDocument() == found->second.document) {
-                reload.focused_element_id = focused->GetId();
+        if (!is_layout_surface_context(found->second.context)) {
+            if (auto* context = document_context(id)) {
+                if (auto* focused = context->GetFocusElement();
+                    focused && focused->GetOwnerDocument() == found->second.document) {
+                    reload.focused_element_id = focused->GetId();
+                }
             }
         }
     }
@@ -406,6 +414,7 @@ bool RmlUiDocumentRegistry::reload_all()
             ok = false;
             continue;
         }
+        found->second.instance_id = m_next_document_instance_id++;
         found->second.document->Hide();
         attach_runtime_input(found->second);
         if (const auto saved = state.find(id); saved != state.end() && saved->second.visible)
@@ -571,6 +580,12 @@ Rml::ElementDocument* RmlUiDocumentRegistry::document(const std::string& id) con
 {
     const auto found = m_documents.find(id);
     return found == m_documents.end() ? nullptr : found->second.document;
+}
+
+std::uint64_t RmlUiDocumentRegistry::document_instance_id(const std::string& id) const noexcept
+{
+    const auto found = m_documents.find(id);
+    return found == m_documents.end() || !found->second.document ? 0 : found->second.instance_id;
 }
 
 std::optional<std::string>

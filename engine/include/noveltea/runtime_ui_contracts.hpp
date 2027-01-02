@@ -71,6 +71,8 @@ struct RuntimeUiEventResult {
     bool wants_pointer = false;
     bool wants_keyboard = false;
     bool scrollable_pointer_target = false;
+    bool panel_consumed_key = false;
+    bool focus_handoff = false;
     std::vector<core::RuntimeInputMessage> runtime_inputs;
     std::vector<core::RuntimeShellCommand> shell_commands;
     std::vector<std::string> routed_layout_surface_documents = {};

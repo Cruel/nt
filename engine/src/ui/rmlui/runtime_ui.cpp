@@ -40,6 +40,7 @@
 #include "ui/rmlui/rmlui_file_interface.hpp"
 #include "ui/rmlui/rmlui_custom_components.hpp"
 #include "ui/rmlui/rmlui_host.hpp"
+#include "ui/rmlui/rmlui_input_sdl3.hpp"
 #include "ui/rmlui/runtime_ui_action_gateway.hpp"
 #include "ui/rmlui/runtime_ui_data_model.hpp"
 #include "ui/rmlui/runtime_ui_facade_access.hpp"
@@ -920,10 +921,40 @@ struct RuntimeUI::State {
         layout_cursor_retirements;
     std::vector<std::string> layout_order;
     std::optional<std::string> active_layout_mount_document;
-    std::optional<std::string> hovered_layout_surface;
-    std::optional<std::uint64_t> layout_surface_capture;
-    bool layout_surface_secondary = false;
+    struct LayoutSurfaceOccurrence {
+        std::string document_id;
+        std::uint64_t document_instance_id = 0;
+        std::optional<core::LayoutMountOccurrenceId> mount_occurrence;
+        bool operator==(const LayoutSurfaceOccurrence&) const = default;
+    };
+    struct LayoutSurfaceCapture {
+        LayoutSurfaceOccurrence occurrence;
+        std::uint64_t pointer_id = 0;
+        std::uint8_t button = 0;
+        bool is_touch = false;
+    };
+    struct LayoutSurfaceFocus {
+        LayoutSurfaceOccurrence occurrence;
+        Rml::Context* prior_context = nullptr;
+        std::string prior_document_id;
+        std::uint64_t prior_document_instance_id = 0;
+        std::string prior_element_id;
+    };
+    std::optional<LayoutSurfaceOccurrence> hovered_layout_surface;
+    std::optional<LayoutSurfaceCapture> layout_surface_capture;
+    std::optional<LayoutSurfaceFocus> focused_layout_surface;
+    bool last_event_panel_consumed_key = false;
+    bool last_event_focus_changed = false;
     bool layout_invocation_active = false;
+
+    [[nodiscard]] LayoutSurfaceOccurrence layout_surface_occurrence(const std::string& id) const;
+    [[nodiscard]] bool layout_surface_eligible(const LayoutSurfaceOccurrence& occurrence) const;
+    void release_layout_surface_pointer(bool dispatch_leave_event,
+                                        std::vector<std::string>* routed_documents = nullptr);
+    void blur_layout_surface_focus(bool restore_prior);
+    void transfer_layout_surface_focus(const LayoutSurfaceOccurrence& occurrence,
+                                       Rml::Context* context);
+    void reconcile_layout_surface_state(bool restore_prior);
     std::function<bool()> layout_gameplay_admission;
     bool system_layout_documents_authoritative = false;
     bool gameplay_ui_hidden = false;
@@ -2913,9 +2944,254 @@ void RuntimeUI::clear_focused_preview_cursors() noexcept
     m_state->cursor_authority->resolve();
 }
 
+namespace {
+
+std::uint8_t resolve_panel_button(const WorldPointerEvent& event) noexcept
+{
+    if (event.button != 0)
+        return event.button;
+    if (event.secondary)
+        return SDL_BUTTON_RIGHT;
+    if (event.primary)
+        return SDL_BUTTON_LEFT;
+    return 0;
+}
+
+bool is_eligible_focus_element(Rml::Context* context, const Rml::Element* element) noexcept
+{
+    if (!context || !element || element == context->GetRootElement())
+        return false;
+    const auto* document = element->GetOwnerDocument();
+    return document && element != document && element->IsVisible(true);
+}
+
+bool has_any_screen_focus(const ui::rmlui::RmlUiHost& host) noexcept
+{
+    return std::ranges::any_of(host.contexts(), [](const auto& record) {
+        if (!record.context || record.input_suspended ||
+            ui::rmlui::is_layout_surface_context(record.key))
+            return false;
+        return is_eligible_focus_element(record.context, record.context->GetFocusElement());
+    });
+}
+
+} // namespace
+
+RuntimeUI::State::LayoutSurfaceOccurrence
+RuntimeUI::State::layout_surface_occurrence(const std::string& id) const
+{
+    LayoutSurfaceOccurrence occurrence;
+    occurrence.document_id = id;
+    if (document_registry)
+        occurrence.document_instance_id = document_registry->document_instance_id(id);
+    if (const auto mount = layout_mount_contexts.find(id); mount != layout_mount_contexts.end())
+        occurrence.mount_occurrence = mount->second.occurrence;
+    return occurrence;
+}
+
+bool RuntimeUI::State::layout_surface_eligible(const LayoutSurfaceOccurrence& occurrence) const
+{
+    if (!host || !document_registry || occurrence.document_id.empty() ||
+        occurrence.document_instance_id == 0)
+        return false;
+    if (document_registry->document_instance_id(occurrence.document_id) !=
+        occurrence.document_instance_id)
+        return false;
+    const auto mount = layout_mount_contexts.find(occurrence.document_id);
+    const std::optional<core::LayoutMountOccurrenceId> current_mount =
+        mount != layout_mount_contexts.end() ? std::optional{mount->second.occurrence}
+                                             : std::nullopt;
+    if (current_mount != occurrence.mount_occurrence)
+        return false;
+    auto* context = document_registry->document_context(occurrence.document_id);
+    if (!context || host->is_context_input_suspended(context))
+        return false;
+    const auto key = document_registry->context_key_or_default(occurrence.document_id);
+    if (!ui::rmlui::is_layout_surface_context(key) || key.input == core::LayoutInputMode::None)
+        return false;
+    auto* doc = document_registry->document(occurrence.document_id);
+    return doc && doc->IsVisible(true) && document_registry->has_visible_document(context);
+}
+
+void RuntimeUI::State::release_layout_surface_pointer(bool dispatch_leave_event,
+                                                      std::vector<std::string>* routed_documents)
+{
+    const auto previous_hover = std::exchange(hovered_layout_surface, std::nullopt);
+    const auto previous_capture = std::exchange(layout_surface_capture, std::nullopt);
+    const std::optional<LayoutSurfaceOccurrence>& target =
+        previous_hover
+            ? previous_hover
+            : (previous_capture ? std::optional{previous_capture->occurrence} : std::nullopt);
+    if (target && host && document_registry) {
+        const auto& id = target->document_id;
+        auto* context = document_registry->document_context(id);
+        const bool same_instance =
+            document_registry->document_instance_id(id) == target->document_instance_id;
+        if (context) {
+            const auto key = document_registry->context_key_or_default(id);
+            host->set_context_clock(key);
+            const auto release_button =
+                previous_capture && previous_capture->occurrence == *target
+                    ? std::optional{ui::rmlui::convert_mouse_button(previous_capture->button)}
+                    : std::nullopt;
+            (void)with_active_layout_mount_document(id, [&] {
+                return action_gateway && action_gateway->dispatch_layout_event(key.owner, [&] {
+#if NOVELTEA_ENABLE_DEVTOOLS
+                    if (routed_documents)
+                        routed_documents->push_back(id);
+#else
+                    (void)routed_documents;
+#endif
+                    // Leave must precede release so RmlUi clears hover and never fires a click
+                    // from synthetic cleanup.
+                    context->ProcessMouseLeave();
+                    if (release_button)
+                        context->ProcessMouseButtonUp(*release_button, 0);
+                    return true;
+                });
+            });
+            if (dispatch_leave_event && same_instance) {
+                (void)with_active_layout_mount_document(id, [&] {
+                    return action_gateway && action_gateway->dispatch_layout_event(key.owner, [&] {
+                        if (auto* element = document_registry->document(id))
+                            element->DispatchEvent("pointer_leave", Rml::Dictionary{});
+                        return true;
+                    });
+                });
+            }
+        }
+    }
+    if (cursor_authority) {
+        cursor_authority->clear_source(host::CursorRequestSource::LayoutSurface);
+        cursor_authority->resolve();
+    }
+}
+
+void RuntimeUI::State::blur_layout_surface_focus(bool restore_prior)
+{
+    if (!focused_layout_surface)
+        return;
+    const auto previous = std::exchange(focused_layout_surface, std::nullopt);
+    last_event_focus_changed = true;
+    if (document_registry &&
+        document_registry->document_instance_id(previous->occurrence.document_id) ==
+            previous->occurrence.document_instance_id) {
+        if (auto* context = document_registry->document_context(previous->occurrence.document_id)) {
+            if (auto* element = context->GetFocusElement();
+                is_eligible_focus_element(context, element) &&
+                element->GetOwnerDocument() ==
+                    document_registry->document(previous->occurrence.document_id)) {
+                element->Blur();
+            }
+        }
+    }
+    if (!restore_prior || !host || !document_registry || !previous->prior_context ||
+        previous->prior_document_id.empty() || previous->prior_element_id.empty())
+        return;
+    if (has_any_screen_focus(*host))
+        return;
+    const auto context_alive = std::ranges::any_of(host->contexts(), [&](const auto& record) {
+        return record.context == previous->prior_context && !record.input_suspended &&
+               !ui::rmlui::is_layout_surface_context(record.key);
+    });
+    if (!context_alive)
+        return;
+    if (document_registry->document_instance_id(previous->prior_document_id) !=
+        previous->prior_document_instance_id)
+        return;
+    if (document_registry->document_context(previous->prior_document_id) != previous->prior_context)
+        return;
+    auto* prior_element =
+        document_registry->element(previous->prior_document_id, previous->prior_element_id);
+    if (prior_element && is_eligible_focus_element(previous->prior_context, prior_element))
+        (void)prior_element->Focus();
+}
+
+void RuntimeUI::State::transfer_layout_surface_focus(const LayoutSurfaceOccurrence& occurrence,
+                                                     Rml::Context* context)
+{
+    if (!host || !document_registry || !context)
+        return;
+    auto* focused = context->GetFocusElement();
+    auto* document = document_registry->document(occurrence.document_id);
+    const bool valid_panel_focus = document && is_eligible_focus_element(context, focused) &&
+                                   focused->GetOwnerDocument() == document;
+    if (!valid_panel_focus) {
+        if (focused_layout_surface)
+            blur_layout_surface_focus(true);
+        return;
+    }
+    if (focused_layout_surface && focused_layout_surface->occurrence == occurrence)
+        return;
+    LayoutSurfaceFocus next;
+    next.occurrence = occurrence;
+    if (focused_layout_surface) {
+        next.prior_context = focused_layout_surface->prior_context;
+        next.prior_document_id = std::move(focused_layout_surface->prior_document_id);
+        next.prior_document_instance_id = focused_layout_surface->prior_document_instance_id;
+        next.prior_element_id = std::move(focused_layout_surface->prior_element_id);
+        const auto old_id = focused_layout_surface->occurrence.document_id;
+        const auto old_inst = focused_layout_surface->occurrence.document_instance_id;
+        focused_layout_surface.reset();
+        if (document_registry->document_instance_id(old_id) == old_inst) {
+            if (auto* old_ctx = document_registry->document_context(old_id)) {
+                if (auto* old_el = old_ctx->GetFocusElement();
+                    is_eligible_focus_element(old_ctx, old_el) &&
+                    old_el->GetOwnerDocument() == document_registry->document(old_id)) {
+                    old_el->Blur();
+                }
+            }
+        }
+    } else {
+        for (const auto& record : host->contexts()) {
+            if (!record.context || record.input_suspended ||
+                ui::rmlui::is_layout_surface_context(record.key))
+                continue;
+            auto* screen_focus = record.context->GetFocusElement();
+            if (!is_eligible_focus_element(record.context, screen_focus))
+                continue;
+            if (const auto doc_id =
+                    document_registry->document_id(screen_focus->GetOwnerDocument())) {
+                next.prior_context = record.context;
+                next.prior_document_id = *doc_id;
+                next.prior_document_instance_id = document_registry->document_instance_id(*doc_id);
+                next.prior_element_id = screen_focus->GetId();
+                screen_focus->Blur();
+                break;
+            }
+        }
+    }
+    focused_layout_surface = std::move(next);
+    last_event_focus_changed = true;
+}
+
+void RuntimeUI::State::reconcile_layout_surface_state(bool restore_prior)
+{
+    if (!hovered_layout_surface && !layout_surface_capture && !focused_layout_surface)
+        return;
+    const bool hover_stale =
+        hovered_layout_surface && !layout_surface_eligible(*hovered_layout_surface);
+    const bool capture_stale =
+        layout_surface_capture && !layout_surface_eligible(layout_surface_capture->occurrence);
+    if (hover_stale || capture_stale)
+        release_layout_surface_pointer(false);
+    if (focused_layout_surface) {
+        bool valid = layout_surface_eligible(focused_layout_surface->occurrence);
+        if (valid && document_registry) {
+            const auto& id = focused_layout_surface->occurrence.document_id;
+            auto* context = document_registry->document_context(id);
+            auto* doc = document_registry->document(id);
+            auto* el = context ? context->GetFocusElement() : nullptr;
+            valid = doc && is_eligible_focus_element(context, el) && el->GetOwnerDocument() == doc;
+        }
+        if (!valid)
+            blur_layout_surface_focus(restore_prior);
+    }
+}
+
 void RuntimeUI::cancel_mouse_input()
 {
-    cancel_layout_surface_pointer();
+    cancel_layout_surface_interaction(true, false);
     if (m_state && m_state->host)
         m_state->host->cancel_mouse_input();
 }
@@ -2934,26 +3210,28 @@ RuntimeUiEventResult RuntimeUI::process_layout_surface_pointer(const WorldPointe
     if (!m_state || !m_state->host || !m_state->document_registry)
         return result;
     auto& state = *m_state;
+    state.last_event_focus_changed = false;
+    state.reconcile_layout_surface_state(true);
     // A captured panel is a single-pointer interaction. Another finger must
     // not move its hover, synthesize a release, or replace its owner.
     if (state.layout_surface_capture &&
         (event.kind != WorldPointerEventKind::Cancel || event.pointer_id != 0) &&
-        *state.layout_surface_capture != event.pointer_id) {
+        state.layout_surface_capture->pointer_id != event.pointer_id) {
         result.consumed = true;
         return result;
     }
     if (!event.admitted || event.kind == WorldPointerEventKind::Cancel || !uv)
         document.reset();
-    if (!document && !state.hovered_layout_surface && !state.layout_surface_capture)
-        return result;
+    std::optional<State::LayoutSurfaceOccurrence> next_occurrence;
     if (document) {
-        auto* context = state.document_registry->document_context(*document);
-        if (!context ||
-            !ui::rmlui::is_layout_surface_context(
-                state.document_registry->context_key_or_default(*document)) ||
-            !state.document_registry->has_visible_document(context))
+        auto candidate = state.layout_surface_occurrence(*document);
+        if (state.layout_surface_eligible(candidate))
+            next_occurrence = std::move(candidate);
+        else
             document.reset();
     }
+    if (!next_occurrence && !state.hovered_layout_surface && !state.layout_surface_capture)
+        return result;
     const bool had_capture = state.layout_surface_capture.has_value();
     if (state.action_gateway)
         state.action_gateway->begin_event_capture();
@@ -2971,25 +3249,14 @@ RuntimeUiEventResult RuntimeUI::process_layout_surface_pointer(const WorldPointe
                    });
         });
     };
-    if (state.hovered_layout_surface != document) {
-        if (state.hovered_layout_surface) {
-            const auto& previous = *state.hovered_layout_surface;
-            if (auto* context = state.document_registry->document_context(previous)) {
-                (void)dispatch(previous, [&] {
-                    context->ProcessMouseLeave();
-                    if (auto* element = state.document_registry->document(previous))
-                        element->DispatchEvent("pointer_leave", Rml::Dictionary{});
-                    if (state.layout_surface_capture)
-                        context->ProcessMouseButtonUp(state.layout_surface_secondary ? 1 : 0, 0);
-                    return true;
-                });
-            }
-        }
-        state.layout_surface_capture.reset();
-        state.hovered_layout_surface = document;
+    if (state.hovered_layout_surface != next_occurrence) {
+        if (state.hovered_layout_surface || state.layout_surface_capture)
+            state.release_layout_surface_pointer(true, &routed_documents);
+        state.hovered_layout_surface = next_occurrence;
     }
-    if (document && uv) {
-        auto* context = state.document_registry->document_context(*document);
+    if (next_occurrence && uv) {
+        const auto& id = next_occurrence->document_id;
+        auto* context = state.document_registry->document_context(id);
         const auto size = context->GetDimensions();
         const int x = std::clamp(static_cast<int>(uv->x * size.x), 0, std::max(0, size.x - 1));
         const int y = std::clamp(static_cast<int>(uv->y * size.y), 0, std::max(0, size.y - 1));
@@ -2997,32 +3264,49 @@ RuntimeUiEventResult RuntimeUI::process_layout_surface_pointer(const WorldPointe
                           event.kind == WorldPointerEventKind::TouchDown;
         const bool up = event.kind == WorldPointerEventKind::MouseUp ||
                         event.kind == WorldPointerEventKind::TouchUp;
-        (void)dispatch(*document, [&] {
+        const bool is_touch = event.kind == WorldPointerEventKind::TouchDown ||
+                              event.kind == WorldPointerEventKind::TouchUp ||
+                              event.kind == WorldPointerEventKind::TouchMove;
+        const std::uint8_t button = resolve_panel_button(event);
+        const int rmlui_button = ui::rmlui::convert_mouse_button(button);
+        bool focus_activation = false;
+        (void)dispatch(id, [&] {
             context->ProcessMouseMove(x, y, 0);
             if (event.kind == WorldPointerEventKind::MouseWheel) {
                 context->ProcessMouseWheel(
                     Rml::Vector2f{-event.wheel_delta.x, -event.wheel_delta.y}, 0);
-            } else if (down && !state.layout_surface_capture &&
-                       (event.primary || event.secondary)) {
-                state.layout_surface_capture = event.pointer_id;
-                state.layout_surface_secondary = event.secondary;
-                context->ProcessMouseButtonDown(event.secondary ? 1 : 0, 0);
-            } else if (up && state.layout_surface_capture == event.pointer_id &&
-                       (state.layout_surface_secondary ? event.secondary : event.primary)) {
-                context->ProcessMouseButtonUp(state.layout_surface_secondary ? 1 : 0, 0);
+            } else if (down && !state.layout_surface_capture && button != 0) {
+                state.layout_surface_capture =
+                    State::LayoutSurfaceCapture{.occurrence = *next_occurrence,
+                                                .pointer_id = event.pointer_id,
+                                                .button = button,
+                                                .is_touch = is_touch};
+                context->ProcessMouseButtonDown(rmlui_button, 0);
+                focus_activation = button == SDL_BUTTON_LEFT;
+            } else if (up && state.layout_surface_capture &&
+                       state.layout_surface_capture->occurrence == *next_occurrence &&
+                       state.layout_surface_capture->pointer_id == event.pointer_id &&
+                       state.layout_surface_capture->button == button) {
                 state.layout_surface_capture.reset();
+                context->ProcessMouseButtonUp(rmlui_button, 0);
             }
             return true;
         });
+        if (focus_activation && state.layout_surface_eligible(*next_occurrence))
+            state.transfer_layout_surface_focus(*next_occurrence, context);
     }
     if (state.action_gateway)
         result = state.action_gateway->finish_event_capture();
-    result.consumed = document.has_value() || had_capture;
+    result.consumed = next_occurrence.has_value() || had_capture;
+    result.focus_handoff = state.last_event_focus_changed;
+    result.wants_pointer = wants_pointer_input();
+    result.wants_keyboard = wants_keyboard_input();
     result.routed_layout_surface_documents = std::move(routed_documents);
     if (state.cursor_authority) {
         constexpr auto source = host::CursorRequestSource::LayoutSurface;
-        if (document) {
-            state.cursor_authority->publish(source, 1, host::CursorShape::Hidden, *document);
+        if (next_occurrence) {
+            state.cursor_authority->publish(source, 1, host::CursorShape::Hidden,
+                                            next_occurrence->document_id);
             state.cursor_authority->set_eligible_order(source, {1});
         } else {
             state.cursor_authority->clear_source(source);
@@ -3038,9 +3322,106 @@ void RuntimeUI::cancel_layout_surface_pointer()
                                          std::nullopt);
 }
 
+void RuntimeUI::cancel_layout_surface_interaction(bool blur_focus, bool restore_prior)
+{
+    if (!m_state)
+        return;
+    m_state->last_event_focus_changed = false;
+    if (m_state->hovered_layout_surface || m_state->layout_surface_capture)
+        m_state->release_layout_surface_pointer(true);
+    if (blur_focus)
+        m_state->blur_layout_surface_focus(restore_prior);
+}
+
+void RuntimeUI::blur_layout_surface_focus(bool restore_prior)
+{
+    if (!m_state)
+        return;
+    m_state->last_event_focus_changed = false;
+    m_state->blur_layout_surface_focus(restore_prior);
+}
+
+void RuntimeUI::sync_layout_surface_eligibility(bool eligible, bool gameplay_paused,
+                                                bool restore_prior)
+{
+    if (!m_state || (!m_state->hovered_layout_surface && !m_state->layout_surface_capture &&
+                     !m_state->focused_layout_surface))
+        return;
+    m_state->reconcile_layout_surface_state(restore_prior);
+    const auto clock_blocked = [&](const State::LayoutSurfaceOccurrence& occurrence) {
+        if (!gameplay_paused || !m_state->document_registry)
+            return false;
+        const auto key = m_state->document_registry->context_key_or_default(occurrence.document_id);
+        return key.clock == core::LayoutClockDomain::Gameplay;
+    };
+    const bool pointer_blocked =
+        !eligible ||
+        (m_state->hovered_layout_surface && clock_blocked(*m_state->hovered_layout_surface)) ||
+        (m_state->layout_surface_capture &&
+         clock_blocked(m_state->layout_surface_capture->occurrence));
+    if (pointer_blocked && (m_state->hovered_layout_surface || m_state->layout_surface_capture))
+        m_state->release_layout_surface_pointer(true);
+    if (m_state->focused_layout_surface &&
+        (!eligible || clock_blocked(m_state->focused_layout_surface->occurrence))) {
+        m_state->blur_layout_surface_focus(restore_prior);
+    }
+}
+
+bool RuntimeUI::has_layout_surface_capture() const noexcept
+{
+    return m_state && m_state->layout_surface_capture.has_value();
+}
+
+std::optional<std::uint64_t> RuntimeUI::layout_surface_capture_pointer() const noexcept
+{
+    if (!m_state || !m_state->layout_surface_capture)
+        return std::nullopt;
+    return m_state->layout_surface_capture->pointer_id;
+}
+
+bool RuntimeUI::has_layout_surface_focus() const noexcept
+{
+    return m_state && m_state->focused_layout_surface.has_value();
+}
+
+bool RuntimeUI::has_active_layout_surface_interaction() const noexcept
+{
+    return m_state && (m_state->hovered_layout_surface.has_value() ||
+                       m_state->layout_surface_capture.has_value() ||
+                       m_state->focused_layout_surface.has_value());
+}
+
+std::optional<core::LayoutClockDomain> RuntimeUI::layout_surface_focus_clock() const noexcept
+{
+    if (!m_state || !m_state->focused_layout_surface || !m_state->document_registry)
+        return std::nullopt;
+    return m_state->document_registry
+        ->context_key_or_default(m_state->focused_layout_surface->occurrence.document_id)
+        .clock;
+}
+
 std::optional<std::string> RuntimeUI::hovered_layout_surface() const
 {
-    return m_state ? m_state->hovered_layout_surface : std::nullopt;
+    return m_state && m_state->hovered_layout_surface
+               ? std::optional{m_state->hovered_layout_surface->document_id}
+               : std::nullopt;
+}
+
+std::optional<std::string> RuntimeUI::focused_layout_surface() const
+{
+    return m_state && m_state->focused_layout_surface
+               ? std::optional{m_state->focused_layout_surface->occurrence.document_id}
+               : std::nullopt;
+}
+
+bool RuntimeUI::last_event_panel_consumed_key() const noexcept
+{
+    return m_state && m_state->last_event_panel_consumed_key;
+}
+
+bool RuntimeUI::last_event_focus_changed() const noexcept
+{
+    return m_state && m_state->last_event_focus_changed;
 }
 
 bool RuntimeUI::activate_continue_action()
@@ -3113,6 +3494,65 @@ RuntimeUiEventResult RuntimeUI::process_event(const SDL_Event& event)
         return result;
     }
 
+    auto& state = *m_state;
+    state.last_event_panel_consumed_key = false;
+    state.last_event_focus_changed = false;
+    if (state.focused_layout_surface)
+        state.reconcile_layout_surface_state(true);
+
+    if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+        cancel_layout_surface_interaction(true, false);
+    } else if (event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE) {
+        cancel_layout_surface_pointer();
+    } else if (state.focused_layout_surface &&
+               (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP ||
+                event.type == SDL_EVENT_TEXT_INPUT)) {
+        if (state.host->wants_keyboard_input()) {
+            state.blur_layout_surface_focus(false);
+        } else {
+            if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
+                if (state.hovered_layout_surface || state.layout_surface_capture)
+                    state.release_layout_surface_pointer(true);
+                state.blur_layout_surface_focus(true);
+                state.last_event_panel_consumed_key = true;
+                m_last_event_consumed = true;
+                result.consumed = true;
+                result.panel_consumed_key = true;
+                result.focus_handoff = state.last_event_focus_changed;
+                result.wants_pointer = wants_pointer_input();
+                result.wants_keyboard = wants_keyboard_input();
+                return result;
+            }
+            const auto target = *state.focused_layout_surface;
+            if (auto* context = state.document_registry ? state.document_registry->document_context(
+                                                              target.occurrence.document_id)
+                                                        : nullptr) {
+                if (state.action_gateway)
+                    state.action_gateway->begin_event_capture();
+                const auto key =
+                    state.document_registry->context_key_or_default(target.occurrence.document_id);
+                state.host->set_context_clock(key);
+                (void)state.with_active_layout_mount_document(target.occurrence.document_id, [&] {
+                    return state.action_gateway &&
+                           state.action_gateway->dispatch_layout_event(key.owner, [&] {
+                               return state.host->process_event_in_context(context, event);
+                           });
+                });
+                if (state.action_gateway)
+                    result = state.action_gateway->finish_event_capture();
+                state.reconcile_layout_surface_state(true);
+                state.last_event_panel_consumed_key = true;
+                m_last_event_consumed = true;
+                result.consumed = true;
+                result.panel_consumed_key = true;
+                result.focus_handoff = state.last_event_focus_changed;
+                result.wants_pointer = wants_pointer_input();
+                result.wants_keyboard = wants_keyboard_input();
+                return result;
+            }
+        }
+    }
+
     if (m_state->action_gateway)
         m_state->action_gateway->begin_event_capture();
     m_last_event_consumed = m_state->host->process_event(
@@ -3139,7 +3579,22 @@ RuntimeUiEventResult RuntimeUI::process_event(const SDL_Event& event)
         set_gameplay_ui_hidden(true);
         m_last_event_consumed = true;
     }
+    if (m_last_event_consumed &&
+        (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_FINGER_DOWN)) {
+        const std::uint64_t pointer_id = event.type == SDL_EVENT_FINGER_DOWN
+                                             ? static_cast<std::uint64_t>(event.tfinger.fingerID)
+                                             : 0;
+        const bool secondary_panel_touch =
+            state.layout_surface_capture && state.layout_surface_capture->pointer_id != pointer_id;
+        if (!secondary_panel_touch) {
+            if (state.layout_surface_capture)
+                state.release_layout_surface_pointer(true);
+            if (state.focused_layout_surface)
+                state.blur_layout_surface_focus(!state.host->wants_keyboard_input());
+        }
+    }
     result.consumed = m_last_event_consumed;
+    result.focus_handoff = state.last_event_focus_changed;
     result.wants_pointer = wants_pointer_input();
     result.wants_keyboard = wants_keyboard_input();
     result.scrollable_pointer_target = m_state->host->last_event_scrollable_pointer_target();
@@ -3442,6 +3897,7 @@ bool RuntimeUI::load_document_for_layout(const std::string& id, const std::strin
         if (std::find(m_state->layout_order.begin(), m_state->layout_order.end(), id) ==
             m_state->layout_order.end())
             m_state->layout_order.push_back(id);
+        m_state->reconcile_layout_surface_state(true);
         m_state->queue_message_refresh();
         m_state->refresh_cursor_eligibility();
     }
@@ -3465,6 +3921,7 @@ bool RuntimeUI::load_document_from_memory_for_layout(
         if (std::find(m_state->layout_order.begin(), m_state->layout_order.end(), id) ==
             m_state->layout_order.end())
             m_state->layout_order.push_back(id);
+        m_state->reconcile_layout_surface_state(true);
         m_state->queue_message_refresh();
         m_state->refresh_cursor_eligibility();
     }
@@ -3614,6 +4071,7 @@ bool RuntimeUI::apply_layout_policy(const std::string& document_id,
         }
         if (previous_context != current_context)
             m_state->refresh_room_layout_geometry(document_id, true);
+        m_state->reconcile_layout_surface_state(true);
         m_state->refresh_game_hud_map();
         m_state->refresh_text_log_map();
         m_state->refresh_active_text_layout();
@@ -3663,8 +4121,13 @@ bool RuntimeUI::unload_document(const std::string& id)
 {
     if (!m_state || !m_state->document_registry)
         return false;
-    if (m_state->hovered_layout_surface == id)
-        cancel_layout_surface_pointer();
+    if ((m_state->hovered_layout_surface && m_state->hovered_layout_surface->document_id == id) ||
+        (m_state->layout_surface_capture &&
+         m_state->layout_surface_capture->occurrence.document_id == id))
+        m_state->release_layout_surface_pointer(true);
+    if (m_state->focused_layout_surface &&
+        m_state->focused_layout_surface->occurrence.document_id == id)
+        m_state->blur_layout_surface_focus(true);
     auto* document_context = m_state->document_registry->document_context(id);
     const bool unloaded = m_state->with_active_layout_mount_document(
         id, [&]() { return m_state->document_registry->unload(id); });
@@ -3723,8 +4186,10 @@ bool RuntimeUI::hide_document(const std::string& id)
         return false;
     const bool hidden = m_state->with_active_layout_mount_document(
         id, [&]() { return m_state->document_registry->hide(id); });
-    if (hidden)
+    if (hidden) {
+        m_state->reconcile_layout_surface_state(true);
         m_state->refresh_cursor_eligibility();
+    }
     return hidden;
 }
 
@@ -3739,6 +4204,7 @@ void RuntimeUI::set_document_modal_suppression(const std::string& id,
     if (m_state->host)
         m_state->host->set_context_input_suspended(m_state->document_registry->document_context(id),
                                                    suppression != Suppression::None);
+    m_state->reconcile_layout_surface_state(true);
     const auto current = m_state->modal_suppression.find(id);
     const bool was_suppressed = current != m_state->modal_suppression.end();
     if (!was_suppressed && suppression == Suppression::None)
@@ -3840,6 +4306,7 @@ void RuntimeUI::set_layout_mount_context(const std::string& id,
         }
         m_state->layout_mount_contexts.erase(id);
     }
+    m_state->reconcile_layout_surface_state(true);
     m_state->refresh_mounted_maps();
     m_state->refresh_cursor_eligibility();
 }
@@ -4013,6 +4480,7 @@ bool RuntimeUI::reload_documents_and_styles()
     if (!m_state || !m_state->document_registry)
         return false;
     const bool ok = m_state->document_registry->reload_all();
+    m_state->reconcile_layout_surface_state(true);
     for (const auto& [document_id, _] : m_state->layout_mount_contexts)
         m_state->refresh_room_layout_geometry(document_id, true);
     m_state->refresh_game_hud_map();
@@ -4153,6 +4621,7 @@ void RuntimeUI::clear_gameplay_ui_projection()
 {
     if (!m_state)
         return;
+    cancel_mouse_input();
     set_gameplay_ui_hidden(false);
     m_state->pending_vn_hide = false;
     m_state->refresh_vn_fallback_controls(host::VnPlaybackContext::Inactive);
@@ -4409,12 +4878,14 @@ bool RuntimeUI::wants_input() const { return wants_pointer_input() || wants_keyb
 
 bool RuntimeUI::wants_pointer_input() const
 {
-    return m_state && m_state->host && m_state->host->wants_pointer_input();
+    return m_state && ((m_state->host && m_state->host->wants_pointer_input()) ||
+                       m_state->layout_surface_capture.has_value());
 }
 
 bool RuntimeUI::wants_keyboard_input() const
 {
-    return m_state && m_state->host && m_state->host->wants_keyboard_input();
+    return m_state && ((m_state->host && m_state->host->wants_keyboard_input()) ||
+                       m_state->focused_layout_surface.has_value());
 }
 
 void RuntimeUI::bind_rmlui_error_sink(std::function<void(std::string)> sink)
