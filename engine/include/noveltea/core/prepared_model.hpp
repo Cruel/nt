@@ -780,7 +780,7 @@ evaluate_model_pose(const PreparedModel& model,
                     const std::map<std::uint32_t, TransformOverride>& motion_replace = {},
                     const std::map<std::uint32_t, TransformOverride>& motion_additive = {},
                     const std::map<std::uint32_t, TransformOverride>& disposable = {},
-                    const ModelMorphPose& morphs = {});
+                    const ModelMorphPose& morphs = {}, bool compute_bounds = true);
 
 [[nodiscard]] DiagnosticResult<PreparedModelStaticPose> evaluate_static_model_pose(
     const PreparedModel& model, std::span<const std::optional<PreparedModelBounds>> mesh_bounds,

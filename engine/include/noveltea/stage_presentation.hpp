@@ -458,6 +458,10 @@ struct RealizedStageFrame {
     // realized frame continues to own the stream's speculative current page.
     std::vector<std::shared_ptr<const assets::VideoTextureReplayPin>> replay_video_pages = {};
     std::map<std::uint16_t, std::shared_ptr<const SpriteVideoAlphaSample>> replay_video_alpha = {};
+    // Deferred visual batch/world-geometry rebuilds during non-rendered continuous capture
+    // sub-ticks.
+    bool batches_dirty = false;
+    bool world_geometry_dirty = false;
 };
 
 // Source-image coverage of an actual realized draw. Includes current
@@ -624,7 +628,7 @@ public:
     [[nodiscard]] core::Result<bool, core::Diagnostics>
     resize(Size viewport, bool raster_changed = false, const Admission& admit = {},
            bool current_only = false, std::optional<bool> workspace_viewport = std::nullopt);
-    void realize(const core::RuntimeClockUpdate& clock);
+    void realize(const core::RuntimeClockUpdate& clock, bool rebuild_visuals = true);
     struct RipplePointerState {
         Vec2 reference_position{};
         bool admitted = true;
@@ -646,7 +650,7 @@ public:
     void sample_character_speech(const core::RuntimeClockUpdate& clock,
                                  const core::SpeechSignalFrame& speech, bool audition = false,
                                  const core::CharacterId* continuous_capture_target = nullptr,
-                                 bool immediate_mouth = false);
+                                 bool immediate_mouth = false, bool rebuild_visuals = true);
     void set_controller_samples(
         const std::map<core::StageOccurrenceId, core::StageControllerSample>& samples)
     {

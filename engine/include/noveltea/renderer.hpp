@@ -182,8 +182,12 @@ public:
 #endif
     void shutdown();
     [[nodiscard]] bool request_screenshot_capture(RendererScreenshotRequest request);
+    [[nodiscard]] bool can_accept_screenshot_capture() const noexcept;
     [[nodiscard]] std::optional<RendererScreenshotCapture> take_screenshot_capture();
     [[nodiscard]] bool game_viewport_capture_pending() const noexcept;
+    [[nodiscard]] bool has_pending_screenshot_readback() const noexcept;
+    [[nodiscard]] bool screenshot_capture_in_flight(std::uint64_t request_id) const noexcept;
+    void pump_screenshot_readback_frame();
     [[nodiscard]] bool screenshot_capture_frame_active() const noexcept;
     [[nodiscard]] std::uint16_t screenshot_output_framebuffer() const noexcept;
     void finalize_screenshot_capture();

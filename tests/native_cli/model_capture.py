@@ -94,14 +94,24 @@ def capture(cli, project, output, *args, code=0, asset="avatar", env=None):
         assert "pose" not in response["capture"], response
     if "--video" in args:
         assert response["capture"]["video"] == str((output / "capture.webm").resolve()), response
+        assert manifest["video"] == "capture.webm", manifest
+        expected_keep = "--keep-frames" in args
+        assert manifest["keepFrames"] is expected_keep, manifest
+        assert response["capture"]["keepFrames"] is expected_keep, response
         expected_files.add("capture.webm")
+        if expected_keep:
+            assert len(manifest["frames"]) == manifest["frameCount"]
+        else:
+            assert manifest["frames"] == [], manifest
     else:
         assert "video" not in response["capture"], response
+        assert "keepFrames" not in response["capture"], response
+        assert len(manifest["frames"]) == manifest["frameCount"]
     assert {p.name for p in output.iterdir()} == expected_files
     for frame in manifest["frames"]:
         content = (output / frame["file"]).read_bytes()
         assert frame["sha256"] == "sha256:" + hashlib.sha256(content).hexdigest(), frame
-    assert response["capture"]["frameCount"] == len(manifest["frames"])
+    assert response["capture"]["frameCount"] == manifest["frameCount"]
     return manifest
 
 
@@ -350,10 +360,13 @@ def video_capture(cli, project, root, output):
     if not ffmpeg and not bundled.is_file():
         ffmpeg = shutil.which("ffmpeg")
     ffprobe = shutil.which("ffprobe")
+    capture(cli, project, root / "keep-without-video", "--duration-ms", 100, "--keep-frames",
+            *SIZE, code=2)
     if (ffmpeg or bundled.is_file()) and ffprobe:
         video_output = root / "video"
         video_env = {**env, "NOVELTEA_FFMPEG": str(Path(ffmpeg).resolve())} if ffmpeg else env
         manifest = capture(cli, project, video_output, *short, "--dump-pose", env=video_env)
+        assert manifest["frames"] == [] and manifest["frameCount"] == 6
         video = video_output / "capture.webm"
         metadata = json.loads(subprocess.check_output([
             ffprobe, "-v", "error", "-count_frames", "-show_entries",
@@ -362,10 +375,14 @@ def video_capture(cli, project, root, output):
         stream, = metadata["streams"]
         assert stream["codec_name"] == "vp9" and "webm" in metadata["format"]["format_name"]
         assert (stream["width"], stream["height"]) == (manifest["width"], manifest["height"])
-        frames = len(manifest["frames"])
+        frames = manifest["frameCount"]
         assert int(stream["nb_read_frames"]) == frames
         assert Fraction(stream["r_frame_rate"]) == manifest["fps"]
         assert abs(float(metadata["format"]["duration"]) - frames / manifest["fps"]) <= 0.001
+
+        kept_output = root / "video-kept"
+        kept_manifest = capture(cli, project, kept_output, *short, "--keep-frames", env=video_env)
+        assert len(kept_manifest["frames"]) == kept_manifest["frameCount"] == 6
     else:
         print("Skipping WebM metadata check because FFmpeg or ffprobe is unavailable.")
 

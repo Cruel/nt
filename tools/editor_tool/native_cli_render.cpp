@@ -58,6 +58,7 @@ struct CaptureOptions {
     bool dump_pose = false;
     std::vector<std::string> overrides;
     bool video = false;
+    bool keep_frames = false;
 };
 
 // A model file named by path. Everything after the first read uses a private copy.
@@ -269,6 +270,8 @@ Options parse_capture_options(const std::vector<std::string>& args)
     result.stage.subject = args[1];
     result.stage.id = args[2];
     result.stage.capture_stage_mode = is_stage;
+    if (capture.keep_frames && !capture.video)
+        usage("--keep-frames requires --video.");
     if (!is_stage) {
         result.stage.capture_camera.emplace();
         if (is_path_argument(args[2])) {
@@ -288,6 +291,10 @@ Options parse_capture_options(const std::vector<std::string>& args)
         }
         if (flag == "--video") {
             capture.video = true;
+            continue;
+        }
+        if (flag == "--keep-frames") {
+            capture.keep_frames = true;
             continue;
         }
         if (flag == "--dump-pose") {
@@ -394,6 +401,8 @@ Options parse_capture_options(const std::vector<std::string>& args)
             usage("Unknown capture option: " + flag);
         }
     }
+    if (capture.keep_frames && !capture.video)
+        usage("--keep-frames requires --video.");
     if (!is_stage) {
         const auto& camera = *result.stage.capture_camera;
         if (camera.position || seen.contains("--camera-target") || seen.contains("--camera-fov")) {
@@ -1526,14 +1535,16 @@ std::optional<Json> plan_capture(const Options& options, const PreparedFocusedSt
             result["audioMuxFile"] = *speech->audio_mux_file;
     }
     result["modelSample"] = std::move(sample);
-    return Json::object({{"fps", capture.fps},
-                         {"frameCount", frames},
-                         {"warmupTicks", warmup_ticks},
-                         {"maxBytes", capture_max_bytes},
-                         {"dumpPose", capture.dump_pose},
-                         {"lockHipsHorizontal", false},
-                         {"orbitTarget", Json::null()},
-                         {"speech", speech ? speech->worker_speech : Json::null()}});
+    return Json::object(
+        {{"fps", capture.fps},
+         {"frameCount", frames},
+         {"warmupTicks", warmup_ticks},
+         {"maxBytes", capture_max_bytes},
+         {"dumpPose", capture.dump_pose},
+         {"lockHipsHorizontal", false},
+         {"orbitTarget", Json::null()},
+         {"speech", speech ? speech->worker_speech : Json::null()},
+         {"frameOutput", (capture.video && !capture.keep_frames) ? "raw-pipe" : "png"}});
 }
 
 // The part of a capture with local files that still comes from the selected Project.
@@ -1871,6 +1882,10 @@ ProcessResult run_preparation(const Options& options, const fs::path& root, cons
             args.emplace_back("--loop");
         if (options.capture->dump_pose)
             args.emplace_back("--dump-pose");
+        if (options.capture->video)
+            args.emplace_back("--video");
+        if (options.capture->keep_frames)
+            args.emplace_back("--keep-frames");
         if (options.audio_file)
             add("--audio", options.audio_file->argument);
         else if (options.audio_asset_id)
@@ -1998,13 +2013,16 @@ void encode_capture_video(const fs::path& staging, DirectoryDestination& destina
 // Copies the verified private frames beside the output, then describes them.
 Json publish_capture(const Options& options, const Json& request, const Json& response,
                      const Json& proof, const Json& sample,
-                     const std::optional<std::string>& audio_mux_file, const fs::path& staging,
+                     const std::optional<std::string>& audio_mux_file,
+                     std::optional<std::uint64_t> pre_encoded_video_bytes, const fs::path& staging,
                      DirectoryDestination& destination, const Deadline& deadline,
                      const std::function<void()>& recheck)
 {
     const auto width = request.at("width").as<std::uint32_t>();
     const auto height = request.at("height").as<std::uint32_t>();
     const auto fps = request.at("fps").as<std::uint64_t>();
+    const auto frame_count = request.at("frameCount").as<std::uint64_t>();
+    const bool keep_frames = !options.capture->video || options.capture->keep_frames;
     const bool is_stage = options.stage.subject == "stage";
     // A local file has no Asset ID. Name the file instead, without its folder.
     const auto source = [](Json value, const std::optional<LocalFile>& file) {
@@ -2018,24 +2036,26 @@ Json publish_capture(const Options& options, const Json& request, const Json& re
     };
     Json frames = Json::array();
     std::uint64_t bytes = 0;
-    for (const auto& hash : response.at("frames").array_range()) {
-        deadline.check();
-        const auto index = frames.size();
-        const auto name = capture_frame_name(index);
-        const auto png = read_bounded(staging / "frames" / name, png_limit, 70);
-        if (Json(digest(png)) != hash)
-            fail(70, "render.invalid_png", "Worker PNG digest mismatch.");
-        verify_png(png, width, height);
-        bytes += png.size();
-        enforce_capture_size(bytes);
-        destination.add(name, png);
-        if (!options.capture->video)
-            fs::remove(staging / "frames" / name);
-        frames.push_back(
-            Json::object({{"file", name},
-                          {"tick", index * (capture_tick_rate / fps)},
-                          {"timeMs", static_cast<double>(index * 1000) / static_cast<double>(fps)},
-                          {"sha256", hash}}));
+    if (keep_frames) {
+        for (const auto& hash : response.at("frames").array_range()) {
+            deadline.check();
+            const auto index = frames.size();
+            const auto name = capture_frame_name(index);
+            const auto png = read_bounded(staging / "frames" / name, png_limit, 70);
+            if (Json(digest(png)) != hash)
+                fail(70, "render.invalid_png", "Worker PNG digest mismatch.");
+            verify_png(png, width, height);
+            bytes += png.size();
+            enforce_capture_size(bytes);
+            destination.add(name, png);
+            if (!options.capture->video)
+                fs::remove(staging / "frames" / name);
+            frames.push_back(Json::object(
+                {{"file", name},
+                 {"tick", index * (capture_tick_rate / fps)},
+                 {"timeMs", static_cast<double>(index * 1000) / static_cast<double>(fps)},
+                 {"sha256", hash}}));
+        }
     }
     const bool dump_pose = request.at("dumpPose").as<bool>();
     Json pose_file = Json::null();
@@ -2092,6 +2112,7 @@ Json publish_capture(const Options& options, const Json& request, const Json& re
              {"renderer", response.at("renderer")},
              {"sourceRevision", request.at("sourceRevision")},
              {"sources", proof.at("sourceRevisions")},
+             {"frameCount", frame_count},
              {"frames", frames}});
     } else {
         manifest = Json::object(
@@ -2117,6 +2138,7 @@ Json publish_capture(const Options& options, const Json& request, const Json& re
              {"renderer", response.at("renderer")},
              {"sourceRevision", request.at("sourceRevision")},
              {"sources", proof.at("sourceRevisions")},
+             {"frameCount", frame_count},
              {"frames", frames}});
     }
     if (sample.contains("motionTrack"))
@@ -2125,6 +2147,10 @@ Json publish_capture(const Options& options, const Json& request, const Json& re
         manifest["speech"] = std::move(speech_manifest);
         manifest["speechLog"] = capture_speech_file;
     }
+    if (options.capture->video) {
+        manifest["video"] = capture_video_file;
+        manifest["keepFrames"] = options.capture->keep_frames;
+    }
     std::string text;
     manifest.dump(text, jsoncons::indenting::indent);
     text += '\n';
@@ -2132,12 +2158,19 @@ Json publish_capture(const Options& options, const Json& request, const Json& re
     enforce_capture_size(bytes);
     destination.add("capture.json", text);
     if (options.capture->video) {
-        std::optional<CaptureAudioMux> audio_mux;
-        if (audio_mux_file)
-            audio_mux = CaptureAudioMux{staging / native_path_from_utf8(*audio_mux_file),
-                                        sample.at("durationMs").as<double>() / 1000.0};
-        encode_capture_video(staging, destination, deadline, fps, frames.size(),
-                             capture_max_bytes - bytes, audio_mux);
+        if (pre_encoded_video_bytes) {
+            stream_staged_webm_to_destination(staging / capture_video_file,
+                                              staging / "video-progress.txt", capture_video_file,
+                                              destination, deadline, *pre_encoded_video_bytes,
+                                              capture_max_bytes - bytes);
+        } else {
+            std::optional<CaptureAudioMux> audio_mux;
+            if (audio_mux_file)
+                audio_mux = CaptureAudioMux{staging / native_path_from_utf8(*audio_mux_file),
+                                            sample.at("durationMs").as<double>() / 1000.0};
+            encode_capture_video(staging, destination, deadline, fps, frame_count,
+                                 capture_max_bytes - bytes, audio_mux);
+        }
     }
     recheck();
     destination.publish(deadline);
@@ -2149,15 +2182,17 @@ Json publish_capture(const Options& options, const Json& request, const Json& re
          {"width", width},
          {"height", height},
          {"fps", fps},
-         {"frameCount", frames.size()},
+         {"frameCount", frame_count},
          {"durationMs", sample.at("durationMs")},
          {"renderer", response.at("renderer")}});
     if (dump_pose)
         result["pose"] = path_text(destination.path / capture_pose_file);
     if (has_speech)
         result["speech"] = path_text(destination.path / capture_speech_file);
-    if (options.capture->video)
+    if (options.capture->video) {
         result["video"] = path_text(destination.path / capture_video_file);
+        result["keepFrames"] = options.capture->keep_frames;
+    }
     return result;
 }
 
@@ -2379,8 +2414,23 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
             } else
                 reject_sources(*destination, root, proof.at("sourceRevisions"));
         }
-        const auto response =
-            run_worker(*worker, staging.path, request, deadline, envelope["diagnostics"]);
+        Json response;
+        std::optional<std::uint64_t> pre_encoded_video_bytes;
+        if (folder && options->capture && options->capture->video &&
+            !options->capture->keep_frames) {
+            std::optional<CaptureAudioMux> audio_mux;
+            if (audio_mux_file)
+                audio_mux = CaptureAudioMux{staging.path / native_path_from_utf8(*audio_mux_file),
+                                            model_sample.at("durationMs").as<double>() / 1000.0};
+            auto raw_outcome = run_worker_with_raw_video(
+                *worker, staging.path, request, capture_video_file, deadline,
+                envelope["diagnostics"], capture_max_bytes - 1, audio_mux);
+            response = std::move(raw_outcome.response);
+            pre_encoded_video_bytes = raw_outcome.video_bytes;
+        } else {
+            response = run_worker(*worker, staging.path, request, deadline,
+                                  envelope["diagnostics"]);
+        }
         renderer = response.at("renderer");
         for (const auto& item : response.at("diagnostics").array_range())
             envelope["diagnostics"].push_back(item);
@@ -2392,8 +2442,8 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
                           " (" + renderer.at("acceleration").as<std::string>() + ").";
             } else if (folder) {
                 envelope["capture"] = publish_capture(
-                    *options, request, response, proof, model_sample, audio_mux_file, staging.path,
-                    *folder, deadline, [&] {
+                    *options, request, response, proof, model_sample, audio_mux_file,
+                    pre_encoded_video_bytes, staging.path, *folder, deadline, [&] {
                         reprove(*options, root, staging.path, proof, fence, deadline);
                         reject_local_files(*folder, *options);
                         if (!root.empty())

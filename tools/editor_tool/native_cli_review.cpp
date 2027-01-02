@@ -1745,7 +1745,8 @@ Json make_capture_request(const ReviewOptions& options, const PreparedFocusedSta
                          {"dumpPose", false},
                          {"lockHipsHorizontal", lock_hips_horizontal},
                          {"orbitTarget", orbit_target},
-                         {"speech", Json::null()}});
+                         {"speech", Json::null()},
+                         {"frameOutput", options.keep_frames ? "png" : "raw-pipe"}});
 }
 
 struct PreparedMotionInfo {
@@ -2493,8 +2494,18 @@ SingleAvatarOutcome run_single_avatar_review(ReviewOptions options, const fs::pa
             const auto frame_count = item.at("frameCount").as<std::size_t>();
             const auto w = item.at("width").as<std::uint32_t>();
             const auto h = item.at("height").as<std::uint32_t>();
-            const auto response =
-                run_worker(worker, cap_dir, item.at("request"), deadline, outcome.diagnostics);
+            Json response;
+            std::optional<std::uint64_t> pre_encoded_video_bytes;
+            if (!options.keep_frames) {
+                auto raw_outcome = run_worker_with_raw_video(
+                    worker, cap_dir, item.at("request"), video_file, deadline, outcome.diagnostics,
+                    capture_max_bytes - total_bytes);
+                response = std::move(raw_outcome.response);
+                pre_encoded_video_bytes = raw_outcome.video_bytes;
+            } else {
+                response =
+                    run_worker(worker, cap_dir, item.at("request"), deadline, outcome.diagnostics);
+            }
             for (const auto& diag : response.at("diagnostics").array_range())
                 outcome.diagnostics.push_back(diag);
             if (response.at("ok") != true) {
@@ -2508,23 +2519,28 @@ SingleAvatarOutcome run_single_avatar_review(ReviewOptions options, const fs::pa
                 fail(code, "review.render_failed", reason);
             }
             renderer = response.at("renderer");
-            const auto& frame_hashes = response.at("frames");
-            for (std::size_t i = 0; i < frame_count; ++i) {
-                deadline.check();
-                const auto frame_name = capture_frame_name(i);
-                const auto png = read_bounded(cap_dir / "frames" / frame_name, png_limit, 70);
-                if (Json(digest_bytes(png)) != frame_hashes[i])
-                    fail(70, "render.invalid_png", "Worker capture frame digest mismatch.");
-                verify_png(png, w, h);
-                if (options.keep_frames) {
+            if (options.keep_frames) {
+                const auto& frame_hashes = response.at("frames");
+                for (std::size_t i = 0; i < frame_count; ++i) {
+                    deadline.check();
+                    const auto frame_name = capture_frame_name(i);
+                    const auto png = read_bounded(cap_dir / "frames" / frame_name, png_limit, 70);
+                    if (Json(digest_bytes(png)) != frame_hashes[i])
+                        fail(70, "render.invalid_png", "Worker capture frame digest mismatch.");
+                    verify_png(png, w, h);
                     charge_bytes(png.size());
                     destination.add_in_subdir({"frames", id}, frame_name, png);
                 }
+                const auto video_bytes = encode_webm_to_destination(
+                    cap_dir, cap_dir / "frames", video_file, destination, deadline, fps,
+                    frame_count, capture_max_bytes - total_bytes);
+                charge_bytes(video_bytes);
+            } else {
+                const auto video_bytes = stream_staged_webm_to_destination(
+                    cap_dir / video_file, cap_dir / "video-progress.txt", video_file, destination,
+                    deadline, *pre_encoded_video_bytes, capture_max_bytes - total_bytes);
+                charge_bytes(video_bytes);
             }
-            const auto video_bytes = encode_webm_to_destination(
-                cap_dir, cap_dir / "frames", video_file, destination, deadline, fps, frame_count,
-                capture_max_bytes - total_bytes);
-            charge_bytes(video_bytes);
             std::error_code ignored;
             fs::remove_all(cap_dir, ignored);
         };

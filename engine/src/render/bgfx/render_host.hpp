@@ -184,7 +184,10 @@ public:
     [[nodiscard]] std::uint32_t last_submitted_bgfx_frame() const noexcept { return m_bgfx_frame; }
     using ScreenshotCopy = std::function<void(const QuadCommand&, bgfx::ViewId)>;
     bool request_screenshot_capture(RendererScreenshotRequest request);
+    [[nodiscard]] bool can_accept_screenshot_capture() const noexcept;
     [[nodiscard]] bool game_viewport_capture_pending() const noexcept;
+    [[nodiscard]] bool has_pending_screenshot_readback() const noexcept;
+    [[nodiscard]] bool screenshot_capture_in_flight(std::uint64_t request_id) const noexcept;
     [[nodiscard]] bool screenshot_capture_frame_active() const noexcept
     {
         return m_active_screenshot_capture.has_value() || m_windowless;
@@ -366,18 +369,28 @@ private:
     }
     SpatialRenderCounters m_spatial_counters{};
     std::bitset<1024> m_spatial_views;
+    static constexpr std::size_t kScreenshotReadbackSlots = 4;
+    struct ScreenshotReadbackSlot {
+        std::uint16_t texture = UINT16_MAX;
+        std::uint16_t width = 0;
+        std::uint16_t height = 0;
+        std::optional<std::uint64_t> request_id;
+        std::uint32_t ready_frame = 0;
+        std::vector<std::uint8_t> pixels;
+    };
+    [[nodiscard]] std::optional<std::size_t>
+    find_free_screenshot_readback_slot(std::uint16_t preferred_width = 0,
+                                       std::uint16_t preferred_height = 0) const noexcept;
     RenderSurface m_screenshot_scene_target{};
     RenderSurface m_screenshot_output_target{};
-    uint16_t m_screenshot_readback_texture = UINT16_MAX;
     uint16_t m_screenshot_scene_width = 0;
     uint16_t m_screenshot_scene_height = 0;
     uint16_t m_screenshot_output_width = 0;
     uint16_t m_screenshot_output_height = 0;
     std::optional<RendererScreenshotRequest> m_pending_screenshot_capture;
     std::optional<RendererScreenshotRequest> m_active_screenshot_capture;
-    std::optional<std::uint64_t> m_outstanding_screenshot_capture;
-    std::vector<std::uint8_t> m_screenshot_readback_pixels;
-    std::uint32_t m_screenshot_readback_ready_frame = 0;
+    std::size_t m_active_screenshot_slot = 0;
+    std::array<ScreenshotReadbackSlot, kScreenshotReadbackSlots> m_screenshot_readback_slots{};
     std::uint32_t m_bgfx_frame = 0;
     struct SkinRow {
         std::tuple<std::uint64_t, std::uint64_t, std::uint32_t> key;

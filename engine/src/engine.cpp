@@ -2354,6 +2354,8 @@ bool Engine::Impl::initialize(const PlatformConfig& config, const EngineConfig& 
          tooling_config.static_sample_time_ms > 86'400'000))
         return false;
     m_static_focused_preview = tooling_config.static_focused_preview;
+    m_continuous_capture = false;
+    m_tooling_memory_captures.clear();
     m_static_sample_time = std::chrono::milliseconds(tooling_config.static_sample_time_ms);
     SDL_Log("[engine] initializing...");
     m_layout_realizer.set_layout_surface_slot_reservation(
@@ -4681,7 +4683,7 @@ void Engine::Impl::realize_layouts_and_bind_ui()
     append_runtime_diagnostics(m_renderer.take_stage_diagnostics());
     m_stage_hotspots.realization_changed();
     if (m_focused_stage.frame()) {
-        if (!m_preview_host.realize_focused_controller_preview(clocks))
+        if (!m_continuous_capture && !m_preview_host.realize_focused_controller_preview(clocks))
             m_focused_stage.realize(clocks);
         append_runtime_diagnostics(m_focused_stage.take_diagnostics());
         m_focused_stage_input.realization_changed();
@@ -6658,6 +6660,7 @@ bool Engine::Impl::shutdown()
     if (!m_initialized) {
         m_checkpoint_thumbnail_captures.reset();
         m_screenshot_service.reset();
+        m_tooling_memory_captures.clear();
         m_input_router.reset();
         m_pointer_position = {};
         m_pointer_valid = false;
@@ -6666,6 +6669,7 @@ bool Engine::Impl::shutdown()
         m_preview_host.stop_all_preview_audio();
         m_runtime_ui.clear_message_localization();
         m_static_localization.reset();
+        m_continuous_capture = false;
         m_game_host.shutdown();
         m_shutdown_finalized = true;
         return true;
@@ -6676,8 +6680,10 @@ bool Engine::Impl::shutdown()
     }
     m_checkpoint_thumbnail_captures.reset();
     m_screenshot_service.reset();
+    m_tooling_memory_captures.clear();
     m_runtime_ui.clear_message_localization();
     m_static_localization.reset();
+    m_continuous_capture = false;
     m_game_host.shutdown();
     m_game_host.runtime_layouts().bind_document_host(nullptr);
     m_layout_realizer.clear_session();
@@ -7423,7 +7429,8 @@ std::optional<std::uint64_t> EngineTooling::request_memory_capture(Engine& engin
                                                                    ToolingScreenshotOptions options)
 {
     auto& impl = *engine.m_impl;
-    if (!impl.m_renderer.is_initialized() || !engine.is_running() || impl.m_tooling_memory_capture)
+    if (!impl.m_renderer.is_initialized() || !engine.is_running() ||
+        (!options.allow_concurrent && !impl.m_tooling_memory_captures.empty()))
         return std::nullopt;
     host::ScreenshotSizingMode mode = host::ScreenshotSizingMode::Native;
     switch (options.sizing_mode) {
@@ -7439,12 +7446,24 @@ std::optional<std::uint64_t> EngineTooling::request_memory_capture(Engine& engin
         mode = host::ScreenshotSizingMode::Exact;
         break;
     }
-    impl.m_tooling_memory_capture = impl.m_screenshot_service.request_capture(
+    const auto png_filter = options.png_filter == ToolingScreenshotPngFilter::None
+                                ? host::ScreenshotPngFilterMode::None
+                            : options.png_filter == ToolingScreenshotPngFilter::Sub
+                                ? host::ScreenshotPngFilterMode::Sub
+                                : host::ScreenshotPngFilterMode::All;
+    const auto format = options.format == ToolingScreenshotFormat::RawRgba8
+                            ? host::ScreenshotCaptureFormat::RawRgba8
+                            : host::ScreenshotCaptureFormat::Png;
+    const auto request_id = impl.m_screenshot_service.request_capture(
         {.sizing = {mode, options.width, options.height},
          .png_compression_level = options.png_compression_level,
-         .require_next_frame = true});
-    impl.m_tooling_memory_capture_canceled = false;
-    return impl.m_tooling_memory_capture;
+         .png_filter = png_filter,
+         .format = format,
+         .require_next_frame = true,
+         .allow_concurrent = options.allow_concurrent});
+    if (request_id)
+        impl.m_tooling_memory_captures.push_back({*request_id, false});
+    return request_id;
 }
 
 ToolingCaptureResult EngineTooling::poll_memory_capture(Engine& engine, std::uint64_t request_id)
@@ -7452,36 +7471,59 @@ ToolingCaptureResult EngineTooling::poll_memory_capture(Engine& engine, std::uin
     auto& impl = *engine.m_impl;
     ToolingCaptureResult result{};
     result.request_id = request_id;
-    if (impl.m_tooling_memory_capture != request_id) {
+    const auto it = std::ranges::find(impl.m_tooling_memory_captures, request_id,
+                                      &Engine::Impl::ToolingMemoryCaptureRecord::request_id);
+    if (it == impl.m_tooling_memory_captures.end()) {
         result.diagnostics.push_back(
             {"capture.unknown_request", "Unknown memory capture request."});
         return result;
     }
-    if (impl.m_tooling_memory_capture_canceled) {
+    if (it->canceled) {
         result.state = ToolingCaptureState::Canceled;
     } else if (auto capture = impl.m_screenshot_service.take_capture(request_id)) {
         result.state = ToolingCaptureState::Completed;
         result.width = capture->width;
         result.height = capture->height;
         result.png_bytes = std::move(capture->png_bytes);
+        result.raw_rgba_bytes = std::move(capture->raw_rgba_bytes);
     } else if (impl.m_screenshot_service.capture_pending(request_id)) {
         result.state = ToolingCaptureState::Pending;
         return result;
     } else {
         result.diagnostics.push_back({"capture.failed", "Memory readback or PNG encoding failed."});
     }
-    impl.m_tooling_memory_capture.reset();
-    impl.m_tooling_memory_capture_canceled = false;
+    impl.m_tooling_memory_captures.erase(it);
     return result;
 }
 
 void EngineTooling::cancel_memory_capture(Engine& engine, std::uint64_t request_id)
 {
     auto& impl = *engine.m_impl;
-    if (impl.m_tooling_memory_capture != request_id)
+    const auto it = std::ranges::find(impl.m_tooling_memory_captures, request_id,
+                                      &Engine::Impl::ToolingMemoryCaptureRecord::request_id);
+    if (it == impl.m_tooling_memory_captures.end())
         return;
     impl.m_screenshot_service.cancel_capture(request_id);
-    impl.m_tooling_memory_capture_canceled = true;
+    it->canceled = true;
+}
+
+bool EngineTooling::pump_capture_readback(Engine& engine)
+{
+    auto& impl = *engine.m_impl;
+    if (!impl.m_running || !impl.m_initialized)
+        return false;
+    if (impl.m_renderer.has_pending_screenshot_readback())
+        impl.m_renderer.pump_screenshot_readback_frame();
+    impl.m_job_execution.executor->pump(kLoadingFrameJobBudget);
+    (void)impl.m_job_execution.executor->dispatch_owner_completions(kLoadingFrameCompletionLimit);
+    impl.m_screenshot_service.poll();
+    return true;
+}
+
+bool EngineTooling::has_pending_capture_readback(const Engine& engine)
+{
+    const auto& impl = *engine.m_impl;
+    return impl.m_initialized && impl.m_renderer.has_pending_screenshot_readback();
 }
 
 ToolingRendererIdentity EngineTooling::renderer_identity(const Engine& engine)
@@ -7508,6 +7550,7 @@ bool EngineTooling::begin_continuous_capture(Engine& engine, std::chrono::micros
         !impl.m_focused_stage.begin_continuous_capture(clip_start, lock_hips_horizontal,
                                                        retain_visual_model_poses))
         return false;
+    impl.m_continuous_capture = true;
     impl.m_static_sample_time = std::chrono::microseconds{0};
     return true;
 }
@@ -7524,16 +7567,19 @@ bool EngineTooling::set_continuous_capture_orbit(Engine& engine, std::optional<V
 core::Diagnostics EngineTooling::advance_continuous_capture(Engine& engine,
                                                             std::chrono::microseconds time,
                                                             const core::SpeechSignalFrame* speech,
-                                                            const core::CharacterId* speech_target)
+                                                            const core::CharacterId* speech_target,
+                                                            bool render_this_tick)
 {
     auto& impl = *engine.m_impl;
     core::RuntimeClockUpdate clock;
     clock.gameplay_delta = clock.unscaled_presentation_delta = time - impl.m_static_sample_time;
     clock.gameplay_time = clock.unscaled_presentation_time = time;
     impl.m_static_sample_time = time;
-    impl.m_focused_stage.realize(clock);
-    if (speech && speech_target)
-        impl.m_focused_stage.sample_character_speech(clock, *speech, false, speech_target);
+    const bool has_speech = speech != nullptr && speech_target != nullptr;
+    impl.m_focused_stage.realize(clock, render_this_tick && !has_speech);
+    if (has_speech)
+        impl.m_focused_stage.sample_character_speech(clock, *speech, false, speech_target, false,
+                                                     render_this_tick);
     return impl.m_focused_stage.take_diagnostics();
 }
 

@@ -8065,11 +8065,13 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
     return evaluate_world_output(stage, output, target_viewport, desired, samples, workspace_view);
 }
 
-Result<WorldStageOutputFrame, Diagnostics> evaluate_world_output(
-    const MountedStage& stage, const StageOutputSnapshot& output, Rect target_viewport,
-    const StageDesiredState& desired, const StageEvaluationSamples& samples,
-    const StageViewOverride* workspace_view, const ModelSpringSampler* springs,
-    const ModelDampingSampler* damping, bool workspace_viewport, bool retain_visual_model_poses)
+Result<WorldStageOutputFrame, Diagnostics>
+evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,
+                      Rect target_viewport, const StageDesiredState& desired,
+                      const StageEvaluationSamples& samples,
+                      const StageViewOverride* workspace_view, const ModelSpringSampler* springs,
+                      const ModelDampingSampler* damping, bool workspace_viewport,
+                      bool retain_visual_model_poses, bool simulation_only)
 {
     using Result = core::Result<WorldStageOutputFrame, Diagnostics>;
     if (stage.space != StageSpace::World3D || stage.key != output.stage ||
@@ -8262,6 +8264,46 @@ Result<WorldStageOutputFrame, Diagnostics> evaluate_world_output(
                             if (hidden_model_nodes.insert(child).second)
                                 pending.push_back(child);
                         }
+                    }
+                    if (simulation_only) {
+                        std::map<std::uint32_t, TransformOverride> disposable;
+                        if (const auto controller = samples.controllers.find(node.occurrence);
+                            controller != samples.controllers.end()) {
+                            disposable = controller->second.model_clip_nodes;
+                            for (const auto& [index, channels] : controller->second.model_nodes) {
+                                auto& value = disposable[index];
+                                if (channels.position)
+                                    value.position = channels.position;
+                                if (channels.rotation)
+                                    value.rotation = channels.rotation;
+                                if (channels.scale)
+                                    value.scale = channels.scale;
+                            }
+                        }
+                        if (const auto editor = samples.model_disposable.find(node.occurrence);
+                            editor != samples.model_disposable.end()) {
+                            for (const auto& [index, channels] : editor->second) {
+                                auto& value = disposable[index];
+                                if (channels.position)
+                                    value.position = channels.position;
+                                if (channels.rotation)
+                                    value.rotation = channels.rotation;
+                                if (channels.scale)
+                                    value.scale = channels.scale;
+                            }
+                        }
+                        const bool has_visual_simulation =
+                            (prepared_model->spring_bones && springs) ||
+                            (damping && (model->gaze || source.gaze || source.pointer_gaze ||
+                                         !model->ik.empty() || !source.ik.empty()));
+                        if (has_visual_simulation) {
+                            auto evaluated = evaluate_sampled_model_pose(
+                                *model, node.occurrence, samples, identity_matrix, disposable, true,
+                                &targets, nullptr, nullptr, /*simulation_only=*/true);
+                            if (!evaluated)
+                                return Result::failure({evaluated.error()});
+                        }
+                        continue;
                     }
                     ModelHumanoidChannels gaze_channels;
                     std::optional<Vec3> authoritative_gaze_dir;
@@ -8749,7 +8791,7 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
     const Model& model, StageOccurrenceId occurrence, const StageEvaluationSamples& samples,
     const Mat4& world, const std::map<std::uint32_t, TransformOverride>& disposable, bool visual,
     const ModelPoseTargetContext* targets, ModelHumanoidChannels* humanoid,
-    std::optional<Vec3>* authoritative_gaze_dir)
+    std::optional<Vec3>* authoritative_gaze_dir, bool simulation_only)
 {
     if (humanoid)
         *humanoid = {};
@@ -8788,9 +8830,13 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
         if (finite.scale)
             value.scale = finite.scale;
     }
-    const auto morphs = evaluate_sampled_model_morphs(model, occurrence, samples, visual);
-    if (!morphs)
-        return DiagnosticResult<PreparedModelStaticPose>::failure(morphs.error());
+    ModelMorphPose initial_morphs;
+    if (!simulation_only) {
+        auto morphs = evaluate_sampled_model_morphs(model, occurrence, samples, visual);
+        if (!morphs)
+            return DiagnosticResult<PreparedModelStaticPose>::failure(morphs.error());
+        initial_morphs = std::move(morphs).value();
+    }
     auto final = disposable;
     if (visual)
         for (const auto& [index, channels] : source.automatic_nodes) {
@@ -8906,9 +8952,11 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
         !apply_springs) {
         if (!visual && authoritative_gaze_dir)
             *authoritative_gaze_dir = Vec3{0, 0, 1};
+        if (simulation_only)
+            return DiagnosticResult<PreparedModelStaticPose>::success({});
         return evaluate_model_pose(prepared, *source.mesh_bounds, model.occurrence, world, clips,
                                    source.desired, replace, layer(samples.model_motion_additive),
-                                   final, morphs.value());
+                                   final, initial_morphs);
     }
     using R = DiagnosticResult<PreparedModelStaticPose>;
     const auto invalid = [](const char* message) {
@@ -8917,12 +8965,12 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
     std::map<std::uint32_t, TransformOverride> solved;
     const auto compose = [&](const Mat4& root,
                              const std::map<std::uint32_t, TransformOverride>& overrides,
-                             const ModelMorphPose& weights) {
+                             const ModelMorphPose& weights, bool compute_bounds) {
         return evaluate_model_pose(prepared, *source.mesh_bounds, model.occurrence, root, clips,
                                    source.desired, replace, layer(samples.model_motion_additive),
-                                   overrides, weights);
+                                   overrides, weights, compute_bounds);
     };
-    auto pose = compose(identity_matrix, solved, morphs.value());
+    auto pose = compose(identity_matrix, solved, initial_morphs, /*compute_bounds=*/false);
     if (!pose)
         return pose;
     // Keep the upstream local matrices and selected hierarchy. IK/aim can
@@ -9348,17 +9396,25 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
     }
     if (humanoid)
         *humanoid = gaze_channels;
-    const auto weights =
-        evaluate_sampled_model_morphs(model, occurrence, samples, visual, &gaze_channels);
-    if (!weights)
-        return R::failure(weights.error());
+    ModelMorphPose final_weights;
+    if (!simulation_only) {
+        auto weights =
+            evaluate_sampled_model_morphs(model, occurrence, samples, visual, &gaze_channels);
+        if (!weights)
+            return R::failure(weights.error());
+        final_weights = std::move(weights).value();
+    }
     if (apply_springs) {
-        auto upstream_pose = compose(identity_matrix, solved, weights.value());
-        if (!upstream_pose)
-            return upstream_pose;
+        std::optional<DiagnosticResult<PreparedModelStaticPose>> recomposed;
+        if (!solved.empty()) {
+            recomposed = compose(identity_matrix, solved, final_weights, /*compute_bounds=*/false);
+            if (!*recomposed)
+                return std::move(*recomposed);
+        }
+        const auto& upstream_pose = recomposed ? recomposed->value() : pose.value();
         ModelSpringRotations rotations;
         if (targets && targets->springs) {
-            auto sampled = (*targets->springs)(occurrence, prepared, upstream_pose.value(),
+            auto sampled = (*targets->springs)(occurrence, prepared, upstream_pose,
                                                targets->visual_model_to_world);
             if (!sampled)
                 return R::failure(sampled.error());
@@ -9371,8 +9427,12 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
                 return invalid("Spring correction references an excluded or locked Model Node.");
             solved[node].rotation = rotation;
         }
+        if (simulation_only)
+            return recomposed ? std::move(*recomposed) : std::move(pose);
     }
-    return compose(world, solved, weights.value());
+    if (simulation_only)
+        return pose;
+    return compose(world, solved, final_weights, /*compute_bounds=*/true);
 }
 
 bool sample_model_playback_inputs(ModelPoseInputs& inputs, const ModelPlayback& playback,

@@ -110,11 +110,25 @@ enum class ToolingScreenshotSizingMode : std::uint8_t {
     Exact,
 };
 
+enum class ToolingScreenshotPngFilter : std::uint8_t {
+    All,
+    Sub,
+    None,
+};
+
+enum class ToolingScreenshotFormat : std::uint8_t {
+    Png,
+    RawRgba8,
+};
+
 struct ToolingScreenshotOptions {
     ToolingScreenshotSizingMode sizing_mode = ToolingScreenshotSizingMode::Native;
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     int png_compression_level = 6;
+    ToolingScreenshotPngFilter png_filter = ToolingScreenshotPngFilter::All;
+    ToolingScreenshotFormat format = ToolingScreenshotFormat::Png;
+    bool allow_concurrent = false;
 };
 
 enum class ToolingCaptureState : std::uint8_t {
@@ -130,6 +144,7 @@ struct ToolingCaptureResult {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     std::string png_bytes;
+    std::vector<std::uint8_t> raw_rgba_bytes;
     core::Diagnostics diagnostics;
 };
 
@@ -178,13 +193,17 @@ public:
                                          const EngineToolingConfig& tooling_config = {});
     [[nodiscard]] static bool request_screenshot(Engine& engine, std::string path,
                                                  ToolingScreenshotOptions options = {});
-    // One owner-thread memory capture at a time. Terminal results are consumed
-    // by polling; no destination file is opened by the Engine.
+    // Owner-thread memory capture. By default only one capture is accepted at a time;
+    // set allow_concurrent to pipeline readback and encoding across frames.
     [[nodiscard]] static std::optional<std::uint64_t>
     request_memory_capture(Engine& engine, ToolingScreenshotOptions options = {});
     [[nodiscard]] static ToolingCaptureResult poll_memory_capture(Engine& engine,
                                                                   std::uint64_t request_id);
     static void cancel_memory_capture(Engine& engine, std::uint64_t request_id);
+    // Advances pending GPU readbacks and background PNG encoding without rendering
+    // another 3D scene frame.
+    [[nodiscard]] static bool pump_capture_readback(Engine& engine);
+    [[nodiscard]] static bool has_pending_capture_readback(const Engine& engine);
     [[nodiscard]] static ToolingRendererIdentity renderer_identity(const Engine& engine);
     [[nodiscard]] static std::string_view static_initialization_failure(const Engine& engine);
     [[nodiscard]] static bool configure_static_stage_localization(
@@ -202,7 +221,8 @@ public:
     [[nodiscard]] static core::Diagnostics
     advance_continuous_capture(Engine& engine, std::chrono::microseconds time,
                                const core::SpeechSignalFrame* speech = nullptr,
-                               const core::CharacterId* speech_target = nullptr);
+                               const core::CharacterId* speech_target = nullptr,
+                               bool render_this_tick = true);
     struct CapturedSpeechVisemeBinding {
         std::string tier;
         std::vector<std::string> morphs;

@@ -364,6 +364,132 @@ inline ProcessResult supervise(const Deadline& deadline, const fs::path& program
     }
 }
 
+struct PipelineProcessResult {
+    ProcessResult producer;
+    ProcessResult consumer;
+};
+
+inline PipelineProcessResult supervise_pipeline(const Deadline& deadline,
+                                                const fs::path& producer_program,
+                                                const std::vector<fs::path>& producer_arguments,
+                                                const fs::path& consumer_program,
+                                                const std::vector<fs::path>& consumer_arguments)
+{
+    deadline.check();
+    Job job;
+    SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+    const auto make_pipe = [&]() -> std::pair<Handle, Handle> {
+        HANDLE r = nullptr, w = nullptr;
+        if (!CreatePipe(&r, &w, &security, 0))
+            fail(6, "render.process", "Cannot create render pipeline pipe.");
+        return {Handle(r), Handle(w)};
+    };
+    auto [producer_log_read, producer_log_write] = make_pipe();
+    auto [consumer_log_read, consumer_log_write] = make_pipe();
+    auto [data_read, data_write] = make_pipe();
+    Handle dev_null(CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &security,
+                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!dev_null || !SetHandleInformation(producer_log_read.value, HANDLE_FLAG_INHERIT, 0) ||
+        !SetHandleInformation(consumer_log_read.value, HANDLE_FLAG_INHERIT, 0))
+        fail(6, "render.process", "Cannot secure pipeline standard handles.");
+
+    const auto spawn_child = [&](const fs::path& program, const std::vector<fs::path>& arguments,
+                                 HANDLE stdin_h, HANDLE stdout_h, HANDLE stderr_h) -> Handle {
+        SIZE_T size = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+        std::vector<BYTE> storage(size);
+        auto* attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+        if (!size || !InitializeProcThreadAttributeList(attributes, 1, 0, &size))
+            fail(6, "render.process", "Cannot allocate pipeline handle allowlist.");
+        struct AttributeCleanup {
+            LPPROC_THREAD_ATTRIBUTE_LIST value;
+            ~AttributeCleanup() { DeleteProcThreadAttributeList(value); }
+        } attribute_cleanup{attributes};
+        std::vector<HANDLE> inherited{stdin_h, stdout_h};
+        if (stderr_h != stdout_h)
+            inherited.push_back(stderr_h);
+        if (!UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                       inherited.data(), inherited.size() * sizeof(HANDLE), nullptr,
+                                       nullptr))
+            fail(6, "render.process", "Cannot configure pipeline handle allowlist.");
+        STARTUPINFOEXW startup{};
+        startup.StartupInfo.cb = sizeof(startup);
+        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        startup.StartupInfo.hStdInput = stdin_h;
+        startup.StartupInfo.hStdOutput = stdout_h;
+        startup.StartupInfo.hStdError = stderr_h;
+        startup.lpAttributeList = attributes;
+        auto command = quote(program.native());
+        for (const auto& argument : arguments)
+            command += L" " + quote(argument.native());
+        PROCESS_INFORMATION child{};
+        if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, TRUE,
+                            CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
+                            nullptr, nullptr, &startup.StartupInfo, &child))
+            fail(6, "render.process", "Cannot spawn pipeline process.");
+        Handle process(child.hProcess), thread(child.hThread);
+        if (!AssignProcessToJobObject(job.handle.value, process.value)) {
+            TerminateProcess(process.value, 1);
+            WaitForSingleObject(process.value, INFINITE);
+            fail(6, "render.process", "Cannot contain pipeline process in Job Object.");
+        }
+        if (ResumeThread(thread.value) == static_cast<DWORD>(-1))
+            fail(6, "render.process", "Cannot resume contained pipeline process.");
+        return process;
+    };
+
+    Handle consumer_proc = spawn_child(consumer_program, consumer_arguments, data_read.value,
+                                       consumer_log_write.value, consumer_log_write.value);
+    Handle producer_proc = spawn_child(producer_program, producer_arguments, dev_null.value,
+                                       data_write.value, producer_log_write.value);
+    data_read = Handle{};
+    data_write = Handle{};
+    producer_log_write = Handle{};
+    consumer_log_write = Handle{};
+    dev_null = Handle{};
+
+    PipelineProcessResult result;
+    bool producer_done = false, consumer_done = false;
+    const auto drain_log = [](const Handle& h, std::string& log) {
+        char buffer[4096];
+        for (int i = 0; i < 16; ++i) {
+            DWORD available = 0, received = 0;
+            if (!PeekNamedPipe(h.value, nullptr, 0, nullptr, &available, nullptr) || !available ||
+                !ReadFile(h.value, buffer, std::min<DWORD>(available, sizeof(buffer)), &received,
+                          nullptr))
+                break;
+            log.append(buffer, std::min<std::size_t>(received, 65536 - log.size()));
+        }
+    };
+    const auto poll_proc = [](const Handle& proc, bool& done, ProcessResult& out) {
+        if (done)
+            return;
+        const auto waited = WaitForSingleObject(proc.value, 0);
+        if (waited == WAIT_OBJECT_0) {
+            DWORD status = 0;
+            if (!GetExitCodeProcess(proc.value, &status))
+                fail(6, "render.process", "Cannot read pipeline process status.");
+            out.status = status > 255 ? 128 : static_cast<int>(status);
+            done = true;
+        } else if (waited != WAIT_TIMEOUT) {
+            fail(6, "render.process", "Cannot wait for pipeline process.");
+        }
+    };
+    while (!producer_done || !consumer_done) {
+        deadline.check();
+        drain_log(producer_log_read, result.producer.log);
+        drain_log(consumer_log_read, result.consumer.log);
+        poll_proc(producer_proc, producer_done, result.producer);
+        poll_proc(consumer_proc, consumer_done, result.consumer);
+        if (!producer_done || !consumer_done)
+            Sleep(10);
+    }
+    drain_log(producer_log_read, result.producer.log);
+    drain_log(consumer_log_read, result.consumer.log);
+    deadline.check();
+    return result;
+}
+
 inline std::string read_bounded(const fs::path& path, std::size_t limit, int code)
 {
     const auto attributes = GetFileAttributesW(path.c_str());

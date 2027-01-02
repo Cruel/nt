@@ -105,6 +105,102 @@ inline bool valid_renderer(const Json& value)
            value["version"].is_string() && !value["version"].as_string_view().empty();
 }
 
+struct ValidatedWorkerAttempt {
+    Json response;
+    bool retryable = false;
+};
+
+inline ValidatedWorkerAttempt validate_worker_attempt(const Json& request,
+                                                      const fs::path& response_path,
+                                                      const ProcessResult& process)
+{
+    const bool has_response = fs::exists(fs::symlink_status(response_path));
+    if (!has_response) {
+        if (process.status == 0 || process.status == 2)
+            fail(70, "render.invalid_response", "Worker did not return its required response.");
+        return {Json::object(
+                    {{"ok", false},
+                     {"exitCode", 6},
+                     {"renderer", nullptr},
+                     {"diagnostics",
+                      Json::array({diagnostic("render.worker_failed",
+                                              "Worker terminated without a response (status " +
+                                                  std::to_string(process.status) + ").")})}}),
+                process.status >= 128};
+    }
+    Json response = read_json(response_path);
+    const bool frame = request["operation"] == "render-frame";
+    const bool capture = request["operation"] == "capture-frames";
+    const bool raw_pipe = capture && request.contains("frameOutput") &&
+                          request["frameOutput"] == "raw-pipe";
+    const bool dump_pose = capture && request["dumpPose"] == true;
+    const bool has_speech = capture && request.contains("speech") && !request["speech"].is_null();
+    const bool success = response.contains("ok") && response["ok"] == true;
+    const bool schema_keys_ok =
+        success && frame
+            ? exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
+                                    "diagnostics", "renderer", "sourceRevision", "width", "height",
+                                    "timeMs", "pngSha256"})
+        : success && capture && dump_pose && has_speech
+            ? exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
+                                    "diagnostics", "renderer", "sourceRevision", "width", "height",
+                                    "frames", "poseSha256", "speechSha256", "speechTelemetry"})
+        : success && capture && dump_pose
+            ? exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
+                                    "diagnostics", "renderer", "sourceRevision", "width", "height",
+                                    "frames", "poseSha256"})
+        : success && capture && has_speech
+            ? exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
+                                    "diagnostics", "renderer", "sourceRevision", "width", "height",
+                                    "frames", "speechSha256", "speechTelemetry"})
+        : success && capture
+            ? exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
+                                    "diagnostics", "renderer", "sourceRevision", "width", "height",
+                                    "frames"})
+            : exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
+                                    "diagnostics", "renderer"});
+    if (!schema_keys_ok || response["schema"] != "noveltea.engine-render-response" ||
+        !response["version"].is_uint64() || response["version"] != 1 ||
+        response["requestId"] != request["requestId"] || !response["ok"].is_bool() ||
+        !(response["exitCode"].is_int64() || response["exitCode"].is_uint64()) ||
+        !valid_diagnostics(response["diagnostics"]) ||
+        !(valid_renderer(response["renderer"]) || (!success && response["renderer"].is_null())) ||
+        (success && (process.status != 0 || response["exitCode"] != 0)) ||
+        (!success && (process.status != 1 || (response["exitCode"] != 4 &&
+                                              response["exitCode"] != 6 &&
+                                              response["exitCode"] != 70))))
+        fail(70, "render.invalid_response", "Worker response schema or process identity mismatch.");
+    bool retryable = false;
+    if (success) {
+        if (request["backend"] != "auto" &&
+            response["renderer"]["acceleration"] != request["backend"])
+            fail(70, "render.invalid_response", "Worker returned the wrong renderer.");
+        if (frame &&
+            (response["sourceRevision"] != request["sourceRevision"] ||
+             !response["width"].is_uint64() || response["width"] != request["width"] ||
+             !response["height"].is_uint64() || response["height"] != request["height"] ||
+             !response["timeMs"].is_uint64() || response["timeMs"] != request["timeMs"] ||
+             !response["pngSha256"].is_string()))
+            fail(70, "render.invalid_response", "Worker frame identity mismatch.");
+        const auto expected_frames =
+            !capture || raw_pipe ? std::size_t{0} : request["frameCount"].as<std::size_t>();
+        if (capture &&
+            (response["sourceRevision"] != request["sourceRevision"] ||
+             response["width"] != request["width"] || response["height"] != request["height"] ||
+             !response["frames"].is_array() || response["frames"].size() != expected_frames ||
+             !std::ranges::all_of(response["frames"].array_range(),
+                                  [](const Json& hash) { return hash.is_string(); }) ||
+             (dump_pose && !response["poseSha256"].is_string()) ||
+             (has_speech && (!response["speechSha256"].is_string() ||
+                             !response["speechTelemetry"].is_object()))))
+            fail(70, "render.invalid_response", "Worker capture identity mismatch.");
+    } else if (response["exitCode"] == 6) {
+        for (const auto& item : response["diagnostics"].array_range())
+            retryable |= item["code"] == "render.graphics_init_failed";
+    }
+    return {std::move(response), retryable};
+}
+
 inline Json run_worker(const fs::path& worker, const fs::path& staging, Json request,
                        const Deadline& deadline, Json& warnings)
 {
@@ -119,94 +215,7 @@ inline Json run_worker(const fs::path& worker, const fs::path& staging, Json req
         const auto response_path = staging / "response.json";
         write_json(request_path, request);
         const auto process = supervise(deadline, worker, {"--render", request_path, response_path});
-        const bool has_response = fs::exists(fs::symlink_status(response_path));
-        Json response;
-        bool retryable = false;
-        if (!has_response) {
-            if (process.status == 0 || process.status == 2)
-                fail(70, "render.invalid_response", "Worker did not return its required response.");
-            retryable = process.status >= 128;
-            response = Json::object(
-                {{"ok", false},
-                 {"exitCode", 6},
-                 {"renderer", nullptr},
-                 {"diagnostics",
-                  Json::array({diagnostic("render.worker_failed",
-                                          "Worker terminated without a response (status " +
-                                              std::to_string(process.status) + ").")})}});
-        } else {
-            response = read_json(response_path);
-            const bool frame = request["operation"] == "render-frame";
-            const bool capture = request["operation"] == "capture-frames";
-            const bool dump_pose = capture && request["dumpPose"] == true;
-            const bool has_speech =
-                capture && request.contains("speech") && !request["speech"].is_null();
-            const bool success = response.contains("ok") && response["ok"] == true;
-            const bool schema_keys_ok =
-                success && frame
-                    ? exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
-                                            "diagnostics", "renderer", "sourceRevision", "width",
-                                            "height", "timeMs", "pngSha256"})
-                : success && capture && dump_pose && has_speech
-                    ? exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
-                                            "diagnostics", "renderer", "sourceRevision", "width",
-                                            "height", "frames", "poseSha256", "speechSha256",
-                                            "speechTelemetry"})
-                : success && capture && dump_pose
-                    ? exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
-                                            "diagnostics", "renderer", "sourceRevision", "width",
-                                            "height", "frames", "poseSha256"})
-                : success && capture && has_speech
-                    ? exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
-                                            "diagnostics", "renderer", "sourceRevision", "width",
-                                            "height", "frames", "speechSha256", "speechTelemetry"})
-                : success && capture
-                    ? exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
-                                            "diagnostics", "renderer", "sourceRevision", "width",
-                                            "height", "frames"})
-                    : exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
-                                            "diagnostics", "renderer"});
-            if (!schema_keys_ok ||
-                response["schema"] != "noveltea.engine-render-response" ||
-                !response["version"].is_uint64() || response["version"] != 1 ||
-                response["requestId"] != request["requestId"] || !response["ok"].is_bool() ||
-                !(response["exitCode"].is_int64() || response["exitCode"].is_uint64()) ||
-                !valid_diagnostics(response["diagnostics"]) ||
-                !(valid_renderer(response["renderer"]) ||
-                  (!success && response["renderer"].is_null())) ||
-                (success && (process.status != 0 || response["exitCode"] != 0)) ||
-                (!success &&
-                 (process.status != 1 || (response["exitCode"] != 4 && response["exitCode"] != 6 &&
-                                          response["exitCode"] != 70))))
-                fail(70, "render.invalid_response",
-                     "Worker response schema or process identity mismatch.");
-            if (success) {
-                if (request["backend"] != "auto" &&
-                    response["renderer"]["acceleration"] != request["backend"])
-                    fail(70, "render.invalid_response", "Worker returned the wrong renderer.");
-                if (frame &&
-                    (response["sourceRevision"] != request["sourceRevision"] ||
-                     !response["width"].is_uint64() || response["width"] != request["width"] ||
-                     !response["height"].is_uint64() || response["height"] != request["height"] ||
-                     !response["timeMs"].is_uint64() || response["timeMs"] != request["timeMs"] ||
-                     !response["pngSha256"].is_string()))
-                    fail(70, "render.invalid_response", "Worker frame identity mismatch.");
-                if (capture &&
-                    (response["sourceRevision"] != request["sourceRevision"] ||
-                     response["width"] != request["width"] ||
-                     response["height"] != request["height"] || !response["frames"].is_array() ||
-                     response["frames"].size() != request["frameCount"].as<std::size_t>() ||
-                     !std::ranges::all_of(response["frames"].array_range(),
-                                          [](const Json& hash) { return hash.is_string(); }) ||
-                     (dump_pose && !response["poseSha256"].is_string()) ||
-                     (has_speech && (!response["speechSha256"].is_string() ||
-                                     !response["speechTelemetry"].is_object()))))
-                    fail(70, "render.invalid_response", "Worker capture identity mismatch.");
-            } else if (response["exitCode"] == 6) {
-                for (const auto& item : response["diagnostics"].array_range())
-                    retryable |= item["code"] == "render.graphics_init_failed";
-            }
-        }
+        auto [response, retryable] = validate_worker_attempt(request, response_path, process);
         // Windows cannot switch admitted DLLs; macOS has no CPU Metal fallback.
 #if defined(_WIN32) || defined(__APPLE__)
         (void)warnings;

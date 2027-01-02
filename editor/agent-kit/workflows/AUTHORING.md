@@ -74,8 +74,8 @@ transactions, external tooling, or execution. Key commands:
   Humanoid overrides on `render model|character|stage`: `--vrma <asset-id>[:<clip>]`,
   `--gaze-target <none|camera|world:x,y,z|node:path|anchor:id>`, and `--target-node <path>` (stage only).
 - **Continuous Capture & Avatar Review:** `noveltea capture model <asset-or-path> --output-dir <folder>`
-  records evenly timed PNGs, `capture.json`, optional `poses.jsonl` (`--dump-pose`), and optional VP9
-  `capture.webm` (`--video`); local `.vrm`/`.vrma` files work without a Project, and `--framing full|head`
+  records evenly timed PNGs, `capture.json`, and optional `poses.jsonl` (`--dump-pose`); passing `--video`
+  encodes VP9 `capture.webm` directly and skips PNG frames unless `--keep-frames` is also passed. Local `.vrm`/`.vrma` files work without a Project, and `--framing full|head`
   switches between full-body and head close-up framing (also `camera.framing` in `--spec`). `noveltea capture stage <id>` records a whole
   Stage. Both take `--audio`, `--viseme-track` and `--motion-track`. `noveltea review
 <avatar.vrm|asset-id>...` runs `humanoid-review` (five stills, expression sheet, 4 s camera-orbit

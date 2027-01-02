@@ -123,14 +123,52 @@ resolve_renderer_request(std::uint64_t request_id, const ScreenshotRequestOption
     return request;
 }
 
+[[nodiscard]] bool normalize_raw_rgba8(RendererScreenshotCapture& capture) noexcept
+{
+    if (capture.width == 0 || capture.height == 0 || capture.pitch < capture.width * 4u)
+        return false;
+    const auto row_bytes = static_cast<std::size_t>(capture.width) * 4u;
+    const auto required = static_cast<std::uint64_t>(capture.pitch) * capture.height;
+    if (required > capture.pixels.size())
+        return false;
+    if (capture.pitch != row_bytes) {
+        for (std::uint32_t row = 0; row < capture.height; ++row) {
+            auto* dst = capture.pixels.data() + static_cast<std::size_t>(row) * row_bytes;
+            const auto* src = capture.pixels.data() + static_cast<std::size_t>(row) * capture.pitch;
+            if (dst != src)
+                std::memmove(dst, src, row_bytes);
+        }
+        capture.pixels.resize(row_bytes * capture.height);
+        capture.pitch = static_cast<std::uint32_t>(row_bytes);
+    } else if (capture.pixels.size() != row_bytes * capture.height) {
+        capture.pixels.resize(row_bytes * capture.height);
+    }
+    if (capture.yflip) {
+        for (std::uint32_t row = 0; row < capture.height / 2u; ++row) {
+            auto* top = capture.pixels.data() + static_cast<std::size_t>(row) * row_bytes;
+            auto* bottom = capture.pixels.data() +
+                           static_cast<std::size_t>(capture.height - 1u - row) * row_bytes;
+            std::swap_ranges(top, top + row_bytes, bottom);
+        }
+        capture.yflip = false;
+    }
+    if (capture.format == RendererScreenshotPixelFormat::Bgra8) {
+        for (std::size_t offset = 0; offset < capture.pixels.size(); offset += 4u)
+            std::swap(capture.pixels[offset + 0u], capture.pixels[offset + 2u]);
+        capture.format = RendererScreenshotPixelFormat::Rgba8;
+    }
+    return true;
+}
+
 class ScreenshotEncodeJob final : public jobs::JobTask {
 public:
     ScreenshotEncodeJob(RendererScreenshotCapture source, ScreenshotDestinationKind destination,
                         std::string output_path, int compression_level,
+                        ScreenshotPngFilterMode png_filter,
                         std::shared_ptr<EncodeCompletionSink> sink)
         : m_source(std::move(source)), m_destination(destination),
           m_output_path(std::move(output_path)), m_compression_level(compression_level),
-          m_sink(std::move(sink))
+          m_png_filter(png_filter), m_sink(std::move(sink))
     {
     }
 
@@ -178,6 +216,7 @@ public:
                 m_source.width,
                 m_source.height,
                 std::string(reinterpret_cast<const char*>(m_png.data()), m_png_size),
+                {},
             };
             m_succeeded = true;
             return {.status = jobs::JobStepStatus::Completed, .diagnostics = {}};
@@ -265,8 +304,10 @@ private:
             raw_size > std::numeric_limits<std::size_t>::max())
             return false;
 
-        m_row.resize(static_cast<std::size_t>(row_bytes));
-        const auto reserve_size = static_cast<std::size_t>(raw_size);
+        if (m_source.format != RendererScreenshotPixelFormat::Rgba8)
+            m_row.resize(static_cast<std::size_t>(row_bytes));
+        const auto reserve_size =
+            std::min<std::size_t>(static_cast<std::size_t>(raw_size), 512u * 1024u);
         m_png.clear();
         m_png.reserve(reserve_size);
 
@@ -286,20 +327,22 @@ private:
                      PNG_COLOR_TYPE_RGBA, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT,
                      PNG_FILTER_TYPE_DEFAULT);
         png_set_compression_level(m_png_write, m_compression_level);
-        png_set_filter(m_png_write, PNG_FILTER_TYPE_BASE, PNG_ALL_FILTERS);
+        const int filter = m_png_filter == ScreenshotPngFilterMode::None  ? PNG_FILTER_NONE
+                           : m_png_filter == ScreenshotPngFilterMode::Sub ? PNG_FILTER_SUB
+                                                                          : PNG_ALL_FILTERS;
+        png_set_filter(m_png_write, PNG_FILTER_TYPE_BASE, filter);
         png_write_info(m_png_write, m_png_info);
         return true;
     }
 
-    void fill_rgba_row(std::uint32_t row, std::uint8_t* output) const noexcept
+    [[nodiscard]] const std::uint8_t* prepare_rgba_row(std::uint32_t row) noexcept
     {
         const auto source_row = m_source.yflip ? m_source.height - 1u - row : row;
         const auto* source =
             m_source.pixels.data() + static_cast<std::size_t>(source_row) * m_source.pitch;
-        if (m_source.format == RendererScreenshotPixelFormat::Rgba8) {
-            std::memcpy(output, source, static_cast<std::size_t>(m_source.width) * 4u);
-            return;
-        }
+        if (m_source.format == RendererScreenshotPixelFormat::Rgba8)
+            return source;
+        auto* output = m_row.data();
         for (std::uint32_t x = 0; x < m_source.width; ++x) {
             const auto offset = static_cast<std::size_t>(x) * 4u;
             output[offset + 0u] = source[offset + 2u];
@@ -307,19 +350,22 @@ private:
             output[offset + 2u] = source[offset + 0u];
             output[offset + 3u] = source[offset + 3u];
         }
+        return output;
     }
 
     [[nodiscard]] bool encode_png_rows(jobs::JobContext& context) noexcept
     {
+        if (setjmp(png_jmpbuf(m_png_write)) != 0)
+            return false;
         while (m_next_row < m_source.height) {
-            fill_rgba_row(m_next_row, m_row.data());
-            if (setjmp(png_jmpbuf(m_png_write)) != 0)
-                return false;
-            png_write_row(m_png_write, m_row.data());
+            const auto* row = prepare_rgba_row(m_next_row);
+            png_write_row(m_png_write, const_cast<png_bytep>(row));
             ++m_next_row;
-            context.report_progress({m_next_row, m_source.height});
-            if (context.cooperative_budget_expired())
-                return true;
+            if ((m_next_row & 31u) == 0u || m_next_row == m_source.height) {
+                context.report_progress({m_next_row, m_source.height});
+                if (context.cooperative_budget_expired())
+                    return true;
+            }
         }
         m_pixels_complete = true;
         return true;
@@ -406,6 +452,7 @@ private:
     ScreenshotDestinationKind m_destination = ScreenshotDestinationKind::MemoryPng;
     std::string m_output_path;
     int m_compression_level = 6;
+    ScreenshotPngFilterMode m_png_filter = ScreenshotPngFilterMode::All;
     std::shared_ptr<EncodeCompletionSink> m_sink;
     bool m_initialized = false;
     bool m_pixels_complete = false;
@@ -483,7 +530,6 @@ struct ScreenshotService::Impl {
     jobs::JobExecutor& jobs;
     std::shared_ptr<EncodeCompletionSink> sink;
     std::vector<RequestRecord> records;
-    std::optional<std::uint64_t> gpu_request;
     std::uint64_t next_request_id = 1;
 };
 
@@ -498,13 +544,22 @@ std::optional<std::uint64_t> ScreenshotService::request_capture(ScreenshotReques
 {
     if (!valid_options(options))
         return std::nullopt;
-    if (options.require_next_frame &&
-        (m_impl->gpu_request || m_impl->renderer.game_viewport_capture_pending() ||
-         std::any_of(m_impl->records.begin(), m_impl->records.end(), [](const auto& record) {
-             return record.state == ScreenshotRequestState::Queued ||
-                    record.state == ScreenshotRequestState::GpuCapture;
-         })))
-        return std::nullopt;
+    if (options.require_next_frame) {
+        if (options.allow_concurrent) {
+            if (!m_impl->renderer.can_accept_screenshot_capture() ||
+                std::any_of(m_impl->records.begin(), m_impl->records.end(), [](const auto& record) {
+                    return record.state == ScreenshotRequestState::Queued;
+                }))
+                return std::nullopt;
+        } else if (m_impl->renderer.game_viewport_capture_pending() ||
+                   std::any_of(m_impl->records.begin(), m_impl->records.end(),
+                               [](const auto& record) {
+                                   return record.state == ScreenshotRequestState::Queued ||
+                                          record.state == ScreenshotRequestState::GpuCapture;
+                               })) {
+            return std::nullopt;
+        }
+    }
     auto id = m_impl->allocate_id();
     if (!id)
         return std::nullopt;
@@ -624,46 +679,66 @@ void ScreenshotService::poll()
     }
     m_impl->sink->completions.clear();
 
-    if (m_impl->gpu_request) {
-        const auto request_id = *m_impl->gpu_request;
-        auto capture = m_impl->renderer.take_screenshot_capture();
-        if (capture) {
-            auto* record = m_impl->find(request_id);
-            if (record && capture->request_id == request_id &&
-                record->state != ScreenshotRequestState::Canceled) {
-                auto task = std::make_unique<ScreenshotEncodeJob>(
-                    std::move(*capture), record->destination, record->output_path,
-                    record->options.png_compression_level, m_impl->sink);
-                auto submitted = m_impl->jobs.submit(jobs::JobPriority::Normal, std::move(task));
-                if (submitted) {
-                    record->job_id = *submitted.value_if();
-                    record->state = ScreenshotRequestState::Encoding;
-                } else {
-                    record->state = ScreenshotRequestState::Failed;
-                }
-            } else if (record) {
-                m_impl->erase(request_id);
+    while (auto capture = m_impl->renderer.take_screenshot_capture()) {
+        auto* record = m_impl->find(capture->request_id);
+        if (!record)
+            continue;
+        if (record->state == ScreenshotRequestState::Canceled) {
+            m_impl->erase(record->id);
+            continue;
+        }
+        if (record->destination == ScreenshotDestinationKind::MemoryPng &&
+            record->options.format == ScreenshotCaptureFormat::RawRgba8) {
+            if (normalize_raw_rgba8(*capture)) {
+                record->capture = ScreenshotCapture{
+                    capture->request_id,        capture->width, capture->height, {},
+                    std::move(capture->pixels),
+                };
+                record->state = ScreenshotRequestState::Completed;
+            } else {
+                record->state = ScreenshotRequestState::Failed;
             }
-            m_impl->gpu_request.reset();
-        } else if (!m_impl->renderer.game_viewport_capture_pending()) {
-            if (auto* record = m_impl->find(request_id)) {
-                if (record->state == ScreenshotRequestState::Canceled ||
-                    record->destination != ScreenshotDestinationKind::MemoryPng)
-                    m_impl->erase(request_id);
-                else
-                    record->state = ScreenshotRequestState::Failed;
-            }
-            m_impl->gpu_request.reset();
+            continue;
+        }
+        auto task = std::make_unique<ScreenshotEncodeJob>(
+            std::move(*capture), record->destination, record->output_path,
+            record->options.png_compression_level, record->options.png_filter, m_impl->sink);
+        auto submitted = m_impl->jobs.submit(jobs::JobPriority::Normal, std::move(task));
+        if (submitted) {
+            record->job_id = *submitted.value_if();
+            record->state = ScreenshotRequestState::Encoding;
+        } else {
+            record->state = ScreenshotRequestState::Failed;
         }
     }
 
-    if (m_impl->gpu_request)
-        return;
+    std::vector<std::uint64_t> dropped_ids;
+    for (auto& record : m_impl->records) {
+        if (record.state != ScreenshotRequestState::GpuCapture &&
+            record.state != ScreenshotRequestState::Canceled)
+            continue;
+        if (record.state == ScreenshotRequestState::Canceled && record.job_id.valid())
+            continue;
+        if (m_impl->renderer.screenshot_capture_in_flight(record.id))
+            continue;
+        if (record.state == ScreenshotRequestState::Canceled ||
+            record.destination != ScreenshotDestinationKind::MemoryPng)
+            dropped_ids.push_back(record.id);
+        else
+            record.state = ScreenshotRequestState::Failed;
+    }
+    for (const auto id : dropped_ids)
+        m_impl->erase(id);
+
     const auto queued = std::find_if(m_impl->records.begin(), m_impl->records.end(),
                                      [](const Impl::RequestRecord& record) {
                                          return record.state == ScreenshotRequestState::Queued;
                                      });
     if (queued == m_impl->records.end())
+        return;
+    if (!queued->options.allow_concurrent && m_impl->renderer.game_viewport_capture_pending())
+        return;
+    if (!m_impl->renderer.can_accept_screenshot_capture())
         return;
     auto request = resolve_renderer_request(queued->id, queued->options, m_impl->renderer);
     if (!request) {
@@ -676,7 +751,6 @@ void ScreenshotService::poll()
         return;
     }
     queued->state = ScreenshotRequestState::GpuCapture;
-    m_impl->gpu_request = queued->id;
 }
 
 void ScreenshotService::reset() noexcept

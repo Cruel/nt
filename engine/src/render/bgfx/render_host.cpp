@@ -494,15 +494,57 @@ void RenderHost::record_view(bgfx::ViewId view) noexcept
     }
 }
 
+std::optional<std::size_t>
+RenderHost::find_free_screenshot_readback_slot(std::uint16_t preferred_width,
+                                               std::uint16_t preferred_height) const noexcept
+{
+    std::optional<std::size_t> fallback;
+    for (std::size_t i = 0; i < m_screenshot_readback_slots.size(); ++i) {
+        const auto& slot = m_screenshot_readback_slots[i];
+        if (slot.request_id)
+            continue;
+        if (preferred_width != 0 && preferred_height != 0 &&
+            bgfx::isValid(bgfx::TextureHandle{slot.texture}) && slot.width == preferred_width &&
+            slot.height == preferred_height)
+            return i;
+        if (!fallback)
+            fallback = i;
+    }
+    return fallback;
+}
+
+bool RenderHost::can_accept_screenshot_capture() const noexcept
+{
+    return m_initialized && !m_pending_screenshot_capture && !m_active_screenshot_capture &&
+           find_free_screenshot_readback_slot().has_value();
+}
+
+bool RenderHost::has_pending_screenshot_readback() const noexcept
+{
+    return std::ranges::any_of(m_screenshot_readback_slots,
+                               [](const auto& slot) { return slot.request_id.has_value(); });
+}
+
+bool RenderHost::screenshot_capture_in_flight(std::uint64_t request_id) const noexcept
+{
+    if (request_id == 0)
+        return false;
+    if (m_pending_screenshot_capture && m_pending_screenshot_capture->request_id == request_id)
+        return true;
+    if (m_active_screenshot_capture && m_active_screenshot_capture->request_id == request_id)
+        return true;
+    return std::ranges::any_of(m_screenshot_readback_slots, [request_id](const auto& slot) {
+        return slot.request_id && *slot.request_id == request_id;
+    });
+}
+
 bool RenderHost::request_screenshot_capture(RendererScreenshotRequest request)
 {
     const auto valid_uv = [](const Rect& uv) {
         return uv.width > 0.0f && uv.height > 0.0f && uv.x >= 0.0f && uv.y >= 0.0f &&
                uv.x + uv.width <= 1.0f && uv.y + uv.height <= 1.0f;
     };
-    if (!m_initialized || request.request_id == 0 || !valid_uv(request.source_uv) ||
-        m_pending_screenshot_capture || m_active_screenshot_capture ||
-        m_outstanding_screenshot_capture)
+    if (!can_accept_screenshot_capture() || request.request_id == 0 || !valid_uv(request.source_uv))
         return false;
     const auto readback_bytes = screenshot_rgba8_byte_size(request.width, request.height);
     const auto* caps = bgfx::getCaps();
@@ -516,7 +558,7 @@ bool RenderHost::request_screenshot_capture(RendererScreenshotRequest request)
 bool RenderHost::game_viewport_capture_pending() const noexcept
 {
     return m_pending_screenshot_capture.has_value() || m_active_screenshot_capture.has_value() ||
-           m_outstanding_screenshot_capture.has_value();
+           has_pending_screenshot_readback();
 }
 
 std::uint16_t RenderHost::screenshot_output_framebuffer() const noexcept
@@ -527,23 +569,38 @@ std::uint16_t RenderHost::screenshot_output_framebuffer() const noexcept
 
 std::optional<RendererScreenshotCapture> RenderHost::take_screenshot_capture()
 {
-    if (!m_outstanding_screenshot_capture || m_bgfx_frame < m_screenshot_readback_ready_frame)
+    std::optional<std::size_t> ready_index;
+    for (std::size_t i = 0; i < m_screenshot_readback_slots.size(); ++i) {
+        const auto& slot = m_screenshot_readback_slots[i];
+        if (!slot.request_id || m_bgfx_frame < slot.ready_frame)
+            continue;
+        if (!ready_index) {
+            ready_index = i;
+            continue;
+        }
+        const auto& best = m_screenshot_readback_slots[*ready_index];
+        if (slot.ready_frame < best.ready_frame ||
+            (slot.ready_frame == best.ready_frame && *slot.request_id < *best.request_id))
+            ready_index = i;
+    }
+    if (!ready_index)
         return std::nullopt;
 
-    const auto request_id = *m_outstanding_screenshot_capture;
+    auto& slot = m_screenshot_readback_slots[*ready_index];
+    const auto request_id = *slot.request_id;
     const auto* caps = bgfx::getCaps();
     const bool yflip = caps != nullptr && caps->originBottomLeft;
     RendererScreenshotCapture capture{
         request_id,
-        m_screenshot_output_width,
-        m_screenshot_output_height,
-        static_cast<std::uint32_t>(m_screenshot_output_width) * 4u,
+        slot.width,
+        slot.height,
+        static_cast<std::uint32_t>(slot.width) * 4u,
         RendererScreenshotPixelFormat::Rgba8,
         yflip,
-        std::move(m_screenshot_readback_pixels),
+        std::move(slot.pixels),
     };
-    m_outstanding_screenshot_capture.reset();
-    m_screenshot_readback_ready_frame = 0;
+    slot.request_id.reset();
+    slot.ready_frame = 0;
     return capture;
 }
 
@@ -575,7 +632,7 @@ std::uint16_t RenderHost::sample_screenshot_surface(RenderSurface surface, bgfx:
 void RenderHost::begin_screenshot(IntegerSize raster)
 {
     if (m_pending_screenshot_capture && !m_active_screenshot_capture &&
-        !m_outstanding_screenshot_capture) {
+        find_free_screenshot_readback_slot().has_value()) {
         auto request = *m_pending_screenshot_capture;
         m_pending_screenshot_capture.reset();
         if (prepare_screenshot_capture_surfaces(request, raster))
@@ -631,33 +688,57 @@ bool RenderHost::prepare_screenshot_capture_surfaces(const RendererScreenshotReq
     const auto scene_height = static_cast<std::uint16_t>(scene_height_value);
     const auto output_width = static_cast<std::uint16_t>(request.width);
     const auto output_height = static_cast<std::uint16_t>(request.height);
-    const auto valid_target = [this](RenderSurface target) { return live(target); };
-    const bool reusable =
-        valid_target(m_screenshot_scene_target) && valid_target(m_screenshot_output_target) &&
-        bgfx::isValid(bgfx::TextureHandle{m_screenshot_readback_texture}) &&
-        m_screenshot_scene_width == scene_width && m_screenshot_scene_height == scene_height &&
-        m_screenshot_output_width == output_width && m_screenshot_output_height == output_height;
-    if (reusable)
-        return true;
+    const auto free_slot = find_free_screenshot_readback_slot(output_width, output_height);
+    if (!free_slot)
+        return false;
 
-    destroy_screenshot_capture_surfaces();
-    if (!allocate_screenshot_surface(m_screenshot_scene_target, scene_width, scene_height) ||
-        !allocate_screenshot_surface(m_screenshot_output_target, output_width, output_height)) {
-        destroy_screenshot_capture_surfaces();
-        return false;
+    const auto valid_target = [this](RenderSurface target) { return live(target); };
+    const bool scene_reusable = valid_target(m_screenshot_scene_target) &&
+                                m_screenshot_scene_width == scene_width &&
+                                m_screenshot_scene_height == scene_height;
+    const bool output_reusable = valid_target(m_screenshot_output_target) &&
+                                 m_screenshot_output_width == output_width &&
+                                 m_screenshot_output_height == output_height;
+    if (!scene_reusable) {
+        (void)release_surface(m_screenshot_scene_target);
+        m_screenshot_scene_target = {};
+        m_screenshot_scene_width = 0;
+        m_screenshot_scene_height = 0;
+        if (!allocate_screenshot_surface(m_screenshot_scene_target, scene_width, scene_height))
+            return false;
+        m_screenshot_scene_width = scene_width;
+        m_screenshot_scene_height = scene_height;
     }
-    const auto readback =
-        bgfx::createTexture2D(output_width, output_height, false, 1, bgfx::TextureFormat::RGBA8,
-                              BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK);
-    if (!bgfx::isValid(readback)) {
-        destroy_screenshot_capture_surfaces();
-        return false;
+    if (!output_reusable) {
+        (void)release_surface(m_screenshot_output_target);
+        m_screenshot_output_target = {};
+        m_screenshot_output_width = 0;
+        m_screenshot_output_height = 0;
+        if (!allocate_screenshot_surface(m_screenshot_output_target, output_width, output_height))
+            return false;
+        m_screenshot_output_width = output_width;
+        m_screenshot_output_height = output_height;
     }
-    m_screenshot_readback_texture = readback.idx;
-    m_screenshot_scene_width = scene_width;
-    m_screenshot_scene_height = scene_height;
-    m_screenshot_output_width = output_width;
-    m_screenshot_output_height = output_height;
+
+    auto& slot = m_screenshot_readback_slots[*free_slot];
+    const bool slot_reusable = bgfx::isValid(bgfx::TextureHandle{slot.texture}) &&
+                               slot.width == output_width && slot.height == output_height;
+    if (!slot_reusable) {
+        if (bgfx::isValid(bgfx::TextureHandle{slot.texture}))
+            bgfx::destroy(bgfx::TextureHandle{slot.texture});
+        slot.texture = UINT16_MAX;
+        slot.width = 0;
+        slot.height = 0;
+        const auto readback =
+            bgfx::createTexture2D(output_width, output_height, false, 1, bgfx::TextureFormat::RGBA8,
+                                  BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK);
+        if (!bgfx::isValid(readback))
+            return false;
+        slot.texture = readback.idx;
+        slot.width = output_width;
+        slot.height = output_height;
+    }
+    m_active_screenshot_slot = *free_slot;
     return true;
 }
 
@@ -667,11 +748,12 @@ void RenderHost::destroy_screenshot_capture_surfaces()
     m_screenshot_scene_target = {};
     (void)release_surface(m_screenshot_output_target);
     m_screenshot_output_target = {};
-    if (bgfx::isValid(bgfx::TextureHandle{m_screenshot_readback_texture}))
-        bgfx::destroy(bgfx::TextureHandle{m_screenshot_readback_texture});
-    m_screenshot_readback_texture = UINT16_MAX;
-    m_screenshot_readback_pixels.clear();
-    m_screenshot_readback_ready_frame = 0;
+    for (auto& slot : m_screenshot_readback_slots) {
+        if (bgfx::isValid(bgfx::TextureHandle{slot.texture}))
+            bgfx::destroy(bgfx::TextureHandle{slot.texture});
+        slot = {};
+    }
+    m_active_screenshot_slot = 0;
     m_screenshot_scene_width = 0;
     m_screenshot_scene_height = 0;
     m_screenshot_output_width = 0;
@@ -684,13 +766,20 @@ void RenderHost::finalize_screenshot_capture(const PresentationMetrics& presenta
     if (!m_active_screenshot_capture)
         return;
     const auto request = *m_active_screenshot_capture;
+    if (m_active_screenshot_slot >= m_screenshot_readback_slots.size()) {
+        m_active_screenshot_capture.reset();
+        return;
+    }
+    auto& slot = m_screenshot_readback_slots[m_active_screenshot_slot];
     const bool valid_scene =
         bgfx::isValid(bgfx::TextureHandle{texture_index(m_screenshot_scene_target)}) &&
         bgfx::isValid(bgfx::FrameBufferHandle{framebuffer_index(m_screenshot_scene_target)});
     const bool valid_output =
         bgfx::isValid(bgfx::TextureHandle{texture_index(m_screenshot_output_target)}) &&
         bgfx::isValid(bgfx::FrameBufferHandle{framebuffer_index(m_screenshot_output_target)});
-    const bool valid_readback = bgfx::isValid(bgfx::TextureHandle{m_screenshot_readback_texture});
+    const bool valid_readback =
+        !slot.request_id && bgfx::isValid(bgfx::TextureHandle{slot.texture}) &&
+        slot.width == m_screenshot_output_width && slot.height == m_screenshot_output_height;
     if (!valid_scene || !valid_output || !valid_readback) {
         m_active_screenshot_capture.reset();
         return;
@@ -758,7 +847,7 @@ void RenderHost::finalize_screenshot_capture(const PresentationMetrics& presenta
     capture.color = {1.0f, 1.0f, 1.0f, 1.0f};
     copy(capture, capture_view);
 
-    const auto readback_texture = bgfx::TextureHandle{m_screenshot_readback_texture};
+    const auto readback_texture = bgfx::TextureHandle{slot.texture};
     const auto output_texture = bgfx::TextureHandle{
         sample_screenshot_surface(m_screenshot_output_target, ViewScreenshotReadback)};
     if (!bgfx::isValid(output_texture)) {
@@ -766,26 +855,24 @@ void RenderHost::finalize_screenshot_capture(const PresentationMetrics& presenta
         return;
     }
     bgfx::TextureRegion readback_region;
-    readback_region.init(readback_texture, 0, 0, m_screenshot_output_width,
-                         m_screenshot_output_height);
+    readback_region.init(readback_texture, 0, 0, slot.width, slot.height);
     bgfx::TextureRegion output_region;
     output_region.init(output_texture, 0, 0, m_screenshot_output_width, m_screenshot_output_height);
     bgfx::blit(static_cast<bgfx::ViewId>(ViewScreenshotReadback), readback_region, output_region);
-    const auto readback_bytes =
-        screenshot_rgba8_byte_size(m_screenshot_output_width, m_screenshot_output_height);
+    const auto readback_bytes = screenshot_rgba8_byte_size(slot.width, slot.height);
     if (!readback_bytes) {
         m_active_screenshot_capture.reset();
         return;
     }
-    m_screenshot_readback_pixels.resize(*readback_bytes);
-    m_screenshot_readback_ready_frame =
-        bgfx::read(readback_region, m_screenshot_readback_pixels.data());
-    if (m_screenshot_readback_ready_frame == UINT32_MAX) {
-        m_screenshot_readback_pixels.clear();
+    slot.pixels.resize(*readback_bytes);
+    slot.ready_frame = bgfx::read(readback_region, slot.pixels.data());
+    if (slot.ready_frame == UINT32_MAX) {
+        slot.pixels.clear();
+        slot.ready_frame = 0;
         m_active_screenshot_capture.reset();
         return;
     }
-    m_outstanding_screenshot_capture = request.request_id;
+    slot.request_id = request.request_id;
     m_active_screenshot_capture.reset();
 }
 
@@ -1411,9 +1498,17 @@ void RenderHost::shutdown()
     if (bgfx::isValid(m_skin_sampler))
         bgfx::destroy(m_skin_sampler);
     m_skin_params = m_skin_sampler = BGFX_INVALID_HANDLE;
-    // Retain the CPU destination until bgfx has finished an outstanding read.
-    if (m_outstanding_screenshot_capture) {
-        while (m_bgfx_frame < m_screenshot_readback_ready_frame)
+    // Retain every CPU destination until bgfx has finished all outstanding reads.
+    std::uint32_t max_ready_frame = 0;
+    bool has_outstanding = false;
+    for (const auto& slot : m_screenshot_readback_slots) {
+        if (slot.request_id) {
+            has_outstanding = true;
+            max_ready_frame = std::max(max_ready_frame, slot.ready_frame);
+        }
+    }
+    if (has_outstanding) {
+        while (m_bgfx_frame < max_ready_frame)
             frame();
     }
     destroy_screenshot_capture_surfaces();
@@ -1422,7 +1517,6 @@ void RenderHost::shutdown()
     m_windowless_extent = {};
     m_pending_screenshot_capture.reset();
     m_active_screenshot_capture.reset();
-    m_outstanding_screenshot_capture.reset();
     m_bgfx_frame = 0;
     m_spatial_counters = {};
     m_spatial_views.reset();

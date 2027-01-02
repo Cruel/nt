@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace noveltea {
 
@@ -32,17 +33,32 @@ struct ScreenshotSizing {
     std::uint32_t height = 0;
 };
 
+enum class ScreenshotPngFilterMode : std::uint8_t {
+    All,
+    Sub,
+    None,
+};
+
+enum class ScreenshotCaptureFormat : std::uint8_t {
+    Png,
+    RawRgba8,
+};
+
 struct ScreenshotRequestOptions {
     ScreenshotSizing sizing{};
     int png_compression_level = 6;
+    ScreenshotPngFilterMode png_filter = ScreenshotPngFilterMode::All;
+    ScreenshotCaptureFormat format = ScreenshotCaptureFormat::Png;
     bool require_next_frame = false;
+    bool allow_concurrent = false;
 };
 
 struct ScreenshotCapture {
     std::uint64_t request_id = 0;
     std::uint32_t width = 0;
     std::uint32_t height = 0;
-    std::string png_bytes;
+    std::string png_bytes = {};
+    std::vector<std::uint8_t> raw_rgba_bytes = {};
 };
 
 class ScreenshotCaptureBackend {

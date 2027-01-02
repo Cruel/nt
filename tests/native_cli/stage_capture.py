@@ -102,7 +102,17 @@ def run_capture(cli, subject, target, output, *args, project=None, code=0, env=N
         expected_files.add("speech.jsonl")
     if "--video" in args:
         assert response["capture"]["video"] == str((output / "capture.webm").resolve())
+        assert manifest["video"] == "capture.webm"
+        expected_keep = "--keep-frames" in args
+        assert manifest["keepFrames"] is expected_keep
+        assert response["capture"]["keepFrames"] is expected_keep
         expected_files.add("capture.webm")
+        if expected_keep:
+            assert len(manifest["frames"]) == manifest["frameCount"]
+        else:
+            assert manifest["frames"] == []
+    else:
+        assert len(manifest["frames"]) == manifest["frameCount"]
     assert {p.name for p in output.iterdir()} == expected_files, (
         {p.name for p in output.iterdir()}, expected_files)
     for frame in manifest["frames"]:
@@ -111,7 +121,7 @@ def run_capture(cli, subject, target, output, *args, project=None, code=0, env=N
         assert frame["sha256"] == "sha256:" + hashlib.sha256(raw).hexdigest()
         w, h, _ = decode_png(frame_path)
         assert (w, h) == (manifest["width"], manifest["height"])
-    assert response["capture"]["frameCount"] == len(manifest["frames"])
+    assert response["capture"]["frameCount"] == manifest["frameCount"]
     return response, manifest
 
 
@@ -469,7 +479,7 @@ root:
                 cli, "model", local_vrm, out_trim,
                 "--audio", wav_path, "--duration-ms", 300, "--video", "--fps", 10,
                 "--warmup-ms", 0, *SIZE, env=ff_env)
-            assert m_trim["durationMs"] == 300 and len(m_trim["frames"]) == 3
+            assert m_trim["durationMs"] == 300 and m_trim["frameCount"] == 3 and m_trim["frames"] == []
             if ffprobe:
                 probe_trim = json.loads(subprocess.check_output([
                     ffprobe, "-v", "error", "-show_entries", "format=duration",

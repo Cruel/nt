@@ -120,6 +120,77 @@ div { position: absolute; top: 0; left: 0; width: 50%; height: 50%; background-c
     require(capture(engine, 320, 180) == first, "Repeated capture pixel drift");
     const auto small = capture(engine, 160, 90);
     require(small.size() == 160 * 90 * 4, "Resized capture mismatch");
+
+    // Exercise multi-slot pipelined readback, fast Sub-filtered PNG encoding, and
+    // readback pumping without submitting redundant 3D scene frames.
+    std::vector<std::uint64_t> pipelined;
+    for (int i = 0; i < 4; ++i) {
+        std::optional<std::uint64_t> id;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (!id && std::chrono::steady_clock::now() < deadline) {
+            id = EngineTooling::request_memory_capture(
+                engine, {.sizing_mode = ToolingScreenshotSizingMode::Exact,
+                         .width = 320,
+                         .height = 180,
+                         .png_compression_level = 1,
+                         .png_filter = ToolingScreenshotPngFilter::Sub,
+                         .allow_concurrent = true});
+            if (!id) {
+                require(EngineTooling::has_pending_capture_readback(engine),
+                        "Pipelined capture rejected without pending readback");
+                require(EngineTooling::pump_capture_readback(engine), "Readback pump failed");
+            }
+        }
+        require(id.has_value(), "Pipelined capture request timed out");
+        pipelined.push_back(*id);
+        require(engine.tick(), "Pipelined capture tick failed");
+    }
+    const auto drain_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    for (const auto id : pipelined) {
+        ToolingCaptureResult result;
+        while (std::chrono::steady_clock::now() < drain_deadline) {
+            result = EngineTooling::poll_memory_capture(engine, id);
+            if (result.state != ToolingCaptureState::Pending)
+                break;
+            require(EngineTooling::pump_capture_readback(engine), "Drain readback pump failed");
+            if (!EngineTooling::has_pending_capture_readback(engine))
+                std::this_thread::sleep_for(std::chrono::microseconds(250));
+        }
+        require(result.state == ToolingCaptureState::Completed, "Pipelined capture did not finish");
+        require(result.width == 320 && result.height == 180, "Pipelined dimensions mismatch");
+        png_image image{};
+        image.version = PNG_IMAGE_VERSION;
+        require(png_image_begin_read_from_memory(&image, result.png_bytes.data(),
+                                                 result.png_bytes.size()) != 0,
+                "Invalid pipelined PNG");
+        image.format = PNG_FORMAT_RGBA;
+        std::vector<unsigned char> pixels(PNG_IMAGE_SIZE(image));
+        const bool decoded = png_image_finish_read(&image, nullptr, pixels.data(), 0, nullptr);
+        require(decoded && pixels == first, "Pipelined capture pixels drifted");
+        png_image_free(&image);
+    }
+
+    // Exercise raw RGBA8 readback normalization (skipping PNG encoding).
+    const auto raw_id = EngineTooling::request_memory_capture(
+        engine, {.sizing_mode = ToolingScreenshotSizingMode::Exact,
+                 .width = 320,
+                 .height = 180,
+                 .format = ToolingScreenshotFormat::RawRgba8,
+                 .allow_concurrent = true});
+    require(raw_id.has_value(), "Raw RGBA8 capture request rejected");
+    require(engine.tick(), "Raw RGBA8 capture tick failed");
+    const auto raw_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    ToolingCaptureResult raw_result;
+    while (std::chrono::steady_clock::now() < raw_deadline) {
+        raw_result = EngineTooling::poll_memory_capture(engine, *raw_id);
+        if (raw_result.state != ToolingCaptureState::Pending)
+            break;
+        require(EngineTooling::pump_capture_readback(engine), "Raw RGBA8 readback pump failed");
+    }
+    require(raw_result.state == ToolingCaptureState::Completed, "Raw RGBA8 capture did not finish");
+    require(raw_result.png_bytes.empty() && raw_result.raw_rgba_bytes == first,
+            "Raw RGBA8 capture pixels drifted");
+
     engine.shutdown();
     std::cout << "Windowless capture certification passed.\n";
     return 0;

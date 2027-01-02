@@ -171,14 +171,17 @@ With software rendering, long captures at the largest size need a higher `--time
 
 ### Video
 
-`--video` adds a VP9 `capture.webm` beside the PNGs. When `--audio` is also set, the source audio is
+`--video` encodes a VP9 `capture.webm` and skips writing PNG frames by default (streaming raw RGBA8
+pixels directly from the render worker into FFmpeg's stdin). Pass `--keep-frames` with `--video` to
+emit both the numbered PNGs and `capture.webm`, matching `noveltea review`; `--keep-frames` without
+`--video` is a usage error. When `--audio` is also set, the source audio is
 muxed aligned to output frame 0 (`t = 0 ms`, post-warmup) using the bundled FFmpeg's built-in Opus
 encoder (`-c:a opus -strict -2 -ar 48000 -ac 2`); audio longer than `durationMs` is trimmed to
 `durationMs`, and a longer `durationMs` leaves trailing silence after audio EOF so final mouth release
 and spring settle remain visible. The video includes every frame at the capture's resolution and fps.
 Its playback duration is the frame count divided by fps, to WebM's time precision. A requested duration
 that ends between frames still gives the last frame a full display interval. JSON output includes the
-absolute path in `capture.video`.
+absolute path in `capture.video` and the boolean `capture.keepFrames`.
 
 The bundled [FFmpeg](MEDIA_TOOLS.md#ffmpeg) encodes the video within the capture's timeout.
 If encoding fails or the tool is missing, the command fails and keeps the previous output.
@@ -223,7 +226,9 @@ Windows, one of them may be the earlier capture.
 | `motionTrack` | Present when `--motion-track` is active: `id` or local `file` + `sourceRevision`, `durationMs` and `loop` |
 | `requestedBackend`, `renderer` | The option, and the actual backend and device |
 | `sourceRevision`, `sources` | The prepared revision, and the hash of every Project file it used (empty if it used none) |
-| `frames` | `file`, `tick`, `timeMs` and `sha256` of each PNG. `tick` / `ticksPerSecond` is the exact time in seconds, counted from the end of warmup |
+| `frameCount` | Total number of captured frames (present even when `--video` omits PNG files) |
+| `video`, `keepFrames` | Present when `--video` is passed: `"capture.webm"` and whether numbered PNGs were kept (`--keep-frames`) |
+| `frames` | `file`, `tick`, `timeMs` and `sha256` of each PNG (empty `[]` when `--video` is passed without `--keep-frames`). `tick` / `ticksPerSecond` is the exact time in seconds, counted from the end of warmup |
 
 ### Pose dump (`--dump-pose`)
 
@@ -399,7 +404,12 @@ With `--json`, `render` appears only after the PNG was published, and `render st
 
 `capture` uses the same steps with the worker operation `capture-frames`. After preparation,
 `EngineTooling::begin_continuous_capture()` turns the static preview into a live one, and
-`advance_continuous_capture()` moves its clock one tick at a time. Engine ticks only draw the current time.
+`advance_continuous_capture()` moves its clock one tick at a time. Non-rendered `1/120 s` sub-ticks
+advance springs, clips, damping and speech while deferring visual batch and world-geometry rebuilds
+until the rendered tick; GPU readback and PNG encoding pipeline across frames via `RenderHost`'s
+readback ring and `EngineTooling::pump_capture_readback()`. When `--video` runs without
+`--keep-frames` (or `review` runs without `--keep-frames`), the worker streams raw RGBA8 frames
+over `stdout` directly into the supervised FFmpeg encoder's `stdin`. Engine ticks only draw the current time.
 Never advance once per output frame: springs discard time beyond 50 ms per advance. Limits and frame names
 are in `native_cli_capture_contract.hpp`.
 

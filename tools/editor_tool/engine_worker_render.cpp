@@ -18,11 +18,21 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <deque>
 #include <fstream>
 #include <numbers>
 #include <set>
 #include <span>
 #include <thread>
+
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <cerrno>
+#include <csignal>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 namespace noveltea::cli {
 namespace {
@@ -239,6 +249,99 @@ bool write_private_file(const fs::path& path, std::string_view bytes)
     return bool(output);
 }
 
+class RawFramePipe {
+public:
+    RawFramePipe() = default;
+    ~RawFramePipe() { close(); }
+    RawFramePipe(const RawFramePipe&) = delete;
+    RawFramePipe& operator=(const RawFramePipe&) = delete;
+
+    bool claim_stdout()
+    {
+#if defined(_WIN32)
+        HANDLE stdout_handle = GetStdHandle(STD_OUTPUT_HANDLE);
+        HANDLE stderr_handle = GetStdHandle(STD_ERROR_HANDLE);
+        if (stdout_handle == nullptr || stdout_handle == INVALID_HANDLE_VALUE)
+            return false;
+        HANDLE dup_handle = nullptr;
+        if (!DuplicateHandle(GetCurrentProcess(), stdout_handle, GetCurrentProcess(), &dup_handle,
+                             0, FALSE, DUPLICATE_SAME_ACCESS))
+            return false;
+        if (stderr_handle != nullptr && stderr_handle != INVALID_HANDLE_VALUE)
+            SetStdHandle(STD_OUTPUT_HANDLE, stderr_handle);
+        m_handle = dup_handle;
+        return true;
+#else
+        std::signal(SIGPIPE, SIG_IGN);
+        const int duplicated = fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+        if (duplicated < 0)
+            return false;
+        if (dup2(STDERR_FILENO, STDOUT_FILENO) < 0) {
+            ::close(duplicated);
+            return false;
+        }
+        m_fd = duplicated;
+        return true;
+#endif
+    }
+
+    bool write_all(const std::uint8_t* data, std::size_t size)
+    {
+#if defined(_WIN32)
+        if (m_handle == nullptr)
+            return false;
+        std::size_t written_total = 0;
+        while (written_total < size) {
+            const DWORD chunk =
+                static_cast<DWORD>(std::min<std::size_t>(size - written_total, 1u << 24));
+            DWORD written = 0;
+            if (!WriteFile(m_handle, data + written_total, chunk, &written, nullptr) ||
+                written == 0)
+                return false;
+            written_total += written;
+        }
+        return true;
+#else
+        if (m_fd < 0)
+            return false;
+        std::size_t written_total = 0;
+        while (written_total < size) {
+            const auto written = ::write(m_fd, data + written_total, size - written_total);
+            if (written > 0) {
+                written_total += static_cast<std::size_t>(written);
+                continue;
+            }
+            if (written < 0 && errno == EINTR)
+                continue;
+            return false;
+        }
+        return true;
+#endif
+    }
+
+    void close()
+    {
+#if defined(_WIN32)
+        if (m_handle != nullptr) {
+            CloseHandle(m_handle);
+            m_handle = nullptr;
+        }
+#else
+        if (m_fd >= 0) {
+            ::close(m_fd);
+            m_fd = -1;
+        }
+#endif
+    }
+
+private:
+#if defined(_WIN32)
+    HANDLE m_handle = nullptr;
+#else
+    int m_fd = -1;
+#endif
+};
+
 // Configured from the same build-time manifest used by shader staging.
 bool system_shaders_available(const fs::path& system)
 {
@@ -284,7 +387,7 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
                                "timeoutMs", "sourceRevision", "subject", "id", "locale", "timeMs",
                                "width", "height", "document", "resourceRoot", "fps", "frameCount",
                                "warmupTicks", "maxBytes", "dumpPose", "lockHipsHorizontal",
-                               "orbitTarget", "speech"})) ||
+                               "orbitTarget", "speech", "frameOutput"})) ||
         (frame &&
          !exact_keys(request, {"schema", "version", "operation", "requestId", "backend",
                                "timeoutMs", "sourceRevision", "subject", "id", "locale", "timeMs",
@@ -339,6 +442,8 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
     std::uint64_t ticks_per_frame = 0, frame_count = 0, warmup_ticks = 0, max_bytes = 0;
     bool dump_pose = false;
     bool lock_hips_horizontal = false;
+    bool raw_pipe = false;
+    RawFramePipe raw_frame_pipe;
     std::optional<Vec3> orbit_target;
     struct CaptureSpeechInput {
         core::CharacterId target_character;
@@ -355,8 +460,10 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
         const auto* lock_hips_field = field(request, "lockHipsHorizontal");
         const auto* orbit_field = field(request, "orbitTarget");
         const auto* speech_field = field(request, "speech");
+        const auto frame_output = string_field(request, "frameOutput");
         if (!fps || *fps == 0 || *fps > capture_tick_rate || capture_tick_rate % *fps || !count ||
             *count == 0 || *count > capture_max_frames || !warmup ||
+            !frame_output || (*frame_output != "png" && *frame_output != "raw-pipe") ||
             *warmup > capture_max_warmup_ms * capture_tick_rate / 1000 || !bytes ||
             *bytes > capture_max_bytes || uint_field(request, "timeMs") != 0 || !dump_pose_field ||
             !dump_pose_field->is_bool() || !lock_hips_field || !lock_hips_field->is_bool() ||
@@ -438,6 +545,9 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
         warmup_ticks = *warmup;
         dump_pose = dump_pose_field->as<bool>();
         lock_hips_horizontal = lock_hips_field->as<bool>();
+        raw_pipe = *frame_output == "raw-pipe";
+        if (raw_pipe && !raw_frame_pipe.claim_stdout())
+            return fail(6, "render.pipe_broken", "Cannot claim raw frame output pipe.");
     }
     if (frame || capture) {
         source_revision = string_field(request, "sourceRevision");
@@ -681,17 +791,26 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
         if (!capture_id)
             return fail(6, "render.capture_failed",
                         "Renderer rejected the memory capture request.");
+        // Render once to issue the screenshot readback, then pump readback/encode
+        // completions without submitting redundant 3D scene renders.
+        if (!tick()) {
+            EngineTooling::cancel_memory_capture(engine, *capture_id);
+            return fail(6, "render.timeout", "Worker did not complete PNG readback.");
+        }
         for (;;) {
-            if (!tick()) {
-                EngineTooling::cancel_memory_capture(engine, *capture_id);
-                return fail(6, "render.timeout", "Worker did not complete PNG readback.");
-            }
             auto image = EngineTooling::poll_memory_capture(engine, *capture_id);
             if (!EngineTooling::static_initialization_failure(engine).empty())
                 return fail(4, "render.static_layout_initialization",
                             std::string(EngineTooling::static_initialization_failure(engine)));
-            if (image.state == ToolingCaptureState::Pending)
+            if (image.state == ToolingCaptureState::Pending) {
+                if (expired() || !EngineTooling::pump_capture_readback(engine)) {
+                    EngineTooling::cancel_memory_capture(engine, *capture_id);
+                    return fail(6, "render.timeout", "Worker did not complete PNG readback.");
+                }
+                if (!EngineTooling::has_pending_capture_readback(engine))
+                    std::this_thread::sleep_for(std::chrono::microseconds(250));
                 continue;
+            }
             if (image.state != ToolingCaptureState::Completed)
                 return finish(6, std::move(image.diagnostics));
             if (image.width != width || image.height != height || image.png_bytes.empty())
@@ -707,7 +826,7 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
             return std::chrono::microseconds((index * 1'000'000 + capture_tick_rate - 1) /
                                              capture_tick_rate);
         };
-        if (!fs::create_directory(private_root / "frames", error) || error)
+        if (!raw_pipe && (!fs::create_directory(private_root / "frames", error) || error))
             return fail(6, "render.private_write", "Cannot create private frame directory.");
         if (!EngineTooling::begin_continuous_capture(engine, tick_time(warmup_ticks),
                                                      lock_hips_horizontal, dump_pose))
@@ -735,12 +854,89 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
                                            trs->rotation.w})},
                  {"scale", Json::array({trs->scale.x, trs->scale.y, trs->scale.z})}});
         };
+        struct PendingCaptureFrame {
+            std::uint64_t index = 0;
+            std::uint64_t request_id = 0;
+        };
+        std::deque<PendingCaptureFrame> in_flight;
+        const std::size_t frame_rgba_bytes =
+            static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u;
+        const std::size_t max_in_flight = std::clamp<std::size_t>(
+            (64u * 1024u * 1024u) / std::max<std::size_t>(frame_rgba_bytes, 1u), 4u, 8u);
+        const auto cancel_in_flight = [&] {
+            for (const auto& pending : in_flight)
+                EngineTooling::cancel_memory_capture(engine, pending.request_id);
+            in_flight.clear();
+        };
         std::uint64_t total_bytes = 0, simulated = 0;
+        const auto drain_completed = [&](bool wait_for_one) -> std::optional<int> {
+            while (!in_flight.empty()) {
+                const auto front = in_flight.front();
+                auto image = EngineTooling::poll_memory_capture(engine, front.request_id);
+                if (!EngineTooling::static_initialization_failure(engine).empty()) {
+                    cancel_in_flight();
+                    return fail(4, "render.static_layout_initialization",
+                                std::string(EngineTooling::static_initialization_failure(engine)));
+                }
+                if (image.state == ToolingCaptureState::Pending) {
+                    if (!wait_for_one)
+                        return std::nullopt;
+                    if (expired() || !EngineTooling::pump_capture_readback(engine)) {
+                        cancel_in_flight();
+                        return fail(6, "render.timeout", "Worker did not complete PNG readback.");
+                    }
+                    if (!EngineTooling::has_pending_capture_readback(engine))
+                        std::this_thread::sleep_for(std::chrono::microseconds(250));
+                    continue;
+                }
+                in_flight.pop_front();
+                if (image.state != ToolingCaptureState::Completed) {
+                    cancel_in_flight();
+                    return finish(6, std::move(image.diagnostics));
+                }
+                if (image.width != width || image.height != height ||
+                    (raw_pipe ? image.raw_rgba_bytes.size() != frame_rgba_bytes
+                              : image.png_bytes.empty())) {
+                    cancel_in_flight();
+                    return fail(70, "render.capture_invariant",
+                                "Memory capture identity mismatch.");
+                }
+                if (raw_pipe) {
+                    if (!raw_frame_pipe.write_all(image.raw_rgba_bytes.data(),
+                                                  image.raw_rgba_bytes.size())) {
+                        cancel_in_flight();
+                        raw_frame_pipe.close();
+                        return fail(6, "render.pipe_broken",
+                                    "Raw frame pipe closed by video encoder.");
+                    }
+                } else {
+                    total_bytes += image.png_bytes.size();
+                    if (total_bytes > max_bytes) {
+                        cancel_in_flight();
+                        return fail(
+                            4, "capture.size_limit",
+                            "The capture exceeds 4 GiB. Use a smaller --width, --height, --fps or "
+                            "--duration-ms.");
+                    }
+                    if (!write_private_file(
+                            private_root / "frames" / capture_frame_name(front.index),
+                            image.png_bytes)) {
+                        cancel_in_flight();
+                        return fail(6, "render.private_write", "Cannot write private frame PNG.");
+                    }
+                    hashes.push_back(digest(image.png_bytes));
+                }
+                wait_for_one = false;
+            }
+            return std::nullopt;
+        };
         for (std::uint64_t index = 0; index < frame_count; ++index) {
             for (const auto target = warmup_ticks + index * ticks_per_frame; simulated <= target;
                  ++simulated) {
-                if (expired())
+                if (expired()) {
+                    cancel_in_flight();
                     return fail(6, "render.timeout", "Worker did not complete the simulation.");
+                }
                 std::optional<core::SpeechSignalFrame> speech_frame;
                 if (speech_input && simulated >= warmup_ticks) {
                     speech_frame.emplace();
@@ -762,33 +958,30 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
                 auto advanced = EngineTooling::advance_continuous_capture(
                     engine, tick_time(simulated),
                     speech_frame ? &*speech_frame : nullptr,
-                    speech_frame ? &speech_input->target_character : nullptr);
+                    speech_frame ? &speech_input->target_character : nullptr,
+                    /*render_this_tick=*/simulated == target);
                 if (std::ranges::any_of(advanced, [](const auto& item) {
                         return item.severity == core::ErrorSeverity::Error;
-                    }))
+                    })) {
+                    cancel_in_flight();
                     return finish(4, std::move(advanced));
+                }
                 core::append_diagnostics(diagnostics, std::move(advanced));
             }
             if (orbit_target) {
                 const double yaw = (2.0 * std::numbers::pi * static_cast<double>(index)) /
                                    static_cast<double>(frame_count);
-                if (!EngineTooling::set_continuous_capture_orbit(engine, *orbit_target, yaw))
+                if (!EngineTooling::set_continuous_capture_orbit(engine, *orbit_target, yaw)) {
+                    cancel_in_flight();
                     return fail(70, "render.capture_invariant", "Could not orbit capture camera.");
+                }
             }
-            if (const auto failed = draw())
-                return *failed;
-            total_bytes += png.size();
-            if (total_bytes > max_bytes)
-                return fail(4, "capture.size_limit",
-                            "The capture exceeds 4 GiB. Use a smaller --width, --height, --fps or "
-                            "--duration-ms.");
-            if (!write_private_file(private_root / "frames" / capture_frame_name(index), png))
-                return fail(6, "render.private_write", "Cannot write private frame PNG.");
-            hashes.push_back(digest(png));
             if (dump_pose) {
                 auto pose = EngineTooling::capture_focused_model_pose(engine);
-                if (!pose)
+                if (!pose) {
+                    cancel_in_flight();
                     return finish(4, {std::move(pose).error()});
+                }
                 Json nodes = Json::array();
                 for (const auto& node : pose.value()) {
                     nodes.push_back(Json::object(
@@ -812,16 +1005,20 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
                 line.push_back('\n');
                 total_bytes += line.size();
                 if (total_bytes > max_bytes ||
-                    pose_jsonl.size() + line.size() > 256ULL * 1024 * 1024)
+                    pose_jsonl.size() + line.size() > 256ULL * 1024 * 1024) {
+                    cancel_in_flight();
                     return fail(4, "capture.size_limit",
                                 "The capture pose dump exceeds its byte limit.");
+                }
                 pose_jsonl.append(line);
             }
             if (speech_input) {
                 auto telemetry = EngineTooling::capture_focused_speech_telemetry(
                     engine, speech_input->target_character);
-                if (!telemetry)
+                if (!telemetry) {
+                    cancel_in_flight();
                     return finish(4, {std::move(telemetry).error()});
+                }
                 const auto& t = telemetry.value();
                 if (speech_telemetry_summary.is_null()) {
                     Json viseme_targets = Json::object();
@@ -876,12 +1073,59 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
                 line.push_back('\n');
                 total_bytes += line.size();
                 if (total_bytes > max_bytes ||
-                    speech_jsonl.size() + line.size() > capture_speech_limit)
+                    speech_jsonl.size() + line.size() > capture_speech_limit) {
+                    cancel_in_flight();
                     return fail(4, "capture.size_limit",
                                 "The capture speech log exceeds its byte limit.");
+                }
                 speech_jsonl.append(line);
             }
+            if (const auto failed = drain_completed(false))
+                return *failed;
+            if (in_flight.size() >= max_in_flight) {
+                if (const auto failed = drain_completed(true))
+                    return *failed;
+            }
+            std::optional<std::uint64_t> capture_id;
+            while (!capture_id) {
+                capture_id = EngineTooling::request_memory_capture(
+                    engine, {.sizing_mode = ToolingScreenshotSizingMode::Exact,
+                             .width = width,
+                             .height = height,
+                             .png_compression_level = 1,
+                             .png_filter = ToolingScreenshotPngFilter::Sub,
+                             .format = raw_pipe ? ToolingScreenshotFormat::RawRgba8
+                                                : ToolingScreenshotFormat::Png,
+                             .allow_concurrent = true});
+                if (capture_id)
+                    break;
+                if (!EngineTooling::has_pending_capture_readback(engine)) {
+                    cancel_in_flight();
+                    return fail(6, "render.capture_failed",
+                                "Renderer rejected the memory capture request.");
+                }
+                if (expired() || !EngineTooling::pump_capture_readback(engine)) {
+                    cancel_in_flight();
+                    return fail(6, "render.timeout", "Worker did not complete PNG readback.");
+                }
+                if (const auto failed = drain_completed(false))
+                    return *failed;
+            }
+            in_flight.push_back({index, *capture_id});
+            if (!tick()) {
+                cancel_in_flight();
+                return fail(6, "render.timeout", "Worker did not complete frame render.");
+            }
+            if (const auto failed = drain_completed(false))
+                return *failed;
         }
+        while (!in_flight.empty()) {
+            if (const auto failed = drain_completed(true))
+                return *failed;
+        }
+        // Close the raw frame pipe before shutdown so FFmpeg sees EOF immediately and
+        // finishes encoding in parallel with GPU teardown.
+        raw_frame_pipe.close();
         response["frames"] = std::move(hashes);
         if (dump_pose) {
             if (!write_private_file(private_root / capture_pose_file, pose_jsonl))

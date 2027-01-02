@@ -2607,6 +2607,7 @@ bool StagePresentationBackend::update_local_pointers(RealizedStageFrame& frame) 
 
 void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool sample_media)
 {
+    frame.batches_dirty = false;
     frame.ambient_samples.evaluated_material_parameters.clear();
     bind_stage_simulation_textures(frame);
     const bool controllers = std::ranges::any_of(frame.snapshot->stages, [](const auto& stage) {
@@ -2623,7 +2624,6 @@ void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool s
                 frame.ambient_samples.eval.controllers.empty()
             ? nullptr
             : &frame.ambient_samples;
-    m_capture_clip_start.reset();
     for (auto& output : frame.outputs) {
         output.material_readback.reset();
         if (controllers)
@@ -3742,6 +3742,7 @@ void StagePresentationBackend::adopt_replacement(StagePresentationBackend& prepa
     m_character_audition = std::move(prepared.m_character_audition);
     m_character_audition_live = prepared.m_character_audition_live;
     m_speech_audition_time_ms.reset();
+    m_capture_clip_start.reset();
     m_focused_replacement = true;
     m_clock = prepared.m_clock;
     m_resources_dirty = false;
@@ -4187,7 +4188,8 @@ core::Diagnostics StagePresentationBackend::take_diagnostics()
     return std::exchange(m_diagnostics, {});
 }
 
-void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_clock)
+void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_clock,
+                                       bool rebuild_visuals)
 {
     // A resident video seek may finish asynchronously. Keep sampling the
     // fixed clock until the selected frame is ready, never the host clock.
@@ -4410,9 +4412,11 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
                         auto geometry = core::evaluate_world_output(
                             *stage, *definition, target, frame->snapshot->desired,
                             frame->ambient_samples.eval, nullptr, &spring_sampler, &damping_sampler,
-                            frame->workspace_viewport, m_capture_visual_model_poses);
+                            frame->workspace_viewport, m_capture_visual_model_poses,
+                            /*simulation_only=*/!rebuild_visuals);
                         if (geometry) {
-                            updated.emplace_back(index, std::move(geometry).value());
+                            if (rebuild_visuals)
+                                updated.emplace_back(index, std::move(geometry).value());
                         } else {
                             core::append_diagnostics(m_diagnostics, std::move(geometry).error());
                             complete = false;
@@ -4452,10 +4456,12 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
                             }
                             std::get<WorldMeshBatch>(output.world->pass.content).camera =
                                 output.world->geometry.matrices;
-                        } else
+                        } else {
                             output.geometry =
                                 std::get<core::CanvasStageOutputFrame>(std::move(geometry));
+                        }
                     }
+                    frame->world_geometry_dirty = !rebuild_visuals;
                     changed = true;
                 } else {
                     std::swap(frame->ambient_samples, frame->pending_ambient_samples);
@@ -4468,9 +4474,14 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
             changed = true;
         }
         changed = update_local_pointers(*frame) || changed;
-        if (changed) {
-            rebuild_batches(*frame);
-            ++m_clock_batch_rebuilds;
+        if (changed || (rebuild_visuals && frame->batches_dirty)) {
+            if (rebuild_visuals) {
+                rebuild_batches(*frame);
+                frame->batches_dirty = false;
+                ++m_clock_batch_rebuilds;
+            } else {
+                frame->batches_dirty = true;
+            }
         }
     }
     if (m_character_audition_live && m_character_audition->speech_level && !m_fixed_sample) {
@@ -4488,7 +4499,7 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
 
 void StagePresentationBackend::sample_character_speech(
     const core::RuntimeClockUpdate& clock, const core::SpeechSignalFrame& speech, bool audition,
-    const core::CharacterId* continuous_capture_target, bool immediate_mouth)
+    const core::CharacterId* continuous_capture_target, bool immediate_mouth, bool rebuild_visuals)
 {
     if (!m_revision || m_fixed_sample ||
         (m_focused_replacement && !m_character_audition_live && !audition &&
@@ -4508,10 +4519,16 @@ void StagePresentationBackend::sample_character_speech(
                         [&](const auto& earlier) { return earlier.second == frame; }))
             continue;
         bool changed = advance_character_speech(frame->sprites, clock, &speech, false, &live);
-        if (frame->character_model_playbacks.empty()) {
-            if (changed) {
-                rebuild_batches(*frame);
-                ++m_clock_batch_rebuilds;
+        if (frame->character_model_playbacks.empty() &&
+            !(rebuild_visuals && frame->world_geometry_dirty)) {
+            if (changed || (rebuild_visuals && frame->batches_dirty)) {
+                if (rebuild_visuals) {
+                    rebuild_batches(*frame);
+                    frame->batches_dirty = false;
+                    ++m_clock_batch_rebuilds;
+                } else {
+                    frame->batches_dirty = true;
+                }
             }
             continue;
         }
@@ -4566,46 +4583,75 @@ void StagePresentationBackend::sample_character_speech(
                     model_changed = true;
                 }
             }
-        if (valid && model_changed) {
-            std::vector<std::pair<std::size_t, core::WorldStageOutputFrame>> updated;
-            ModelVisualPass spring_pass(*frame, m_clock, false);
-            const auto spring_sampler = spring_pass.sampler();
-            const auto damping_sampler = spring_pass.damping_sampler();
-            for (std::size_t i = 0; i < frame->outputs.size(); ++i) {
-                const auto& output = frame->outputs[i];
-                if (!output.world)
-                    continue;
-                const auto stage = std::ranges::find(frame->snapshot->stages, output.geometry.stage,
-                                                     &core::MountedStage::key);
-                if (stage == frame->snapshot->stages.end()) {
-                    valid = false;
-                    break;
-                }
-                const Rect target = output.surface_id
-                                        ? output.geometry.viewport
-                                        : Rect{0, 0, frame->viewport.width, frame->viewport.height};
-                auto geometry = core::evaluate_world_output(
-                    *stage, output.world->definition, target, frame->snapshot->desired, evaluation,
-                    nullptr, &spring_sampler, &damping_sampler, frame->workspace_viewport,
-                    m_capture_visual_model_poses);
-                if (!geometry) {
-                    core::append_diagnostics(m_diagnostics, std::move(geometry).error());
-                    valid = false;
-                    break;
-                }
-                updated.emplace_back(i, std::move(geometry).value());
-            }
-            if (valid) {
-                frame->ambient_samples.eval = std::move(evaluation);
-                spring_pass.commit(*frame);
-                for (auto& [index, geometry] : updated)
-                    frame->outputs[index].world->geometry = std::move(geometry);
+        if (valid && (model_changed || (rebuild_visuals && frame->world_geometry_dirty))) {
+            if (!rebuild_visuals) {
+                // Non-rendered sub-ticks advance speech damping above; world re-evaluation
+                // here neither steps springs nor persists past the next tick's ambient clear.
                 changed = true;
+            } else {
+                std::vector<std::pair<std::size_t, core::WorldStageOutputFrame>> updated;
+                ModelVisualPass spring_pass(*frame, m_clock, false);
+                const auto spring_sampler = spring_pass.sampler();
+                const auto damping_sampler = spring_pass.damping_sampler();
+                for (std::size_t i = 0; i < frame->outputs.size(); ++i) {
+                    const auto& output = frame->outputs[i];
+                    if (!output.world)
+                        continue;
+                    const auto stage = std::ranges::find(
+                        frame->snapshot->stages, output.geometry.stage, &core::MountedStage::key);
+                    if (stage == frame->snapshot->stages.end()) {
+                        valid = false;
+                        break;
+                    }
+                    const Rect target = output.surface_id ? output.geometry.viewport
+                                                          : Rect{0, 0, frame->viewport.width,
+                                                                 frame->viewport.height};
+                    auto geometry = core::evaluate_world_output(
+                        *stage, output.world->definition, target, frame->snapshot->desired,
+                        evaluation, nullptr, &spring_sampler, &damping_sampler,
+                        frame->workspace_viewport, m_capture_visual_model_poses);
+                    if (!geometry) {
+                        core::append_diagnostics(m_diagnostics, std::move(geometry).error());
+                        valid = false;
+                        break;
+                    }
+                    updated.emplace_back(i, std::move(geometry).value());
+                }
+                if (valid) {
+                    frame->ambient_samples.eval = std::move(evaluation);
+                    spring_pass.commit(*frame);
+                    for (auto& [index, geometry] : updated) {
+                        auto& output = frame->outputs[index];
+                        output.world->geometry = std::move(geometry);
+                        if (m_capture_orbit) {
+                            m_capture_orbit_base_cameras[index] =
+                                output.world->geometry.camera_world;
+                            const auto rotated = orbit_camera_world(
+                                output.world->geometry.camera_world, m_capture_orbit->target,
+                                m_capture_orbit->yaw_radians);
+                            if (const auto matrices = core::camera_matrices(
+                                    output.world->geometry.projection, rotated,
+                                    output.world->geometry.viewport)) {
+                                output.world->geometry.camera_world = rotated;
+                                output.world->geometry.matrices = *matrices;
+                            }
+                        }
+                        std::get<WorldMeshBatch>(output.world->pass.content).camera =
+                            output.world->geometry.matrices;
+                    }
+                    frame->world_geometry_dirty = false;
+                    changed = true;
+                }
             }
         }
-        if (changed) {
-            rebuild_batches(*frame);
-            ++m_clock_batch_rebuilds;
+        if (changed || (rebuild_visuals && frame->batches_dirty)) {
+            if (rebuild_visuals) {
+                rebuild_batches(*frame);
+                frame->batches_dirty = false;
+                ++m_clock_batch_rebuilds;
+            } else {
+                frame->batches_dirty = true;
+            }
         }
     }
 }

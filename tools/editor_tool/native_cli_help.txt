@@ -109,7 +109,7 @@ Commands:
                [--audio <asset-id-or-path>] [--viseme-track <file.json>]
                [--motion-track <track-id-or-file.yaml>]
                [--duration-ms <1..60000>] [--fps <10|12|15|20|24|30|40|60|120>]
-               [--warmup-ms <0..60000>] [--springs <live|neutral>] [--dump-pose] [--video]
+               [--warmup-ms <0..60000>] [--springs <live|neutral>] [--dump-pose] [--video] [--keep-frames]
                [--wind <x,y,z>] [--expression <name=weight>]... [--gaze-target <target>]
                [--width <1..1920>] [--height <1..1920>]
                [--backend <auto|hardware|software>] [--timeout-ms <N>]
@@ -122,14 +122,15 @@ Commands:
                [--audio <asset-id-or-path>] [--viseme-track <file.json>]
                [--motion-track <track-id-or-file.yaml>] [--locale <id>]
                [--duration-ms <1..60000>] [--fps <10|12|15|20|24|30|40|60|120>]
-               [--warmup-ms <0..60000>] [--springs <live|neutral>] [--video]
+               [--warmup-ms <0..60000>] [--springs <live|neutral>] [--video] [--keep-frames]
                [--width <1..1920>] [--height <1..1920>]
                [--backend <auto|hardware|software>] [--timeout-ms <N>]
                Evenly timed PNG frames of one uninterrupted 1/120 s simulation, capture.json,
                automatic speech.jsonl when --audio or --viseme-track is active, and optional
                poses.jsonl on capture model (local/model-space 4x4 matrices and optional TRS).
                Warmup holds ambient Motion Tracks, clips and speech clocks at t = 0 while springs
-               settle. --video adds VP9 capture.webm (with Opus audio when --audio is set).
+               settle. --video encodes VP9 capture.webm (with Opus audio when --audio is set) and
+               skips emitting PNG frames unless --keep-frames is also passed.
                Replaces an earlier capture, deleting everything in its folder. Refuses any other
                folder that is not empty. Without --vrma, --audio, --viseme-track or --motion-track,
                --duration-ms is required. Local files (.vrm, .vrma, .wav/.ogg/.mp3/.flac, .json,

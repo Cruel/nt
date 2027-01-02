@@ -360,9 +360,26 @@ bool Renderer::request_screenshot_capture(RendererScreenshotRequest request)
 {
     return m_render_host->request_screenshot_capture(request);
 }
+bool Renderer::can_accept_screenshot_capture() const noexcept
+{
+    return m_render_host->can_accept_screenshot_capture();
+}
 bool Renderer::game_viewport_capture_pending() const noexcept
 {
     return m_render_host->game_viewport_capture_pending();
+}
+bool Renderer::has_pending_screenshot_readback() const noexcept
+{
+    return m_render_host->has_pending_screenshot_readback();
+}
+bool Renderer::screenshot_capture_in_flight(std::uint64_t request_id) const noexcept
+{
+    return m_render_host->screenshot_capture_in_flight(request_id);
+}
+void Renderer::pump_screenshot_readback_frame()
+{
+    if (m_initialized && !m_render_host->frame_open())
+        (void)m_render_host->silent_frame();
 }
 bool Renderer::screenshot_capture_frame_active() const noexcept
 {

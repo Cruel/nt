@@ -2147,13 +2147,12 @@ evaluate_stage_parameters(const MountedStageNode& node, const StageEvaluationSam
 
 // Shared pose composition for rendering and controller queries. Callers must
 // explicitly supply disposable channels; authoritative picking leaves them empty.
-[[nodiscard]] DiagnosticResult<PreparedModelStaticPose>
-evaluate_sampled_model_pose(const Model& model, StageOccurrenceId occurrence,
-                            const StageEvaluationSamples& samples, const Mat4& world,
-                            const std::map<std::uint32_t, TransformOverride>& disposable = {},
-                            bool visual = false, const ModelPoseTargetContext* targets = nullptr,
-                            ModelHumanoidChannels* humanoid = nullptr,
-                            std::optional<Vec3>* authoritative_gaze_dir = nullptr);
+[[nodiscard]] DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
+    const Model& model, StageOccurrenceId occurrence, const StageEvaluationSamples& samples,
+    const Mat4& world, const std::map<std::uint32_t, TransformOverride>& disposable = {},
+    bool visual = false, const ModelPoseTargetContext* targets = nullptr,
+    ModelHumanoidChannels* humanoid = nullptr,
+    std::optional<Vec3>* authoritative_gaze_dir = nullptr, bool simulation_only = false);
 // Total weights. `masked` receives the part of them that the renderer attenuates by the mouth
 // override; pass it only when drawing.
 [[nodiscard]] DiagnosticResult<ModelMorphPose> evaluate_sampled_model_morphs(
@@ -2261,7 +2260,7 @@ struct WorldStageOutputFrame {
     const StageDesiredState& desired, const StageEvaluationSamples& samples,
     const StageViewOverride* workspace_view = nullptr, const ModelSpringSampler* springs = nullptr,
     const ModelDampingSampler* damping = nullptr, bool workspace_viewport = false,
-    bool retain_visual_model_poses = false);
+    bool retain_visual_model_poses = false, bool simulation_only = false);
 
 [[nodiscard]] Result<WorldStageOutputFrame, Diagnostics>
 evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,

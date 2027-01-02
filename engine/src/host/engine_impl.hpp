@@ -276,8 +276,11 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
         m_authored_preview_environment;
     std::optional<PresentationMetrics> m_candidate_presentation;
     host::ScreenshotService m_screenshot_service;
-    std::optional<std::uint64_t> m_tooling_memory_capture;
-    bool m_tooling_memory_capture_canceled = false;
+    struct ToolingMemoryCaptureRecord {
+        std::uint64_t request_id = 0;
+        bool canceled = false;
+    };
+    std::vector<ToolingMemoryCaptureRecord> m_tooling_memory_captures;
     host::CheckpointThumbnailCaptureCoordinator m_checkpoint_thumbnail_captures;
     script::ScriptRuntime m_scripts;
 #if NOVELTEA_ENABLE_DEVTOOLS
@@ -360,6 +363,7 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     bool m_audio_enabled = true;
     bool m_preview_widget = false;
     bool m_static_focused_preview = false;
+    bool m_continuous_capture = false;
     std::chrono::microseconds m_static_sample_time{0};
     std::optional<core::compiled::Localization> m_static_localization;
     bool m_show_fps_counter = false;

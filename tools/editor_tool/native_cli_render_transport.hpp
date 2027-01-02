@@ -309,6 +309,227 @@ inline ProcessResult supervise(const Deadline& deadline, const fs::path& program
     }
 }
 
+struct PipelineProcessResult {
+    ProcessResult producer;
+    ProcessResult consumer;
+};
+
+// Runs a producer (worker) whose stdout pipes directly into a consumer's (FFmpeg) stdin,
+// supervising both process groups under one deadline and reaping both on exit or failure.
+inline PipelineProcessResult supervise_pipeline(const Deadline& deadline,
+                                                const fs::path& producer_program,
+                                                const std::vector<fs::path>& producer_arguments,
+                                                const fs::path& consumer_program,
+                                                const std::vector<fs::path>& consumer_arguments)
+{
+    deadline.check();
+    const auto make_pipe = [](bool nonblock_read) -> std::pair<Fd, Fd> {
+        int descriptors[2];
+#if defined(__linux__)
+        if (pipe2(descriptors, O_CLOEXEC) != 0)
+#else
+        if (pipe(descriptors) != 0)
+#endif
+            fail(6, "render.process", "Cannot create render pipeline pipe.");
+        Fd read_end(descriptors[0]), write_end(descriptors[1]);
+        if (fcntl(read_end.value, F_SETFD, FD_CLOEXEC) != 0 ||
+            fcntl(write_end.value, F_SETFD, FD_CLOEXEC) != 0 ||
+            (nonblock_read && fcntl(read_end.value, F_SETFL, O_NONBLOCK) != 0))
+            fail(6, "render.process", "Cannot secure render pipeline pipe.");
+        for (auto* fd : {&read_end, &write_end}) {
+            if (fd->value <= STDERR_FILENO) {
+                Fd duplicate(fcntl(fd->value, F_DUPFD_CLOEXEC, STDERR_FILENO + 1));
+                if (!duplicate)
+                    fail(6, "render.process", "Cannot isolate pipeline standard descriptors.");
+                *fd = std::move(duplicate);
+            }
+        }
+        return {std::move(read_end), std::move(write_end)};
+    };
+
+    auto [producer_log_read, producer_log_write] = make_pipe(true);
+    auto [consumer_log_read, consumer_log_write] = make_pipe(true);
+    auto [data_read, data_write] = make_pipe(false);
+#if defined(__linux__) && defined(F_SETPIPE_SZ)
+    (void)fcntl(data_write.value, F_SETPIPE_SZ, 1024 * 1024);
+#endif
+    Fd dev_null(open("/dev/null", O_RDONLY | O_CLOEXEC));
+    if (!dev_null)
+        fail(6, "render.process", "Cannot open worker stdin.");
+    if (dev_null.value <= STDERR_FILENO) {
+        Fd duplicate(fcntl(dev_null.value, F_DUPFD_CLOEXEC, STDERR_FILENO + 1));
+        if (!duplicate)
+            fail(6, "render.process", "Cannot isolate worker stdin descriptor.");
+        dev_null = std::move(duplicate);
+    }
+
+    std::vector<char*> environment;
+    for (auto** entry = environ; *entry; ++entry)
+        if (!std::string_view(*entry).starts_with("NOVELTEA_RENDER_CONTAINED="))
+            environment.push_back(*entry);
+    char contained[] = "NOVELTEA_RENDER_CONTAINED=1";
+    environment.push_back(contained);
+    environment.push_back(nullptr);
+
+    const auto spawn_child = [&](const fs::path& program, const std::vector<fs::path>& arguments,
+                                 int stdin_fd, int stdout_fd, int stderr_fd,
+                                 pid_t& out_pid) -> int {
+        posix_spawn_file_actions_t actions{};
+        if (posix_spawn_file_actions_init(&actions) != 0)
+            fail(6, "render.process", "Cannot allocate pipeline file actions.");
+        struct FileActionsCleanup {
+            posix_spawn_file_actions_t& value;
+            ~FileActionsCleanup() { posix_spawn_file_actions_destroy(&value); }
+        } actions_cleanup{actions};
+        if (posix_spawn_file_actions_adddup2(&actions, stdin_fd, STDIN_FILENO) != 0 ||
+            posix_spawn_file_actions_adddup2(&actions, stdout_fd, STDOUT_FILENO) != 0 ||
+            posix_spawn_file_actions_adddup2(&actions, stderr_fd, STDERR_FILENO) != 0)
+            fail(6, "render.process", "Cannot configure pipeline file actions.");
+        for (const int fd : {dev_null.value, producer_log_read.value, producer_log_write.value,
+                             consumer_log_read.value, consumer_log_write.value, data_read.value,
+                             data_write.value}) {
+            if (fd > STDERR_FILENO && posix_spawn_file_actions_addclose(&actions, fd) != 0)
+                fail(6, "render.process", "Cannot close inherited pipeline descriptors.");
+        }
+        posix_spawnattr_t attributes{};
+        if (posix_spawnattr_init(&attributes) != 0)
+            fail(6, "render.process", "Cannot allocate pipeline spawn attributes.");
+        struct AttributesCleanup {
+            posix_spawnattr_t& value;
+            ~AttributesCleanup() { posix_spawnattr_destroy(&value); }
+        } attributes_cleanup{attributes};
+        sigset_t defaults, mask;
+        sigemptyset(&defaults);
+        sigaddset(&defaults, SIGINT);
+        sigaddset(&defaults, SIGTERM);
+        sigemptyset(&mask);
+        short flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK;
+#if defined(__APPLE__)
+        flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
+#endif
+        if (posix_spawnattr_setflags(&attributes, flags) != 0 ||
+            posix_spawnattr_setpgroup(&attributes, 0) != 0 ||
+            posix_spawnattr_setsigdefault(&attributes, &defaults) != 0 ||
+            posix_spawnattr_setsigmask(&attributes, &mask) != 0)
+            fail(6, "render.process", "Cannot configure pipeline process group.");
+        std::vector<std::string> strings{program.string()};
+        for (const auto& argument : arguments)
+            strings.push_back(argument.string());
+        std::vector<char*> argv;
+        for (auto& string : strings)
+            argv.push_back(string.data());
+        argv.push_back(nullptr);
+        return posix_spawn(&out_pid, program.c_str(), &actions, &attributes, argv.data(),
+                           environment.data());
+    };
+
+    pid_t consumer_pid = -1, producer_pid = -1;
+    bool consumer_reaped = true, producer_reaped = true;
+    struct Cleanup {
+        pid_t& consumer_pid;
+        bool& consumer_reaped;
+        pid_t& producer_pid;
+        bool& producer_reaped;
+        static void kill_group(pid_t pid, bool& reaped)
+        {
+            if (pid <= 0)
+                return;
+            if (!reaped) {
+                (void)kill(-pid, SIGKILL);
+                (void)kill(pid, SIGKILL);
+                while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
+                reaped = true;
+            }
+#if defined(__linux__)
+            while (waitpid(-pid, nullptr, 0) > 0 || errno == EINTR) {}
+#endif
+        }
+        ~Cleanup()
+        {
+            kill_group(producer_pid, producer_reaped);
+            kill_group(consumer_pid, consumer_reaped);
+        }
+    } cleanup{consumer_pid, consumer_reaped, producer_pid, producer_reaped};
+
+    const auto consumer_spawn =
+        spawn_child(consumer_program, consumer_arguments, data_read.value, consumer_log_write.value,
+                    consumer_log_write.value, consumer_pid);
+    if (consumer_spawn != 0) {
+        if (consumer_spawn == ENOENT || consumer_spawn == EACCES || consumer_spawn == ENOEXEC)
+            return {{}, {127, {}}};
+        fail(6, "render.process", "Cannot spawn video encoder process.");
+    }
+    consumer_reaped = false;
+
+    const auto producer_spawn =
+        spawn_child(producer_program, producer_arguments, dev_null.value, data_write.value,
+                    producer_log_write.value, producer_pid);
+    if (producer_spawn != 0) {
+        if (producer_spawn == ENOENT || producer_spawn == EACCES || producer_spawn == ENOEXEC)
+            return {{127, {}}, {}};
+        fail(6, "render.process", "Cannot spawn render worker process.");
+    }
+    producer_reaped = false;
+
+    // Close parent copies of pipe endpoints so EOF and EPIPE propagate immediately.
+    data_read = Fd{};
+    data_write = Fd{};
+    producer_log_write = Fd{};
+    consumer_log_write = Fd{};
+    dev_null = Fd{};
+
+    PipelineProcessResult result;
+    const auto drain_log = [](const Fd& fd, std::string& log) {
+        char buffer[4096];
+        for (int i = 0; i < 16; ++i) {
+            const auto count = read(fd.value, buffer, sizeof(buffer));
+            if (count <= 0)
+                break;
+            const auto retained =
+                std::min<std::size_t>(static_cast<std::size_t>(count), 65536 - log.size());
+            log.append(buffer, retained);
+        }
+    };
+    const auto poll_child = [](pid_t pid, bool& reaped, ProcessResult& out) {
+        if (reaped)
+            return;
+        siginfo_t info{};
+        if (waitid(P_PID, static_cast<id_t>(pid), &info, WEXITED | WNOHANG | WNOWAIT) == 0) {
+            if (info.si_pid == pid) {
+                (void)kill(-pid, SIGKILL);
+                int status = 0;
+                pid_t waited;
+                do {
+                    waited = waitpid(pid, &status, 0);
+                } while (waited < 0 && errno == EINTR);
+                if (waited != pid)
+                    fail(6, "render.process", "Cannot reap pipeline process.");
+                reaped = true;
+                out.status = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+            }
+        } else if (errno != EINTR) {
+            fail(6, "render.process", "Cannot observe pipeline process.");
+        }
+    };
+
+    while (!producer_reaped || !consumer_reaped) {
+        deadline.check();
+        drain_log(producer_log_read, result.producer.log);
+        drain_log(consumer_log_read, result.consumer.log);
+        poll_child(producer_pid, producer_reaped, result.producer);
+        poll_child(consumer_pid, consumer_reaped, result.consumer);
+        if (producer_reaped && consumer_reaped)
+            break;
+        pollfd descriptors[2] = {{producer_log_read.value, POLLIN, 0},
+                                 {consumer_log_read.value, POLLIN, 0}};
+        (void)poll(descriptors, 2, 10);
+    }
+    drain_log(producer_log_read, result.producer.log);
+    drain_log(consumer_log_read, result.consumer.log);
+    deadline.check();
+    return result;
+}
+
 inline std::string read_bounded(const Fd& input, const std::string& name, std::size_t limit,
                                 int code)
 {
@@ -659,8 +880,10 @@ struct DirectoryDestination {
             fail(5, "render.destination", "Cannot create output file.");
         files.push_back(rel.empty() ? file : rel + "/" + file);
         write_all(output.value, bytes, 5);
+#if !defined(__linux__)
         if (fsync(output.value) != 0)
             fail(5, "render.destination", "Cannot flush output file.");
+#endif
     }
     template <class Produce>
     void add_stream(const std::string& file, Produce produce)
@@ -672,9 +895,11 @@ struct DirectoryDestination {
             fail(5, "render.destination", "Cannot create output file.");
         files.push_back(file);
         produce([&](std::string_view chunk) { write_all(output.value, chunk, 5); });
-        // The earlier folder is deleted after the exchange, so the new one must be on disk.
+        // On non-Linux POSIX, flush per file; Linux batches durability in publish() via syncfs.
+#if !defined(__linux__)
         if (fsync(output.value) != 0)
             fail(5, "render.destination", "Cannot flush output file.");
+#endif
     }
     void publish(const Deadline& deadline)
     {
@@ -685,6 +910,11 @@ struct DirectoryDestination {
         if (replace && !recognized(*existing))
             fail(5, "render.destination", "Output folder changed during render.");
         deadline.check();
+#if defined(__linux__)
+        // The earlier folder is deleted after the exchange, so flush all staged files once.
+        if (staged && syncfs(staged.value) != 0)
+            fail(5, "render.destination", "Cannot flush output folder.");
+#endif
         if (!replace) {
             // rename() replaces an empty folder and refuses a file, a link or a used folder.
             if (renameat(directory.value, temporary.c_str(), directory.value, name.c_str()) != 0)
