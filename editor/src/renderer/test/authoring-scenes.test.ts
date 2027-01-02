@@ -402,12 +402,13 @@ describe('authoring scenes', () => {
       id: 'evidence',
       label: 'Evidence',
       data: {
+        kind: 'stage',
         space: 'world-3d',
         continuity: 'continuous',
         nodes: [],
         outputs: [
           {
-            camera: { terminal: ['cam'] },
+            camera: { compositionInstances: [], terminal: ['cam'] },
             target: { kind: 'surface', surface: 'closeup', scale: 1 },
           },
         ],

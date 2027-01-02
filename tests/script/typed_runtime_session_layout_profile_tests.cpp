@@ -366,6 +366,7 @@ TEST_CASE("runtime Lua custom Layout mounts accept typed contract bindings and s
         auto layout = *source;
         layout["id"] = "contract-layout";
         layout["contract"] = jsoncons::json::object({
+            {"feeds", jsoncons::json::array()},
             {"inputs", jsoncons::json::array({
                            jsoncons::json::object({{"id", "count"},
                                                    {"type", "integer"},

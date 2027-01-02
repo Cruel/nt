@@ -396,6 +396,7 @@ CompiledProject layout_contract_fixture()
     auto contract_layout = *layout;
     contract_layout["id"] = "contract-layout";
     contract_layout["contract"] = jsoncons::json::object({
+        {"feeds", jsoncons::json::array()},
         {"inputs", jsoncons::json::array({jsoncons::json::object({{"id", "count"},
                                                                   {"type", "integer"},
                                                                   {"nullable", false},

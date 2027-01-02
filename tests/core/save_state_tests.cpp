@@ -1146,6 +1146,7 @@ TEST_CASE("Layout Mount bindings and signal connections survive save restore wit
         auto contract_layout = *layout;
         contract_layout["id"] = "contract-layout";
         contract_layout["contract"] = jsoncons::json::object({
+            {"feeds", jsoncons::json::array()},
             {"inputs",
              jsoncons::json::array({jsoncons::json::object({{"id", "count"},
                                                             {"type", "integer"},
