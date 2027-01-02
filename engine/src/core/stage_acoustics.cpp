@@ -239,12 +239,14 @@ void elect_stage_listener(const MountedStage& stage, Size reference_size, StageA
     std::optional<AcousticPose> pose;
     if (node != stage.nodes.end()) {
         const auto index = static_cast<std::size_t>(node - stage.nodes.begin());
-        if (const auto world = world_matrix(stage, mount.final, index)) {
-            const auto pivot = mount.final[index].pivot;
-            const auto* canvas = std::get_if<Canvas2D>(&listener.projection);
-            pose = canvas ? canvas_listener_pose(*world, pivot, node->canvas, *canvas)
-                          : acoustic_pose(*world, pivot);
-        }
+        const bool suppressed = index < mount.suppressed.size() && mount.suppressed[index];
+        if (!suppressed)
+            if (const auto world = world_matrix(stage, mount.final, index)) {
+                const auto pivot = mount.final[index].pivot;
+                const auto* canvas = std::get_if<Canvas2D>(&listener.projection);
+                pose = canvas ? canvas_listener_pose(*world, pivot, node->canvas, *canvas)
+                              : acoustic_pose(*world, pivot);
+            }
     }
     if (!pose) {
         mount.listener_unavailable = true;
@@ -303,6 +305,11 @@ StageAcousticFrame refresh_stage_acoustics(const StageAcousticFrame& live,
                         before->nodes.begin());
                 if (old == before->nodes.size())
                     continue;
+                if (old < sampled->suppressed.size() && sampled->suppressed[old]) {
+                    if (mount.suppressed.empty())
+                        mount.suppressed.resize(stage.nodes.size(), false);
+                    mount.suppressed[i] = true;
+                }
                 if ((*committed)[old] == (*poses)[i]) {
                     mount.logical[i] = sampled->logical[old];
                     mount.final[i] = sampled->final[old];
@@ -387,6 +394,8 @@ std::optional<StageAcousticTarget> resolve_stage_acoustic_target(const StageAcou
         if (node == stage->nodes.end())
             continue;
         const auto index = static_cast<std::size_t>(node - stage->nodes.begin());
+        if (index < mount.suppressed.size() && mount.suppressed[index])
+            continue;
         const auto world = world_matrix(*stage, mount.final, index);
         const auto pose = world
                               ? source_pose(*world, source_origin(*node, mount.final[index], point))
@@ -420,6 +429,8 @@ resolve_stage_acoustic_occurrence(const StageAcousticFrame& frame, StageOccurren
         if (node == stage->nodes.end())
             continue;
         const auto index = static_cast<std::size_t>(node - stage->nodes.begin());
+        if (index < mount.suppressed.size() && mount.suppressed[index])
+            return std::nullopt;
         const auto world = world_matrix(*stage, mount.final, index);
         const auto pose = world ? source_pose(*world, source_origin(*node, mount.final[index],
                                                                     AcousticSourcePoint::Pivot))
@@ -459,6 +470,8 @@ bool track_stage_acoustic_target(const StageAcousticFrame& frame, StageAcousticT
     if (node == stage->nodes.end())
         return false;
     const auto index = static_cast<std::size_t>(node - stage->nodes.begin());
+    if (index < mount->suppressed.size() && mount->suppressed[index])
+        return false;
     const auto world = world_matrix(*stage, mount->final, index);
     const auto pose =
         world ? source_pose(*world, source_origin(*node, mount->final[index], target.point))

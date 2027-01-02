@@ -57,7 +57,7 @@ For animated 3D assets (`.glb`/`.gltf`) and humanoid characters (**VRM 1.0** wit
 1. Import the model under `assets/models/` and declare its `records/assets/<id>.yaml` record.
 2. Mount it on a Stage Node in a 3D World Stage.
 3. Drive clips, morph targets, and gaze direction cleanly from a Stage Controller script.
-4. To make something follow part of the model, such as a lantern in a hand, add it as a child Node with `modelSocket`. Name a `bone`, or a Node `binding` from the Asset record. Its light and clickable region move with it.
+4. To make something follow part of the model, such as a lantern in a hand, add it as a child Node with `modelSocket`. Name a `bone`, or a Node `binding` from the Asset record (and add `cast` when following a specific Stage Cast Character anchored on that parent). Its light and clickable region move with it, and a cast socket suppresses while its Character is absent, hidden or 2D.
 
 Here is the checked example from `tests/doc-examples/model-articulation/`:
 

@@ -1814,7 +1814,8 @@ private:
         return true;
     }
 
-    // A socket needs its parent's Model pose, and that pose may read only ordinary Nodes.
+    // A socket needs its parent's Model pose (or an exact cast entry anchored on its parent), and
+    // that pose may read only ordinary Nodes.
     bool validate_model_sockets(std::span<const StageOutput> outputs, std::size_t initial_links)
     {
         if (initial_links == 0 && std::ranges::none_of(m_nodes, [](const auto& node) {
@@ -1826,18 +1827,34 @@ private:
         for (const auto& node : m_nodes) {
             auto count = node.parent_index ? links[*node.parent_index] : initial_links;
             if (const auto& socket = node.definition->model_socket) {
-                const Model* model = nullptr;
-                if (node.parent_index)
-                    for (const auto& attachment :
-                         m_nodes[*node.parent_index].effective().attachments)
-                        if (const auto* value = std::get_if<Model>(&attachment))
-                            model = value;
-                if (!model || !model->playback_catalog ||
-                    !model->playback_catalog->socket_nodes.contains(socket->node) ||
-                    (m_space && *m_space != StageSpace::World3D))
-                    return error("model.socket_parent",
-                                 "A Model Socket requires a World Model on the immediate parent: " +
-                                     address_text(node.address));
+                if (socket->cast) {
+                    const auto entry =
+                        std::ranges::find(m_stage_cast, *socket->cast, &StageCastEntry::id);
+                    const auto valid_parent =
+                        node.parent_index && m_space && *m_space == StageSpace::World3D &&
+                        m_nodes[*node.parent_index].address.composition_instances.empty() &&
+                        entry != m_stage_cast.end() &&
+                        entry->node == m_nodes[*node.parent_index].address.terminal;
+                    if (!valid_parent)
+                        return error("model.socket_cast",
+                                     "A cast Model Socket requires its Stage Cast entry on the "
+                                     "immediate parent anchor: " +
+                                         address_text(node.address));
+                } else {
+                    const Model* model = nullptr;
+                    if (node.parent_index)
+                        for (const auto& attachment :
+                             m_nodes[*node.parent_index].effective().attachments)
+                            if (const auto* value = std::get_if<Model>(&attachment))
+                                model = value;
+                    if (!model || !model->playback_catalog ||
+                        !model->playback_catalog->socket_nodes.contains(socket->node) ||
+                        (m_space && *m_space != StageSpace::World3D))
+                        return error(
+                            "model.socket_parent",
+                            "A Model Socket requires a World Model on the immediate parent: " +
+                                address_text(node.address));
+                }
                 if (++count > max_model_socket_links)
                     return error("model.socket_depth",
                                  "More than " + std::to_string(max_model_socket_links) +
@@ -4875,11 +4892,35 @@ ScopedActorKey stage_cast_actor_key(const StageId& stage, const StageCastEntryId
                 .value()};
 }
 
+StageNodeAddress stage_cast_model_address(const StageId& stage, const StageCastEntryId& cast,
+                                          const StageNodePath& anchor)
+{
+    auto path = anchor;
+    path.push_back(stage_actor_address(stage_cast_actor_key(stage, cast)).terminal.front());
+    return {{}, std::move(path)};
+}
+
 StageNodeAddress stage_cast_model_address(const StageId& stage, const StageCastEntry& cast)
 {
-    auto path = cast.node;
-    path.push_back(stage_actor_address(stage_cast_actor_key(stage, cast.id)).terminal.front());
-    return {{}, std::move(path)};
+    return stage_cast_model_address(stage, cast.id, cast.node);
+}
+
+std::optional<std::uint32_t> resolve_model_socket_node(const Model& model,
+                                                       const ModelSocket& socket)
+{
+    if (!model.playback_catalog)
+        return std::nullopt;
+    const auto& keys =
+        socket.target == ModelSocket::Target::Binding ? model.node_keys : model.humanoid_bone_keys;
+    const auto found = keys.find(socket.key);
+    if (found == keys.end())
+        return std::nullopt;
+    const auto ancestry = model_tracking_ancestry(*model.playback_catalog, found->second);
+    if (!ancestry || std::ranges::any_of(*ancestry, [&](auto index) {
+            return model.playback_catalog->blocked_tracking_nodes.contains(index);
+        }))
+        return std::nullopt;
+    return found->second;
 }
 
 const StageCastEntry* find_stage_cast_model_target(const SpatialDefinitions& spatial,
@@ -7216,72 +7257,146 @@ static Result<std::vector<EvaluatedStageNode>, Diagnostics> evaluate_stage_layer
     const StageTransformSamples& motion_additive, const StageTransformSamples& disposable,
     const std::map<StageOccurrenceId, StageControllerSample>& controllers,
     const std::map<StageOccurrenceId, StageInputValues>& inputs,
-    const std::map<StageOccurrenceId, Vec3>& offsets, const ModelSocketSource& sockets = {})
+    const std::map<StageOccurrenceId, Vec3>& offsets, const ModelSocketSource& sockets = {},
+    const std::map<StageOccurrenceId, bool>* visibility = nullptr)
 {
     std::map<StageOccurrenceId, Mat4> world;
+    std::map<StageOccurrenceId, std::optional<StageOccurrenceId>> owners;
     std::set<StageOccurrenceId> unresolved;
     std::vector<EvaluatedStageNode> evaluated;
     const TransformOverride empty;
+    const auto eval_node_world =
+        [&](const MountedStageNode& target,
+            const Mat4& parent_world) -> Result<EvaluatedTransform, Diagnostics> {
+        const auto d = desired.find(target.key);
+        const auto f = finite_operations.find(target.occurrence);
+        const auto t = disposable.find(target.occurrence);
+        const auto r = motion_replace.find(target.occurrence);
+        const auto a = motion_additive.find(target.occurrence);
+        const auto c = controllers.find(target.occurrence);
+        auto transform = evaluate_transform(
+            committed_transform(target, d == desired.end() ? empty : d->second, inputs, offsets),
+            empty, r == motion_replace.end() ? empty : r->second,
+            f == finite_operations.end() ? empty : f->second,
+            a == motion_additive.end() ? empty : a->second,
+            t == disposable.end() ? empty : t->second,
+            c == controllers.end() ? empty : c->second.transform, parent_world);
+        if (!transform)
+            return fail<EvaluatedTransform>("spatial.invalid_transform",
+                                            "Invalid evaluated Stage Node transform");
+        return Result<EvaluatedTransform, Diagnostics>::success(*transform);
+    };
     for (const auto& node : stage.nodes) {
-        const auto d = desired.find(node.key);
-        const auto f = finite_operations.find(node.occurrence);
-        const auto t = disposable.find(node.occurrence);
-        const auto r = motion_replace.find(node.occurrence);
-        const auto a = motion_additive.find(node.occurrence);
-        const auto c = controllers.find(node.occurrence);
         const Mat4* parent = &identity_matrix;
+        std::optional<StageOccurrenceId> socket_owner;
         if (node.parent) {
             const auto p = world.find(*node.parent);
             if (p == world.end())
                 return fail<std::vector<EvaluatedStageNode>>("spatial.missing_parent",
                                                              "Missing evaluated parent");
             parent = &p->second;
+            if (const auto o = owners.find(*node.parent); o != owners.end())
+                socket_owner = o->second;
         }
         bool socket_unresolved =
             node.follows_model && node.parent && unresolved.contains(*node.parent);
         Mat4 socket_world;
         std::optional<Mat4> socket_joint;
         if (node.model_socket && !socket_unresolved) {
-            const auto owner =
-                std::ranges::find(stage.nodes, *node.parent, &MountedStageNode::occurrence);
+            const MountedStageNode* owner = nullptr;
+            Mat4 owner_world = *parent;
+            const Model* owner_model = nullptr;
+            if (node.model_socket->cast) {
+                if (node.parent) {
+                    const auto anchor =
+                        std::ranges::find(stage.nodes, *node.parent, &MountedStageNode::occurrence);
+                    if (anchor != stage.nodes.end() &&
+                        anchor->key.address.composition_instances.empty()) {
+                        const auto actor_address = stage_cast_model_address(
+                            stage.stage, *node.model_socket->cast, anchor->key.address.terminal);
+                        const auto found = std::ranges::find_if(stage.nodes, [&](const auto& c) {
+                            return c.parent == node.parent && c.key.address == actor_address;
+                        });
+                        if (found != stage.nodes.end()) {
+                            const bool actor_visible =
+                                visibility && visibility->contains(found->occurrence)
+                                    ? visibility->at(found->occurrence)
+                                    : found->visible;
+                            for (const auto& attachment : found->attachments)
+                                if (const auto* value = std::get_if<Model>(&attachment))
+                                    owner_model = value;
+                            if (actor_visible && owner_model) {
+                                owner = &*found;
+                                socket_owner = owner->occurrence;
+                                if (const auto existing = world.find(owner->occurrence);
+                                    existing != world.end()) {
+                                    owner_world = existing->second;
+                                } else {
+                                    auto evaluated_owner = eval_node_world(*owner, *parent);
+                                    if (!evaluated_owner)
+                                        return Result<std::vector<EvaluatedStageNode>,
+                                                      Diagnostics>::
+                                            failure(std::move(evaluated_owner).error());
+                                    owner_world = evaluated_owner.value().world;
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (node.parent) {
+                const auto found =
+                    std::ranges::find(stage.nodes, *node.parent, &MountedStageNode::occurrence);
+                if (found != stage.nodes.end()) {
+                    owner = &*found;
+                    socket_owner = owner->occurrence;
+                    for (const auto& attachment : owner->attachments)
+                        if (const auto* value = std::get_if<Model>(&attachment))
+                            owner_model = value;
+                }
+            }
             const ModelSocketPose* pose = nullptr;
-            if (sockets) {
-                auto result = sockets(*owner, *parent);
+            if (owner && owner_model && sockets) {
+                auto result = sockets(*owner, owner_world);
                 if (!result)
                     return Result<std::vector<EvaluatedStageNode>, Diagnostics>::failure(
                         {result.error()});
                 pose = result.value();
             }
-            if (pose) {
-                const auto joint = std::ranges::find(pose->pose.nodes, node.model_socket->node,
-                                                     &PreparedModelNodePose::node);
+            if (pose && owner_model) {
+                const auto target_node =
+                    node.model_socket->cast
+                        ? resolve_model_socket_node(*owner_model, *node.model_socket)
+                        : std::optional{node.model_socket->node};
+                if (!target_node)
+                    return fail<std::vector<EvaluatedStageNode>>(
+                        "model.socket_target",
+                        "Model Socket target is missing or blocked on cast Model: " +
+                            node.model_socket->key);
+                const auto joint =
+                    std::ranges::find(pose->pose.nodes, *target_node, &PreparedModelNodePose::node);
                 if (joint == pose->pose.nodes.end())
                     return fail<std::vector<EvaluatedStageNode>>(
                         "model.socket_target",
                         "Model Socket target is outside the evaluated Model: " +
                             node.model_socket->key);
                 socket_joint = joint->world;
-                socket_world = multiply(*parent, joint->world);
+                socket_world = multiply(owner_world, joint->world);
                 parent = &socket_world;
             } else
                 socket_unresolved = true;
         }
         if (socket_unresolved)
             unresolved.insert(node.occurrence);
-        auto transform = evaluate_transform(
-            committed_transform(node, d == desired.end() ? empty : d->second, inputs, offsets),
-            empty, r == motion_replace.end() ? empty : r->second,
-            f == finite_operations.end() ? empty : f->second,
-            a == motion_additive.end() ? empty : a->second,
-            t == disposable.end() ? empty : t->second,
-            c == controllers.end() ? empty : c->second.transform, *parent);
+        auto transform = eval_node_world(node, *parent);
         if (!transform)
-            return fail<std::vector<EvaluatedStageNode>>("spatial.invalid_transform",
-                                                         "Invalid evaluated Stage Node transform");
-        world.emplace(node.occurrence, transform->world);
-        evaluated.push_back({node.occurrence, *transform});
+            return Result<std::vector<EvaluatedStageNode>, Diagnostics>::failure(
+                std::move(transform).error());
+        world.emplace(node.occurrence, transform.value().world);
+        owners.emplace(node.occurrence, socket_owner);
+        evaluated.push_back({node.occurrence, transform.value()});
         evaluated.back().socket_unresolved = socket_unresolved;
         evaluated.back().socket_joint = socket_joint;
+        evaluated.back().socket_owner = socket_owner;
     }
     return Result<std::vector<EvaluatedStageNode>, Diagnostics>::success(std::move(evaluated));
 }
@@ -7321,7 +7436,7 @@ evaluate_settled_layers(const MountedStage& stage, const StageDesiredState& desi
     const auto layers = [&](const ModelSocketSource& sockets) {
         return evaluate_stage_layers(stage, desired, samples.motion_replace, samples.finite,
                                      samples.motion_additive, disposable, {}, samples.inputs,
-                                     samples.inherited_offset_source, sockets);
+                                     samples.inherited_offset_source, sockets, &samples.visibility);
     };
     if (std::ranges::none_of(stage.nodes, &MountedStageNode::follows_model))
         return layers({});
@@ -7391,10 +7506,10 @@ evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
                 found == poses.end() ? nullptr : &found->second);
         };
     }
-    auto result =
-        evaluate_stage_layers(stage, desired, samples.motion_replace, samples.finite,
-                              samples.motion_additive, samples.disposable, samples.controllers,
-                              samples.inputs, samples.inherited_offset_source, sockets);
+    auto result = evaluate_stage_layers(
+        stage, desired, samples.motion_replace, samples.finite, samples.motion_additive,
+        samples.disposable, samples.controllers, samples.inputs, samples.inherited_offset_source,
+        sockets, &samples.visibility);
     if (!result)
         return result;
     for (std::size_t i = 0; i < stage.nodes.size(); ++i) {
@@ -8002,7 +8117,8 @@ Result<WorldStageOutputFrame, Diagnostics> evaluate_world_output(
         const bool node_visible =
             sampled_visibility(node, samples) &&
             std::ranges::find(output.excluded, node.occurrence) == output.excluded.end();
-        const bool shown = node_visible && (!node.parent || parent->second);
+        const bool shown = node_visible && !evaluated.value()[index].socket_unresolved &&
+                           (!node.parent || parent->second);
         visibility.emplace(node.occurrence, shown);
         if (!shown)
             continue;
@@ -8417,7 +8533,8 @@ Result<WorldStageOutputFrame, Diagnostics> evaluate_world_output(
                        sampled_region_admission(node, *region, samples)) {
                 auto effective = *region;
                 effective.admits_input = true;
-                regions.push_back({node.occurrence, std::move(effective), *world, panel});
+                regions.push_back({node.occurrence, std::move(effective), *world, panel,
+                                   evaluated.value()[index].socket_owner});
             }
         }
         // Resolve after all attachments, independent of attachment order. These

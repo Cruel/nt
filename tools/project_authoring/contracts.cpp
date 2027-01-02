@@ -1884,8 +1884,8 @@ class Validator {
                           "The Audio Listener must be a Node owned by this Stage.");
             }
             const auto visit = [&](const auto& self, const Json& nodes, const std::string& base,
-                                   const bool parent_tilted = false,
-                                   const Json* parent = nullptr) -> void {
+                                   const bool parent_tilted = false, const Json* parent = nullptr,
+                                   const std::vector<std::string>& parent_path = {}) -> void {
                 if (!nodes.is_array())
                     return;
                 const bool world = value->contains("space") && value->at("space") == "world-3d";
@@ -1894,10 +1894,38 @@ class Validator {
                     if (!node.is_object())
                         continue;
                     const auto location = base + "/" + std::to_string(i);
-                    if (node.contains("modelSocket") &&
-                        (canvas || !parent || !parent->contains("model")))
-                        issue(errors, location + "/modelSocket", "semantic." + id,
-                              "A Model Socket requires a World Model on the immediate parent.");
+                    if (node.contains("modelSocket")) {
+                        const auto& socket = node.at("modelSocket");
+                        const bool has_cast = socket.is_object() && socket.contains("cast");
+                        if (has_cast) {
+                            const auto cast_id = socket.at("cast").is_string()
+                                                     ? socket.at("cast").as<std::string>()
+                                                     : std::string{};
+                            bool matched = false;
+                            if (value->contains("cast") && value->at("cast").is_array())
+                                for (const auto& entry : value->at("cast").array_range())
+                                    if (entry.is_object() && entry.contains("id") &&
+                                        entry.at("id").is_string() &&
+                                        entry.at("id").as<std::string>() == cast_id &&
+                                        entry.contains("node") && entry.at("node").is_array()) {
+                                        std::vector<std::string> entry_path;
+                                        for (const auto& seg : entry.at("node").array_range())
+                                            if (seg.is_string())
+                                                entry_path.push_back(seg.as<std::string>());
+                                        if (entry_path == parent_path) {
+                                            matched = true;
+                                            break;
+                                        }
+                                    }
+                            if (canvas || parent_path.empty() || !world || !matched)
+                                issue(errors, location + "/modelSocket/cast", "semantic." + id,
+                                      "A cast Model Socket requires its Stage Cast entry on the "
+                                      "immediate parent anchor of a World3D Stage.");
+                        } else if (canvas || !parent || !parent->contains("model")) {
+                            issue(errors, location + "/modelSocket", "semantic." + id,
+                                  "A Model Socket requires a World Model on the immediate parent.");
+                        }
+                    }
                     namespace registry = stage_node_registry;
                     registry::Counts counts{};
                     for (unsigned j = 0; j < registry::rules.size(); ++j) {
@@ -2328,8 +2356,13 @@ class Validator {
                                   "Only one Stage-owned node may declare an activity contract.");
                         seen = true;
                     }
-                    if (node.contains("children") && node.at("children").is_array())
-                        self(self, node.at("children"), location + "/children", tilted, &node);
+                    if (node.contains("children") && node.at("children").is_array()) {
+                        auto next_path = parent_path;
+                        if (node.contains("id") && node.at("id").is_string())
+                            next_path.push_back(node.at("id").as<std::string>());
+                        self(self, node.at("children"), location + "/children", tilted, &node,
+                             next_path);
+                    }
                 }
             };
             visit(visit, value->at("nodes"), path + "/nodes");

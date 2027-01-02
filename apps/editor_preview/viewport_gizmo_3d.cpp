@@ -92,14 +92,22 @@ std::optional<core::Mat4> authored_parent_world(const core::MountedStage& stage,
                                                 const core::WorldStageOutputFrame& output,
                                                 const core::MountedStageNode& node)
 {
-    const auto socket_joint = [&](core::StageOccurrenceId occurrence) {
-        const auto evaluated = std::ranges::find(output.evaluated_nodes, occurrence,
+    const auto socket_joint = [&](const core::MountedStageNode& current) {
+        const auto evaluated = std::ranges::find(output.evaluated_nodes, current.occurrence,
                                                  &core::EvaluatedStageNode::occurrence);
-        return evaluated != output.evaluated_nodes.end()
-                   ? evaluated->socket_joint.value_or(core::identity_matrix)
-                   : core::identity_matrix;
+        if (evaluated == output.evaluated_nodes.end() || !evaluated->socket_joint)
+            return core::identity_matrix;
+        auto joint = *evaluated->socket_joint;
+        if (evaluated->socket_owner && evaluated->socket_owner != current.parent) {
+            const auto owner = std::ranges::find(output.evaluated_nodes, *evaluated->socket_owner,
+                                                 &core::EvaluatedStageNode::occurrence);
+            if (owner != output.evaluated_nodes.end())
+                if (const auto local = core::local_matrix(owner->transform.local))
+                    joint = core::multiply(*local, joint);
+        }
+        return joint;
     };
-    auto world = socket_joint(node.occurrence);
+    auto world = socket_joint(node);
     auto parent = node.parent;
     std::size_t remaining = stage.nodes.size();
     while (parent) {
@@ -115,7 +123,7 @@ std::optional<core::Mat4> authored_parent_world(const core::MountedStage& stage,
         if (!local)
             return std::nullopt;
         world = core::multiply(*local, world);
-        world = core::multiply(socket_joint(*parent), world);
+        world = core::multiply(socket_joint(*mounted), world);
         parent = mounted->parent;
     }
     return world;

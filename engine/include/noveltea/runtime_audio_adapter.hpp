@@ -523,6 +523,7 @@ private:
     attached_paused(const core::PresentationDesiredAudio& desired) const noexcept;
     [[nodiscard]] std::size_t source_tail_count() const noexcept;
     [[nodiscard]] static bool same_loop(const LoopIntent& left, const LoopIntent& right) noexcept;
+    [[nodiscard]] bool source_suppressed(core::StageOccurrenceId occurrence) const noexcept;
     [[nodiscard]] core::StageAudioLevels attached_levels(const LoopIntent& intent) const;
     [[nodiscard]] std::optional<core::StereoGains> desired_gains(const LoopIntent& intent) const;
     [[nodiscard]] bool desired_folds(const core::PresentationDesiredAudio& desired) const;

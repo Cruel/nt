@@ -1944,6 +1944,191 @@ TEST_CASE("Model Sockets place a pickable subtree in the authoritative Model pos
         REQUIRE_FALSE(aimed);
         CHECK(aimed.error().front().code == "model.socket_target");
     }
+
+    SECTION("cast sockets bind to exact cast identity, apply offset once and suppress cleanly")
+    {
+        const auto stage_id = id<StageId>("world");
+        const auto alice_id = id<StageCastEntryId>("alice");
+        const auto bob_id = id<StageCastEntryId>("bob");
+        const auto hero_id = id<CharacterId>("hero");
+        auto anchor = node("anchor");
+        anchor.transform.position = {1, 2, 0};
+        auto prop = node("prop");
+        prop.model_socket = ModelSocket{ModelSocket::Target::Binding, "hand", 0, alice_id};
+        prop.transform.position = {.5f, 0, 0};
+        auto hit = node("hit");
+        hit.attachments.emplace_back(
+            InputRegion{id<InputRegionId>("grip"), Rect{-.25f, -.25f, .5f, .5f}});
+        hit.attachments.emplace_back(
+            Light{.kind = LightKind::Point, .enabled = true, .color = {1, 1, 1}, .intensity = 2});
+        hit.attachments.emplace_back(
+            Mesh{.primitive = MeshPrimitive::Box, .size = {.2f, .2f, .2f}});
+        prop.children.push_back(hit);
+        anchor.children.push_back(prop);
+
+        auto camera = node("camera");
+        camera.attachments.emplace_back(Camera{Perspective3D{60, .1f, 100}});
+
+        SpatialDefinitions defs;
+        Stage stage{stage_id,
+                    StageSpace::World3D,
+                    {camera, anchor},
+                    {{address({"camera"}), ViewportOutput{}}}};
+        stage.cast.push_back(StageCastEntry{alice_id, {id<StageNodeId>("anchor")}, hero_id, {}});
+        stage.cast.push_back(StageCastEntry{bob_id, {id<StageNodeId>("anchor")}, hero_id, {}});
+        defs.stages.emplace(stage_id, stage);
+
+        // Wrong anchor, omitted cast on shared anchor, and Composition scope are rejected.
+        auto wrong_anchor = defs;
+        wrong_anchor.stages.at(stage_id).cast[0].node = {id<StageNodeId>("camera")};
+        CHECK(recompose_error(wrong_anchor) == "model.socket_cast");
+        auto omitted_cast = defs;
+        omitted_cast.stages.at(stage_id).nodes[1].children[0].model_socket->cast.reset();
+        CHECK(recompose_error(omitted_cast) == "model.socket_parent");
+
+        // Now project Alice and Bob as runtime siblings appended under anchor (after `prop`).
+        auto build_projected = [&](bool include_alice, bool alice_visible, bool alice_3d,
+                                   const Transform& alice_align, bool include_bob) {
+            SpatialDefinitions projected = defs;
+            auto& children = projected.stages.at(stage_id).nodes[1].children;
+            if (include_alice) {
+                auto alice_node = node(stage_cast_model_address(stage_id, stage.cast[0])
+                                           .terminal.back()
+                                           .text()
+                                           .c_str());
+                alice_node.transform = alice_align;
+                alice_node.visible = alice_visible;
+                if (alice_3d)
+                    alice_node.attachments.emplace_back(rig());
+                children.push_back(std::move(alice_node));
+            }
+            if (include_bob) {
+                auto bob_node = node(stage_cast_model_address(stage_id, stage.cast[1])
+                                         .terminal.back()
+                                         .text()
+                                         .c_str());
+                bob_node.transform.position = {10, 0, 0};
+                bob_node.attachments.emplace_back(rig());
+                children.push_back(std::move(bob_node));
+            }
+            return projected;
+        };
+
+        Transform alice_align;
+        alice_align.position = {2, 0, -5};
+        alice_align.scale = {2, 2, 2};
+        const auto alice_addr = stage_cast_model_address(stage_id, stage.cast[0]);
+        const auto bob_addr = stage_cast_model_address(stage_id, stage.cast[1]);
+
+        StageOccurrences occurrences;
+        REQUIRE(
+            occurrences.recompose(build_projected(true, true, true, alice_align, true), {mounted}));
+        const auto alice_occ_1 = occurrences.resolve({mounted.key, alice_addr})->occurrence;
+        const auto bob_occ = occurrences.resolve({mounted.key, bob_addr})->occurrence;
+        const auto prop_key = StageNodeKey{mounted.key, address({"anchor", "prop"})};
+        const auto prop_occ = occurrences.resolve(prop_key)->occurrence;
+
+        // Retain a desired transform override on the child across suppression/return.
+        StageDesiredState desired;
+        desired[prop_key].position = Vec3{1, 0, 0};
+
+        StageEvaluationSamples samples;
+        samples.model_pose_inputs[alice_occ_1] =
+            std::make_shared<ModelPoseInputs>(ModelPoseInputs{prepared, mesh_bounds, {}, {}});
+        samples.model_pose_inputs[bob_occ] =
+            std::make_shared<ModelPoseInputs>(ModelPoseInputs{prepared, mesh_bounds, {}, {}});
+        // Move Bob's hand far away so attaching to Bob by mistake is obvious.
+        samples.model_motion_replace[bob_occ][1].position = Vec3{99, 0, 0};
+
+        const auto matches = [](const Mat4& a, const Mat4& b) {
+            for (std::size_t i = 0; i < a.size(); ++i)
+                if (std::abs(a[i] - b[i]) > 1e-4f)
+                    return false;
+            return true;
+        };
+
+        auto eval_frame = [&](const StageOccurrences& occ, const StageEvaluationSamples& s) {
+            auto result =
+                evaluate_world_output(occ.snapshot().stages.front(), occ.snapshot().outputs.front(),
+                                      {0, 0, 100, 100}, desired, s);
+            REQUIRE(result);
+            return std::move(result).value();
+        };
+
+        const auto live = eval_frame(occurrences, samples);
+        REQUIRE(live.regions.size() == 1);
+        CHECK(live.regions.front().socket_owner == alice_occ_1);
+        CHECK_FALSE(live.draws.empty());
+        CHECK_FALSE(live.lighting.direct.empty());
+
+        // Profile alignment offset + placement scale must be included exactly once.
+        auto expected_prop = multiply(*local_matrix(anchor.transform), *local_matrix(alice_align));
+        expected_prop = multiply(expected_prop, *local_matrix(joint));
+        Transform prop_local = prop.transform;
+        prop_local.position = Vec3{1, 0, 0}; // desired override
+        expected_prop = multiply(expected_prop, *local_matrix(prop_local));
+        const auto prop_eval =
+            std::ranges::find(live.evaluated_nodes, prop_occ, &EvaluatedStageNode::occurrence);
+        REQUIRE(prop_eval != live.evaluated_nodes.end());
+        CHECK_FALSE(prop_eval->socket_unresolved);
+        CHECK(prop_eval->socket_owner == alice_occ_1);
+        CHECK(matches(prop_eval->transform.world, expected_prop));
+
+        // Absent Alice (even while Bob shares the anchor): suppressed!
+        StageOccurrences absent;
+        REQUIRE(
+            absent.recompose(build_projected(false, false, false, alice_align, true), {mounted}));
+        const auto absent_frame = eval_frame(absent, {});
+        CHECK(absent_frame.regions.empty());
+        CHECK(absent_frame.draws.empty());
+        CHECK(absent_frame.lighting.direct.empty());
+        const auto absent_hit = std::ranges::find(
+            absent_frame.evaluated_nodes,
+            absent.resolve({mounted.key, address({"anchor", "prop", "hit"})})->occurrence,
+            &EvaluatedStageNode::occurrence);
+        REQUIRE(absent_hit != absent_frame.evaluated_nodes.end());
+        CHECK(absent_hit->socket_unresolved);
+
+        // Hidden Alice: suppressed!
+        StageOccurrences hidden;
+        REQUIRE(hidden.recompose(build_projected(true, false, true, alice_align, true), {mounted}));
+        StageEvaluationSamples hidden_samples;
+        const auto hidden_alice = hidden.resolve({mounted.key, alice_addr})->occurrence;
+        hidden_samples.model_pose_inputs[hidden_alice] =
+            std::make_shared<ModelPoseInputs>(ModelPoseInputs{prepared, mesh_bounds, {}, {}});
+        const auto hidden_frame = eval_frame(hidden, hidden_samples);
+        CHECK(hidden_frame.regions.empty());
+        CHECK(hidden_frame.draws.empty());
+        CHECK(hidden_frame.lighting.direct.empty());
+
+        // 2D Alice (no Model attachment): suppressed!
+        StageOccurrences two_d;
+        REQUIRE(two_d.recompose(build_projected(true, true, false, alice_align, true), {mounted}));
+        const auto two_d_frame = eval_frame(two_d, {});
+        CHECK(two_d_frame.regions.empty());
+        CHECK(two_d_frame.draws.empty());
+        CHECK(two_d_frame.lighting.direct.empty());
+
+        // Return after suppression: new Alice occurrence ID, desired state retained!
+        StageOccurrences returned;
+        REQUIRE(
+            returned.recompose(build_projected(false, false, false, alice_align, true), {mounted}));
+        REQUIRE(
+            returned.recompose(build_projected(true, true, true, alice_align, true), {mounted}));
+        const auto alice_occ_2 = returned.resolve({mounted.key, alice_addr})->occurrence;
+        CHECK(alice_occ_2 != alice_occ_1);
+        StageEvaluationSamples return_samples;
+        return_samples.model_pose_inputs[alice_occ_2] =
+            std::make_shared<ModelPoseInputs>(ModelPoseInputs{prepared, mesh_bounds, {}, {}});
+        const auto return_frame = eval_frame(returned, return_samples);
+        REQUIRE(return_frame.regions.size() == 1);
+        CHECK(return_frame.regions.front().socket_owner == alice_occ_2);
+        const auto returned_prop =
+            std::ranges::find(return_frame.evaluated_nodes, returned.resolve(prop_key)->occurrence,
+                              &EvaluatedStageNode::occurrence);
+        REQUIRE(returned_prop != return_frame.evaluated_nodes.end());
+        CHECK(matches(returned_prop->transform.world, expected_prop));
+    }
 }
 
 TEST_CASE("Stage 5 spring sampling modifies draws but never tracked picking", "[vrm][model-ozz]")

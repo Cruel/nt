@@ -1405,12 +1405,18 @@
     },
     "modelSocket": {
       "label": "Attach to Model Node",
+      "owner": "Model owner",
+      "parentModel": "Parent Model",
+      "castEntry": "Cast: {{id}} ({{character}}, {{profile}})",
+      "castEntry2D": "Cast: {{id}} ({{character}}, {{profile}} — 2D, suppressed)",
       "none": "None",
       "bone": "Bone: {{bone}}",
       "noBindings": "Add a Node binding to the Model Asset to attach this Node.",
+      "suppressed2D": "Cast entry {{id}} uses 2D profile {{profile}}. This socket stays suppressed until it uses a 3D Model.",
       "issue": {
         "parent": "A Model Socket requires a Model on the immediate parent.",
-        "target": "The parent Model has no Node binding or bone named {{target}}."
+        "cast": "Cast entry {{target}} is not anchored on the immediate parent of this World3D Stage.",
+        "target": "The target Model has no Node binding or bone named {{target}}."
       }
     }
   },
@@ -1472,7 +1478,8 @@
       "controller": "Controller script attached",
       "inputRegions_one": "{{count}} input region",
       "inputRegions_other": "{{count}} input regions",
-      "modelSocket": "Follows {{target}}"
+      "modelSocket": "Follows {{target}}",
+      "modelSocketSuppressed": "Follows {{target}} (suppressed)"
     },
     "context": {
       "addChild": "Add Child",

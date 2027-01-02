@@ -2035,6 +2035,91 @@ private:
                     error("compiled_project.unresolved_nested_reference",
                           "Stage cast idle is absent from its Character.", cast_path + "/idleId");
             }
+            const auto check_cast_socket_profile = [&](const CharacterDefinition& definition,
+                                                       const StageCastEntry& cast,
+                                                       const ModelSocket& socket,
+                                                       const std::string& socket_path,
+                                                       const std::string& profile_context) {
+                const auto profile_id = cast.profile_id.value_or(definition.defaults.profile_id);
+                const auto profile = std::ranges::find(definition.profiles, profile_id,
+                                                       &CharacterPresentationProfile::id);
+                if (profile == definition.profiles.end() || !profile->model)
+                    return;
+                const auto& header = *profile->model;
+                const auto* resource = asset(header.asset);
+                if (!resource || resource->kind != AssetKind::Model || !resource->model_spawn)
+                    return;
+                auto selected = select_spawn_model(
+                    *resource->model_spawn,
+                    header.scene ? std::optional<std::string_view>{*header.scene} : std::nullopt,
+                    header.roots, {}, {}, {});
+                if (!selected || !selected.value().playback_catalog)
+                    return;
+                auto model = std::move(selected).value();
+                if (!apply_character_model_humanoid_profile(model, header))
+                    return;
+                auto& catalog = *model.playback_catalog;
+                const auto block_clip = [&](const std::string& key,
+                                            const std::optional<AssetId>& library) {
+                    const auto index = model.resolve_clip(key, library);
+                    const auto* clip = index ? model.clip_definition(*index, library) : nullptr;
+                    if (clip)
+                        for (const auto channel : clip->channels)
+                            catalog.blocked_tracking_nodes.insert(channel.node);
+                };
+                for (const auto& candidate : profile->poses)
+                    if (candidate.model && candidate.model->clip)
+                        block_clip(*candidate.model->clip, candidate.model->clip_asset);
+                for (const auto& candidate : definition.idles)
+                    for (const auto& mapping : candidate.profiles)
+                        if (mapping.profile_id == profile->id)
+                            block_clip(mapping.clip.clip, mapping.clip.clip_asset);
+                for (const auto& candidate : definition.expressions)
+                    for (const auto& axis : candidate.profiles)
+                        if (axis.profile_id == profile->id && axis.model && axis.model->clip)
+                            block_clip(*axis.model->clip, axis.model->clip_asset);
+                for (const auto& gesture : definition.gestures)
+                    for (const auto& mapping : gesture.profiles)
+                        if (mapping.profile_id == profile->id && mapping.model_clip)
+                            block_clip(mapping.model_clip->clip, mapping.model_clip->clip_asset);
+                if (!resolve_model_socket_node(model, socket))
+                    error("model.socket_target",
+                          "Cast Model Socket target '" + socket.key +
+                              "' is missing or has blocked tracking ancestry in 3D profile '" +
+                              profile->id.text() + "'" + profile_context + ".",
+                          socket_path);
+            };
+            const auto walk_cast_sockets = [&](const auto& self, const std::vector<StageNode>& list,
+                                               const StageNodePath& parent_path,
+                                               const std::string& base) -> void {
+                for (std::size_t i = 0; i < list.size(); ++i) {
+                    const auto& node = list[i];
+                    const auto node_path = item(base, i);
+                    if (node.model_socket && node.model_socket->cast) {
+                        const auto socket_path = node_path + "/modelSocket";
+                        const auto cast = std::ranges::find(
+                            entry.second.cast, *node.model_socket->cast, &StageCastEntry::id);
+                        if (entry.second.space != StageSpace::World3D)
+                            error("model.socket_parent",
+                                  "A cast Model Socket requires a World3D Stage.",
+                                  socket_path + "/cast");
+                        else if (parent_path.empty() || cast == entry.second.cast.end() ||
+                                 cast->node != parent_path)
+                            error("model.socket_cast",
+                                  "A cast Model Socket requires its Stage Cast entry on the "
+                                  "immediate parent anchor.",
+                                  socket_path + "/cast");
+                        else if (const auto character = m_characters.find(cast->character);
+                                 character != m_characters.end())
+                            check_cast_socket_profile(m_input.characters[character->second], *cast,
+                                                      *node.model_socket, socket_path, "");
+                    }
+                    auto next = parent_path;
+                    next.push_back(node.id);
+                    self(self, node.children, next, node_path + "/children");
+                }
+            };
+            walk_cast_sockets(walk_cast_sockets, entry.second.nodes, {}, path + "/nodes");
         }
         index = 0;
         for (const auto& entry : m_input.spatial->compositions) {
@@ -2043,6 +2128,19 @@ private:
                 check_motion_assets(entry.second.motion_tracks[i], item(path + "/motionTracks", i));
             nodes(nodes, entry.second.nodes, path + "/nodes", 0);
             property_inputs(property_inputs, entry.second.nodes, path + "/nodes", true);
+            const auto reject_cast_sockets = [&](const auto& self,
+                                                 const std::vector<StageNode>& list,
+                                                 const std::string& base) -> void {
+                for (std::size_t i = 0; i < list.size(); ++i) {
+                    const auto node_path = item(base, i);
+                    if (list[i].model_socket && list[i].model_socket->cast)
+                        error("model.socket_cast",
+                              "A cast Model Socket cannot be used inside a Composition.",
+                              node_path + "/modelSocket/cast");
+                    self(self, list[i].children, node_path + "/children");
+                }
+            };
+            reject_cast_sockets(reject_cast_sockets, entry.second.nodes, path + "/nodes");
         }
         index = 0;
         for (const auto& [id, track] : m_input.spatial->motion_tracks)

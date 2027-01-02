@@ -53,7 +53,7 @@ import { cn } from '@/lib/utils';
 import { CANVAS_DROP_MIME, isCanvasDropRecord } from '../../../shared/preview-protocol';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import type { StageData, StageNodeData } from '../../../shared/project-schema/authoring-spatial';
-import { modelSocketIssue } from './model-socket';
+import { modelSocketIssue, modelSocketSuppressed2D } from './model-socket';
 import { isOutputCameraAncestor } from './spatial-record-editing';
 import {
   buildPresetStageNode,
@@ -95,6 +95,7 @@ interface TreeNodeEntry {
   compositionId?: string;
   isCompositionMount: boolean;
   socketIssue: ReturnType<typeof modelSocketIssue>;
+  socketSuppressed2D: boolean;
   siblingIndex: number;
   siblingCount: number;
   children: TreeNodeEntry[];
@@ -126,6 +127,7 @@ function buildSceneTreeEntries(
   depth = 0,
   compositionStack: string[] = [],
   parent?: StageNodeData,
+  stage?: StageData | null,
 ): TreeNodeEntry[] {
   const compositionId = compositionStack.at(-1);
   return nodes.map((node, index) => {
@@ -137,6 +139,7 @@ function buildSceneTreeEntries(
       depth + 1,
       compositionStack,
       node,
+      stage,
     );
     const mountId = node.composition?.$ref.id;
     let mountedChildren: TreeNodeEntry[] = [];
@@ -159,7 +162,10 @@ function buildSceneTreeEntries(
       depth,
       compositionId,
       isCompositionMount: Boolean(mountId && mountedChildren.length > 0),
-      socketIssue: modelSocketIssue(node, parent, project),
+      socketIssue: modelSocketIssue(node, parent, project, compositionId ? null : stage, parentPath),
+      socketSuppressed2D: compositionId
+        ? false
+        : modelSocketSuppressed2D(node, project, stage, parentPath),
       siblingIndex: index,
       siblingCount: nodes.length,
       children: [...authoredChildren, ...mountedChildren],
@@ -280,7 +286,10 @@ export function StageSceneTree({
   const isComposition = collection === 'compositions';
   const selectedKey = selectedKeys.at(-1);
 
-  const treeEntries = useMemo(() => buildSceneTreeEntries(nodes, project), [nodes, project]);
+  const treeEntries = useMemo(
+    () => buildSceneTreeEntries(nodes, project, [], 0, [], undefined, stage),
+    [nodes, project, stage],
+  );
 
   const flatEntries = useMemo(() => {
     const out: TreeNodeEntry[] = [];
@@ -736,13 +745,18 @@ export function StageSceneTree({
     Boolean(dragSourcePathRef.current) ||
     Array.from(event.dataTransfer.types ?? []).includes(STAGE_TREE_NODE_MIME);
 
-  const socketLabel = ({ node, socketIssue }: TreeNodeEntry) => {
+  const socketLabel = ({ node, socketIssue, socketSuppressed2D }: TreeNodeEntry) => {
     const socket = node.modelSocket;
     if (!socket) return undefined;
     const target = 'bone' in socket ? socket.bone : socket.binding;
-    return socketIssue
-      ? t(`stageInspector.modelSocket.issue.${socketIssue}`, { target })
-      : t('stageTree.badge.modelSocket', { target });
+    const qualified = socket.cast !== undefined ? `${socket.cast}.${target}` : target;
+    if (socketIssue)
+      return t(`stageInspector.modelSocket.issue.${socketIssue}`, {
+        target: socketIssue === 'cast' ? (socket.cast ?? target) : target,
+      });
+    if (socketSuppressed2D)
+      return t('stageTree.badge.modelSocketSuppressed', { target: qualified });
+    return t('stageTree.badge.modelSocket', { target: qualified });
   };
 
   const renderEntry = (entry: TreeNodeEntry) => {
@@ -973,7 +987,9 @@ export function StageSceneTree({
                   'inline-flex items-center rounded px-1 py-0.5 text-[10px]',
                   entry.socketIssue
                     ? 'bg-destructive/15 text-destructive'
-                    : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
+                    : entry.socketSuppressed2D
+                      ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                      : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
                 )}
                 title={socketLabel(entry)}
                 aria-label={socketLabel(entry)}

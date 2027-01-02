@@ -1057,7 +1057,8 @@ using RoomAuthoringTarget =
     std::variant<RoomPlacementId, RoomAnchorId, RoomInteractableEntryId, RoomPropId,
                  RoomCastEntryId, RoomEnvironmentId, RoomOverlayId, HotspotId>;
 
-// Places a Stage Node in the frame of one Node of its immediate parent's Model.
+// Places a Stage Node in the frame of one Node of its immediate parent's Model, or of an exact
+// Stage Cast entry anchored on that parent.
 struct ModelSocket {
     enum class Target : std::uint8_t {
         Binding,
@@ -1065,8 +1066,10 @@ struct ModelSocket {
     };
     Target target = Target::Binding;
     std::string key;
-    // Resolved from `key` against the parent Model.
+    // Resolved from `key` against the parent Model; for cast sockets, resolved per realized Model.
     std::uint32_t node = 0;
+    // Exact Stage Cast entry on the immediate parent anchor. Absent targets the parent's Model.
+    std::optional<StageCastEntryId> cast = std::nullopt;
     bool operator==(const ModelSocket&) const = default;
 };
 // Most socketed Nodes on one path from a Stage root.
@@ -1228,7 +1231,12 @@ struct StageCastEntry {
 [[nodiscard]] ScopedActorKey stage_cast_actor_key(const StageId& stage,
                                                   const StageCastEntryId& cast);
 [[nodiscard]] StageNodeAddress stage_cast_model_address(const StageId& stage,
+                                                        const StageCastEntryId& cast,
+                                                        const StageNodePath& anchor);
+[[nodiscard]] StageNodeAddress stage_cast_model_address(const StageId& stage,
                                                         const StageCastEntry& cast);
+[[nodiscard]] std::optional<std::uint32_t> resolve_model_socket_node(const Model& model,
+                                                                     const ModelSocket& socket);
 [[nodiscard]] const StageCastEntry* find_stage_cast_model_target(const SpatialDefinitions& spatial,
                                                                  const StageId& stage,
                                                                  const StageNodeAddress& address);
@@ -1465,6 +1473,9 @@ struct EvaluatedStageNode {
     // Joint of this Node's own Model Socket, relative to its parent. It comes between the two world
     // transforms, so code that composes the hierarchy itself must include it.
     std::optional<Mat4> socket_joint = std::nullopt;
+    // Realized Model owner occurrence of the Model Socket governing this Node, used to invalidate
+    // stale pointer captures when a cast Character is replaced under the same anchor.
+    std::optional<StageOccurrenceId> socket_owner = std::nullopt;
 };
 
 struct EvaluatedDirectLight {
@@ -2222,6 +2233,7 @@ struct WorldInputTarget {
     InputRegion region;
     Mat4 world;
     std::optional<Rect> panel_bounds = std::nullopt;
+    std::optional<StageOccurrenceId> socket_owner = std::nullopt;
 };
 
 struct WorldStageOutputFrame {

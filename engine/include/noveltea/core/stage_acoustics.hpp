@@ -42,6 +42,9 @@ struct StageAcousticMount {
     std::optional<AcousticListener> listener = std::nullopt;
     // The Stage names a listener that has no usable pose. The mount stays silent.
     bool listener_unavailable = false;
+    // Parallel to MountedStage::nodes when any node is suppressed (e.g. unresolved Model Socket).
+    // Empty when nothing is suppressed.
+    std::vector<bool> suppressed = {};
 };
 
 // Transport of one audible direct Stage video at one presentation sample. Positions are in the

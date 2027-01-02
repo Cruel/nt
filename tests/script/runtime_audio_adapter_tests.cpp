@@ -688,6 +688,71 @@ TEST_CASE("Stage Controller SFX uses resident leases, independent pause clocks a
     CHECK(adapter.take_terminations().empty());
 }
 
+TEST_CASE("Stage acoustic suppression silences and retires attached sources until return")
+{
+    assets::AssetManager assets;
+    assets.mount("project", std::make_shared<assets::MemoryAssetSource>());
+    auto backend = std::make_unique<FakeAudioBackend>();
+    auto* fake = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(assets));
+    assets.bind_audio_loader(&audio);
+    PublishedAudioAssets published(assets);
+    MutableAudioAssetService resolver;
+    const auto asset = core::AssetId::create("audio-loop").value();
+    resolver.bind(asset, "project:/assets/audio/voice.ogg");
+    RuntimeAudioAdapter adapter(audio, resolver, assets);
+
+    const auto stage_id = core::StageId::create("world").value();
+    const auto slot_id = core::StageMountSlotId::create("main").value();
+    const auto node_id = core::StageNodeId::create("bell").value();
+    const core::StageMountKey mount_key{
+        core::CurrentRoomPresentationOwner{core::RoomVisitInstanceId::from_number(1),
+                                           core::RoomId::create("start").value()},
+        slot_id};
+    const auto occurrence = core::StageOccurrenceId::from_number(77);
+    auto snapshot = std::make_shared<core::StageSnapshot>();
+    core::MountedStage stage(mount_key, stage_id, core::StageSpace::World3D);
+    core::MountedStageNode bell{
+        {mount_key, {{}, {node_id}}},
+        core::AuthoredStageNodeId{stage_id, {node_id}},
+        occurrence,
+        std::nullopt,
+        core::Transform{},
+        core::CanvasPlacement{},
+        {core::AudioSource{.asset = asset,
+                           .playback = core::AudioSourcePlayback::Loop,
+                           .purpose = core::compiled::AudioPurpose::Ambience,
+                           .playing = true}},
+        true};
+    stage.nodes.push_back(std::move(bell));
+    snapshot->stages.push_back(std::move(stage));
+
+    REQUIRE(adapter.prepare_desired({}, {}, false, {}, false, snapshot.get()));
+    REQUIRE(adapter.commit_prepared_desired());
+    REQUIRE(fake->active_voice_count() == 1);
+
+    core::StageAcousticMount mount{.key = mount_key,
+                                   .logical = {core::Transform{}},
+                                   .final = {core::Transform{}},
+                                   .levels = {{occurrence, {{1.f, 1.f}, {1.f, 1.f}}}},
+                                   .suppressed = {true}};
+    mount.listener =
+        core::AcousticListener{{}, core::Perspective3D{60, .1f, 100}, {0, 0, 100, 100}};
+    adapter.present_acoustics(core::StageAcousticFrame{snapshot, {100, 100}, {}, {mount}},
+                              core::RoomId::create("start").value());
+    CHECK(fake->paused_voices.at(1));
+    CHECK(fake->stereo_gains.at(1).left == Catch::Approx(0));
+    CHECK(fake->stereo_gains.at(1).right == Catch::Approx(0));
+
+    // When unsuppressed, the retained loop unpauses and resumes output.
+    mount.suppressed.clear();
+    adapter.present_acoustics(core::StageAcousticFrame{snapshot, {100, 100}, {}, {mount}},
+                              core::RoomId::create("start").value());
+    CHECK_FALSE(fake->paused_voices.at(1));
+    adapter.reset();
+}
+
 TEST_CASE("Detached Controller SFX cannot steal gameplay voices and freezes both clocks")
 {
     assets::AssetManager assets;

@@ -54,8 +54,11 @@ private:
         bool touch;
         bool primary;
         bool canceled = false;
+        std::optional<core::StageOccurrenceId> socket_owner = std::nullopt;
     };
     [[nodiscard]] std::optional<Selection> pick(Vec2 point) const;
+    [[nodiscard]] std::optional<core::StageOccurrenceId>
+    target_socket_owner(const Selection& selection, bool& present) const;
     [[nodiscard]] const core::PresentationHotspot* semantic(const Selection& selection) const;
     [[nodiscard]] std::optional<Rect> owner_bounds(const Selection& selection) const;
     void refresh_hover();

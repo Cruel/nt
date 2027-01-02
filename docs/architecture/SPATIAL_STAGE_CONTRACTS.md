@@ -105,18 +105,27 @@ fields.
 
 ### Model Sockets
 
-`modelSocket` on a World Node places it in the frame of one Node of its immediate parent's Model. It
-names `{binding}`, a Node binding of the Model Asset, or `{bone}`, a canonical Humanoid Rig bone. Plain
-glTF names and indices are rejected, because a reimport can move them.
+`modelSocket` on a World Node places it in the frame of one Node of its immediate parent's Model, or of
+an exact Stage Cast entry anchored on that parent. It names `{binding}`, a Node binding of the Model
+Asset, or `{bone}`, a canonical Humanoid Rig bone, and optionally `{cast}`, the `StageCastEntry` ID in
+the same Stage whose `node` equals the immediate parent path. Ownership is never inferred from a shared
+anchor Node. Plain glTF names and indices are rejected, because a reimport can move them.
 
-- World transform: parent world, then the joint relative to the Model, then the Node's own transform with
-  its pivot. Inverse binds play no part. Reflection and shear pass through.
+- World transform: parent world, then (for cast sockets) the realized cast actor transform including
+  its profile alignment offset and placement scale once, then the joint relative to the Model, then the
+  Node's own transform with its pivot. Inverse binds play no part. Reflection and shear pass through.
 - The joint is the [authoritative pose](../rendering/MODELS.md#pose-layers). Drawing, picking, Controller
   queries, Colliders and Drop Surfaces all use it. Controller bones, smoothing and springs do not move it.
 - `evaluate_stage()` with samples resolves sockets from parent to child and reuses one pose per Model in
-  that call. Code that multiplies the hierarchy itself must include `EvaluatedStageNode::socket_joint`.
-- Without pose inputs a socketed subtree is `socket_unresolved`. It can request resources but takes no
-  input.
+  that call. Code that multiplies the hierarchy itself must include `EvaluatedStageNode::socket_joint`
+  (and for cast sockets, the `EvaluatedStageNode::socket_owner` actor's local transform before it).
+- Without pose inputs, or while a cast occurrence is absent, hidden or using a 2D profile, a socketed
+  subtree is `socket_unresolved`. Realization, lights, spatial targeting, audio playback and listener
+  election are suppressed, and stale pointer captures are canceled rather than transferred to a
+  replacement occurrence. Child desired state is retained and disposable resources are recreated on return.
+- A cast socket is validated against every reachable 3D profile of the cast Character (including its
+  poses, idles, expressions and gestures clip-tracking blocks). Cast sockets are forbidden inside
+  Compositions and Canvas2D Stages.
 - At most eight sockets lie on one path, counting parents of a spawned subtree.
 - Gaze, IK and `lookAt` cannot target a Node that follows a socket, or an output Camera that does. Models
   are solved first. Commands and Load reject such a target.

@@ -3763,7 +3763,7 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
     const auto check_sockets = [&](const Json& owner, const Json& model, const std::string& path) {
         for (const auto& child : array(owner, "children").array_range()) {
             const auto* socket = json_access::member(child, "modelSocket");
-            if (!socket)
+            if (!socket || socket->contains("cast"))
                 continue;
             const bool bone = socket->contains("bone");
             const auto key = string(*socket, bone ? "bone" : "binding");
@@ -4053,6 +4053,94 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
             const auto path = source_path + "/nodes/@" + escape(string(node, "id"));
             node = lower_node(lower_node, std::move(node), path);
         }
+        const auto check_cast_sockets = [&](const auto& self, const Json& list,
+                                            const std::vector<std::string>& parent_path,
+                                            const std::string& base) -> void {
+            for (const auto& node : list.array_range()) {
+                const auto node_path = base + "/@" + escape(string(node, "id"));
+                if (const auto* socket = json_access::member(node, "modelSocket");
+                    socket && socket->contains("cast")) {
+                    const auto socket_path = node_path + "/modelSocket";
+                    const auto cast_id = string(*socket, "cast");
+                    if (optional(lowered, "space") != "world-3d")
+                        throw NativeCompileDiagnostic(
+                            socket_path + "/cast", "model.socket_parent",
+                            "A cast Model Socket requires a World3D Stage.");
+                    const Json* matched_cast = nullptr;
+                    if (lowered.contains("cast"))
+                        for (const auto& entry : lowered["cast"].array_range())
+                            if (string(entry, "id") == cast_id) {
+                                matched_cast = &entry;
+                                break;
+                            }
+                    std::vector<std::string> entry_path;
+                    if (matched_cast)
+                        for (const auto& seg : array(*matched_cast, "node").array_range())
+                            entry_path.push_back(seg.as<std::string>());
+                    if (!matched_cast || parent_path.empty() || entry_path != parent_path)
+                        throw NativeCompileDiagnostic(
+                            socket_path + "/cast", "model.socket_cast",
+                            "A cast Model Socket requires its Stage Cast entry on the immediate "
+                            "parent anchor.");
+                    const auto char_id = matched_cast->at("character").at("id").as<std::string>();
+                    const auto& characters = object(project, "characters");
+                    if (const auto* char_record = json_access::member(characters, char_id)) {
+                        const auto& char_data = char_record->at("data");
+                        const auto profile_id = matched_cast->contains("profileId")
+                                                    ? string(*matched_cast, "profileId")
+                                                    : string(char_data.at("defaults"), "profileId");
+                        for (const auto& prof : array(char_data, "profiles").array_range()) {
+                            if (string(prof, "id") != profile_id ||
+                                json_access::value_or(prof, "kind", std::string("layered-2d")) !=
+                                    "model-3d")
+                                continue;
+                            const bool bone = socket->contains("bone");
+                            const auto key = string(*socket, bone ? "bone" : "binding");
+                            const auto asset =
+                                prof.at("asset").at("$ref").at("id").as<std::string>();
+                            const auto& data = object(project, "assets").at(asset).at("data");
+                            if (!bone) {
+                                const bool bound = std::ranges::any_of(
+                                    array(data, "modelBindings").array_range(),
+                                    [&](const auto& binding) {
+                                        return string(binding, "bindingKey") == key &&
+                                               string(binding, "kind") == "node";
+                                    });
+                                if (!bound)
+                                    throw NativeCompileDiagnostic(
+                                        socket_path + "/binding", "model.socket_target",
+                                        "Model '" + asset + "' has no selected Node binding '" +
+                                            key + "'.");
+                            }
+                            if (lower_model) {
+                                Json model_ref = Json::object({{"asset", prof.at("asset")}});
+                                if (prof.contains("scene"))
+                                    model_ref["scene"] = prof.at("scene");
+                                if (prof.contains("roots"))
+                                    model_ref["roots"] = prof.at("roots");
+                                const auto lowered_model = lower_model(model_ref, socket_path);
+                                const auto* indices = json_access::member(
+                                    lowered_model, bone ? "humanoidBoneKeys" : "nodeKeys");
+                                if (!indices || !indices->contains(key))
+                                    throw NativeCompileDiagnostic(
+                                        socket_path + (bone ? "/bone" : "/binding"),
+                                        "model.socket_target",
+                                        bone ? "Model '" + asset +
+                                                   "' has no selected humanoid bone '" + key + "'."
+                                             : "Model '" + asset +
+                                                   "' has no selected Node binding '" + key + "'.");
+                            }
+                        }
+                    }
+                }
+                if (node.contains("children")) {
+                    auto next_path = parent_path;
+                    next_path.push_back(string(node, "id"));
+                    self(self, node.at("children"), next_path, node_path + "/children");
+                }
+            }
+        };
+        check_cast_sockets(check_cast_sockets, lowered["nodes"], {}, source_path + "/nodes");
         return lowered;
     };
     Json result = Json::object();

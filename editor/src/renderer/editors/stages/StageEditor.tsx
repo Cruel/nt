@@ -133,6 +133,7 @@ import { StageTextInspector } from './StageTextInspector';
 import { StageAttachmentInspector } from './StageAttachmentInspector';
 import { StageModelInspector } from './StageModelInspector';
 import { StageModelSocketField } from './inspector/StageModelSocketField';
+import { castEntriesAtPath } from './model-socket';
 import { StageControllerInspector } from './StageControllerInspector';
 import { StageColliderInspector } from './inspector/StageColliderInspector';
 import { StageReactiveDriverInspector } from './StageReactiveDriverInspector';
@@ -2223,12 +2224,21 @@ export function StageEditor({
                     }
                   />
 
-                  {project && space === 'world-3d' && (parentNode?.model || node.modelSocket) && (
+                  {project &&
+                    space === 'world-3d' &&
+                    (parentNode?.model ||
+                      castEntriesAtPath(
+                        stage.data.kind === 'stage' ? stage.data : undefined,
+                        nodePath.slice(0, -1),
+                      ).length > 0 ||
+                      node.modelSocket) && (
                     <StageModelSocketField
                       key={`socket:${selection.key}`}
                       node={node}
                       parent={parentNode}
                       project={project}
+                      stage={stage.data.kind === 'stage' ? stage.data : undefined}
+                      parentPath={nodePath.slice(0, -1)}
                       disabled={nodeReadOnly}
                       onCommit={(modelSocket) =>
                         applyNodePatch(

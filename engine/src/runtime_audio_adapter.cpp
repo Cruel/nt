@@ -1548,6 +1548,14 @@ void RuntimeAudioAdapter::service_sources()
         }
         if (slot.outgoing)
             continue;
+        if (slot.intent.attached && source_suppressed(*slot.intent.attached)) {
+            slot.requested = false;
+            slot.delay.reset();
+            retire_source_voice(slot);
+            continue;
+        }
+        if (interval && !slot.voice && !slot.delay)
+            schedule_source(slot);
         const bool due =
             interval ? slot.delay && *slot.delay <= std::chrono::microseconds{0} : slot.requested;
         if (!due || slot.tail || slot.locale_request ||
@@ -1700,6 +1708,27 @@ bool RuntimeAudioAdapter::same_loop(const LoopIntent& left, const LoopIntent& ri
            (left.attached || desired_key_equal(left.desired, right.desired));
 }
 
+bool RuntimeAudioAdapter::source_suppressed(core::StageOccurrenceId occurrence) const noexcept
+{
+    if (!m_acoustics.snapshot)
+        return false;
+    for (const auto& mount : m_acoustics.mounts) {
+        if (mount.suppressed.empty())
+            continue;
+        const auto stage =
+            std::ranges::find(m_acoustics.snapshot->stages, mount.key, &core::MountedStage::key);
+        if (stage == m_acoustics.snapshot->stages.end())
+            continue;
+        const auto node =
+            std::ranges::find(stage->nodes, occurrence, &core::MountedStageNode::occurrence);
+        if (node == stage->nodes.end())
+            continue;
+        const auto index = static_cast<std::size_t>(node - stage->nodes.begin());
+        return index < mount.suppressed.size() && mount.suppressed[index];
+    }
+    return false;
+}
+
 core::StageAudioLevels RuntimeAudioAdapter::attached_levels(const LoopIntent& intent) const
 {
     for (const auto& mount : m_acoustics.mounts)
@@ -1713,6 +1742,8 @@ std::optional<core::StereoGains> RuntimeAudioAdapter::desired_gains(const LoopIn
     const auto& desired = intent.desired;
     if (!desired.spatial)
         return std::nullopt;
+    if (intent.attached && source_suppressed(*intent.attached))
+        return core::StereoGains{0, 0};
     // A loop is durable, so it follows whatever occurrence presents its target now.
     auto voice = make_voice(*desired.spatial, desired.purpose, desired.pan);
     evaluate_voice(voice);
@@ -1770,6 +1801,12 @@ void RuntimeAudioAdapter::present_acoustics(core::StageAcousticFrame frame,
             follow_voice(*preparation.spatial);
     release_held_loops();
     for (auto& desired : m_desired) {
+        if (desired.attached && !desired.outgoing && source_suppressed(*desired.attached)) {
+            desired.gains = {0, 0};
+            m_audio.set_track_stereo_gains(desired.track, {0, 0});
+            m_audio.set_track_paused(desired.track, true);
+            continue;
+        }
         const auto gains = desired.outgoing ? std::nullopt : desired_gains(desired);
         if (!gains)
             continue;
@@ -1778,11 +1815,22 @@ void RuntimeAudioAdapter::present_acoustics(core::StageAcousticFrame frame,
             continue;
         }
         desired.gains = *gains;
+        m_audio.set_track_stereo_gains(desired.track, *gains);
         m_audio.set_track_pitch(desired.track, attached_levels(desired).pitch);
+        m_audio.set_track_paused(desired.track, attached_paused(desired.desired));
     }
-    for (auto& slot : m_sources)
-        if (slot.voice && !slot.outgoing)
+    for (auto& slot : m_sources) {
+        if (slot.outgoing)
+            continue;
+        if (slot.intent.attached && source_suppressed(*slot.intent.attached)) {
+            slot.requested = false;
+            slot.delay.reset();
+            retire_source_voice(slot);
+            continue;
+        }
+        if (slot.voice)
             present_source(*slot.voice);
+    }
     present_videos();
     follow_transition(m_acoustics.transition);
     // A Controller may have triggered a source while this frame was prepared.

@@ -543,6 +543,66 @@ it('validates Model Sockets against the parent Model and its ambient clips', () 
   expect(() => parseCompiledProjectWire(wire({ binding: 'hand' }, 'gameplay', [1]))).toThrow();
 });
 
+it('validates cast Model Sockets against the exact Stage Cast entry and immediate parent anchor', () => {
+  const makeWire = (
+    modelSocket: unknown,
+    options?: {
+      space?: 'world-3d' | 'canvas-2d';
+      cast?: unknown[];
+      parentId?: string;
+      inComposition?: boolean;
+    },
+  ) => {
+    const space = options?.space ?? 'world-3d';
+    const cast = options?.cast ?? [
+      {
+        id: 'alice',
+        node: ['anchor'],
+        character: { kind: 'character', id: 'hero' },
+        condition: { kind: 'always' },
+      },
+    ];
+    const node = {
+      id: options?.parentId ?? 'anchor',
+      children: [{ id: 'note', modelSocket }],
+    };
+    return {
+      ...minimalGolden,
+      definitions: {
+        ...minimalGolden.definitions,
+        characters: sceneGolden.definitions.characters,
+      },
+      stages: [
+        {
+          id: 'world',
+          space,
+          cast,
+          nodes: [
+            ...(options?.inComposition ? [] : [node]),
+            { id: 'camera', camera: { projection: space === 'world-3d' ? 'perspective-3d' : 'canvas-2d' } },
+          ],
+        },
+      ],
+      ...(options?.inComposition ? { compositions: [{ id: 'comp', nodes: [node] }] } : {}),
+      roomStageMounts: { start: [] },
+    };
+  };
+  expect(() => parseCompiledProjectWire(makeWire({ binding: 'hand', cast: 'alice' }))).not.toThrow();
+  expect(() => parseCompiledProjectWire(makeWire({ bone: 'rightHand', cast: 'alice' }))).not.toThrow();
+  expect(() => parseCompiledProjectWire(makeWire({ binding: 'hand', cast: 'bob' }))).toThrow();
+  expect(() =>
+    parseCompiledProjectWire(makeWire({ binding: 'hand', cast: 'alice' }, { parentId: 'other' })),
+  ).toThrow();
+  expect(() =>
+    parseCompiledProjectWire(makeWire({ binding: 'hand', cast: 'alice' }, { space: 'canvas-2d' })),
+  ).toThrow();
+  expect(() =>
+    parseCompiledProjectWire(makeWire({ binding: 'hand', cast: 'alice' }, { inComposition: true })),
+  ).toThrow();
+  // Never infers cast ownership when `cast` is omitted on a shared anchor without a Model.
+  expect(() => parseCompiledProjectWire(makeWire({ binding: 'hand' }))).toThrow();
+});
+
 nativeIt('invalidates the Save Contract when a Model structural fingerprint changes', () => {
   const wire = (structureHash: string) =>
     parseCompiledProjectWire({

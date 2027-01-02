@@ -4299,7 +4299,9 @@ const stageNodeWireSchema: z.ZodType<StageNodeWire> = z.lazy(() =>
           const tracked = [node.inputRegion, ...(node.inputRegions ?? [])].filter(
             (region) => region?.modelNode !== undefined,
           );
-          const sockets = (node.children ?? []).flatMap((child) => child.modelSocket ?? []);
+          const sockets = (node.children ?? []).flatMap((child) =>
+            child.modelSocket && child.modelSocket.cast === undefined ? [child.modelSocket] : [],
+          );
           if (tracked.length === 0 && sockets.length === 0) return true;
           const catalog = node.model?.playbackCatalog;
           const keys = node.model?.nodeKeys ?? {};

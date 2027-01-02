@@ -1603,6 +1603,63 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
         REQUIRE_FALSE(rejected);
         CHECK(has_code(rejected.error(), "model.ambient_tracked_region"));
     }
+
+    SECTION("cast Model Sockets require an exact Stage Cast entry on the immediate parent anchor")
+    {
+        auto doc = document;
+        auto& stage = doc["stages"][0];
+        stage["cast"] = noveltea::core::json_access::parse(
+                            R"([{"id":"alice","node":["anchor"],
+                                 "character":{"kind":"character","id":"hero"},
+                                 "condition":{"kind":"always"}}])")
+                            .value();
+        stage["nodes"] = noveltea::core::json_access::parse(
+                             R"([{"id":"anchor","children":[
+                                   {"id":"note","modelSocket":{"binding":"hand","cast":"alice"}}
+                                 ]},
+                                 {"id":"other","children":[]},
+                                 {"id":"cam","camera":{"projection":"perspective-3d"}}])")
+                             .value();
+        stage["outputs"] = noveltea::core::json_access::parse(
+                               R"([{"camera":{"compositionInstances":[],"terminal":["cam"]},
+                                    "target":{"kind":"viewport"}}])")
+                               .value();
+        const auto valid = decode_compiled_project(doc);
+        REQUIRE(valid);
+        const auto& decoded_socket = valid.value()
+                                         .spatial()
+                                         ->stages.at(StageId::create("world").value())
+                                         .nodes[0]
+                                         .children[0]
+                                         .model_socket;
+        REQUIRE(decoded_socket.has_value());
+        CHECK(decoded_socket->cast == StageCastEntryId::create("alice").value());
+
+        // Missing cast entry.
+        auto missing = doc;
+        missing["stages"][0]["nodes"][0]["children"][0]["modelSocket"]["cast"] = "bob";
+        CHECK_FALSE(decode_compiled_project(missing));
+
+        // Wrong anchor parent.
+        auto wrong_parent = doc;
+        wrong_parent["stages"][0]["cast"][0]["node"] =
+            noveltea::core::json_access::parse(R"(["other"])").value();
+        CHECK_FALSE(decode_compiled_project(wrong_parent));
+
+        // Omitted cast on anchor without Model.
+        auto omitted = doc;
+        omitted["stages"][0]["nodes"][0]["children"][0]["modelSocket"].erase("cast");
+        CHECK_FALSE(decode_compiled_project(omitted));
+
+        // Composition scope rejected.
+        auto in_comp = doc;
+        in_comp["compositions"] = noveltea::core::json_access::parse(
+                                      R"([{"id":"c","nodes":[{"id":"anchor","children":[
+                                            {"id":"note","modelSocket":{"binding":"hand","cast":"alice"}}
+                                          ]}]}])")
+                                      .value();
+        CHECK_FALSE(decode_compiled_project(in_comp));
+    }
     SECTION("Tracked regions resolve explicit geometry and reject ambient ancestors")
     {
         raw["model"]["nodeKeys"] = jsoncons::json::object({{"handle", 3}, {"root", 2}});

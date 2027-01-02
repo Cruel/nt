@@ -2556,7 +2556,7 @@ void resolve_model_sockets(Decoder& decoder, StageNode& parent, const std::strin
             model = value;
     for (std::size_t i = 0; i < parent.children.size(); ++i) {
         auto& socket = parent.children[i].model_socket;
-        if (!socket)
+        if (!socket || socket->cast)
             continue;
         const auto p = path + "/children/" + std::to_string(i) + "/modelSocket";
         if (!model || !model->playback_catalog) {
@@ -2580,6 +2580,48 @@ void resolve_model_sockets(Decoder& decoder, StageNode& parent, const std::strin
         model->playback_catalog->socket_nodes.insert(found->second);
         model->playback_catalog->gameplay_tracked_ancestors.insert(ancestry->begin(),
                                                                    ancestry->end());
+    }
+}
+
+void validate_cast_sockets(Decoder& decoder, const Stage& stage, const std::string& path)
+{
+    const auto walk = [&](const auto& self, const std::vector<StageNode>& list,
+                          const StageNodePath& parent_path, const std::string& base) -> void {
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            const auto& current = list[i];
+            const auto node_path = base + "/" + std::to_string(i);
+            if (current.model_socket && current.model_socket->cast) {
+                const auto p = node_path + "/modelSocket/cast";
+                const auto entry =
+                    std::ranges::find(stage.cast, *current.model_socket->cast, &StageCastEntry::id);
+                if (stage.space != StageSpace::World3D)
+                    decoder.error("model.socket_parent",
+                                  "A cast Model Socket requires a World3D Stage.", p);
+                else if (parent_path.empty() || entry == stage.cast.end() ||
+                         entry->node != parent_path)
+                    decoder.error("model.socket_cast",
+                                  "A cast Model Socket requires its Stage Cast entry on the "
+                                  "immediate parent anchor.",
+                                  p);
+            }
+            auto next = parent_path;
+            next.push_back(current.id);
+            self(self, current.children, next, node_path + "/children");
+        }
+    };
+    walk(walk, stage.nodes, {}, pointer_child(path, "nodes"));
+}
+
+void reject_composition_cast_sockets(Decoder& decoder, const std::vector<StageNode>& list,
+                                     const std::string& base)
+{
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        const auto node_path = base + "/" + std::to_string(i);
+        if (list[i].model_socket && list[i].model_socket->cast)
+            decoder.error("model.socket_cast",
+                          "A cast Model Socket cannot be used inside a Composition.",
+                          node_path + "/modelSocket/cast");
+        reject_composition_cast_sockets(decoder, list[i].children, node_path + "/children");
     }
 }
 
@@ -3323,9 +3365,13 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
         result.children = nodes(decoder, *item, pointer_child(path, "children"), depth + 1, count);
     if (const auto* item = field(value, "modelSocket")) {
         const auto p = pointer_child(path, "modelSocket");
-        if (decoder.object(*item, p, {"binding", "bone"})) {
+        if (decoder.object(*item, p, {"binding", "bone", "cast"})) {
             const auto* binding = field(*item, "binding");
             const auto* bone = field(*item, "bone");
+            const auto* cast_value = field(*item, "cast");
+            std::optional<StageCastEntryId> cast_id;
+            if (cast_value)
+                cast_id = decoder.id<StageCastEntryId>(*cast_value, pointer_child(p, "cast"));
             if (!binding == !bone)
                 decoder.error(k_code_variant, "A Model Socket names one binding or one bone.", p);
             else if (auto key =
@@ -3333,7 +3379,7 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                                         pointer_child(p, binding ? "binding" : "bone"), true))
                 result.model_socket =
                     ModelSocket{binding ? ModelSocket::Target::Binding : ModelSocket::Target::Bone,
-                                std::move(*key)};
+                                std::move(*key), 0, std::move(cast_id)};
         }
     }
     resolve_model_sockets(decoder, result, path);
@@ -4505,6 +4551,7 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                         return std::nullopt;
                     stage.cast = std::move(*cast);
                 }
+                validate_cast_sockets(decoder, stage, path);
                 if (const auto* continuity = field(value, "continuity")) {
                     const auto decoded = decoder.enumeration<StageContinuity>(
                         *continuity, pointer_child(path, "continuity"),
@@ -4570,10 +4617,13 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                 if (!id || !node_values)
                     return std::nullopt;
                 std::size_t count = 0;
-                return Composition{
-                    *id, nodes(decoder, *node_values, pointer_child(path, "nodes"), 0, count),
-                    motion_tracks(decoder, value, path),
-                    composition_contract(decoder, value, path)};
+                auto composition_nodes =
+                    nodes(decoder, *node_values, pointer_child(path, "nodes"), 0, count);
+                reject_composition_cast_sockets(decoder, composition_nodes,
+                                                pointer_child(path, "nodes"));
+                return Composition{*id, std::move(composition_nodes),
+                                   motion_tracks(decoder, value, path),
+                                   composition_contract(decoder, value, path)};
             });
         if (compositions)
             for (auto& composition : *compositions)

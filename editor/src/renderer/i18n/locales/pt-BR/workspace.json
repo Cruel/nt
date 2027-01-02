@@ -1405,12 +1405,18 @@
     },
     "modelSocket": {
       "label": "Anexar ao nó do modelo",
+      "owner": "Dono do modelo",
+      "parentModel": "Modelo pai",
+      "castEntry": "Elenco: {{id}} ({{character}}, {{profile}})",
+      "castEntry2D": "Elenco: {{id}} ({{character}}, {{profile}} — 2D, suprimido)",
       "none": "Nenhum",
       "bone": "Osso: {{bone}}",
       "noBindings": "Adicione um vínculo de nó ao recurso de modelo para anexar este nó.",
+      "suppressed2D": "A entrada de elenco {{id}} usa o perfil 2D {{profile}}. Este encaixe permanece suprimido até usar um modelo 3D.",
       "issue": {
         "parent": "Um encaixe de modelo exige um modelo no pai imediato.",
-        "target": "O modelo pai não tem um vínculo de nó ou osso chamado {{target}}."
+        "cast": "A entrada de elenco {{target}} não está ancorada no pai imediato deste Palco 3D.",
+        "target": "O modelo alvo não tem um vínculo de nó ou osso chamado {{target}}."
       }
     }
   },
@@ -1472,7 +1478,8 @@
       "controller": "Script de controlador anexado",
       "inputRegions_one": "{{count}} região de entrada",
       "inputRegions_other": "{{count}} regiões de entrada",
-      "modelSocket": "Segue {{target}}"
+      "modelSocket": "Segue {{target}}",
+      "modelSocketSuppressed": "Segue {{target}} (suprimido)"
     },
     "context": {
       "addChild": "Adicionar Filho",

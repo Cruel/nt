@@ -1407,6 +1407,32 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                             node.transform.position = {};
                             if (world)
                                 node.transform.scale.y *= -1;
+                        } else if (!stage.cast.empty()) {
+                            Model* actor_model = nullptr;
+                            for (auto& attachment : node.attachments)
+                                if (auto* value = std::get_if<Model>(&attachment))
+                                    actor_model = value;
+                            if (actor_model && actor_model->playback_catalog) {
+                                for (const auto& sibling : anchor->children) {
+                                    if (!sibling.model_socket || !sibling.model_socket->cast)
+                                        continue;
+                                    if (ActorPresentationKey{stage_cast_actor_key(
+                                            stage.id, *sibling.model_socket->cast)} !=
+                                        cast.actor.key)
+                                        continue;
+                                    if (const auto resolved = resolve_model_socket_node(
+                                            *actor_model, *sibling.model_socket)) {
+                                        if (const auto ancestry = model_tracking_ancestry(
+                                                *actor_model->playback_catalog, *resolved)) {
+                                            actor_model->playback_catalog->socket_nodes.insert(
+                                                *resolved);
+                                            actor_model->playback_catalog
+                                                ->gameplay_tracked_ancestors.insert(
+                                                    ancestry->begin(), ancestry->end());
+                                        }
+                                    }
+                                }
+                            }
                         }
                         node.canvas = anchor->canvas;
                         for (auto& child : node.children)

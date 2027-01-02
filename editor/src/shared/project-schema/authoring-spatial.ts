@@ -1279,16 +1279,22 @@ export const modelSocketSchema = z
     z
       .object({
         binding: modelSelector.describe('Key of a Node binding on the Model Asset.'),
+        cast: entityIdSchema
+          .optional()
+          .describe('Stage Cast entry ID on the immediate parent anchor.'),
       })
       .strict(),
     z
       .object({
         bone: z.enum(humanoidBoneNames).describe('Canonical bone of the Humanoid Rig.'),
+        cast: entityIdSchema
+          .optional()
+          .describe('Stage Cast entry ID on the immediate parent anchor.'),
       })
       .strict(),
   ])
   .describe(
-    "Places this World Node in the frame of one Node of its immediate parent's Model. The transform then applies inside that frame.",
+    "Places this World Node in the frame of one Node of its immediate parent's Model, or of an exact Stage Cast entry anchored on that parent. The transform then applies inside that frame.",
   );
 export type ModelSocketData = z.infer<typeof modelSocketSchema>;
 
@@ -1493,6 +1499,7 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
     schema.superRefine((raw, ctx) => {
       type Node = {
         id?: string;
+        modelSocket?: { binding?: string; bone?: string; cast?: string };
         controller?: { activityContract?: unknown };
         compositing?: { emission?: unknown; colorMatrix?: unknown };
         light?: unknown;
@@ -1527,6 +1534,7 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
       };
       const value = raw as {
         space?: string;
+        cast?: readonly { id?: string; node?: readonly string[] }[];
         toneMapping?: unknown;
         springWind?: unknown;
         audioListener?: { compositionInstances: string[][]; terminal: string[] };
@@ -1603,9 +1611,37 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
           });
       }
       let seen = false;
-      const visit = (nodes: Node[], path: (string | number)[], parentTilted = false) => {
+      const visit = (
+        nodes: Node[],
+        path: (string | number)[],
+        parentTilted = false,
+        parentPath: string[] = [],
+      ) => {
         nodes.forEach((node, index) => {
           const nodePath = [...path, index];
+          if (node.modelSocket?.cast !== undefined) {
+            const entry = value.cast?.find((item) => item?.id === node.modelSocket?.cast);
+            if (value.space !== 'world-3d') {
+              ctx.addIssue({
+                code: 'custom',
+                path: [...nodePath, 'modelSocket', 'cast'],
+                message: 'A cast Model Socket requires a World3D Stage.',
+              });
+            } else if (
+              parentPath.length === 0 ||
+              !entry ||
+              !Array.isArray(entry.node) ||
+              entry.node.length !== parentPath.length ||
+              entry.node.some((segment, i) => segment !== parentPath[i])
+            ) {
+              ctx.addIssue({
+                code: 'custom',
+                path: [...nodePath, 'modelSocket', 'cast'],
+                message:
+                  'A cast Model Socket requires its Stage Cast entry on the immediate parent anchor.',
+              });
+            }
+          }
           const tilted = parentTilted || hasPitchOrRoll(node.transform?.rotationDeg);
           for (const problem of colliderViolations(node.colliders ?? [], value.space, tilted))
             ctx.addIssue({
@@ -1792,7 +1828,13 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
                 });
             }
           }
-          if (node.children) visit(node.children, [...nodePath, 'children'], tilted);
+          if (node.children)
+            visit(
+              node.children,
+              [...nodePath, 'children'],
+              tilted,
+              node.id !== undefined ? [...parentPath, node.id] : parentPath,
+            );
         });
       };
       visit(value.nodes, ['nodes']);

@@ -103,9 +103,34 @@ void StageInputController::synchronize_generation()
     refresh_hover();
 }
 void StageInputController::presentation_changed() { synchronize_generation(); }
+std::optional<core::StageOccurrenceId>
+StageInputController::target_socket_owner(const Selection& selection, bool& present) const
+{
+    present = false;
+    const auto* frame = m_stages.frame();
+    if (!frame)
+        return std::nullopt;
+    for (const auto& output : frame->outputs) {
+        if (!output.world || !output.world->geometry.admits_input)
+            continue;
+        for (const auto& region : output.world->geometry.regions)
+            if (region.node == selection.node && region.region.id == selection.region) {
+                present = true;
+                return region.socket_owner;
+            }
+    }
+    return std::nullopt;
+}
+
 void StageInputController::realization_changed()
 {
     synchronize_generation();
+    if (m_capture) {
+        bool present = false;
+        const auto owner = target_socket_owner(m_capture->target, present);
+        if ((m_capture->socket_owner.has_value() && (!present || owner != m_capture->socket_owner)))
+            m_capture.reset();
+    }
     if (!m_capture)
         refresh_hover();
 }
@@ -239,9 +264,12 @@ WorldPointerEventResult StageInputController::handle(const WorldPointerEvent& ev
                          (selected->authored_target &&
                           std::holds_alternative<core::compiled::InteractionSubject>(
                               *selected->authored_target)))) {
+            bool present = false;
+            const auto owner = target_socket_owner(*selected, present);
             result.hit = selected->ref;
             m_capture = Capture{*selected, event.host_position, event.pointer_id,
-                                touch,     event.primary,       false};
+                                touch,     event.primary,       false,
+                                owner};
             m_hovered.reset();
             result.consumed = true;
         }
@@ -255,7 +283,9 @@ WorldPointerEventResult StageInputController::handle(const WorldPointerEvent& ev
     if (!capture.canceled) {
         result.hit_test_performed = true;
         const auto selected = pick(event.reference_position);
-        if (selected && *selected == capture.target) {
+        bool present = false;
+        const auto owner = selected ? target_socket_owner(*selected, present) : std::nullopt;
+        if (selected && *selected == capture.target && owner == capture.socket_owner) {
             const auto* hotspot = semantic(*selected);
             if (selected->composition_signal && capture.primary)
                 result.composition_signal = selected->composition_signal;

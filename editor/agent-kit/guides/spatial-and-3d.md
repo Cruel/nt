@@ -287,8 +287,9 @@ outputs:
 
 ### Attaching Nodes to a Model
 
-Add `modelSocket` to a World Node whose immediate parent has a `model`. The Node and all its children then
-follow that part of the Model, so one empty Node can carry a mesh, a light and an Input Region together:
+Add `modelSocket` to a World Node whose immediate parent has a `model`, or anchors a Stage Cast entry
+(in which case pass `cast: <cast-entry-id>`). The Node and all its children then follow that part of the
+Model, so one empty Node can carry a mesh, a light and an Input Region together:
 
 ```yaml
 - id: holder
@@ -296,6 +297,7 @@ follow that part of the Model, so one empty Node can carry a mesh, a light and a
   children:
     - id: lantern
       modelSocket: { bone: rightHand } # or {binding: grip}, a kind: node key in the Asset's modelBindings
+      # add cast: <entryId> when following a Stage Cast Character anchored on holder
       transform: { position: [0, -0.1, 0] } # offset inside the joint's frame
       children:
         - {

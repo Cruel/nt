@@ -4802,8 +4802,14 @@ stage_acoustic_frame(const RealizedStageFrame& frame, std::span<const RealizedSt
     for (const auto& stage : frame.snapshot->stages) {
         core::StageAcousticMount mount{.key = stage.key};
         const auto append = [&](std::span<const core::EvaluatedStageNode> nodes) {
-            for (const auto& node : nodes) {
+            for (std::size_t i = 0; i < nodes.size(); ++i) {
+                const auto& node = nodes[i];
                 mount.logical.push_back(node.transform.local);
+                if (node.socket_unresolved) {
+                    if (mount.suppressed.empty())
+                        mount.suppressed.resize(nodes.size(), false);
+                    mount.suppressed[i] = true;
+                }
                 if (!node.audio)
                     continue;
                 const auto driven = reactive_audio.find(node.occurrence);
