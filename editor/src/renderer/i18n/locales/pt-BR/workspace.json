@@ -4635,5 +4635,25 @@
       "useCount": "{{count}} usos vinculados",
       "staleCount": "{{count}} trilhas desatualizadas"
     }
+  },
+  "layouts": {
+    "cameraFeeds": {
+      "title": "Portas de feed de câmera",
+      "description": "Declare portas de feed nomeadas que Layouts personalizados de tela GameUi ou Modal (incluindo sobreposições de Activity elegíveis) podem vincular com <nt-camera-feed port=\"...\"/>. As seleções de prévia permanecem isoladas nesta sessão do editor e nunca são persistidas nem publicadas no gameplay.",
+      "help": "Atributos de marcação: port (ID declarado obrigatório), fit (contain padrão, cover, stretch), crop-x, crop-y, crop-width, crop-height (recorte superior esquerdo normalizado [0, 1]), flip-x, flip-y. Proibido em papéis fixos do sistema, Shell, alvos WorldOverlay, Layouts de Canvas e documentos LayoutSurface.",
+      "portIdLabel": "Novo ID de porta de feed",
+      "portIdPlaceholder": "evidence-cam",
+      "addPort": "Adicionar porta",
+      "removePort": "Remover",
+      "empty": "Nenhuma porta de feed de câmera declarada ainda.",
+      "previewImageLabel": "Imagem de prévia (efêmera)",
+      "disconnected": "Desconectado (placeholder)",
+      "previewLoadFailed": "Falha ao carregar imagem de prévia para a porta '{{port}}'.",
+      "invalidPortId": "O ID da porta de feed deve usar kebab-case ou snake_case minúsculo começando com uma letra.",
+      "duplicatePortId": "A porta de feed '{{port}}' já está declarada.",
+      "limitReached": "Um contrato de Layout pode declarar no máximo {{max}} portas de feed.",
+      "worldOverlayBlocked": "Portas de feed de câmera não são suportadas em alvos WorldOverlay.",
+      "systemLayoutBlocked": "Layouts do sistema não podem declarar entradas, sinais, estado, contratos HUD, portas de feed ou elementos <nt-camera-feed>. Use um Mount Contract vazio e remova a marcação de feed antes de atribuir este layout."
+    }
   }
 }

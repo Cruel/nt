@@ -83,6 +83,10 @@ The editor is `editor/src/renderer/editors/layouts/LayoutEditor.tsx`. It changes
   preview fail. `sampleState.state` gives the preview its starting `session` state. `sampleState.hud`
   seeds isolated mock values for `contract.hud.fields`, bound under `hud.*` in `data-model="noveltea"`
   with `hud_connected = false`; preview mocks never publish to gameplay or saves.
+- `contract.feeds` declares named camera feed ports (at most 32) bound by `<nt-camera-feed port="..."/>`
+  on custom screen `GameUi` or `Modal` Layouts. The Layout editor sends ephemeral preview images via
+  `set-focused-layout-feed-image` through the private Stage image draw route; preview selections are
+  never persisted in the Project or published to gameplay.
 - The preview mounts the Layout for real, so `Game.mount_context()` works. Preview state survives source
   edits. It resets when the State Shape, its sample or the Project changes. It is never saved.
 - Inside a Room preview, the Layout uses the Room's mount. `sampleState` does not apply, and gameplay
@@ -106,7 +110,8 @@ built-in Layout is used. `debug-overlay` has none, so a Project that opens it mu
 
 `runtime_system_layouts.cpp` in `engine/src/presentation/` sets these. A replacement gets the same behavior.
 
-- A system Layout must have an empty contract: no inputs, signals, State Shape or HUD contract.
+- A system Layout must have an empty contract: no inputs, signals, State Shape, HUD contract or feed
+  ports, and must not embed `<nt-camera-feed>`.
 - The role decides mounting, input and pause. Content comes from the
   [`noveltea` model](../ui/RMLUI_DATA_MODEL_CONTRACT.md), so a copied built-in Layout works while its
   bindings remain.

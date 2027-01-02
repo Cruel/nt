@@ -1,18 +1,23 @@
 #include "ui/rmlui/rmlui_custom_components.hpp"
 
+#include "render/bgfx/render_host.hpp"
+
 #include <algorithm>
 #include <charconv>
 #include <cmath>
 
 #include <fast_float/fast_float.h>
 
+#include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Factory.h>
+#include <RmlUi/Core/PropertyIdSet.h>
+#include <RmlUi/Core/RenderManager.h>
 
 namespace noveltea::ui::rmlui {
 
 RMLUI_RTTI_Define(NtTrElement) RMLUI_RTTI_Define(NtActiveTextElement)
-    RMLUI_RTTI_Define(NtMapViewElement)
+    RMLUI_RTTI_Define(NtMapViewElement) RMLUI_RTTI_Define(NtCameraFeedElement)
 
         namespace
 {
@@ -613,14 +618,246 @@ void NtMapViewElement::ProcessDefaultAction(Rml::Event& event)
     }
 }
 
+NtCameraFeedElement::NtCameraFeedElement(const Rml::String& tag) : Rml::Element(tag)
+{
+    refresh_view_from_attributes();
+    refresh_active_binding();
+}
+
+void NtCameraFeedElement::set_admission(
+    bool admitted, const std::vector<core::LayoutFeedPortDefinition>* declared_ports)
+{
+    std::vector<std::string> next_ports;
+    if (admitted && declared_ports) {
+        next_ports.reserve(declared_ports->size());
+        for (const auto& port : *declared_ports)
+            next_ports.push_back(port.id);
+    }
+    const bool changed = (m_admitted != admitted) || (m_declared_ports != next_ports);
+    m_admitted = admitted;
+    m_declared_ports = std::move(next_ports);
+    if (!m_admitted)
+        m_bindings.clear();
+    if (changed)
+        refresh_active_binding();
+}
+
+void NtCameraFeedElement::set_port_binding(std::string_view port,
+                                           std::optional<CameraFeedBinding> binding)
+{
+    if (port.empty())
+        return;
+    if (binding && binding->token.serial != 0 && binding->extent.width > 0 &&
+        binding->extent.height > 0) {
+        const auto it = m_bindings.find(port);
+        if (it != m_bindings.end())
+            it->second = *binding;
+        else
+            m_bindings.emplace(std::string(port), *binding);
+    } else {
+        if (const auto it = m_bindings.find(port); it != m_bindings.end())
+            m_bindings.erase(it);
+    }
+    if (port == m_port)
+        refresh_active_binding();
+}
+
+void NtCameraFeedElement::clear_bindings()
+{
+    if (m_bindings.empty() && !m_active_binding)
+        return;
+    m_bindings.clear();
+    refresh_active_binding();
+}
+
+std::string_view NtCameraFeedElement::bound_port() const noexcept { return m_port; }
+bool NtCameraFeedElement::admitted() const noexcept { return m_admitted; }
+bool NtCameraFeedElement::connected() const noexcept { return m_connected; }
+bool NtCameraFeedElement::view_valid() const noexcept { return m_view_valid; }
+const core::CameraFeedView& NtCameraFeedElement::view() const noexcept { return m_view; }
+
+core::CameraFeedMapping NtCameraFeedElement::current_mapping() noexcept
+{
+    if (!m_connected || !m_active_binding || !m_view_valid)
+        return {};
+    const auto box = GetBox().GetSize();
+    return core::compute_camera_feed_mapping({box.x, box.y},
+                                             {static_cast<float>(m_active_binding->extent.width),
+                                              static_cast<float>(m_active_binding->extent.height)},
+                                             m_view);
+}
+
+void NtCameraFeedElement::refresh_view_from_attributes()
+{
+    std::string next_port;
+    if (const auto* attr = GetAttribute("port"))
+        next_port = attr->Get<Rml::String>();
+    m_port = std::move(next_port);
+
+    core::CameraFeedView next_view{};
+    bool valid = true;
+
+    if (const auto* attr = GetAttribute("fit")) {
+        const auto parsed = core::parse_camera_feed_fit(attr->Get<Rml::String>());
+        if (parsed)
+            next_view.fit = *parsed;
+        else
+            valid = false;
+    }
+
+    const auto read_crop = [&](const char* name, float& out) {
+        if (const auto* attr = GetAttribute(name)) {
+            const auto parsed = parse_number(attr->Get<Rml::String>());
+            if (parsed)
+                out = static_cast<float>(*parsed);
+            else
+                valid = false;
+        }
+    };
+    read_crop("crop-x", next_view.crop.x);
+    read_crop("crop-y", next_view.crop.y);
+    read_crop("crop-width", next_view.crop.width);
+    read_crop("crop-height", next_view.crop.height);
+    if (valid && !core::is_valid_camera_feed_crop(next_view.crop))
+        valid = false;
+
+    for (const auto& [name, target] :
+         {std::pair{"flip-x", &next_view.flip_x}, std::pair{"flip-y", &next_view.flip_y}}) {
+        if (const auto* attr = GetAttribute(name)) {
+            const auto parsed = core::parse_camera_feed_bool(attr->Get<Rml::String>(), name);
+            if (parsed)
+                *target = *parsed;
+            else
+                valid = false;
+        }
+    }
+
+    const bool view_changed = (next_view != m_view) || (valid != m_view_valid);
+    m_view = next_view;
+    m_view_valid = valid;
+    if (view_changed)
+        m_geometry_dirty = true;
+}
+
+void NtCameraFeedElement::refresh_active_binding()
+{
+    m_port_declared = m_admitted && !m_port.empty() &&
+                      std::find(m_declared_ports.begin(), m_declared_ports.end(), m_port) !=
+                          m_declared_ports.end();
+    std::optional<CameraFeedBinding> next;
+    if (m_port_declared && m_view_valid) {
+        if (const auto it = m_bindings.find(m_port); it != m_bindings.end())
+            next = it->second;
+    }
+    const bool next_connected = next.has_value();
+    if (!m_active_binding || !next || m_active_binding->token != next->token)
+        m_shader_dirty = true;
+    if (!m_active_binding || !next || m_active_binding->extent != next->extent)
+        m_geometry_dirty = true;
+    if (m_connected != next_connected)
+        m_placeholder_dirty = true;
+    m_active_binding = next;
+    m_connected = next_connected;
+    update_placeholder();
+}
+
+void NtCameraFeedElement::update_placeholder()
+{
+    if (!m_placeholder_dirty)
+        return;
+    m_placeholder_dirty = false;
+    SetAttribute("data-feed-state", m_connected ? "connected" : "unavailable");
+    if (m_connected) {
+        SetInnerRML("");
+    } else {
+        SetInnerRML("<div class=\"nt-camera-feed__placeholder\">"
+                    "<p class=\"nt-camera-feed__placeholder-label\">Camera feed unavailable</p>"
+                    "</div>");
+    }
+}
+
+void NtCameraFeedElement::OnResize() { m_geometry_dirty = true; }
+
+void NtCameraFeedElement::OnAttributeChange(const Rml::ElementAttributes& changed_attributes)
+{
+    Rml::Element::OnAttributeChange(changed_attributes);
+    bool relevant = false;
+    for (const char* name :
+         {"port", "fit", "crop-x", "crop-y", "crop-width", "crop-height", "flip-x", "flip-y"}) {
+        if (changed_attributes.find(name) != changed_attributes.end()) {
+            relevant = true;
+            break;
+        }
+    }
+    if (!relevant)
+        return;
+    refresh_view_from_attributes();
+    refresh_active_binding();
+}
+
+void NtCameraFeedElement::OnPropertyChange(const Rml::PropertyIdSet& changed)
+{
+    Rml::Element::OnPropertyChange(changed);
+    if (changed.Contains(Rml::PropertyId::ImageColor) || changed.Contains(Rml::PropertyId::Opacity))
+        m_geometry_dirty = true;
+}
+
+void NtCameraFeedElement::OnRender()
+{
+    update_placeholder();
+    if (!m_connected || !m_active_binding || !m_view_valid)
+        return;
+    auto* manager = GetRenderManager();
+    if (!manager)
+        return;
+    if (m_shader_dirty) {
+        m_shader_dirty = false;
+        m_shader = {};
+        if (m_active_binding->token.serial != 0) {
+            m_shader = manager->CompileShader(
+                kStageImageShader, {{"token", Rml::Variant(m_active_binding->token.serial)},
+                                    {"context", Rml::Variant(static_cast<void*>(GetContext()))}});
+        }
+    }
+    if (!m_shader)
+        return;
+    if (m_geometry_dirty) {
+        m_geometry_dirty = false;
+        const auto& computed = GetComputedValues();
+        StageImageFit fit = StageImageFit::Contain;
+        if (m_view.fit == core::CameraFeedFit::Cover)
+            fit = StageImageFit::Cover;
+        else if (m_view.fit == core::CameraFeedFit::Stretch)
+            fit = StageImageFit::Stretch;
+        StageImageView stage_view{
+            .crop = m_view.crop,
+            .fit = fit,
+            .flip_x = m_view.flip_x,
+            .flip_y = m_view.flip_y,
+        };
+        auto mesh =
+            make_stage_image_mesh(GetBox().GetSize(), m_active_binding->extent, stage_view,
+                                  computed.image_color().ToPremultiplied(computed.opacity()));
+        for (auto& vertex : mesh.vertices) {
+            const Rect uv = bgfx_backend::RenderHost::surface_uv(
+                {vertex.tex_coord.x, vertex.tex_coord.y, 0, 0});
+            vertex.tex_coord = {uv.x, uv.y};
+        }
+        m_geometry = manager->MakeGeometry(std::move(mesh));
+    }
+    m_geometry.Render(GetAbsoluteOffset(Rml::BoxArea::Content), {}, m_shader);
+}
+
 RuntimeUiComponentRegistry::RuntimeUiComponentRegistry()
     : m_translation(std::make_unique<Rml::ElementInstancerGeneric<NtTrElement>>()),
       m_active_text(std::make_unique<Rml::ElementInstancerGeneric<NtActiveTextElement>>()),
-      m_map_view(std::make_unique<Rml::ElementInstancerGeneric<NtMapViewElement>>())
+      m_map_view(std::make_unique<Rml::ElementInstancerGeneric<NtMapViewElement>>()),
+      m_camera_feed(std::make_unique<Rml::ElementInstancerGeneric<NtCameraFeedElement>>())
 {
     register_component("nt-tr", m_translation.get());
     register_component("nt-active-text", m_active_text.get());
     register_component("nt-map-view", m_map_view.get());
+    register_component("nt-camera-feed", m_camera_feed.get());
 }
 
 void RuntimeUiComponentRegistry::register_component(const char* tag,

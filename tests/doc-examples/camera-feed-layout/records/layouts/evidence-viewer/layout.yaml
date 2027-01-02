@@ -1,0 +1,21 @@
+id: evidence-viewer
+label: Evidence Viewer
+data:
+  displayName: Evidence Viewer
+  layoutKind: document
+  target: default-ui
+  contract:
+    inputs: {}
+    signals: {}
+    feeds:
+      evidence_cam: {}
+  lua:
+    sourceMode: none
+  mount:
+    defaultParent: nt-layout-preview-mount
+  rcss:
+    sourceMode: file
+  rml:
+    sourceMode: file
+  script:
+    enabled: false

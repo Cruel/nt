@@ -4369,6 +4369,7 @@
       },
       {
         "contract": {
+          "feeds": [],
           "hud": null,
           "inputs": [],
           "signals": [

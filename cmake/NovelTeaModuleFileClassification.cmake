@@ -40,6 +40,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/dialogue_interrupts.hpp
     engine/include/noveltea/core/input_actions.hpp
     engine/include/noveltea/core/input_region_mask.hpp
+    engine/include/noveltea/core/camera_feed_mapping.hpp
     engine/include/noveltea/core/layout_contracts.hpp
     engine/include/noveltea/core/layout_policies.hpp
     engine/include/noveltea/core/layout_scale_policy.hpp

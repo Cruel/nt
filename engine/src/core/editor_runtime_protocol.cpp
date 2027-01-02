@@ -689,16 +689,18 @@ std::optional<LayoutContract> preview_layout_contract(const jsoncons::json& valu
                                     std::string(path)));
         return std::nullopt;
     }
-    exact_fields(value, {"hud", "inputs", "signals", "state"}, diagnostics, path);
+    exact_fields(value, {"feeds", "hud", "inputs", "signals", "state"}, diagnostics, path);
     const auto* inputs_value = json_access::member(value, "inputs");
     const auto* signals_value = json_access::member(value, "signals");
     const auto* state_value = json_access::member(value, "state");
     const auto* hud_value = json_access::member(value, "hud");
+    const auto* feeds_value = json_access::member(value, "feeds");
     if (inputs_value == nullptr || !inputs_value->is_array() || signals_value == nullptr ||
-        !signals_value->is_array() || state_value == nullptr || hud_value == nullptr) {
+        !signals_value->is_array() || state_value == nullptr || hud_value == nullptr ||
+        feeds_value == nullptr || !feeds_value->is_array()) {
         diagnostics.push_back(
             error("editor_preview.layout_contract_required",
-                  "Layout preview contract requires inputs, signals, state, and hud.",
+                  "Layout preview contract requires inputs, signals, state, hud, and feeds.",
                   std::string(path)));
         return std::nullopt;
     }
@@ -830,6 +832,32 @@ std::optional<LayoutContract> preview_layout_contract(const jsoncons::json& valu
         if (!hud)
             return std::nullopt;
         contract.hud = std::move(*hud);
+    }
+    for (std::size_t index = 0; index < feeds_value->size(); ++index) {
+        const auto* feed_value = json_access::element(*feeds_value, index);
+        if (feed_value == nullptr || !feed_value->is_object()) {
+            diagnostics.push_back(error("editor_preview.wrong_type",
+                                        "Layout feed port definition must be an object.",
+                                        std::string(path) + "/feeds/" + std::to_string(index)));
+            return std::nullopt;
+        }
+        const auto feed_path = std::string(path) + "/feeds/" + std::to_string(index);
+        exact_fields(*feed_value, {"id"}, diagnostics, feed_path);
+        const auto* id_value = json_access::member(*feed_value, "id");
+        if (id_value == nullptr)
+            return std::nullopt;
+        auto id = preview_layout_contract_id<LayoutSignalId>(*id_value, diagnostics,
+                                                             feed_path + "/id", limits);
+        if (!id)
+            return std::nullopt;
+        contract.feeds.push_back(LayoutFeedPortDefinition{id->text()});
+    }
+    Diagnostics feed_diagnostics;
+    if (!layout_feed_contract_valid(contract.feeds, &feed_diagnostics,
+                                    std::string(path) + "/feeds")) {
+        for (const auto& issue : feed_diagnostics)
+            diagnostics.push_back(error(issue.code, issue.message, issue.source_path));
+        return std::nullopt;
     }
     return contract;
 }

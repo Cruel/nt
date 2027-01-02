@@ -55,6 +55,9 @@ export const MAX_HUD_SHAPE_DEPTH = 16;
 export const MAX_HUD_SNAPSHOT_BYTES = 64 * 1024;
 export const MAX_HUD_EVENT_PAYLOAD_BYTES = 8 * 1024;
 export const MAX_HUD_PENDING_EVENTS = 64;
+export const MAX_FEED_CONTRACT_PORTS = 32;
+export const layoutFeedFitValues = ['contain', 'cover', 'stretch'] as const;
+export type LayoutFeedFit = (typeof layoutFeedFitValues)[number];
 export const systemLayoutRoleValues = [
   'title',
   'game-hud',
@@ -571,12 +574,39 @@ export const layoutHudContractSchema = withSchemaDocumentation(
   },
 );
 
+export const layoutContractFeedPortSchema = z.object({}).strict();
+export type LayoutContractFeedPortData = z.infer<typeof layoutContractFeedPortSchema>;
+
+export const layoutContractFeedsSchema = withSchemaDocumentation(
+  nativeOperation(
+    'layout.feed-contract',
+    z
+      .record(layoutContractIdSchema, layoutContractFeedPortSchema)
+      .superRefine((feeds, context) => {
+        if (Object.keys(feeds).length > MAX_FEED_CONTRACT_PORTS) {
+          context.addIssue({
+            code: 'custom',
+            path: [],
+            message: `Layout contract may declare at most ${MAX_FEED_CONTRACT_PORTS} feed ports.`,
+          });
+        }
+      }),
+  ),
+  {
+    constraints: [
+      'A Layout contract may declare at most 32 named camera feed ports.',
+      'Feed ports are valid only on custom screen GameUi or Modal Layouts (including eligible Activity overlays).',
+    ],
+  },
+);
+
 export const layoutContractDataSchema = z
   .object({
     inputs: z.record(layoutContractIdSchema, layoutContractInputSchema).default({}),
     signals: z.record(layoutContractIdSchema, layoutContractSignalSchema).default({}),
     state: layoutStateShapeSchema.optional(),
     hud: layoutHudContractSchema.optional(),
+    feeds: layoutContractFeedsSchema.optional(),
   })
   .strict();
 
@@ -1239,6 +1269,234 @@ export function defaultLayoutData(
   });
 }
 
+function forEachCameraFeedTag(
+  rml: string,
+  callback: (attrs: { name: string; value: string; hasValue: boolean }[]) => void,
+): void {
+  const isSpace = (ch: string) => ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n';
+  const isNameChar = (ch: string) => /[A-Za-z0-9\-_:.]/.test(ch);
+  let pos = 0;
+  while (pos < rml.length) {
+    const lt = rml.indexOf('<', pos);
+    if (lt === -1) break;
+    if (rml.startsWith('<!--', lt)) {
+      const end = rml.indexOf('-->', lt + 4);
+      if (end === -1) break;
+      pos = end + 3;
+      continue;
+    }
+    let cursor = lt + 1;
+    if (cursor >= rml.length || rml[cursor] === '/' || rml[cursor] === '!' || rml[cursor] === '?') {
+      pos = lt + 1;
+      continue;
+    }
+    const nameStart = cursor;
+    while (cursor < rml.length && isNameChar(rml[cursor]!)) cursor += 1;
+    const tagName = rml.slice(nameStart, cursor).toLowerCase();
+    if (
+      tagName !== 'nt-camera-feed' ||
+      (cursor < rml.length && !isSpace(rml[cursor]!) && rml[cursor] !== '>' && rml[cursor] !== '/')
+    ) {
+      pos = Math.max(cursor, lt + 1);
+      continue;
+    }
+    const attrs: { name: string; value: string; hasValue: boolean }[] = [];
+    while (cursor < rml.length) {
+      while (cursor < rml.length && isSpace(rml[cursor]!)) cursor += 1;
+      if (
+        cursor >= rml.length ||
+        rml[cursor] === '>' ||
+        (rml[cursor] === '/' && rml[cursor + 1] === '>')
+      ) {
+        if (rml[cursor] === '/') cursor += 1;
+        if (rml[cursor] === '>') cursor += 1;
+        break;
+      }
+      const attrStart = cursor;
+      while (cursor < rml.length && isNameChar(rml[cursor]!)) cursor += 1;
+      if (cursor === attrStart) {
+        cursor += 1;
+        continue;
+      }
+      const name = rml.slice(attrStart, cursor).toLowerCase();
+      while (cursor < rml.length && isSpace(rml[cursor]!)) cursor += 1;
+      let hasValue = false;
+      let value = '';
+      if (rml[cursor] === '=') {
+        hasValue = true;
+        cursor += 1;
+        while (cursor < rml.length && isSpace(rml[cursor]!)) cursor += 1;
+        if (rml[cursor] === '"' || rml[cursor] === "'") {
+          const quote = rml[cursor]!;
+          cursor += 1;
+          const valStart = cursor;
+          while (cursor < rml.length && rml[cursor] !== quote) cursor += 1;
+          value = rml.slice(valStart, cursor);
+          if (cursor < rml.length) cursor += 1;
+        } else {
+          const valStart = cursor;
+          while (
+            cursor < rml.length &&
+            !isSpace(rml[cursor]!) &&
+            rml[cursor] !== '>' &&
+            rml[cursor] !== '/'
+          ) {
+            cursor += 1;
+          }
+          value = rml.slice(valStart, cursor);
+        }
+      }
+      attrs.push({ name, value, hasValue });
+    }
+    callback(attrs);
+    pos = cursor;
+  }
+}
+
+export function rmlHasCameraFeedElement(rml: string): boolean {
+  let found = false;
+  forEachCameraFeedTag(rml, () => {
+    found = true;
+  });
+  return found;
+}
+
+export function layoutHasCameraFeedElement(value: unknown): boolean {
+  const data = parseLayoutData(value);
+  return data !== null && rmlHasCameraFeedElement(data.rml.sourceText);
+}
+
+export function layoutUsesCameraFeeds(value: unknown): boolean {
+  const data = parseLayoutData(value);
+  if (!data) return false;
+  return (
+    (data.contract.feeds !== undefined && Object.keys(data.contract.feeds).length > 0) ||
+    rmlHasCameraFeedElement(data.rml.sourceText)
+  );
+}
+
+function validateCameraFeedRml(
+  data: LayoutData,
+  base: string,
+  diagnostics: LayoutSchemaDiagnostic[],
+): void {
+  const hasFeedPorts =
+    data.contract.feeds !== undefined && Object.keys(data.contract.feeds).length > 0;
+  const hasFeedTag = rmlHasCameraFeedElement(data.rml.sourceText);
+  if (layoutTargetUsesWorldOverlay(data.target) && (hasFeedPorts || hasFeedTag)) {
+    diagnostics.push(
+      diagnostic(
+        `${base}/target`,
+        'Camera feed ports and <nt-camera-feed> elements are not supported in WorldOverlay targets.',
+      ),
+    );
+  }
+  if (!hasFeedTag) return;
+  const declaredPorts = new Set(Object.keys(data.contract.feeds ?? {}));
+  const isDynamic = (value: string) => value.includes('{{');
+  const parseFinite = (value: string): number | null => {
+    if (value.trim().length === 0) return null;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+  const validBool = (value: string, hasValue: boolean) => {
+    if (!hasValue || value.length === 0) return true;
+    const lower = value.toLowerCase();
+    return (
+      lower === 'true' ||
+      lower === 'false' ||
+      value === '1' ||
+      value === '0' ||
+      lower === 'flip-x' ||
+      lower === 'flip-y'
+    );
+  };
+  const sourcePath = `${base}/rml/sourceText`;
+  forEachCameraFeedTag(data.rml.sourceText, (attrs) => {
+    const find = (name: string) => attrs.find((attr) => attr.name === name);
+    const port = find('port');
+    const dynPort = find('data-attr-port');
+    if (!port && !dynPort) {
+      diagnostics.push(
+        diagnostic(
+          sourcePath,
+          "<nt-camera-feed> requires a 'port' attribute bound to a declared contract.feeds port.",
+        ),
+      );
+    } else if (port && !isDynamic(port.value)) {
+      if (port.value.length === 0) {
+        diagnostics.push(
+          diagnostic(sourcePath, "<nt-camera-feed> 'port' attribute cannot be empty."),
+        );
+      } else if (!declaredPorts.has(port.value)) {
+        diagnostics.push(
+          diagnostic(
+            sourcePath,
+            `<nt-camera-feed> references undeclared feed port '${port.value}'.`,
+          ),
+        );
+      }
+    }
+    const fit = find('fit');
+    if (fit && !isDynamic(fit.value) && !layoutFeedFitValues.includes(fit.value as LayoutFeedFit)) {
+      diagnostics.push(
+        diagnostic(sourcePath, "<nt-camera-feed> 'fit' must be 'contain', 'cover', or 'stretch'."),
+      );
+    }
+    let cropX = 0;
+    let cropY = 0;
+    let cropW = 1;
+    let cropH = 1;
+    let checkX = true;
+    let checkY = true;
+    const parseCrop = (name: string, onValue: (value: number) => void, onDynamic: () => void) => {
+      const attr = find(name);
+      if (!attr) return;
+      if (isDynamic(attr.value)) {
+        onDynamic();
+        return;
+      }
+      const parsed = parseFinite(attr.value);
+      if (parsed === null) {
+        diagnostics.push(
+          diagnostic(sourcePath, `<nt-camera-feed> '${name}' must be a finite number.`),
+        );
+        onDynamic();
+        return;
+      }
+      onValue(parsed);
+    };
+    parseCrop('crop-x', (v) => (cropX = v), () => (checkX = false));
+    parseCrop('crop-y', (v) => (cropY = v), () => (checkY = false));
+    parseCrop('crop-width', (v) => (cropW = v), () => (checkX = false));
+    parseCrop('crop-height', (v) => (cropH = v), () => (checkY = false));
+    if (checkX && (cropX < 0 || cropW <= 0 || cropX + cropW > 1 + 1e-6)) {
+      diagnostics.push(
+        diagnostic(
+          sourcePath,
+          '<nt-camera-feed> horizontal crop must satisfy 0 <= crop-x, crop-width > 0, and crop-x + crop-width <= 1.',
+        ),
+      );
+    }
+    if (checkY && (cropY < 0 || cropH <= 0 || cropY + cropH > 1 + 1e-6)) {
+      diagnostics.push(
+        diagnostic(
+          sourcePath,
+          '<nt-camera-feed> vertical crop must satisfy 0 <= crop-y, crop-height > 0, and crop-y + crop-height <= 1.',
+        ),
+      );
+    }
+    for (const flipName of ['flip-x', 'flip-y']) {
+      const flip = find(flipName);
+      if (flip && !isDynamic(flip.value) && !validBool(flip.value, flip.hasValue)) {
+        diagnostics.push(
+          diagnostic(sourcePath, `<nt-camera-feed> '${flipName}' must be a boolean attribute.`),
+        );
+      }
+    }
+  });
+}
+
 export function validateLayoutData(
   project: AuthoringProject,
   layoutId: string,
@@ -1313,6 +1571,7 @@ export function validateLayoutData(
     diagnostics,
   );
   validateRcssCursors(project, layoutId, data, base, diagnostics);
+  validateCameraFeedRml(data, base, diagnostics);
   if (data.sampleState.hud !== undefined) {
     const hudSample = data.sampleState.hud;
     if (!data.contract.hud) {
@@ -1393,7 +1652,9 @@ export function isSystemLayoutCompatible(value: unknown): boolean {
     Object.keys(data.contract.inputs).length === 0 &&
     Object.keys(data.contract.signals).length === 0 &&
     data.contract.state === undefined &&
-    data.contract.hud === undefined
+    data.contract.hud === undefined &&
+    (data.contract.feeds === undefined || Object.keys(data.contract.feeds).length === 0) &&
+    !rmlHasCameraFeedElement(data.rml.sourceText)
   );
 }
 
@@ -1434,7 +1695,7 @@ export function validateSystemLayoutSettings(project: AuthoringProject): LayoutS
       diagnostics.push(
         diagnostic(
           `/settings/ui/systemLayouts/${role}/$ref`,
-          `System layout role '${role}' uses the fixed engine contract; Layout '${id}' must not declare custom inputs, signals, or State Shapes.`,
+          `System layout role '${role}' uses the fixed engine contract; Layout '${id}' must not declare custom inputs, signals, State Shapes, HUD contracts, feed ports, or <nt-camera-feed> elements.`,
         ),
       );
     }

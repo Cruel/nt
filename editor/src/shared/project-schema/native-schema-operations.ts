@@ -27,6 +27,7 @@ export const nativeOperationCatalog = {
   'hotspot.bounds': 'refinement',
   'hotspot.motion-track': 'refinement',
   'layout.contract-input': 'refinement',
+  'layout.feed-contract': 'refinement',
   'layout.hud-contract': 'refinement',
   'layout.state-shape': 'refinement',
   'localization.locale-id': 'refinement',

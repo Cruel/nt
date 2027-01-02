@@ -487,12 +487,19 @@ Json layout_contract(const Json& source)
         }
         hud = Json::object({{"fields", std::move(fields)}, {"events", std::move(events)}});
     }
+    Json feeds = Json::array();
+    if (const auto raw_feeds = optional(source, "feeds");
+        !raw_feeds.is_null() && raw_feeds.is_object()) {
+        for (const auto& [id, _] : raw_feeds.object_range())
+            feeds.push_back(Json::object({{"id", id}}));
+    }
     return Json::object(
         {{"inputs", inputs},
          {"signals", signals},
          {"state",
           optional(source, "state").is_null() ? Json(nullptr) : state_shape(source.at("state"))},
-         {"hud", std::move(hud)}});
+         {"hud", std::move(hud)},
+         {"feeds", std::move(feeds)}});
 }
 
 Json layouts(const Json& project, const NativeMessageProjection& messages)
@@ -522,7 +529,8 @@ Json layouts(const Json& project, const NativeMessageProjection& messages)
              {"mount", Json::object({{"defaultParent", optional(data.at("mount"), "defaultParent")},
                                      {"scopedStyles", data.at("mount").at("scopedStyles")}})}});
         if (!contract.at("inputs").empty() || !contract.at("signals").empty() ||
-            !contract.at("state").is_null() || !contract.at("hud").is_null())
+            !contract.at("state").is_null() || !contract.at("hud").is_null() ||
+            !contract.at("feeds").empty())
             entry["contract"] = contract;
         const auto rml_path = "/layouts/" + escape(id) + "/data/rml/sourceText";
         if (entry["rml"].at("kind") == "inline" && messages.rewritten_rml.contains(rml_path))

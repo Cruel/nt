@@ -4195,7 +4195,7 @@ TEST_CASE("GameHost connects HUD Mounts to their Controller and rechecks queued 
       "script":{"enabled":false,"namespace":null},"target":"default-ui",
       "lua":{"kind":"inline","text":""},"rcss":{"kind":"inline","text":""},
       "rml":{"kind":"inline","text":"<rml><body/></rml>"},
-      "contract":{"inputs":[],"signals":[],"state":null,"hud":{"events":[
+      "contract":{"feeds":[],"inputs":[],"signals":[],"state":null,"hud":{"events":[
           {"id":"ping","fields":[]}],"fields":[
           {"id":"label","shape":{"type":"string","nullable":false,"hasDefault":true,
                                  "defaultValue":"none"}}]}}
@@ -5148,7 +5148,7 @@ TEST_CASE("GameHost shows an Activity overlay only after on_mount leaves the Act
       "script":{"enabled":false,"namespace":null},"target":"default-ui",
       "lua":{"kind":"inline","text":""},"rcss":{"kind":"inline","text":""},
       "rml":{"kind":"inline","text":"<rml><body/></rml>"},
-      "contract":{"inputs":[],"signals":[],"state":null,"hud":{"events":[{"id":"quit","fields":[]}],"fields":[
+      "contract":{"feeds":[],"inputs":[],"signals":[],"state":null,"hud":{"events":[{"id":"quit","fields":[]}],"fields":[
           {"id":"label","shape":{"type":"string","nullable":false,"hasDefault":true,
                                  "defaultValue":"none"}}]}}
     })json")

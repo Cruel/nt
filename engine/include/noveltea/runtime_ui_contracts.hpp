@@ -63,6 +63,8 @@ struct RuntimeUiLayoutMountContext {
     std::optional<core::PersistableValue> hud_values = std::nullopt;
     bool hud_connected = false;
     std::optional<core::compiled::NormalizedRect> activity_bounds = std::nullopt;
+    std::vector<std::string> declared_feed_ports{};
+    bool allow_camera_feeds = false;
     bool operator==(const RuntimeUiLayoutMountContext&) const = default;
 };
 

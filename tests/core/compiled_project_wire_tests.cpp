@@ -2125,10 +2125,11 @@ TEST_CASE("A Controller hudLayout is a validated, packaged Layout dependency",
     auto& layout = *path_member(document, {"resources", "layouts", "0"});
     REQUIRE(layout["id"] == "hud-assets");
     document["settings"]["systemLayouts"][0]["layout"] = nullptr;
-    const auto hud = noveltea::core::json_access::parse(R"({"inputs":[],"signals":[],"state":null,
+    const auto hud =
+        noveltea::core::json_access::parse(R"({"feeds":[],"inputs":[],"signals":[],"state":null,
       "hud":{"events":[],"fields":[{"id":"label","shape":{"type":"string","nullable":false,
         "hasDefault":true,"defaultValue":""}}]}})")
-                         .value();
+            .value();
     layout["contract"] = hud;
     auto project = decode_compiled_project(document);
     REQUIRE(project);
@@ -3668,6 +3669,7 @@ TEST_CASE("compiled Layout contract IDs allow snake_case without relaxing entity
                                                                {"hasDefault", false},
                                                                {"defaultValue", nullptr}})}})})}})},
         {"hud", nullptr},
+        {"feeds", jsoncons::json::array()},
     });
 
     auto result =
@@ -3746,6 +3748,7 @@ TEST_CASE("compiled Layout HUD contracts validate nested shapes, limits, bytes, 
     *title_layout = nullptr;
 
     (*layout)["contract"] = jsoncons::json::object({
+        {"feeds", jsoncons::json::array()},
         {"inputs", jsoncons::json::array()},
         {"signals", jsoncons::json::array()},
         {"state", nullptr},
@@ -3895,11 +3898,63 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
             {"signals", jsoncons::json::array()},
             {"state", nullptr},
             {"hud", nullptr},
+            {"feeds", jsoncons::json::array()},
         });
         auto result =
             noveltea::core::decode_compiled_project(document, "system-layout-contract.json");
         REQUIRE_FALSE(result);
         CHECK(has_code(result.error(), "compiled_project.system_layout_custom_contract"));
+    }
+
+    SECTION("camera feed ports round-trip and reject unsupported contexts and bad markup")
+    {
+        auto document = load_minimal_project();
+        auto* layout = path_member(document, {"resources", "layouts", "0"});
+        auto* title_layout = path_member(document, {"settings", "systemLayouts", "0", "layout"});
+        REQUIRE(layout != nullptr);
+        REQUIRE(title_layout != nullptr);
+        *title_layout = nullptr;
+
+        (*layout)["contract"] = jsoncons::json::object({
+            {"feeds", jsoncons::json::array({jsoncons::json::object({{"id", "evidence_cam"}})})},
+            {"inputs", jsoncons::json::array()},
+            {"signals", jsoncons::json::array()},
+            {"state", nullptr},
+            {"hud", nullptr},
+        });
+        (*layout)["rml"]["text"] =
+            "<rml><body><nt-camera-feed port=\"evidence_cam\" fit=\"contain\"/>"
+            "<nt-camera-feed port=\"evidence_cam\" fit=\"cover\" crop-x=\"0.25\" "
+            "crop-width=\"0.5\" "
+            "flip-x=\"true\"/></body></rml>";
+
+        auto ok = noveltea::core::decode_compiled_project(document, "camera-feed-valid.json");
+        REQUIRE(ok);
+        REQUIRE(ok.value().layouts()[0].contract.feeds.size() == 1);
+        CHECK(ok.value().layouts()[0].contract.feeds[0].id == "evidence_cam");
+
+        auto undeclared = document;
+        (*path_member(undeclared, {"resources", "layouts", "0"}))["rml"]["text"] =
+            "<rml><body><nt-camera-feed port=\"missing_cam\"/></body></rml>";
+        auto undeclared_result =
+            noveltea::core::decode_compiled_project(undeclared, "camera-feed-undeclared.json");
+        REQUIRE_FALSE(undeclared_result);
+        CHECK(has_code(undeclared_result.error(), "layout.camera_feed_undeclared_port"));
+
+        auto world_overlay = document;
+        (*path_member(world_overlay, {"resources", "layouts", "0"}))["target"] = "room-overlay";
+        auto world_result =
+            noveltea::core::decode_compiled_project(world_overlay, "camera-feed-world.json");
+        REQUIRE_FALSE(world_result);
+        CHECK(has_code(world_result.error(), "layout.camera_feed_unsupported_context"));
+
+        auto system_role = document;
+        *path_member(system_role, {"settings", "systemLayouts", "0", "layout"}) = (*layout)["id"];
+        auto sys_result =
+            noveltea::core::decode_compiled_project(system_role, "camera-feed-system.json");
+        REQUIRE_FALSE(sys_result);
+        CHECK(has_code(sys_result.error(), "compiled_project.system_layout_custom_contract"));
+        CHECK(has_code(sys_result.error(), "layout.camera_feed_unsupported_context"));
     }
 
     SECTION("hotspot Feature targets require a non-null stable Feature ID")

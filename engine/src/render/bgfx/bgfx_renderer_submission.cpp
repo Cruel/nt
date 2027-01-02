@@ -321,6 +321,32 @@ Renderer::allocate_stage_output_surface(const core::StageSurfaceSize& size, bool
     return m_stage_surfaces->allocate_stage_output_surface(size, with_depth);
 }
 
+std::uint16_t Renderer::create_preview_feed_texture(std::span<const std::uint8_t> rgba,
+                                                    RenderSurfaceExtent extent)
+{
+    if (!m_initialized || extent.width == 0 || extent.height == 0 || extent.width > 4096 ||
+        extent.height > 4096)
+        return UINT16_MAX;
+    const std::size_t expected =
+        static_cast<std::size_t>(extent.width) * static_cast<std::size_t>(extent.height) * 4u;
+    if (rgba.size() != expected)
+        return UINT16_MAX;
+    const auto* memory = bgfx::copy(rgba.data(), static_cast<std::uint32_t>(rgba.size()));
+    const auto handle =
+        bgfx::createTexture2D(extent.width, extent.height, false, 1, bgfx::TextureFormat::RGBA8,
+                              BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP, memory);
+    return bgfx::isValid(handle) ? handle.idx : UINT16_MAX;
+}
+
+void Renderer::destroy_preview_feed_texture(std::uint16_t handle) noexcept
+{
+    if (handle == UINT16_MAX || !m_initialized)
+        return;
+    const bgfx::TextureHandle texture{handle};
+    if (bgfx::isValid(texture))
+        bgfx::destroy(texture);
+}
+
 core::Result<RenderSurfaceLease, core::Diagnostics>
 Renderer::allocate_stage_group_surface(Rect area, const core::StageSurfaceSize* size)
 {

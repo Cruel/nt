@@ -920,7 +920,8 @@ TEST_CASE("focused Room decoder carries mounted Layout contracts with runtime de
                                                              {"nullable", false},
                                                              {"hasDefault", true},
                                                              {"defaultValue", 0}})},
-                           {"hud", nullptr}})},
+                           {"hud", nullptr},
+                           {"feeds", jsoncons::json::array()}})},
          {"scalePolicy", jsoncons::json::object({{"ui", "ignore"}, {"text", "inherit"}})}})});
 
     auto result =
@@ -1227,7 +1228,8 @@ TEST_CASE("editor preview protocol decodes resolved documents and scalar tooling
     "type":"object","nullable":false,"hasDefault":true,"defaultValue":{"saved_count":0},
     "fields":[{"id":"saved_count","required":true,"shape":{"type":"integer","nullable":false,"hasDefault":false,"defaultValue":null}}]
   },
-  "hud": null
+  "hud": null,
+  "feeds": []
 })json")
                                      .value();
     const jsoncons::json layout = jsoncons::json::object(

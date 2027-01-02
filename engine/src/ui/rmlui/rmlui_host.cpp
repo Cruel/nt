@@ -461,6 +461,10 @@ Rml::RenderInterface* RmlUiHost::renderer_for(ContextKey key, const ResolvedCont
         bgfx->set_perf_logging_enabled(m_perf_logging);
         bgfx->set_base_direct_compatibility(m_base_direct_compatibility);
         bgfx->set_raster_snapping(m_geometry_raster_snapping, m_text_raster_snapping);
+        if (m_stage_image_host && !host_surface && !layout_surface &&
+            (key.plane == core::PresentationPlane::GameUi ||
+             key.plane == core::PresentationPlane::Modal))
+            bgfx->set_stage_image_host(m_stage_image_host);
         if (m_ui_effect_observation && key.plane == core::PresentationPlane::GameUi)
             bgfx->set_effect_observation(true);
         renderer.bgfx = bgfx.get();
@@ -805,6 +809,56 @@ bool RmlUiHost::is_context_input_suspended(Rml::Context* context) const noexcept
     const auto found = std::find_if(m_contexts.begin(), m_contexts.end(),
                                     [&](const auto& value) { return value.context == context; });
     return found != m_contexts.end() && found->input_suspended;
+}
+
+void RmlUiHost::set_stage_image_host(const bgfx_backend::RenderHost* host)
+{
+    m_stage_image_host = host;
+    for (auto& renderer : m_plane_renderers) {
+        if (!renderer.bgfx)
+            continue;
+        const bool eligible = !renderer.host_surface && !renderer.layout_surface &&
+                              (renderer.plane == core::PresentationPlane::GameUi ||
+                               renderer.plane == core::PresentationPlane::Modal);
+        renderer.bgfx->set_stage_image_host(eligible ? host : nullptr);
+    }
+}
+
+BgfxRenderInterface* RmlUiHost::eligible_stage_image_renderer(Rml::Context* context) const
+{
+    if (!context)
+        return nullptr;
+    const auto found = std::find_if(m_contexts.begin(), m_contexts.end(),
+                                    [&](const auto& record) { return record.context == context; });
+    if (found == m_contexts.end() || is_layout_surface_context(found->key) ||
+        (found->key.plane != core::PresentationPlane::GameUi &&
+         found->key.plane != core::PresentationPlane::Modal))
+        return nullptr;
+    const auto renderer =
+        std::find_if(m_plane_renderers.begin(), m_plane_renderers.end(), [&](const auto& value) {
+            return value.plane == found->key.plane && !value.world_transition_source &&
+                   !value.host_surface && !value.layout_surface;
+        });
+    return renderer != m_plane_renderers.end() ? renderer->bgfx : nullptr;
+}
+
+StageImageToken RmlUiHost::issue_stage_image(Rml::Context* context, RenderSurfaceLease image)
+{
+    auto* bgfx = eligible_stage_image_renderer(context);
+    return bgfx ? bgfx->issue_stage_image(*context, std::move(image)) : StageImageToken{};
+}
+
+bool RmlUiHost::replace_stage_image(Rml::Context* context, StageImageToken token,
+                                    RenderSurfaceLease image)
+{
+    auto* bgfx = eligible_stage_image_renderer(context);
+    return bgfx && bgfx->replace_stage_image(token, std::move(image));
+}
+
+void RmlUiHost::retire_stage_image(Rml::Context* context, StageImageToken token)
+{
+    if (auto* bgfx = eligible_stage_image_renderer(context))
+        bgfx->retire_stage_image(token);
 }
 
 void RmlUiHost::set_context_presentation_order(Rml::Context* context,

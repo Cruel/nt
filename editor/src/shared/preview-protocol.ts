@@ -49,7 +49,11 @@ export {
 import { shaderVariantSchema, type ShaderVariant } from './shader-variants';
 import { compiledCompositionSchemas } from './project-schema/authoring-composition-contract';
 import type { StageNodeWire } from './project-schema/compiled-project';
-import { entityIdPattern, entityIdSchema } from './project-schema/authoring-common';
+import {
+  entityIdPattern,
+  entityIdSchema,
+  layoutContractIdPattern,
+} from './project-schema/authoring-common';
 import {
   isAssetProfilerWirePayload,
   isCanonicalUnsignedDecimal,
@@ -2133,6 +2137,22 @@ export type EditorToPreviewMessage =
     }
   | {
       version: 1;
+      type: 'set-focused-layout-feed-image';
+      requestId: string;
+      port: string;
+      image: {
+        width: number;
+        height: number;
+        rgbaBase64: string;
+      } | null;
+    }
+  | {
+      version: 1;
+      type: 'clear-focused-layout-feed-images';
+      requestId: string;
+    }
+  | {
+      version: 1;
       type: 'set-focused-audio-audition';
       requestId: string;
       generation: number;
@@ -4062,6 +4082,30 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
             ) &&
             compiledCompositionSchemas.values.safeParse(value.inputs).success))
       );
+    case 'set-focused-layout-feed-image':
+      return (
+        Object.keys(value).every((key) =>
+          ['version', 'type', 'requestId', 'port', 'image'].includes(key),
+        ) &&
+        typeof value.port === 'string' &&
+        layoutContractIdPattern.test(value.port) &&
+        (value.image === null ||
+          (isRecord(value.image) &&
+            Object.keys(value.image).length === 3 &&
+            typeof value.image.width === 'number' &&
+            Number.isInteger(value.image.width) &&
+            value.image.width >= 1 &&
+            value.image.width <= 2048 &&
+            typeof value.image.height === 'number' &&
+            Number.isInteger(value.image.height) &&
+            value.image.height >= 1 &&
+            value.image.height <= 2048 &&
+            typeof value.image.rgbaBase64 === 'string' &&
+            value.image.rgbaBase64.length > 0 &&
+            value.image.rgbaBase64.length <= 24 * 1024 * 1024))
+      );
+    case 'clear-focused-layout-feed-images':
+      return Object.keys(value).every((key) => ['version', 'type', 'requestId'].includes(key));
     case 'set-preview-mode':
       return isPreviewMode(value.mode);
     case 'reset-stage-workspace-camera':

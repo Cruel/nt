@@ -237,6 +237,10 @@ public:
     // One named Stage output, at the size its author chose rather than a logical viewport.
     [[nodiscard]] core::Result<RenderSurfaceLease, core::Diagnostics>
     allocate_stage_output_surface(const core::StageSurfaceSize& size, bool with_depth);
+    // Ephemeral RGBA8 texture for isolated Layout camera feed previews. Caller destroys the handle.
+    [[nodiscard]] std::uint16_t create_preview_feed_texture(std::span<const std::uint8_t> rgba,
+                                                            RenderSurfaceExtent extent);
+    void destroy_preview_feed_texture(std::uint16_t handle) noexcept;
     // Linear RGBA16F storage for a flattened group of an HDR output, or RGBA8 where that is
     // unsupported. The lease records which. `size` is the named output's own size, if any.
     [[nodiscard]] core::Result<RenderSurfaceLease, core::Diagnostics>

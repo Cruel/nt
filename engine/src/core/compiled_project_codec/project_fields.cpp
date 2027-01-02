@@ -2669,8 +2669,9 @@ std::optional<LayoutResource> decode_layout(Decoder& decoder, const jsoncons::js
     }
     std::optional<LayoutContract> contract = LayoutContract{};
     if (contract_value && decoder.object(*contract_value, pointer_child(pointer, "contract"),
-                                         {"hud", "inputs", "signals", "state"})) {
+                                         {"feeds", "hud", "inputs", "signals", "state"})) {
         const auto contract_pointer = pointer_child(pointer, "contract");
+        const auto* feeds_value = decoder.member(*contract_value, "feeds", contract_pointer);
         const auto* hud_value = decoder.member(*contract_value, "hud", contract_pointer);
         const auto* inputs_value = decoder.member(*contract_value, "inputs", contract_pointer);
         const auto* signals_value = decoder.member(*contract_value, "signals", contract_pointer);
@@ -2813,9 +2814,35 @@ std::optional<LayoutResource> decode_layout(Decoder& decoder, const jsoncons::js
                                              pointer_child(contract_pointer, "hud"));
             hud_ok = hud.has_value();
         }
-        if (inputs && signals && state_ok && hud_ok)
+        std::optional<std::vector<LayoutFeedPortDefinition>> feeds;
+        if (feeds_value) {
+            feeds = decoder.array<LayoutFeedPortDefinition>(
+                *feeds_value, pointer_child(contract_pointer, "feeds"),
+                [&](const jsoncons::json& item,
+                    const std::string& item_pointer) -> std::optional<LayoutFeedPortDefinition> {
+                    if (!decoder.object(item, item_pointer, {"id"}))
+                        return std::nullopt;
+                    const auto* id_value = decoder.member(item, "id", item_pointer);
+                    auto port_id = id_value ? decoder.id<LayoutSignalId>(
+                                                  *id_value, pointer_child(item_pointer, "id"))
+                                            : std::nullopt;
+                    if (!port_id)
+                        return std::nullopt;
+                    return LayoutFeedPortDefinition{port_id->text()};
+                });
+            if (feeds) {
+                Diagnostics feed_diagnostics;
+                if (!layout_feed_contract_valid(*feeds, &feed_diagnostics,
+                                                pointer_child(contract_pointer, "feeds"))) {
+                    for (const auto& issue : feed_diagnostics)
+                        decoder.error(issue.code, issue.source_path, issue.message);
+                    feeds.reset();
+                }
+            }
+        }
+        if (inputs && signals && state_ok && hud_ok && feeds)
             contract = LayoutContract{std::move(*inputs), std::move(*signals), std::move(state),
-                                      std::move(hud)};
+                                      std::move(hud), std::move(*feeds)};
     }
     auto rml = rml_value ? decode_layout_source(decoder, *rml_value, pointer_child(pointer, "rml"))
                          : std::nullopt;

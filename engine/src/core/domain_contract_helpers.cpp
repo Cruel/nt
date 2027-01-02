@@ -13,7 +13,9 @@
 #include "noveltea/core/video_motion_markers.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <ranges>
 #include <string>
@@ -962,6 +964,300 @@ Result<void, Diagnostics> validate_layout_hud_event(const LayoutHudContract& hud
     if (known != object->size())
         return fail("layout.hud_unknown_field", "has an undeclared or repeated field");
     return Output::success();
+}
+
+bool layout_feed_contract_valid(const std::vector<LayoutFeedPortDefinition>& feeds,
+                                Diagnostics* diagnostics, std::string_view path)
+{
+    const std::string base(path);
+    bool valid = true;
+    if (feeds.size() > max_feed_contract_ports) {
+        push_hud_diag(diagnostics, "layout.feed_port_limit_exceeded",
+                      "Layout contract may declare at most 32 feed ports.", base);
+        valid = false;
+    }
+    for (std::size_t index = 0; index < feeds.size(); ++index) {
+        const auto& port = feeds[index];
+        const auto port_path = base + "/" + std::to_string(index) + "/id";
+        if (!valid_strong_id(port.id, StrongIdSyntax::KebabOrSnakeCase)) {
+            push_hud_diag(diagnostics, "layout.feed_invalid_id",
+                          "Layout feed port ID must use valid contract identifier syntax.",
+                          port_path);
+            valid = false;
+            continue;
+        }
+        for (std::size_t other = 0; other < index; ++other) {
+            if (feeds[other].id == port.id) {
+                push_hud_diag(diagnostics, "layout.feed_duplicate_id",
+                              "Duplicate Layout feed port ID '" + port.id + "'.", port_path);
+                valid = false;
+                break;
+            }
+        }
+    }
+    return valid;
+}
+
+namespace {
+
+[[nodiscard]] bool ascii_iequals(std::string_view a, std::string_view b) noexcept
+{
+    if (a.size() != b.size())
+        return false;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        const auto ca = static_cast<unsigned char>(a[i]);
+        const auto cb = static_cast<unsigned char>(b[i]);
+        if (std::tolower(ca) != std::tolower(cb))
+            return false;
+    }
+    return true;
+}
+
+[[nodiscard]] bool is_xml_space(char ch) noexcept
+{
+    return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n';
+}
+
+[[nodiscard]] bool is_tag_name_char(char ch) noexcept
+{
+    const auto c = static_cast<unsigned char>(ch);
+    return std::isalnum(c) != 0 || ch == '-' || ch == '_' || ch == ':' || ch == '.';
+}
+
+struct ParsedTagAttribute {
+    std::string name;
+    std::string value;
+    bool has_value = false;
+};
+
+template<typename Callback> void for_each_camera_feed_tag(std::string_view rml, Callback&& callback)
+{
+    constexpr std::string_view kTag = "nt-camera-feed";
+    std::size_t pos = 0;
+    while (pos < rml.size()) {
+        const auto lt = rml.find('<', pos);
+        if (lt == std::string_view::npos)
+            break;
+        if (rml.substr(lt, 4) == "<!--") {
+            const auto end = rml.find("-->", lt + 4);
+            if (end == std::string_view::npos)
+                break;
+            pos = end + 3;
+            continue;
+        }
+        std::size_t cursor = lt + 1;
+        if (cursor >= rml.size() || rml[cursor] == '/' || rml[cursor] == '!' ||
+            rml[cursor] == '?') {
+            pos = lt + 1;
+            continue;
+        }
+        const std::size_t name_start = cursor;
+        while (cursor < rml.size() && is_tag_name_char(rml[cursor]))
+            ++cursor;
+        const std::string_view tag_name = rml.substr(name_start, cursor - name_start);
+        if (!ascii_iequals(tag_name, kTag) || (cursor < rml.size() && !is_xml_space(rml[cursor]) &&
+                                               rml[cursor] != '>' && rml[cursor] != '/')) {
+            pos = std::max(cursor, lt + 1);
+            continue;
+        }
+
+        std::vector<ParsedTagAttribute> attrs;
+        while (cursor < rml.size()) {
+            while (cursor < rml.size() && is_xml_space(rml[cursor]))
+                ++cursor;
+            if (cursor >= rml.size() || rml[cursor] == '>' ||
+                (rml[cursor] == '/' && cursor + 1 < rml.size() && rml[cursor + 1] == '>')) {
+                if (cursor < rml.size() && rml[cursor] == '/')
+                    ++cursor;
+                if (cursor < rml.size() && rml[cursor] == '>')
+                    ++cursor;
+                break;
+            }
+            const std::size_t attr_start = cursor;
+            while (cursor < rml.size() && is_tag_name_char(rml[cursor]))
+                ++cursor;
+            if (cursor == attr_start) {
+                ++cursor;
+                continue;
+            }
+            std::string attr_name(rml.substr(attr_start, cursor - attr_start));
+            std::transform(attr_name.begin(), attr_name.end(), attr_name.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            while (cursor < rml.size() && is_xml_space(rml[cursor]))
+                ++cursor;
+            ParsedTagAttribute attr{std::move(attr_name), {}, false};
+            if (cursor < rml.size() && rml[cursor] == '=') {
+                attr.has_value = true;
+                ++cursor;
+                while (cursor < rml.size() && is_xml_space(rml[cursor]))
+                    ++cursor;
+                if (cursor < rml.size() && (rml[cursor] == '"' || rml[cursor] == '\'')) {
+                    const char quote = rml[cursor++];
+                    const std::size_t val_start = cursor;
+                    while (cursor < rml.size() && rml[cursor] != quote)
+                        ++cursor;
+                    attr.value = std::string(rml.substr(val_start, cursor - val_start));
+                    if (cursor < rml.size())
+                        ++cursor;
+                } else {
+                    const std::size_t val_start = cursor;
+                    while (cursor < rml.size() && !is_xml_space(rml[cursor]) &&
+                           rml[cursor] != '>' && rml[cursor] != '/')
+                        ++cursor;
+                    attr.value = std::string(rml.substr(val_start, cursor - val_start));
+                }
+            }
+            attrs.push_back(std::move(attr));
+        }
+        callback(attrs);
+        pos = cursor;
+    }
+}
+
+[[nodiscard]] std::optional<double> parse_finite_number(std::string_view text) noexcept
+{
+    if (text.empty())
+        return std::nullopt;
+    const std::string owned(text);
+    char* end = nullptr;
+    const double value = std::strtod(owned.c_str(), &end);
+    if (end != owned.c_str() + owned.size() || !std::isfinite(value))
+        return std::nullopt;
+    return value;
+}
+
+[[nodiscard]] bool is_valid_bool_attr(std::string_view value, bool has_value) noexcept
+{
+    if (!has_value)
+        return true;
+    return value.empty() || ascii_iequals(value, "true") || ascii_iequals(value, "false") ||
+           value == "1" || value == "0" || ascii_iequals(value, "flip-x") ||
+           ascii_iequals(value, "flip-y");
+}
+
+} // namespace
+
+bool rml_has_camera_feed_element(std::string_view rml) noexcept
+{
+    bool found = false;
+    for_each_camera_feed_tag(rml, [&](const std::vector<ParsedTagAttribute>&) { found = true; });
+    return found;
+}
+
+bool validate_layout_camera_feed_rml(std::string_view rml,
+                                     const std::vector<LayoutFeedPortDefinition>& feeds,
+                                     Diagnostics* diagnostics, std::string_view path)
+{
+    bool valid = true;
+    const auto find_attr = [](const std::vector<ParsedTagAttribute>& attrs,
+                              std::string_view name) -> const ParsedTagAttribute* {
+        for (const auto& attr : attrs) {
+            if (attr.name == name)
+                return &attr;
+        }
+        return nullptr;
+    };
+    const auto is_dynamic = [](std::string_view value) noexcept {
+        return value.find("{{") != std::string_view::npos;
+    };
+    const auto has_port = [&](std::string_view name) noexcept {
+        for (const auto& port : feeds) {
+            if (port.id == name)
+                return true;
+        }
+        return false;
+    };
+
+    for_each_camera_feed_tag(rml, [&](const std::vector<ParsedTagAttribute>& attrs) {
+        const auto* port = find_attr(attrs, "port");
+        const auto* dyn_port = find_attr(attrs, "data-attr-port");
+        if (!port && !dyn_port) {
+            push_hud_diag(diagnostics, "layout.camera_feed_missing_port",
+                          "<nt-camera-feed> requires a 'port' attribute bound to a declared "
+                          "contract.feeds port.",
+                          std::string(path));
+            valid = false;
+        } else if (port && !is_dynamic(port->value)) {
+            if (port->value.empty()) {
+                push_hud_diag(diagnostics, "layout.camera_feed_invalid_port",
+                              "<nt-camera-feed> 'port' attribute cannot be empty.",
+                              std::string(path));
+                valid = false;
+            } else if (!has_port(port->value)) {
+                push_hud_diag(diagnostics, "layout.camera_feed_undeclared_port",
+                              "<nt-camera-feed> references undeclared feed port '" + port->value +
+                                  "'.",
+                              std::string(path));
+                valid = false;
+            }
+        }
+
+        if (const auto* fit = find_attr(attrs, "fit"); fit && !is_dynamic(fit->value)) {
+            if (fit->value != "contain" && fit->value != "cover" && fit->value != "stretch") {
+                push_hud_diag(diagnostics, "layout.camera_feed_invalid_fit",
+                              "<nt-camera-feed> 'fit' must be 'contain', 'cover', or 'stretch'.",
+                              std::string(path));
+                valid = false;
+            }
+        }
+
+        double crop_x = 0.0;
+        double crop_y = 0.0;
+        double crop_w = 1.0;
+        double crop_h = 1.0;
+        bool check_x_bounds = true;
+        bool check_y_bounds = true;
+        const auto parse_crop = [&](std::string_view name, double& out, bool& bound_ok) {
+            if (const auto* attr = find_attr(attrs, name)) {
+                if (is_dynamic(attr->value)) {
+                    bound_ok = false;
+                    return;
+                }
+                const auto parsed = parse_finite_number(attr->value);
+                if (!parsed) {
+                    push_hud_diag(diagnostics, "layout.camera_feed_invalid_crop",
+                                  "<nt-camera-feed> '" + std::string(name) +
+                                      "' must be a finite number.",
+                                  std::string(path));
+                    valid = false;
+                    bound_ok = false;
+                    return;
+                }
+                out = *parsed;
+            }
+        };
+        parse_crop("crop-x", crop_x, check_x_bounds);
+        parse_crop("crop-y", crop_y, check_y_bounds);
+        parse_crop("crop-width", crop_w, check_x_bounds);
+        parse_crop("crop-height", crop_h, check_y_bounds);
+        if (check_x_bounds && (crop_x < 0.0 || crop_w <= 0.0 || crop_x + crop_w > 1.0 + 1e-6)) {
+            push_hud_diag(diagnostics, "layout.camera_feed_invalid_crop",
+                          "<nt-camera-feed> horizontal crop must satisfy 0 <= crop-x, crop-width "
+                          "> 0, and crop-x + crop-width <= 1.",
+                          std::string(path));
+            valid = false;
+        }
+        if (check_y_bounds && (crop_y < 0.0 || crop_h <= 0.0 || crop_y + crop_h > 1.0 + 1e-6)) {
+            push_hud_diag(diagnostics, "layout.camera_feed_invalid_crop",
+                          "<nt-camera-feed> vertical crop must satisfy 0 <= crop-y, crop-height > "
+                          "0, and crop-y + crop-height <= 1.",
+                          std::string(path));
+            valid = false;
+        }
+
+        for (std::string_view flip_name : {"flip-x", "flip-y"}) {
+            if (const auto* flip = find_attr(attrs, flip_name);
+                flip && !is_dynamic(flip->value) &&
+                !is_valid_bool_attr(flip->value, flip->has_value)) {
+                push_hud_diag(diagnostics, "layout.camera_feed_invalid_flip",
+                              "<nt-camera-feed> '" + std::string(flip_name) +
+                                  "' must be a boolean attribute.",
+                              std::string(path));
+                valid = false;
+            }
+        }
+    });
+    return valid;
 }
 
 bool layout_contract_value_matches(const LayoutContractValueShape& shape,

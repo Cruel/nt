@@ -1,3 +1,4 @@
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <noveltea/core/feature_view.hpp>
@@ -6,6 +7,7 @@
 #include <RmlUi/Core/Factory.h>
 
 #include "ui/rmlui/rmlui_custom_components.hpp"
+#include "noveltea/core/camera_feed_mapping.hpp"
 #include "ui/rmlui/runtime_ui_facade_access.hpp"
 #include "ui/runtime_ui_lifecycle_fixture.hpp"
 
@@ -344,4 +346,109 @@ TEST_CASE("RmlUi custom components match engine/contracts/rmlui-data-model.json 
 
     INFO(report);
     CHECK(report.empty());
+}
+
+TEST_CASE("Camera feed mapping is invertible across fits, crops, flips and border coordinates")
+{
+    using noveltea::Vec2;
+    using noveltea::core::CameraFeedFit;
+    using noveltea::core::CameraFeedView;
+    using noveltea::core::compute_camera_feed_mapping;
+
+    constexpr float kTol = 1e-4f;
+    // 100x50 image in 100x100 box -> Contain letterboxes vertically to y in [25, 75].
+    const auto contain = compute_camera_feed_mapping(
+        {100.0f, 100.0f}, {100.0f, 50.0f}, {{0.0f, 0.0f, 1.0f, 1.0f}, CameraFeedFit::Contain});
+    REQUIRE(contain.valid);
+    CHECK(contain.content_rect.x == Catch::Approx(0.0f).margin(kTol));
+    CHECK(contain.content_rect.y == Catch::Approx(25.0f).margin(kTol));
+    CHECK(contain.content_rect.width == Catch::Approx(100.0f).margin(kTol));
+    CHECK(contain.content_rect.height == Catch::Approx(50.0f).margin(kTol));
+    CHECK_FALSE(contain.element_to_source_uv({50.0f, 24.9f}).has_value());
+    const auto top_edge = contain.element_to_source_uv({0.0f, 25.0f});
+    REQUIRE(top_edge.has_value());
+    CHECK(top_edge->x == Catch::Approx(0.0f).margin(kTol));
+    CHECK(top_edge->y == Catch::Approx(0.0f).margin(kTol));
+    const auto bottom_edge = contain.element_to_source_uv({100.0f, 75.0f});
+    REQUIRE(bottom_edge.has_value());
+    CHECK(bottom_edge->x == Catch::Approx(1.0f).margin(kTol));
+    CHECK(bottom_edge->y == Catch::Approx(1.0f).margin(kTol));
+
+    // Cropped + flipped Cover round-trips identically both inside and with allow_outside capture.
+    const CameraFeedView flipped_crop{
+        .crop = {0.1f, 0.2f, 0.6f, 0.4f},
+        .fit = CameraFeedFit::Cover,
+        .flip_x = true,
+        .flip_y = true,
+    };
+    const auto cover = compute_camera_feed_mapping({120.0f, 80.0f}, {200.0f, 100.0f}, flipped_crop);
+    REQUIRE(cover.valid);
+    for (const Vec2 pt : {Vec2{0.0f, 0.0f}, Vec2{33.5f, 51.25f}, Vec2{120.0f, 80.0f}}) {
+        const auto uv = cover.element_to_source_uv(pt);
+        REQUIRE(uv.has_value());
+        const auto back = cover.source_uv_to_element(*uv);
+        REQUIRE(back.has_value());
+        CHECK(back->x == Catch::Approx(pt.x).margin(kTol));
+        CHECK(back->y == Catch::Approx(pt.y).margin(kTol));
+    }
+    const auto outside_uv = cover.element_to_source_uv({-15.0f, 95.0f}, true);
+    REQUIRE(outside_uv.has_value());
+    CHECK_FALSE(cover.element_to_source_uv({-15.0f, 95.0f}, false).has_value());
+    const auto outside_back = cover.source_uv_to_element(*outside_uv, true);
+    REQUIRE(outside_back.has_value());
+    CHECK(outside_back->x == Catch::Approx(-15.0f).margin(kTol));
+    CHECK(outside_back->y == Catch::Approx(95.0f).margin(kTol));
+
+    // Invalid crop fails closed.
+    CHECK_FALSE(compute_camera_feed_mapping({100.0f, 100.0f}, {100.0f, 100.0f},
+                                            {{0.7f, 0.0f, 0.5f, 1.0f}, CameraFeedFit::Stretch})
+                    .valid);
+}
+
+TEST_CASE("nt-camera-feed enforces admission, declared ports, copies and disconnected placeholder")
+{
+    noveltea::test::RuntimeUiLifecycleFixture fixture;
+    REQUIRE(fixture.initialize());
+
+    const std::vector<core::LayoutFeedPortDefinition> ports{{"evidence_cam"}};
+    NtCameraFeedElement first("nt-camera-feed");
+    NtCameraFeedElement second("nt-camera-feed");
+    first.SetAttribute("port", "evidence_cam");
+    second.SetAttribute("port", "evidence_cam");
+    second.SetAttribute("fit", "cover");
+    second.SetAttribute("flip-x", "true");
+
+    // Ineligible context stays disconnected even if given a token.
+    first.set_admission(false, &ports);
+    first.set_port_binding("evidence_cam", CameraFeedBinding{StageImageToken{42}, {128, 64}});
+    CHECK_FALSE(first.connected());
+    CHECK(first.GetAttribute<Rml::String>("data-feed-state", "") == "unavailable");
+    CHECK(first.GetInnerRML().find("nt-camera-feed__placeholder") != std::string::npos);
+
+    // Admitted context connects both copies to the same shared token with independent views.
+    first.set_admission(true, &ports);
+    second.set_admission(true, &ports);
+    const CameraFeedBinding shared{StageImageToken{42}, {128, 64}};
+    first.set_port_binding("evidence_cam", shared);
+    second.set_port_binding("evidence_cam", shared);
+    CHECK(first.connected());
+    CHECK(second.connected());
+    CHECK(first.view().fit == core::CameraFeedFit::Contain);
+    CHECK(second.view().fit == core::CameraFeedFit::Cover);
+    CHECK(second.view().flip_x);
+    CHECK(first.GetAttribute<Rml::String>("data-feed-state", "") == "connected");
+    CHECK(first.GetInnerRML().empty());
+
+    // Dynamic switch to an undeclared port fails closed to unavailable placeholder.
+    second.SetAttribute("port", "rogue_cam");
+    CHECK_FALSE(second.connected());
+    CHECK(second.GetAttribute<Rml::String>("data-feed-state", "") == "unavailable");
+    CHECK(first.connected());
+
+    // Invalid crop fails closed.
+    first.SetAttribute("crop-x", "0.8");
+    first.SetAttribute("crop-width", "0.5");
+    CHECK_FALSE(first.view_valid());
+    CHECK_FALSE(first.connected());
+    CHECK(first.GetAttribute<Rml::String>("data-feed-state", "") == "unavailable");
 }

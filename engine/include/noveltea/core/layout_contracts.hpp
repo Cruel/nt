@@ -28,6 +28,7 @@ inline constexpr std::size_t max_hud_shape_depth = 16;
 inline constexpr std::size_t max_hud_snapshot_bytes = 64 * 1024;
 inline constexpr std::size_t max_hud_event_payload_bytes = 8 * 1024;
 inline constexpr std::size_t max_hud_pending_events = 64;
+inline constexpr std::size_t max_feed_contract_ports = 32;
 
 struct PersistableValue {
     using Array = std::vector<PersistableValue>;
@@ -132,14 +133,21 @@ struct LayoutHudContract {
     bool operator==(const LayoutHudContract&) const = default;
 };
 
+struct LayoutFeedPortDefinition {
+    std::string id;
+    bool operator==(const LayoutFeedPortDefinition&) const = default;
+};
+
 struct LayoutContract {
     std::vector<LayoutInputDefinition> inputs;
     std::vector<LayoutSignalDefinition> signals;
     std::optional<LayoutStateShape> state;
     std::optional<LayoutHudContract> hud;
+    std::vector<LayoutFeedPortDefinition> feeds;
     [[nodiscard]] bool has_entries() const noexcept
     {
-        return !inputs.empty() || !signals.empty() || state.has_value() || hud.has_value();
+        return !inputs.empty() || !signals.empty() || state.has_value() || hud.has_value() ||
+               !feeds.empty();
     }
     bool operator==(const LayoutContract&) const = default;
 };
@@ -226,6 +234,18 @@ persistable_value_logical_bytes(const PersistableValue& value) noexcept;
 [[nodiscard]] Result<void, Diagnostics> validate_layout_hud_event(const LayoutHudContract& hud,
                                                                   std::string_view event,
                                                                   PersistableValue& payload);
+
+[[nodiscard]] bool layout_feed_contract_valid(const std::vector<LayoutFeedPortDefinition>& feeds,
+                                              Diagnostics* diagnostics = nullptr,
+                                              std::string_view path = "/contract/feeds");
+
+[[nodiscard]] bool rml_has_camera_feed_element(std::string_view rml) noexcept;
+
+// Checks literal <nt-camera-feed> attributes against declared feed ports and bounds.
+// Dynamic bindings (data-attr-* or {{...}}) are admitted here and fail closed at runtime.
+[[nodiscard]] bool validate_layout_camera_feed_rml(
+    std::string_view rml, const std::vector<LayoutFeedPortDefinition>& feeds,
+    Diagnostics* diagnostics = nullptr, std::string_view path = "/rml/sourceText");
 
 [[nodiscard]] bool layout_contract_value_matches(const LayoutContractValueShape& shape,
                                                  const RuntimeValue& value) noexcept;

@@ -896,6 +896,19 @@ struct RuntimeUI::State {
     std::optional<RuntimeUiProfileValues> profile_values;
     std::unordered_map<core::compiled::SystemLayoutRole, std::string> system_layout_documents;
     std::unordered_map<std::string, RuntimeUiLayoutMountContext> layout_mount_contexts;
+    struct CameraFeedTokenEntry {
+        Rml::Context* context = nullptr;
+        ui::rmlui::StageImageToken token;
+        RenderSurfaceExtent extent;
+    };
+    // Empty whenever no camera feeds are connected (zero per-frame work or allocations).
+    std::map<std::pair<std::string, std::string>, CameraFeedTokenEntry> camera_feed_tokens;
+    std::map<std::string, RenderSurfaceLease, std::less<>> camera_feed_preview_leases;
+    [[nodiscard]] bool is_camera_feed_eligible(const std::string& id,
+                                               const RuntimeUiLayoutMountContext& context) const;
+    void refresh_layout_camera_feeds(const std::string& id);
+    void retire_layout_camera_feeds(const std::string& id);
+    void retire_all_camera_feeds();
     // Live values by Mount occurrence, kept so a republished Mount does not flash its defaults.
     std::map<std::uint64_t, core::PersistableValue> live_huds;
     std::unordered_map<std::string, presentation::LayoutModalSuppression> modal_suppression;
@@ -3863,8 +3876,11 @@ void RuntimeUI::end_frame(bool include_debug_plane)
 
 void RuntimeUI::shutdown()
 {
-    if (m_state)
+    if (m_state) {
+        m_state->camera_feed_preview_leases.clear();
+        m_state->retire_all_camera_feeds();
         cleanup_state();
+    }
     m_initialized = false;
 }
 
@@ -4150,6 +4166,7 @@ bool RuntimeUI::unload_document(const std::string& id)
             m_state->layout_cursor_owners.erase(owners);
         }
         m_state->layout_cursor_retirements.erase(id);
+        m_state->retire_layout_camera_feeds(id);
         m_state->layout_mount_contexts.erase(id);
         m_state->modal_suppression.erase(id);
         m_state->room_layout_geometry_styles.erase(id);
@@ -4233,6 +4250,225 @@ bool RuntimeUI::with_layout_invocation(const std::string& id, const std::functio
     return m_state && m_state->with_active_layout_mount_document(id, dispatch);
 }
 
+bool RuntimeUI::State::is_camera_feed_eligible(const std::string& id,
+                                               const RuntimeUiLayoutMountContext& context) const
+{
+    if (!context.allow_camera_feeds || !document_registry)
+        return false;
+    if (std::holds_alternative<core::RoomOverlayLayoutMountKey>(context.key) ||
+        std::holds_alternative<core::RoomPlacementLayoutMountKey>(context.key))
+        return false;
+    for (const auto& [_, sys_id] : system_layout_documents) {
+        if (sys_id == id)
+            return false;
+    }
+    const auto key = document_registry->context_key_or_default(id);
+    if (ui::rmlui::is_layout_surface_context(key) || key.owner == core::MountedLayoutOwner::Shell)
+        return false;
+    return key.plane == core::PresentationPlane::GameUi ||
+           key.plane == core::PresentationPlane::Modal;
+}
+
+void RuntimeUI::State::retire_layout_camera_feeds(const std::string& id)
+{
+    for (auto it = camera_feed_tokens.begin(); it != camera_feed_tokens.end();) {
+        if (it->first.first == id) {
+            if (host && it->second.context && it->second.token.serial != 0)
+                host->retire_stage_image(it->second.context, it->second.token);
+            it = camera_feed_tokens.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (document_registry) {
+        if (auto* doc = document_registry->document(id)) {
+            for_each_component<ui::rmlui::NtCameraFeedElement>(
+                *doc, "nt-camera-feed", [](ui::rmlui::NtCameraFeedElement& feed) {
+                    feed.clear_bindings();
+                    feed.set_admission(false, nullptr);
+                });
+        }
+    }
+}
+
+void RuntimeUI::State::retire_all_camera_feeds()
+{
+    if (host) {
+        for (const auto& [_, entry] : camera_feed_tokens) {
+            if (entry.context && entry.token.serial != 0)
+                host->retire_stage_image(entry.context, entry.token);
+        }
+    }
+    camera_feed_tokens.clear();
+    if (document_registry) {
+        document_registry->for_each_document([](Rml::ElementDocument& doc) {
+            for_each_component<ui::rmlui::NtCameraFeedElement>(
+                doc, "nt-camera-feed", [](ui::rmlui::NtCameraFeedElement& feed) {
+                    feed.clear_bindings();
+                    feed.set_admission(false, nullptr);
+                });
+        });
+    }
+}
+
+void RuntimeUI::State::refresh_layout_camera_feeds(const std::string& id)
+{
+    if (!document_registry || !host)
+        return;
+    auto* doc = document_registry->document(id);
+    if (!doc)
+        return;
+    const auto mount_it = layout_mount_contexts.find(id);
+    if (mount_it == layout_mount_contexts.end() || !is_camera_feed_eligible(id, mount_it->second)) {
+        retire_layout_camera_feeds(id);
+        return;
+    }
+    const auto& ctx = mount_it->second;
+    std::vector<core::LayoutFeedPortDefinition> declared;
+    declared.reserve(ctx.declared_feed_ports.size());
+    for (const auto& port : ctx.declared_feed_ports)
+        declared.push_back(core::LayoutFeedPortDefinition{port});
+
+    auto* rml_context = document_registry->document_context(id);
+    for_each_component<ui::rmlui::NtCameraFeedElement>(
+        *doc, "nt-camera-feed", [&](ui::rmlui::NtCameraFeedElement& feed) {
+            feed.set_admission(true, &declared);
+            for (const auto& port_id : ctx.declared_feed_ports) {
+                const auto preview_it = camera_feed_preview_leases.find(port_id);
+                if (preview_it != camera_feed_preview_leases.end() && preview_it->second) {
+                    const auto key = std::pair{id, port_id};
+                    auto token_it = camera_feed_tokens.find(key);
+                    if (token_it == camera_feed_tokens.end()) {
+                        const auto token = host->issue_stage_image(rml_context, preview_it->second);
+                        if (token.serial != 0) {
+                            token_it =
+                                camera_feed_tokens
+                                    .emplace(key, CameraFeedTokenEntry{rml_context, token,
+                                                                       preview_it->second->extent})
+                                    .first;
+                        }
+                    } else if (token_it->second.context != rml_context) {
+                        host->retire_stage_image(token_it->second.context, token_it->second.token);
+                        const auto token = host->issue_stage_image(rml_context, preview_it->second);
+                        if (token.serial != 0) {
+                            token_it->second = {rml_context, token, preview_it->second->extent};
+                        } else {
+                            camera_feed_tokens.erase(token_it);
+                            token_it = camera_feed_tokens.end();
+                        }
+                    } else {
+                        (void)host->replace_stage_image(rml_context, token_it->second.token,
+                                                        preview_it->second);
+                        token_it->second.extent = preview_it->second->extent;
+                    }
+                    if (token_it != camera_feed_tokens.end()) {
+                        feed.set_port_binding(
+                            port_id, ui::rmlui::CameraFeedBinding{token_it->second.token,
+                                                                  token_it->second.extent});
+                    } else {
+                        feed.set_port_binding(port_id, std::nullopt);
+                    }
+                } else {
+                    const auto key = std::pair{id, port_id};
+                    if (const auto token_it = camera_feed_tokens.find(key);
+                        token_it != camera_feed_tokens.end()) {
+                        feed.set_port_binding(
+                            port_id, ui::rmlui::CameraFeedBinding{token_it->second.token,
+                                                                  token_it->second.extent});
+                    } else {
+                        feed.set_port_binding(port_id, std::nullopt);
+                    }
+                }
+            }
+        });
+}
+
+void RuntimeUI::set_stage_image_host(const bgfx_backend::RenderHost* host)
+{
+    if (m_state && m_state->host)
+        m_state->host->set_stage_image_host(host);
+}
+
+void RuntimeUI::set_layout_camera_feed_image(const std::string& document_id,
+                                             const std::string& port, RenderSurfaceLease image)
+{
+    if (!m_state || !m_state->host || !m_state->document_registry || port.empty())
+        return;
+    const auto mount_it = m_state->layout_mount_contexts.find(document_id);
+    if (mount_it == m_state->layout_mount_contexts.end() ||
+        !m_state->is_camera_feed_eligible(document_id, mount_it->second)) {
+        m_state->retire_layout_camera_feeds(document_id);
+        return;
+    }
+    auto* rml_context = m_state->document_registry->document_context(document_id);
+    const auto key = std::pair{document_id, port};
+    if (!image || !rml_context) {
+        if (const auto it = m_state->camera_feed_tokens.find(key);
+            it != m_state->camera_feed_tokens.end()) {
+            m_state->host->retire_stage_image(it->second.context, it->second.token);
+            m_state->camera_feed_tokens.erase(it);
+        }
+        m_state->refresh_layout_camera_feeds(document_id);
+        return;
+    }
+    auto it = m_state->camera_feed_tokens.find(key);
+    if (it == m_state->camera_feed_tokens.end()) {
+        const auto token = m_state->host->issue_stage_image(rml_context, image);
+        if (token.serial != 0)
+            m_state->camera_feed_tokens.emplace(
+                key, State::CameraFeedTokenEntry{rml_context, token, image->extent});
+    } else if (it->second.context == rml_context &&
+               m_state->host->replace_stage_image(rml_context, it->second.token, image)) {
+        it->second.extent = image->extent;
+    } else {
+        m_state->host->retire_stage_image(it->second.context, it->second.token);
+        const auto token = m_state->host->issue_stage_image(rml_context, image);
+        if (token.serial != 0)
+            it->second = {rml_context, token, image->extent};
+        else
+            m_state->camera_feed_tokens.erase(it);
+    }
+    m_state->refresh_layout_camera_feeds(document_id);
+}
+
+void RuntimeUI::set_camera_feed_preview_image(const std::string& port, RenderSurfaceLease image)
+{
+    if (!m_state || port.empty())
+        return;
+    if (image) {
+        m_state->camera_feed_preview_leases.insert_or_assign(port, std::move(image));
+    } else {
+        m_state->camera_feed_preview_leases.erase(port);
+        if (m_state->host) {
+            for (auto it = m_state->camera_feed_tokens.begin();
+                 it != m_state->camera_feed_tokens.end();) {
+                if (it->first.second == port) {
+                    m_state->host->retire_stage_image(it->second.context, it->second.token);
+                    it = m_state->camera_feed_tokens.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
+    }
+    for (const auto& [doc_id, _] : m_state->layout_mount_contexts)
+        m_state->refresh_layout_camera_feeds(doc_id);
+}
+
+void RuntimeUI::clear_layout_camera_feeds(const std::string& document_id)
+{
+    if (m_state)
+        m_state->retire_layout_camera_feeds(document_id);
+}
+
+void RuntimeUI::clear_camera_feed_preview_images()
+{
+    if (!m_state)
+        return;
+    m_state->camera_feed_preview_leases.clear();
+    m_state->retire_all_camera_feeds();
+}
+
 void RuntimeUI::set_layout_mount_context(const std::string& id,
                                          std::optional<RuntimeUiLayoutMountContext> context,
                                          bool staged)
@@ -4305,9 +4541,11 @@ void RuntimeUI::set_layout_mount_context(const std::string& id,
             }
         }
         m_state->layout_mount_contexts.erase(id);
+        m_state->retire_layout_camera_feeds(id);
     }
     m_state->reconcile_layout_surface_state(true);
     m_state->refresh_mounted_maps();
+    m_state->refresh_layout_camera_feeds(id);
     m_state->refresh_cursor_eligibility();
 }
 
@@ -4493,6 +4731,7 @@ bool RuntimeUI::reset_backend()
 {
     if (!m_state || !m_state->host || !m_state->document_registry)
         return false;
+    m_state->retire_all_camera_feeds();
     m_state->host->reset_backend_state();
     return reload_documents_and_styles();
 }

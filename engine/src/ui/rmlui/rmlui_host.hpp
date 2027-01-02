@@ -38,6 +38,10 @@ class RenderInterface;
 namespace noveltea {
 struct ShaderMaterialProject;
 
+namespace bgfx_backend {
+class RenderHost;
+} // namespace bgfx_backend
+
 namespace host {
 class CursorAuthority;
 struct CursorPresentation;
@@ -53,6 +57,7 @@ namespace ui::rmlui {
 class AssetRmlFileInterface;
 class BgfxRenderInterface;
 class SdlSystemInterface;
+struct StageImageToken;
 
 class RmlUiHost final {
 public:
@@ -226,6 +231,12 @@ public:
     [[nodiscard]] bool is_context_input_suspended(Rml::Context* context) const noexcept;
     void set_context_presentation_order(Rml::Context* context,
                                         std::optional<std::int32_t> order) noexcept;
+    void set_stage_image_host(const bgfx_backend::RenderHost* host);
+    [[nodiscard]] StageImageToken issue_stage_image(Rml::Context* context,
+                                                    RenderSurfaceLease image);
+    [[nodiscard]] bool replace_stage_image(Rml::Context* context, StageImageToken token,
+                                           RenderSurfaceLease image);
+    void retire_stage_image(Rml::Context* context, StageImageToken token);
 
     void refresh_pointer_cursor(const VisibleDocumentPredicate& has_visible_document,
                                 const LayoutEventDispatch& dispatch_layout_event);
@@ -274,7 +285,9 @@ private:
                                                      std::span<const std::int32_t> external_orders,
                                                      const WorldOverlayExternalDraw& draw_external);
 
+    [[nodiscard]] BgfxRenderInterface* eligible_stage_image_renderer(Rml::Context* context) const;
     const assets::AssetManager* m_assets = nullptr;
+    const bgfx_backend::RenderHost* m_stage_image_host = nullptr;
     SDL_Window* m_window = nullptr;
     const ShaderMaterialProject* m_shader_materials = nullptr;
     host::CursorAuthority* m_cursor_authority = nullptr;

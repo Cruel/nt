@@ -2827,3 +2827,49 @@ it('validates selection- and revision-scoped viewport inspection commands and sn
   expect(snapshot(output)).toBe(true);
   expect(snapshot({ ...output, unavailable: { final: null } })).toBe(false);
 });
+
+it('validates ephemeral focused layout feed image messages', () => {
+  expect(
+    isEditorToPreviewMessage({
+      version: 1,
+      type: 'set-focused-layout-feed-image',
+      requestId: 'feed-1',
+      port: 'evidence_cam',
+      image: null,
+    }),
+  ).toBe(true);
+  expect(
+    isEditorToPreviewMessage({
+      version: 1,
+      type: 'set-focused-layout-feed-image',
+      requestId: 'feed-2',
+      port: 'evidence-cam',
+      image: { width: 2, height: 2, rgbaBase64: 'AAAAAAAAAAAAAAAAAAAAAA==' },
+    }),
+  ).toBe(true);
+  expect(
+    isEditorToPreviewMessage({
+      version: 1,
+      type: 'set-focused-layout-feed-image',
+      requestId: 'feed-bad-port',
+      port: 'InvalidPort',
+      image: null,
+    }),
+  ).toBe(false);
+  expect(
+    isEditorToPreviewMessage({
+      version: 1,
+      type: 'set-focused-layout-feed-image',
+      requestId: 'feed-bad-size',
+      port: 'evidence_cam',
+      image: { width: 4096, height: 2, rgbaBase64: 'AAAA' },
+    }),
+  ).toBe(false);
+  expect(
+    isEditorToPreviewMessage({
+      version: 1,
+      type: 'clear-focused-layout-feed-images',
+      requestId: 'feed-clear',
+    }),
+  ).toBe(true);
+});

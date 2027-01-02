@@ -299,6 +299,13 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
 
     bool m_preview_running = true;
     host::PreviewHost m_preview_host;
+    struct PreviewLayoutFeedImage {
+        RenderSurfaceLease surface;
+        std::uint16_t texture_handle = UINT16_MAX;
+        RenderSurfaceExtent extent;
+    };
+    std::map<std::string, PreviewLayoutFeedImage, std::less<>> m_preview_layout_feeds;
+    void clear_preview_layout_feeds();
     RuntimePreviewController m_runtime_preview;
     DebugUI m_debug_ui;
     host::DebugUiCommandExecutor m_debug_ui_command_executor;

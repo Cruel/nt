@@ -2613,6 +2613,7 @@ bool Engine::Impl::initialize(const PlatformConfig& config, const EngineConfig& 
             });
 #endif
         m_game_host.runtime_layouts().bind_document_host(&m_layout_realizer);
+        m_runtime_ui.set_stage_image_host(&m_renderer.render_host());
         m_runtime_ui.bind_layout_gameplay_admission([this]() {
             return m_game_host.runtime_layouts().evaluate_input_policy().gameplay ==
                    presentation::GameplayInputDisposition::Eligible;
@@ -6335,6 +6336,26 @@ void Engine::Impl::render()
         m_renderer.draw_active_text(sub_layout);
     }
     const bool screenshot_capture_frame = m_renderer.screenshot_capture_frame_active();
+    if (!m_preview_layout_feeds.empty()) {
+        std::vector<StageSurfacePass> feed_passes;
+        std::vector<QuadBatch> feed_batches;
+        feed_passes.reserve(m_preview_layout_feeds.size());
+        feed_batches.reserve(m_preview_layout_feeds.size());
+        for (const auto& [_, entry] : m_preview_layout_feeds) {
+            if (!entry.surface || entry.texture_handle == UINT16_MAX)
+                continue;
+            const Rect viewport{0.0f, 0.0f, static_cast<float>(entry.extent.width),
+                                static_cast<float>(entry.extent.height)};
+            QuadBatch batch;
+            batch.draw_textured_quad(viewport, Texture{entry.texture_handle},
+                                     {0.0f, 0.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f, 1.0f});
+            feed_batches.push_back(std::move(batch));
+            feed_passes.push_back(
+                StageSurfacePass{entry.surface, viewport, feed_batches.back(), {}});
+        }
+        if (!feed_passes.empty())
+            (void)m_renderer.draw_stage_surface_passes(feed_passes);
+    }
     m_runtime_ui.end_frame(!screenshot_capture_frame);
     if (m_runtime_ui.active_text_direct_render_enabled()) {
         m_renderer.draw_active_text(m_runtime_ui.active_text_render_snapshot());
@@ -6471,6 +6492,7 @@ bool Engine::Impl::shutdown()
     // bgfx::shutdown.
     m_game_host.runtime_presentation().bind_mandatory_asset_gate(nullptr);
     m_mandatory_assets.clear_package_on_owner();
+    clear_preview_layout_feeds();
     m_preview_host.clear_focused_preview();
 
     m_running = false;
@@ -7792,10 +7814,66 @@ void EngineTooling::stop_focused_audio_audition(Engine& engine) noexcept
 }
 #endif
 
+void Engine::Impl::clear_preview_layout_feeds()
+{
+    m_runtime_ui.clear_camera_feed_preview_images();
+    for (auto& [_, entry] : m_preview_layout_feeds) {
+        if (entry.texture_handle != UINT16_MAX)
+            m_renderer.destroy_preview_feed_texture(entry.texture_handle);
+    }
+    m_preview_layout_feeds.clear();
+}
+
 void EngineTooling::reset_focused_controller_preview(Engine& engine)
 {
     engine.m_impl->m_preview_host.reset_focused_controller_preview();
     engine.m_impl->m_focused_stage_sampled_frame.reset();
+}
+
+bool EngineTooling::set_focused_layout_feed_image(Engine& engine, std::string_view port,
+                                                  std::span<const std::uint8_t> rgba,
+                                                  std::uint16_t width, std::uint16_t height)
+{
+    if (port.empty())
+        return false;
+    auto& impl = *engine.m_impl;
+    const std::string key(port);
+    if (rgba.empty()) {
+        if (const auto it = impl.m_preview_layout_feeds.find(key);
+            it != impl.m_preview_layout_feeds.end()) {
+            impl.m_runtime_ui.set_camera_feed_preview_image(key, nullptr);
+            if (it->second.texture_handle != UINT16_MAX)
+                impl.m_renderer.destroy_preview_feed_texture(it->second.texture_handle);
+            impl.m_preview_layout_feeds.erase(it);
+        }
+        return true;
+    }
+    if (width == 0 || height == 0 || width > 2048 || height > 2048)
+        return false;
+    const RenderSurfaceExtent extent{width, height};
+    const core::StageSurfaceSize surface_size{core::StageSurfaceExtent{width, height}};
+    auto surface = impl.m_renderer.allocate_stage_output_surface(surface_size, false);
+    if (!surface)
+        return false;
+    const std::uint16_t tex = impl.m_renderer.create_preview_feed_texture(rgba, extent);
+    if (tex == UINT16_MAX)
+        return false;
+    if (const auto it = impl.m_preview_layout_feeds.find(key);
+        it != impl.m_preview_layout_feeds.end()) {
+        if (it->second.texture_handle != UINT16_MAX)
+            impl.m_renderer.destroy_preview_feed_texture(it->second.texture_handle);
+        it->second = {surface.value(), tex, extent};
+    } else {
+        impl.m_preview_layout_feeds.emplace(
+            key, Engine::Impl::PreviewLayoutFeedImage{surface.value(), tex, extent});
+    }
+    impl.m_runtime_ui.set_camera_feed_preview_image(key, surface.value());
+    return true;
+}
+
+void EngineTooling::clear_focused_layout_feed_images(Engine& engine)
+{
+    engine.m_impl->clear_preview_layout_feeds();
 }
 
 bool EngineTooling::set_focused_preview_sample_time(

@@ -488,6 +488,7 @@ const focusedLayoutContractSchema = strict({
   ),
   state: focusedLayoutStateShapeSchema.nullable(),
   hud: focusedLayoutHudContractSchema.nullable(),
+  feeds: z.array(strict({ id: z.string().min(1) })),
 });
 
 export const focusedRoomLayoutDefinitionSchema = strict({

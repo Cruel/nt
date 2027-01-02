@@ -2758,6 +2758,51 @@
         "Each occurrence owns independent state and emits mapstatechange on user changes; persist via Layout State Slots and Game.mount_context():commit_state(...).",
         "Map navigation routes through Game.ui.navigate_map_connection(map_id, connection_id) and Game.ui.navigate_map_location(map_id, location_id), not a data-model callback."
       ]
+    },
+    {
+      "tag": "nt-camera-feed",
+      "visibility": "public",
+      "description": "Displays a declared Layout camera feed port through the renderer-private Stage image route in normal RmlUi draw order, or an unavailable placeholder when disconnected.",
+      "attributes": [
+        {
+          "name": "port",
+          "description": "Required declared feed port ID from contract.feeds. Literal values are validated at authoring and compile time; invalid dynamic bindings fail closed to the unavailable placeholder."
+        },
+        {
+          "name": "fit",
+          "description": "Optional fit mode: contain (default), cover, or stretch."
+        },
+        {
+          "name": "crop-x",
+          "description": "Optional normalized top-left crop origin X in [0, 1] (default 0)."
+        },
+        {
+          "name": "crop-y",
+          "description": "Optional normalized top-left crop origin Y in [0, 1] (default 0)."
+        },
+        {
+          "name": "crop-width",
+          "description": "Optional normalized crop width > 0 with crop-x + crop-width <= 1 (default 1)."
+        },
+        {
+          "name": "crop-height",
+          "description": "Optional normalized crop height > 0 with crop-y + crop-height <= 1 (default 1)."
+        },
+        {
+          "name": "flip-x",
+          "description": "Optional horizontal flip boolean attribute (default false)."
+        },
+        {
+          "name": "flip-y",
+          "description": "Optional vertical flip boolean attribute (default false)."
+        }
+      ],
+      "rules": [
+        "Permitted only in custom screen GameUi or Modal Layouts (including eligible Activity overlays) and isolated Layout focused preview.",
+        "Forbidden in fixed System Layout Roles, Dialogue Layout overrides, Shell, WorldOverlay targets, Canvas Layouts, and LayoutSurface documents.",
+        "Runtime owns the element's inner placeholder when disconnected; place overlays as siblings in normal RmlUi draw order.",
+        "Contain is the default fit mode; crop, fit, and independent flips share one invertible mapping."
+      ]
     }
   ],
   "internalBindings": [

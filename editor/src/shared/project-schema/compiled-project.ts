@@ -3446,6 +3446,7 @@ const compiledLayoutHudContractSchema = strict({
 });
 const layoutResourceSchema = strict({
   contract: strict({
+    feeds: z.array(strict({ id: layoutContractIdSchema })),
     hud: compiledLayoutHudContractSchema.nullable(),
     inputs: z.array(
       strict({

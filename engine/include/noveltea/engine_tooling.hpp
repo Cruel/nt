@@ -278,6 +278,13 @@ public:
     static bool control_focused_simulation(Engine&, const core::editor::FocusedSimulationRequest&);
     static std::string focused_simulation_state(Engine&);
     static void reset_focused_controller_preview(Engine& engine);
+    // Ephemeral RGBA8 preview image for a declared Layout camera feed port.
+    // Empty rgba disconnects the port and retires its retained surface.
+    [[nodiscard]] static bool set_focused_layout_feed_image(Engine& engine, std::string_view port,
+                                                            std::span<const std::uint8_t> rgba,
+                                                            std::uint16_t width,
+                                                            std::uint16_t height);
+    static void clear_focused_layout_feed_images(Engine& engine);
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     [[nodiscard]] static bool
     set_focused_audio_audition(Engine& engine, std::uint64_t generation,

@@ -14,6 +14,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
+import type { PreviewHostLease } from '@/preview/preview-host-pool';
 import { useProjectSourceStore } from '@/project/project-source-store';
 import { useProjectStore } from '@/project/project-store';
 import { MUTATION_SURFACE_ATTRIBUTIONS, recordSaveUnitId } from '@/project/save-unit-registry';
@@ -49,7 +50,9 @@ import {
   layoutPreviewBackgroundValues,
   layoutScaleInheritanceValues,
   layoutSourceModeValues,
+  layoutTargetUsesWorldOverlay,
   layoutTargetValues,
+  MAX_FEED_CONTRACT_PORTS,
   MAX_HUD_SHAPE_DEPTH,
   MAX_HUD_SNAPSHOT_BYTES,
   parseLayoutData,
@@ -61,6 +64,7 @@ import {
   type LayoutPersistableValue,
   type LayoutSourceData,
 } from '../../../shared/project-schema/authoring-layouts';
+import { isValidLayoutContractId } from '../../../shared/project-schema/authoring-common';
 import { type AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import { projectSettingsFromProject } from '../../../shared/project-schema/authoring-project-settings';
 import { isAuthoringProjectView } from '../../../shared/project-schema/authoring-project-view';
@@ -284,6 +288,45 @@ function DependencySelector({
   );
 }
 
+function uint8ToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+  }
+  return btoa(binary);
+}
+
+async function loadPreviewFeedRgba(
+  projectSessionId: string,
+  assetId: string,
+): Promise<{ width: number; height: number; rgbaBase64: string } | null> {
+  const result = await window.noveltea?.resolveProjectOriginalAssetUrl?.(projectSessionId, assetId);
+  if (!result || !result.ok) return null;
+  const response = await fetch(result.url);
+  if (!response.ok) return null;
+  const bitmap = await createImageBitmap(await response.blob());
+  try {
+    const scale = Math.min(1, 2048 / Math.max(1, bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    const data = ctx.getImageData(0, 0, width, height).data;
+    return {
+      width,
+      height,
+      rgbaBase64: uint8ToBase64(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)),
+    };
+  } finally {
+    bitmap.close();
+  }
+}
+
 export function LayoutEditor({ tab }: WorkbenchEditorProps) {
   const { t } = useTranslation('workspace');
   const projectDocument = useProjectStore((state) => state.document);
@@ -321,6 +364,10 @@ export function LayoutEditor({ tab }: WorkbenchEditorProps) {
   );
   const [contractDraft, setContractDraft] = useState(contractText);
   const [sampleStateDraft, setSampleStateDraft] = useState(sampleStateText);
+  const [newFeedPortId, setNewFeedPortId] = useState('');
+  const [feedPreviewAssets, setFeedPreviewAssets] = useState<Record<string, string>>({});
+  const [feedDiagnostic, setFeedDiagnostic] = useState<string | null>(null);
+  const [previewLease, setPreviewLease] = useState<PreviewHostLease | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [previewCollapsed, setPreviewCollapsed] = useState(() => {
     const savedState = useWorkbenchTabStateStore.getState().tabStatesById[tab.id];
@@ -335,6 +382,16 @@ export function LayoutEditor({ tab }: WorkbenchEditorProps) {
     setSampleStateDraft(sampleStateText);
     setMessage(null);
   }, [contractText, layoutId, sampleStateText]);
+
+  useEffect(() => {
+    setFeedPreviewAssets({});
+    setFeedDiagnostic(null);
+    return () => {
+      if (previewLease) {
+        void previewLease.send((controller) => controller.clearFocusedLayoutFeedImages());
+      }
+    };
+  }, [layoutId, previewLease]);
 
   useWorkbenchEditorTabState<LayoutEditorTabState>(
     tab.id,
@@ -527,6 +584,98 @@ export function LayoutEditor({ tab }: WorkbenchEditorProps) {
     setMessage(failure?.message ?? null);
   }
 
+  function addFeedPort() {
+    const port = newFeedPortId.trim();
+    if (!isValidLayoutContractId(port)) {
+      setFeedDiagnostic(t('layouts.cameraFeeds.invalidPortId'));
+      return;
+    }
+    const existing = data.contract.feeds ?? {};
+    if (Object.hasOwn(existing, port)) {
+      setFeedDiagnostic(t('layouts.cameraFeeds.duplicatePortId', { port }));
+      return;
+    }
+    if (Object.keys(existing).length >= MAX_FEED_CONTRACT_PORTS) {
+      setFeedDiagnostic(
+        t('layouts.cameraFeeds.limitReached', { max: MAX_FEED_CONTRACT_PORTS }),
+      );
+      return;
+    }
+    setFeedDiagnostic(null);
+    setNewFeedPortId('');
+    commit(
+      {
+        ...data,
+        contract: { ...data.contract, feeds: { ...existing, [port]: {} } },
+      },
+      'Add layout camera feed port',
+    );
+  }
+
+  function removeFeedPort(port: string) {
+    const existing = { ...(data.contract.feeds ?? {}) };
+    delete existing[port];
+    setFeedDiagnostic(null);
+    setFeedPreviewAssets((prev) => {
+      if (!Object.hasOwn(prev, port)) return prev;
+      const next = { ...prev };
+      delete next[port];
+      return next;
+    });
+    if (previewLease) {
+      void previewLease.send((controller) => controller.setFocusedLayoutFeedImage(port, null));
+    }
+    const nextContract: LayoutContractData = { ...data.contract };
+    if (Object.keys(existing).length > 0) nextContract.feeds = existing;
+    else delete nextContract.feeds;
+    commit({ ...data, contract: nextContract }, 'Remove layout camera feed port');
+  }
+
+  async function selectFeedPreviewAsset(port: string, assetId: string) {
+    setFeedDiagnostic(null);
+    setFeedPreviewAssets((prev) => {
+      const next = { ...prev };
+      if (assetId) next[port] = assetId;
+      else delete next[port];
+      return next;
+    });
+    if (!previewLease) return;
+    if (!assetId) {
+      void previewLease.send((controller) => controller.setFocusedLayoutFeedImage(port, null));
+      return;
+    }
+    if (!projectSessionId) return;
+    try {
+      const payload = await loadPreviewFeedRgba(projectSessionId, assetId);
+      if (!payload) {
+        setFeedDiagnostic(t('layouts.cameraFeeds.previewLoadFailed', { port }));
+        return;
+      }
+      void previewLease.send((controller) => controller.setFocusedLayoutFeedImage(port, payload));
+    } catch {
+      setFeedDiagnostic(t('layouts.cameraFeeds.previewLoadFailed', { port }));
+    }
+  }
+
+  async function syncPreviewFeedImages(lease: PreviewHostLease | null) {
+    if (!lease || !projectSessionId) return;
+    const declared = Object.keys(data.contract.feeds ?? {});
+    for (const port of declared) {
+      const assetId = feedPreviewAssets[port];
+      if (!assetId) {
+        void lease.send((controller) => controller.setFocusedLayoutFeedImage(port, null));
+        continue;
+      }
+      try {
+        const payload = await loadPreviewFeedRgba(projectSessionId, assetId);
+        if (payload)
+          void lease.send((controller) => controller.setFocusedLayoutFeedImage(port, payload));
+      } catch {
+        setFeedDiagnostic(t('layouts.cameraFeeds.previewLoadFailed', { port }));
+      }
+    }
+  }
+
   function setDependency(
     kind: Exclude<keyof LayoutData['dependencies'], 'materials'>,
     ids: string[],
@@ -569,6 +718,10 @@ export function LayoutEditor({ tab }: WorkbenchEditorProps) {
           enabled={!previewCollapsed}
           root={{ kind: 'layout-preview', recordId: activeLayoutId }}
           inputs={{}}
+          onLease={setPreviewLease}
+          onFocusedDocumentApplied={() => {
+            void syncPreviewFeedImages(previewLease);
+          }}
         />
       }
     >
@@ -611,8 +764,7 @@ export function LayoutEditor({ tab }: WorkbenchEditorProps) {
             </Button>
             {!systemLayoutCompatible && (
               <p className="max-w-xs text-xs text-muted-foreground">
-                System layouts cannot declare custom inputs, signals, or state. Use an empty Mount
-                Contract and update any Lua that depends on it before assigning this layout.
+                {t('layouts.cameraFeeds.systemLayoutBlocked')}
               </p>
             )}
           </div>
@@ -972,6 +1124,85 @@ export function LayoutEditor({ tab }: WorkbenchEditorProps) {
                 onChange={setContractSource}
                 className="h-48"
               />
+            </section>
+
+            <section
+              className="space-y-3 rounded border p-3"
+              data-workbench-anchor="layout.cameraFeeds"
+            >
+              <div>
+                <h3 className="text-sm font-medium">{t('layouts.cameraFeeds.title')}</h3>
+                <p className="text-xs text-muted-foreground">
+                  {t('layouts.cameraFeeds.description')}
+                </p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t('layouts.cameraFeeds.help')}
+                </p>
+                {layoutTargetUsesWorldOverlay(data.target) && (
+                  <p className="mt-1 text-xs text-destructive">
+                    {t('layouts.cameraFeeds.worldOverlayBlocked')}
+                  </p>
+                )}
+              </div>
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="min-w-[180px] flex-1 space-y-1">
+                  <Label htmlFor="layout-feed-port-id">
+                    {t('layouts.cameraFeeds.portIdLabel')}
+                  </Label>
+                  <Input
+                    id="layout-feed-port-id"
+                    value={newFeedPortId}
+                    placeholder={t('layouts.cameraFeeds.portIdPlaceholder')}
+                    onChange={(event) => {
+                      setNewFeedPortId(event.target.value);
+                      setFeedDiagnostic(null);
+                    }}
+                  />
+                </div>
+                <Button size="sm" variant="outline" onClick={addFeedPort}>
+                  {t('layouts.cameraFeeds.addPort')}
+                </Button>
+              </div>
+              {feedDiagnostic && <p className="text-xs text-destructive">{feedDiagnostic}</p>}
+              {Object.keys(data.contract.feeds ?? {}).length === 0 ? (
+                <p className="text-xs text-muted-foreground">{t('layouts.cameraFeeds.empty')}</p>
+              ) : (
+                <div className="space-y-2">
+                  {Object.keys(data.contract.feeds ?? {})
+                    .sort((a, b) => a.localeCompare(b))
+                    .map((port) => (
+                      <div
+                        key={port}
+                        className="flex flex-wrap items-center gap-2 rounded border p-2"
+                      >
+                        <Badge variant="outline" className="font-mono">
+                          {port}
+                        </Badge>
+                        <div className="min-w-[200px] flex-1">
+                          <Select
+                            aria-label={`${t('layouts.cameraFeeds.previewImageLabel')} (${port})`}
+                            value={feedPreviewAssets[port] ?? ''}
+                            onValueChange={(value) => {
+                              void selectFeedPreviewAsset(port, value ?? '');
+                            }}
+                          >
+                            <SelectItem value="">
+                              {t('layouts.cameraFeeds.disconnected')}
+                            </SelectItem>
+                            {imageAssets.map((asset) => (
+                              <SelectItem key={asset.id} value={asset.id}>
+                                {asset.label} ({asset.id})
+                              </SelectItem>
+                            ))}
+                          </Select>
+                        </div>
+                        <Button size="sm" variant="ghost" onClick={() => removeFeedPort(port)}>
+                          {t('layouts.cameraFeeds.removePort')}
+                        </Button>
+                      </div>
+                    ))}
+                </div>
+              )}
             </section>
 
             <section

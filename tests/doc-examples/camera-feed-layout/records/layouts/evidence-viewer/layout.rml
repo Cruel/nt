@@ -1,0 +1,17 @@
+<rml>
+<head>
+  <title>Evidence Viewer</title>
+</head>
+<body>
+  <div class="viewer">
+    <div class="frame">
+      <nt-camera-feed id="primary_feed" port="evidence_cam" fit="contain"></nt-camera-feed>
+      <div class="badge">Primary (contain)</div>
+    </div>
+    <div class="frame">
+      <nt-camera-feed id="detail_feed" port="evidence_cam" fit="cover" crop-x="0.25" crop-y="0.25" crop-width="0.5" crop-height="0.5" flip-x="true"></nt-camera-feed>
+      <div class="badge">Detail (cover, cropped, flipped)</div>
+    </div>
+  </div>
+</body>
+</rml>

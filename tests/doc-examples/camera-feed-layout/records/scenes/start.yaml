@@ -1,0 +1,15 @@
+id: start
+label: Start
+data:
+  displayName: Start
+  stage: {kind: blank, background: {asset: null, materialApplication: null, color: "#173c68", fit: cover}, layout: null}
+  events:
+    - id: show-viewer
+      type: set-layout
+      layout: evidence-viewer
+      action: show
+      slot: custom
+    - id: wait-here
+      type: show-text
+      text: Inspect the evidence viewer feed ports.
+  terminal: {kind: complete-game}

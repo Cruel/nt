@@ -1,0 +1,11 @@
+id: example
+label: Example
+data:
+  displayName: Example
+  steps:
+    - id: start
+      input: tick
+      label: Open viewer
+      expectations:
+        - {id: primary, type: ui-element, operator: eq, uiElement: {documentId: scene_custom_layout, selector: "#primary_feed", field: visible, value: true}}
+        - {id: detail, type: ui-element, operator: eq, uiElement: {documentId: scene_custom_layout, selector: "#detail_feed", field: visible, value: true}}

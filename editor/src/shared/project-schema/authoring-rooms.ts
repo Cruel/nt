@@ -29,6 +29,7 @@ import {
   roomHotspotTargetSchema,
 } from './authoring-features';
 import { parseCharacterData } from './authoring-characters';
+import { layoutUsesCameraFeeds } from './authoring-layouts';
 import { interactableInstanceRefSchema } from './authoring-interactables';
 import { resolveGameplayInstanceRecord } from './authoring-archetypes';
 import {
@@ -596,12 +597,13 @@ export function validateRoomData(
           validateCondition(project, entry.condition, `${castPath}/condition`, diagnostics);
         });
         const checkVisual = (
-          node: Pick<StageNodeData, 'visual' | 'materialApplication' | 'canvasLayout'>,
+          node: Pick<StageNodeData, 'visual' | 'materialApplication' | 'canvasLayout' | 'layoutSurface'>,
           nodePath: string,
         ) => {
           if (node.canvasLayout) {
             const id = node.canvasLayout.layout.$ref.id;
-            if (!project.layouts[id])
+            const layout = project.layouts[id];
+            if (!layout)
               diagnostics.push(
                 diagnostic(
                   `${nodePath}/canvasLayout/layout/$ref`,
@@ -610,12 +612,34 @@ export function validateRoomData(
                   'spatial.invalid_canvas_layout',
                 ),
               );
+            else if (layoutUsesCameraFeeds(layout.data))
+              diagnostics.push(
+                diagnostic(
+                  `${nodePath}/canvasLayout/layout/$ref`,
+                  `Canvas Layout '${id}' cannot declare feed ports or embed <nt-camera-feed> elements.`,
+                  'error',
+                  'layout.camera_feed_unsupported_context',
+                ),
+              );
             if (node.canvasLayout.condition)
               validateCondition(
                 project,
                 node.canvasLayout.condition,
                 `${nodePath}/canvasLayout/condition`,
                 diagnostics,
+              );
+          }
+          if (node.layoutSurface) {
+            const id = node.layoutSurface.layout.$ref.id;
+            const layout = project.layouts[id];
+            if (layout && layoutUsesCameraFeeds(layout.data))
+              diagnostics.push(
+                diagnostic(
+                  `${nodePath}/layoutSurface/layout/$ref`,
+                  `LayoutSurface '${id}' cannot declare feed ports or embed <nt-camera-feed> elements.`,
+                  'error',
+                  'layout.camera_feed_unsupported_context',
+                ),
               );
           }
           const visual = node.visual;

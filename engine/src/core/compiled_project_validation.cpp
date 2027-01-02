@@ -1531,6 +1531,23 @@ private:
                               item(location + "/reactiveDrivers", j) + "/parameter");
                 }
                 material(node.flatten_material, location + "/flattenMaterialApplication");
+                if (node.canvas_layout) {
+                    require(m_layouts, node.canvas_layout->layout, "layout",
+                            location + "/canvasLayout/layout");
+                    if (const auto layout = std::ranges::find(
+                            m_input.layouts, node.canvas_layout->layout, &LayoutResource::id);
+                        layout != m_input.layouts.end()) {
+                        const bool has_feed_rml =
+                            std::holds_alternative<InlineLayoutSource>(layout->rml) &&
+                            rml_has_camera_feed_element(
+                                std::get<InlineLayoutSource>(layout->rml).text);
+                        if (!layout->contract.feeds.empty() || has_feed_rml)
+                            error("layout.camera_feed_unsupported_context",
+                                  "Canvas Layouts cannot declare feed ports or embed "
+                                  "<nt-camera-feed> elements.",
+                                  location + "/canvasLayout/layout");
+                    }
+                }
                 for (const auto& attachment : node.attachments) {
                     if (const auto* visual = std::get_if<core::Visual>(&attachment)) {
                         if (visual->source)
@@ -1707,6 +1724,19 @@ private:
                     } else if (const auto* surface = std::get_if<LayoutSurface>(&attachment)) {
                         require(m_layouts, surface->layout, "layout",
                                 location + "/layoutSurface/layout");
+                        if (const auto layout = std::ranges::find(m_input.layouts, surface->layout,
+                                                                  &LayoutResource::id);
+                            layout != m_input.layouts.end()) {
+                            const bool has_feed_rml =
+                                std::holds_alternative<InlineLayoutSource>(layout->rml) &&
+                                rml_has_camera_feed_element(
+                                    std::get<InlineLayoutSource>(layout->rml).text);
+                            if (!layout->contract.feeds.empty() || has_feed_rml)
+                                error("layout.camera_feed_unsupported_context",
+                                      "LayoutSurface documents cannot declare feed ports or embed "
+                                      "<nt-camera-feed> elements.",
+                                      location + "/layoutSurface/layout");
+                        }
                         if (!valid_layout_surface_size(surface->width, surface->height))
                             error("spatial.invalid_layout_surface_size",
                                   "LayoutSurface requires integral positive width and height "
@@ -3448,12 +3478,20 @@ private:
             const auto layout =
                 std::find_if(m_input.layouts.begin(), m_input.layouts.end(),
                              [&](const LayoutResource& value) { return value.id == layout_id; });
-            if (layout != m_input.layouts.end() && layout->contract.has_entries())
-                error("compiled_project.system_layout_custom_contract",
-                      "System Layout Roles use fixed engine contracts; project Layouts assigned to "
-                      "a System Layout Role must not declare custom inputs, signals, State Shapes, "
-                      "or HUD contracts.",
-                      path);
+            if (layout != m_input.layouts.end()) {
+                const bool has_feed_rml =
+                    std::holds_alternative<InlineLayoutSource>(layout->rml) &&
+                    rml_has_camera_feed_element(std::get<InlineLayoutSource>(layout->rml).text);
+                if (layout->contract.has_entries())
+                    error("compiled_project.system_layout_custom_contract",
+                          "System Layout Roles use fixed engine contracts; project Layouts "
+                          "assigned to a System Layout Role must not declare custom inputs, "
+                          "signals, State Shapes, HUD contracts, or feed ports.",
+                          path);
+                if (has_feed_rml)
+                    error("layout.camera_feed_unsupported_context",
+                          "System Layout Roles cannot embed <nt-camera-feed> elements.", path);
+            }
         }
         if (m_input.settings.title_screen.title_image)
             require(m_assets, *m_input.settings.title_screen.title_image, "asset",
@@ -3778,6 +3816,34 @@ private:
                 if (!layout_hud_contract_valid(*layout.contract.hud, &hud_diagnostics,
                                                path + "/contract/hud")) {
                     for (const auto& issue : hud_diagnostics)
+                        error(issue.code, issue.message, issue.source_path);
+                }
+            }
+            if (!layout.contract.feeds.empty()) {
+                Diagnostics feed_diagnostics;
+                if (!layout_feed_contract_valid(layout.contract.feeds, &feed_diagnostics,
+                                                path + "/contract/feeds")) {
+                    for (const auto& issue : feed_diagnostics)
+                        error(issue.code, issue.message, issue.source_path);
+                }
+            }
+            const bool is_world_overlay = layout.target == LayoutTarget::SceneOverlay ||
+                                          layout.target == LayoutTarget::RoomOverlay ||
+                                          layout.target == LayoutTarget::CustomOverlay;
+            const bool has_feed_rml =
+                std::holds_alternative<InlineLayoutSource>(layout.rml) &&
+                rml_has_camera_feed_element(std::get<InlineLayoutSource>(layout.rml).text);
+            if (is_world_overlay && (!layout.contract.feeds.empty() || has_feed_rml))
+                error("layout.camera_feed_unsupported_context",
+                      "Camera feed ports and <nt-camera-feed> elements are not supported in "
+                      "WorldOverlay targets.",
+                      path + "/target");
+            if (std::holds_alternative<InlineLayoutSource>(layout.rml) && has_feed_rml) {
+                Diagnostics feed_rml_diagnostics;
+                if (!validate_layout_camera_feed_rml(std::get<InlineLayoutSource>(layout.rml).text,
+                                                     layout.contract.feeds, &feed_rml_diagnostics,
+                                                     path + "/rml/text")) {
+                    for (const auto& issue : feed_rml_diagnostics)
                         error(issue.code, issue.message, issue.source_path);
                 }
             }
@@ -7400,10 +7466,19 @@ private:
                     std::ranges::find_if(m_input.layouts, [&](const auto& candidate) {
                         return candidate.id == *value.layout;
                     });
-                if (layout != m_input.layouts.end() && layout->contract.has_entries())
-                    error("compiled_project.dialogue_layout_custom_contract",
-                          "Dialogue Layout overrides use the fixed Dialogue Layout contract.",
-                          path + "/layout");
+                if (layout != m_input.layouts.end()) {
+                    const bool has_feed_rml =
+                        std::holds_alternative<InlineLayoutSource>(layout->rml) &&
+                        rml_has_camera_feed_element(std::get<InlineLayoutSource>(layout->rml).text);
+                    if (layout->contract.has_entries())
+                        error("compiled_project.dialogue_layout_custom_contract",
+                              "Dialogue Layout overrides use the fixed Dialogue Layout contract.",
+                              path + "/layout");
+                    if (has_feed_rml)
+                        error("layout.camera_feed_unsupported_context",
+                              "Dialogue Layout overrides cannot embed <nt-camera-feed> elements.",
+                              path + "/layout");
+                }
             }
             if (value.max_window_entries == 0 || value.max_window_entries > 100000)
                 error("compiled_project.invalid_dialogue_window_limit",

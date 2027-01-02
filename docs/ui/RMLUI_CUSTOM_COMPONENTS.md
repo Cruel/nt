@@ -1,6 +1,6 @@
 # RmlUi Custom Components
 
-The three elements written in C++: `nt-tr`, `nt-active-text` and `nt-map-view`. How authors use them is in
+The four elements written in C++: `nt-tr`, `nt-active-text`, `nt-map-view` and `nt-camera-feed`. How authors use them is in
 [RmlUi Custom Components](../../editor/agent-kit/technical/RMLUI_CUSTOM_COMPONENTS.md) in the Agent Kit.
 
 The code is in `engine/src/ui/rmlui/rmlui_custom_components.cpp`. `RuntimeUI` feeds the elements in
@@ -44,3 +44,12 @@ Draws one Map and handles its input. `map` names it, and may be left out when th
 - Shapes are only for the pointer. A click is converted with the occurrence's pan and zoom, overlaps are
   settled by `pickOrder`, and the hit activates the same button.
 - Clicking a Location navigates only when exactly one usable Exit leads to its Room.
+
+## `nt-camera-feed`
+
+Displays a declared `contract.feeds` port through the renderer-private Stage image route (`StageImageElement` / `MaterialShaderProvider`) in normal RmlUi draw order.
+
+- Requires a `port` attribute (or dynamic `data-attr-port`) naming a declared port in `contract.feeds`. Literal references are validated at authoring and compile time; invalid dynamic references fail closed to the unavailable placeholder.
+- Supports `fit` (`contain` default, `cover`, `stretch`), top-left normalized `crop-x`, `crop-y`, `crop-width`, `crop-height`, and independent `flip-x` and `flip-y` attributes through one invertible mapping in `engine/include/noveltea/core/camera_feed_mapping.hpp`.
+- Admitted only in custom screen `GameUi` or `Modal` placements (including eligible Activity overlays) and isolated Layout focused preview. Rejected in fixed system roles, Dialogue Layout overrides, `Shell`, `WorldOverlay` targets, Canvas Layouts and `LayoutSurface` documents.
+- Shows an unavailable placeholder (`data-feed-state="unavailable"`) whenever disconnected or ineligible. Multiple elements bound to one port share the same retained surface and draw token.

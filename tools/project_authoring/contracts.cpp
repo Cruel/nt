@@ -244,6 +244,7 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "spatial.surface-output",
                                                    "spatial.layout-surface-size",
                                                    "layout.contract-input",
+                                                   "layout.feed-contract",
                                                    "layout.hud-contract",
                                                    "layout.state-shape",
                                                    "profile.property-default",
@@ -2426,6 +2427,12 @@ class Validator {
                 !layout_state_matches(*value, value->at("defaultValue")))
                 issue(errors, path + "/defaultValue", "semantic." + id,
                       "Layout state default must match its recursive State Shape.");
+        } else if (id == "layout.feed-contract") {
+            if (!value || !value->is_object())
+                return;
+            if (value->size() > core::max_feed_contract_ports)
+                issue(errors, path, "semantic." + id,
+                      "Layout contract may declare at most 32 feed ports.");
         } else if (id == "layout.hud-contract") {
             if (!value || !value->is_object())
                 return;
@@ -4253,6 +4260,33 @@ ValidationResult validate_layout_source(std::string_view source_json,
                     {"/data/rml/sourceText", "layout.source",
                      "Document layout RML should include an <rml> root and <body> tag.", "warning",
                      physical});
+            std::vector<core::LayoutFeedPortDefinition> declared_feeds;
+            if (normalized.contains("contract") && normalized.at("contract").is_object() &&
+                normalized.at("contract").contains("feeds") &&
+                normalized.at("contract").at("feeds").is_object()) {
+                for (const auto& entry : normalized.at("contract").at("feeds").object_range())
+                    declared_feeds.push_back(core::LayoutFeedPortDefinition{entry.key()});
+            }
+            const auto target = normalized.contains("target") && normalized.at("target").is_string()
+                                    ? normalized.at("target").as<std::string>()
+                                    : std::string{};
+            const bool is_world_overlay =
+                target == "scene-overlay" || target == "room-overlay" || target == "custom-overlay";
+            const bool has_feed_tag = core::rml_has_camera_feed_element(text);
+            if (is_world_overlay && (!declared_feeds.empty() || has_feed_tag))
+                result.diagnostics.push_back(
+                    {"/data/target", "layout.camera_feed_unsupported_context",
+                     "Camera feed ports and <nt-camera-feed> elements are not supported in "
+                     "WorldOverlay targets.",
+                     "error", "records/layouts/" + id + "/layout.yaml"});
+            if (has_feed_tag) {
+                core::Diagnostics feed_diagnostics;
+                (void)core::validate_layout_camera_feed_rml(text, declared_feeds, &feed_diagnostics,
+                                                            "/data/rml/sourceText");
+                for (const auto& issue : feed_diagnostics)
+                    result.diagnostics.push_back(
+                        {issue.source_path, issue.code, issue.message, "error", physical});
+            }
         }
         const auto& rcss = normalized.at("rcss");
         if (rcss.at("sourceMode") == "inline" &&

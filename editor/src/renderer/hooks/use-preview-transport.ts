@@ -875,6 +875,19 @@ export function usePreviewTransport({
           action,
           ...(inputs === undefined ? {} : { inputs }),
         }),
+      setFocusedLayoutFeedImage: (
+        port: string,
+        image: { width: number; height: number; rgbaBase64: string } | null,
+      ) =>
+        send({
+          type: 'set-focused-layout-feed-image',
+          port,
+          image,
+        }),
+      clearFocusedLayoutFeedImages: () =>
+        send({
+          type: 'clear-focused-layout-feed-images',
+        }),
       setFocusedPreviewSampleTime: (
         generation: number,
         requestSeq: number,

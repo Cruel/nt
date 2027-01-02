@@ -618,6 +618,7 @@ TEST_CASE("Coexisting Layout Signals route into Line Interrupts and dismiss only
         Json layout = layouts[0];
         layout["id"] = "court-record";
         layout["contract"] = parse(R"json({
+          "feeds":[],
           "inputs":[],
           "signals":[{"id":"present_evidence","fields":[
             {"id":"item","type":"string","required":true,"nullable":false}]}],

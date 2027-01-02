@@ -817,6 +817,33 @@ EMSCRIPTEN_KEEPALIVE int noveltea_preview_apply_editor_document(const char* requ
     return preview->apply_focused_editor_document(std::move(*accepted)) ? 1 : 0;
 }
 
+EMSCRIPTEN_KEEPALIVE int noveltea_preview_set_layout_feed_image(const char* port,
+                                                                const std::uint8_t* rgba, int width,
+                                                                int height)
+{
+    if (!g_engine || !port || width < 0 || height < 0 || width > 2048 || height > 2048)
+        return 0;
+    if (!rgba || width == 0 || height == 0)
+        return noveltea::EngineTooling::set_focused_layout_feed_image(*g_engine, port, {}, 0, 0)
+                   ? 1
+                   : 0;
+    const std::size_t bytes =
+        static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u;
+    return noveltea::EngineTooling::set_focused_layout_feed_image(
+               *g_engine, port, std::span<const std::uint8_t>(rgba, bytes),
+               static_cast<std::uint16_t>(width), static_cast<std::uint16_t>(height))
+               ? 1
+               : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE int noveltea_preview_clear_layout_feed_images()
+{
+    if (!g_engine)
+        return 0;
+    noveltea::EngineTooling::clear_focused_layout_feed_images(*g_engine);
+    return 1;
+}
+
 EMSCRIPTEN_KEEPALIVE const char* noveltea_preview_active_shader_variant()
 {
     const auto* preview = preview_controller();

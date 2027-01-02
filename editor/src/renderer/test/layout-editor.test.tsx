@@ -297,7 +297,7 @@ describe('LayoutEditor', () => {
     render(<LayoutEditor tab={tab} />);
     expect(screen.getByRole('button', { name: 'Set as Title UI' })).toBeDisabled();
     expect(
-      screen.getByText(/System layouts cannot declare custom inputs, signals, or state/),
+      screen.getByText(/System layouts cannot declare custom inputs, signals, state, HUD contracts, feed ports/),
     ).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Stateful UI (main)' })).not.toBeInTheDocument();
   });

@@ -31,6 +31,9 @@ namespace assets {
 class AssetManager;
 struct FontAssetConfig;
 } // namespace assets
+namespace bgfx_backend {
+class RenderHost;
+} // namespace bgfx_backend
 namespace core {
 class CompiledProject;
 namespace editor {
@@ -147,6 +150,12 @@ public:
     bool set_document_opacity(const std::string& id, float opacity);
     void set_document_modal_suppression(const std::string& id,
                                         presentation::LayoutModalSuppression suppression);
+    void set_stage_image_host(const bgfx_backend::RenderHost* host);
+    void set_layout_camera_feed_image(const std::string& document_id, const std::string& port,
+                                      RenderSurfaceLease image);
+    void set_camera_feed_preview_image(const std::string& port, RenderSurfaceLease image);
+    void clear_layout_camera_feeds(const std::string& document_id);
+    void clear_camera_feed_preview_images();
     void set_layout_mount_context(const std::string& id,
                                   std::optional<RuntimeUiLayoutMountContext> context,
                                   bool staged = false);

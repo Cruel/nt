@@ -106,7 +106,8 @@ public:
                     layout.material_parameters, layout.material_camera_zoom, layout.trigger_context,
                     layout.material_textures, layout.mounted.layout.text(),
                     layout.mounted.policy.local_order, layout.room_geometry, layout.hud_values,
-                    layout.hud_connected, layout.activity_bounds},
+                    layout.hud_connected, layout.activity_bounds, layout.declared_feed_ports,
+                    layout.allow_camera_feeds},
                 staged);
         } else {
             m_runtime_ui.set_layout_mount_context(document_id, std::nullopt, staged);
@@ -765,6 +766,16 @@ core::Result<void, core::Diagnostics> LayoutRealizer::stage_focused_preview_impl
                     connected_signals.push_back(signal.id);
             }
 
+            std::vector<std::string> declared_feed_ports;
+            declared_feed_ports.reserve(layout.contract.feeds.size());
+            for (const auto& port : layout.contract.feeds)
+                declared_feed_ports.push_back(port.id);
+            const bool allow_camera_feeds =
+                focused_room == nullptr && layout.synthetic_semantic_mount &&
+                layout.mount_kind ==
+                    core::editor::TypedFocusedRoomLayoutDefinition::MountKind::GameHud &&
+                !layout.placement_id.has_value() && !layout.overlay_id.has_value();
+
             presentation::RuntimeMountedLayout semantic_mount{
                 .mounted = {.instance = core::MountedLayoutInstanceId::from_number(index + 1),
                             .layout = std::move(*layout_id.value_if()),
@@ -790,6 +801,8 @@ core::Result<void, core::Diagnostics> LayoutRealizer::stage_focused_preview_impl
                 .room_geometry = std::nullopt,
                 .hud_values = layout.preview_hud,
                 .hud_connected = false,
+                .declared_feed_ports = std::move(declared_feed_ports),
+                .allow_camera_feeds = allow_camera_feeds,
             };
             if (layout.mount_kind ==
                     core::editor::TypedFocusedRoomLayoutDefinition::MountKind::RoomPlacement &&

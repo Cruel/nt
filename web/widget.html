@@ -3256,6 +3256,50 @@ thead, tbody, tfoot {
           controlFocusedSimulation(message);
         } else if (message.type === 'set-focused-controller-mode') {
           setFocusedControllerMode(message);
+        } else if (message.type === 'set-focused-layout-feed-image') {
+          if (!nativeExportAvailable('noveltea_preview_set_layout_feed_image')) {
+            failCommand(message, 'Preview layout feed input is unavailable in this build.');
+          } else {
+            const port = typeof message.port === 'string' ? message.port : '';
+            if (!port) {
+              failCommand(message, 'Invalid feed port name.');
+            } else if (message.image === null) {
+              const ok = Module.ccall('noveltea_preview_set_layout_feed_image', 'number',
+                ['string', 'number', 'number', 'number'], [port, 0, 0, 0]) === 1;
+              send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok, ...(ok ? {} : { error: 'Failed to disconnect preview feed image.' }) });
+            } else {
+              const img = message.image;
+              const width = img && Number.isInteger(img.width) ? img.width : 0;
+              const height = img && Number.isInteger(img.height) ? img.height : 0;
+              const binary = img && typeof img.rgbaBase64 === 'string' ? atob(img.rgbaBase64) : '';
+              const expected = width * height * 4;
+              if (width < 1 || height < 1 || width > 2048 || height > 2048 || binary.length !== expected) {
+                failCommand(message, 'Invalid preview feed RGBA8 image dimensions or payload.');
+              } else {
+                const ptr = Module._malloc(expected);
+                if (!ptr) {
+                  failCommand(message, 'Failed to allocate preview feed buffer.');
+                } else {
+                  try {
+                    const bytes = new Uint8Array(Module.HEAPU8.buffer, ptr, expected);
+                    for (let i = 0; i < expected; i += 1) bytes[i] = binary.charCodeAt(i);
+                    const ok = Module.ccall('noveltea_preview_set_layout_feed_image', 'number',
+                      ['string', 'number', 'number', 'number'], [port, ptr, width, height]) === 1;
+                    send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok, ...(ok ? {} : { error: 'Failed to upload preview feed image.' }) });
+                  } finally {
+                    Module._free(ptr);
+                  }
+                }
+              }
+            }
+          }
+        } else if (message.type === 'clear-focused-layout-feed-images') {
+          if (!nativeExportAvailable('noveltea_preview_clear_layout_feed_images')) {
+            send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
+          } else {
+            const ok = Module.ccall('noveltea_preview_clear_layout_feed_images', 'number', [], []) === 1;
+            send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok });
+          }
         } else if (message.type === 'set-focused-audio-audition') {
           setFocusedAudioAudition(message);
         } else if (message.type === 'set-focused-preview-sample-time') {

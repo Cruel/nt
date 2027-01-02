@@ -77,7 +77,7 @@ void add_hud_layout(jsoncons::json& project, const std::string& id)
       "script":{"enabled":false,"namespace":null},"target":"default-ui",
       "lua":{"kind":"inline","text":""},"rcss":{"kind":"inline","text":""},
       "rml":{"kind":"inline","text":"<rml><body/></rml>"},
-      "contract":{"inputs":[],"signals":[],"state":null,"hud":{
+      "contract":{"feeds":[],"inputs":[],"signals":[],"state":null,"hud":{
         "fields":[
           {"id":"label","shape":{"type":"string","nullable":false,"hasDefault":true,
                                  "defaultValue":"none"}},

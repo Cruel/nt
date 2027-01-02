@@ -124,6 +124,6 @@ See [Build and Verify](../build/BUILD_AND_VERIFY.md).
 - [RmlUi Runtime UI](RMLUI_RUNTIME_UI.md): contexts, scale, Lua events, cursors, Command Builder, player
   controls
 - [Data Model Contract](RMLUI_DATA_MODEL_CONTRACT.md): model rules and how to change it
-- [Custom Components](RMLUI_CUSTOM_COMPONENTS.md): `nt-tr`, `nt-active-text`, `nt-map-view`
+- [Custom Components](RMLUI_CUSTOM_COMPONENTS.md): `nt-tr`, `nt-active-text`, `nt-map-view`, `nt-camera-feed`
 - [Layout](../engine/LAYOUT.md): the record, targets, previews, system roles, Scene fades
 - [Layout Mounts](LAYOUT_MOUNTS.md): inputs, signals, saved state, popups

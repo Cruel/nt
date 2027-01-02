@@ -1,6 +1,8 @@
 #include "contracts.hpp"
 #include "room_map_semantics_internal.hpp"
 
+#include <noveltea/core/layout_contracts.hpp>
+
 #include <jsoncons/json.hpp>
 
 #include <array>
@@ -869,14 +871,43 @@ private:
                 condition(field(entry, "condition"), path + "/condition", true);
             }
         }
+        const auto layout_uses_camera_feeds = [&](const std::string& id) {
+            const auto* layout = data("layouts", id);
+            if (!layout)
+                return false;
+            if (const auto* contract = field(layout, "contract")) {
+                if (const auto* feeds = field(contract, "feeds");
+                    feeds && feeds->is_object() && !feeds->empty())
+                    return true;
+            }
+            if (const auto* rml = field(layout, "rml")) {
+                const auto text = attribute(rml, "sourceText");
+                if (core::rml_has_camera_feed_element(text))
+                    return true;
+            }
+            return false;
+        };
         const auto check_visual = [&](const Json* node, const std::string& path) {
             if (const auto* canvas_layout = field(node, "canvasLayout")) {
                 const auto id = reference(field(canvas_layout, "layout"));
                 if (!exists("layouts", id))
                     report(path + "/canvasLayout/layout/$ref", "spatial.invalid_canvas_layout",
                            "Missing Canvas Layout '" + id + "'.");
+                else if (layout_uses_camera_feeds(id))
+                    report(path + "/canvasLayout/layout/$ref",
+                           "layout.camera_feed_unsupported_context",
+                           "Canvas Layout '" + id +
+                               "' cannot declare feed ports or embed <nt-camera-feed> elements.");
                 condition(field(canvas_layout, "condition"), path + "/canvasLayout/condition",
                           true);
+            }
+            if (const auto* layout_surface = field(node, "layoutSurface")) {
+                const auto id = reference(field(layout_surface, "layout"));
+                if (exists("layouts", id) && layout_uses_camera_feeds(id))
+                    report(path + "/layoutSurface/layout/$ref",
+                           "layout.camera_feed_unsupported_context",
+                           "LayoutSurface '" + id +
+                               "' cannot declare feed ports or embed <nt-camera-feed> elements.");
             }
             const auto* visual = field(node, "visual");
             const auto kind = attribute(visual, "kind");

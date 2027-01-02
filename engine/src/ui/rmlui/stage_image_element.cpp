@@ -1,5 +1,6 @@
 #include "ui/rmlui/stage_image_element.hpp"
 
+#include "noveltea/core/camera_feed_mapping.hpp"
 #include "render/bgfx/render_host.hpp"
 
 #include <RmlUi/Core/ComputedValues.h>
@@ -15,35 +16,18 @@ Rml::Mesh make_stage_image_mesh(Rml::Vector2f box, RenderSurfaceExtent image,
                                 const StageImageView& view, Rml::ColourbPremultiplied tint)
 {
     Rml::Mesh mesh;
-    Rect uv = view.crop;
-    const float source_width = static_cast<float>(image.width) * uv.width;
-    const float source_height = static_cast<float>(image.height) * uv.height;
-    if (!(box.x > 0 && box.y > 0 && source_width > 0 && source_height > 0))
+    core::CameraFeedFit fit = core::CameraFeedFit::Stretch;
+    if (view.fit == StageImageFit::Contain)
+        fit = core::CameraFeedFit::Contain;
+    else if (view.fit == StageImageFit::Cover)
+        fit = core::CameraFeedFit::Cover;
+    const auto mapping = core::compute_camera_feed_mapping(
+        {box.x, box.y}, {static_cast<float>(image.width), static_cast<float>(image.height)},
+        {view.crop, fit, view.flip_x, view.flip_y});
+    if (!mapping.valid)
         return mesh;
-
-    Rect quad{0, 0, box.x, box.y};
-    const float scale_x = box.x / source_width;
-    const float scale_y = box.y / source_height;
-    if (view.fit == StageImageFit::Contain) {
-        const float scale = std::min(scale_x, scale_y);
-        quad.width = source_width * scale;
-        quad.height = source_height * scale;
-        quad.x = (box.x - quad.width) * 0.5f;
-        quad.y = (box.y - quad.height) * 0.5f;
-    } else if (view.fit == StageImageFit::Cover) {
-        const float scale = std::max(scale_x, scale_y);
-        const float width = uv.width * scale_x / scale;
-        const float height = uv.height * scale_y / scale;
-        uv = {uv.x + (uv.width - width) * 0.5f, uv.y + (uv.height - height) * 0.5f, width, height};
-    }
-    if (view.flip_x) {
-        uv.x += uv.width;
-        uv.width = -uv.width;
-    }
-    if (view.flip_y) {
-        uv.y += uv.height;
-        uv.height = -uv.height;
-    }
+    const Rect quad = mapping.content_rect;
+    const Rect uv = mapping.signed_uv_rect();
 
     const auto vertex = [&](float x, float y) {
         mesh.vertices.push_back({{quad.x + quad.width * x, quad.y + quad.height * y},

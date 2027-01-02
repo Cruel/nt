@@ -4588,5 +4588,25 @@
       "useCount": "⟦{{count}} linked uses⟧",
       "staleCount": "⟦{{count}} stale tracks⟧"
     }
+  },
+  "layouts": {
+    "cameraFeeds": {
+      "title": "⟦Camera Feed Ports⟧",
+      "description": "⟦Declare named feed ports that custom screen GameUi or Modal Layouts (including eligible Activity overlays) can bind with <nt-camera-feed port=\"...\"/>. Preview selections stay isolated in this editor session and are never persisted or published to gameplay.⟧",
+      "help": "⟦Markup attributes: port (required declared ID), fit (contain default, cover, stretch), crop-x, crop-y, crop-width, crop-height (normalized top-left [0, 1]), flip-x, flip-y. Forbidden in fixed system roles, Shell, WorldOverlay targets, Canvas Layouts, and LayoutSurface documents.⟧",
+      "portIdLabel": "⟦New feed port ID⟧",
+      "portIdPlaceholder": "⟦evidence-cam⟧",
+      "addPort": "⟦Add port⟧",
+      "removePort": "⟦Remove⟧",
+      "empty": "⟦No camera feed ports declared yet.⟧",
+      "previewImageLabel": "⟦Preview image (ephemeral)⟧",
+      "disconnected": "⟦Disconnected (placeholder)⟧",
+      "previewLoadFailed": "⟦Failed to load preview image for port '{{port}}'.⟧",
+      "invalidPortId": "⟦Feed port ID must use lowercase kebab-case or snake_case starting with a letter.⟧",
+      "duplicatePortId": "⟦Feed port '{{port}}' is already declared.⟧",
+      "limitReached": "⟦A Layout contract may declare at most {{max}} feed ports.⟧",
+      "worldOverlayBlocked": "⟦Camera feed ports are not supported on WorldOverlay targets.⟧",
+      "systemLayoutBlocked": "⟦System layouts cannot declare custom inputs, signals, state, HUD contracts, feed ports, or <nt-camera-feed> elements. Use an empty Mount Contract and remove camera feed markup before assigning this layout.⟧"
+    }
   }
 }

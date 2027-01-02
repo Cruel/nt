@@ -12,6 +12,7 @@ import {
   persistableValueLogicalBytes,
   resolveLayoutScalePolicy,
   validateLayoutData,
+  validateSystemLayoutSettings,
   type LayoutHudShapeData,
 } from '../../shared/project-schema/authoring-layouts';
 import {
@@ -503,5 +504,75 @@ describe('authoring layouts schema', () => {
       ]),
     );
     expect(hudValueMatchesShape({ type: 'any', nullable: false }, Number.NaN)).toBe(false);
+  });
+
+  it('validates camera feed ports, <nt-camera-feed> markup, and unsupported contexts', () => {
+    const project = createAuthoringProject();
+    const baseData = defaultLayoutData('Evidence Viewer', 'document');
+    project.layouts.viewer = {
+      id: 'viewer',
+      label: 'Evidence Viewer',
+      data: {
+        ...baseData,
+        target: 'default-ui',
+        contract: {
+          inputs: {},
+          signals: {},
+          feeds: { evidence_cam: {} },
+        },
+        rml: {
+          sourceMode: 'inline',
+          sourceText:
+            '<rml><body><nt-camera-feed port="evidence_cam" fit="contain"/><nt-camera-feed port="evidence_cam" fit="cover" crop-x="0.25" crop-width="0.5" flip-x="true"/></body></rml>',
+          sourceAsset: null,
+        },
+        sampleState: {},
+      },
+    };
+    expect(validateLayoutData(project, 'viewer', project.layouts.viewer)).toEqual([]);
+
+    // Undeclared literal port, bad fit, out-of-bounds crop, and WorldOverlay target fail.
+    const badMarkup = validateLayoutData(project, 'viewer', {
+      id: 'viewer',
+      label: 'Evidence Viewer',
+      data: {
+        ...project.layouts.viewer.data,
+        target: 'room-overlay',
+        rml: {
+          sourceMode: 'inline',
+          sourceText:
+            '<rml><body><nt-camera-feed port="missing_cam" fit="zoom" crop-x="0.8" crop-width="0.5"/></body></rml>',
+          sourceAsset: null,
+        },
+      },
+    });
+    expect(badMarkup).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: '/layouts/viewer/data/target' }),
+        expect.objectContaining({
+          path: '/layouts/viewer/data/rml/sourceText',
+          message: expect.stringContaining('missing_cam'),
+        }),
+        expect.objectContaining({
+          path: '/layouts/viewer/data/rml/sourceText',
+          message: expect.stringContaining('fit'),
+        }),
+        expect.objectContaining({
+          path: '/layouts/viewer/data/rml/sourceText',
+          message: expect.stringContaining('horizontal crop'),
+        }),
+      ]),
+    );
+
+    // Feed-bearing Layouts cannot be assigned to fixed system roles.
+    expect(isSystemLayoutCompatible(project.layouts.viewer.data)).toBe(false);
+    project.settings.ui = {
+      systemLayouts: { title: { $ref: { collection: 'layouts', id: 'viewer' } } },
+    };
+    expect(validateSystemLayoutSettings(project)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: '/settings/ui/systemLayouts/title/$ref' }),
+      ]),
+    );
   });
 });

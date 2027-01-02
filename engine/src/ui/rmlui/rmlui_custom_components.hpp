@@ -1,18 +1,24 @@
 #pragma once
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "ui/rmlui/stage_image_element.hpp"
 #include <noveltea/assets/typed_assets.hpp>
+#include <noveltea/core/camera_feed_mapping.hpp>
 #include <noveltea/core/feature_view.hpp>
+#include <noveltea/core/layout_contracts.hpp>
 #include <noveltea/core/message_realization.hpp>
 #include <noveltea/core/rich_text.hpp>
 #include <noveltea/render/material.hpp>
 
+#include <RmlUi/Core/CompiledFilterShader.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementInstancer.h>
+#include <RmlUi/Core/Geometry.h>
 
 namespace Rml {
 class Event;
@@ -105,6 +111,59 @@ private:
     bool m_syncing_attributes = false;
 };
 
+struct CameraFeedBinding {
+    StageImageToken token;
+    RenderSurfaceExtent extent;
+    bool operator==(const CameraFeedBinding&) const = default;
+};
+
+class NtCameraFeedElement final : public Rml::Element {
+public:
+    RMLUI_RTTI_DeclareWithParent(NtCameraFeedElement,
+                                 Rml::Element) explicit NtCameraFeedElement(const Rml::String& tag);
+
+    // Explicit context admission and declared port list from RuntimeUI / focused preview.
+    // Ineligible contexts (Shell, WorldOverlay, Canvas Layout, LayoutSurface, system roles)
+    // leave admitted = false so the element always fails closed.
+    void set_admission(bool admitted,
+                       const std::vector<core::LayoutFeedPortDefinition>* declared_ports);
+    void set_port_binding(std::string_view port, std::optional<CameraFeedBinding> binding);
+    void clear_bindings();
+
+    [[nodiscard]] std::string_view bound_port() const noexcept;
+    [[nodiscard]] bool admitted() const noexcept;
+    [[nodiscard]] bool connected() const noexcept;
+    [[nodiscard]] bool view_valid() const noexcept;
+    [[nodiscard]] const core::CameraFeedView& view() const noexcept;
+    [[nodiscard]] core::CameraFeedMapping current_mapping() noexcept;
+
+protected:
+    void OnRender() override;
+    void OnResize() override;
+    void OnAttributeChange(const Rml::ElementAttributes& changed_attributes) override;
+    void OnPropertyChange(const Rml::PropertyIdSet& changed) override;
+
+private:
+    void refresh_view_from_attributes();
+    void refresh_active_binding();
+    void update_placeholder();
+
+    bool m_admitted = false;
+    std::vector<std::string> m_declared_ports;
+    std::map<std::string, CameraFeedBinding, std::less<>> m_bindings;
+    std::string m_port;
+    bool m_port_declared = false;
+    bool m_view_valid = true;
+    core::CameraFeedView m_view;
+    std::optional<CameraFeedBinding> m_active_binding;
+    bool m_connected = false;
+    Rml::Geometry m_geometry;
+    Rml::CompiledShader m_shader;
+    bool m_geometry_dirty = true;
+    bool m_shader_dirty = true;
+    bool m_placeholder_dirty = true;
+};
+
 class RuntimeUiComponentRegistry {
 public:
     RuntimeUiComponentRegistry();
@@ -121,6 +180,7 @@ private:
     std::unique_ptr<Rml::ElementInstancer> m_translation;
     std::unique_ptr<Rml::ElementInstancer> m_active_text;
     std::unique_ptr<Rml::ElementInstancer> m_map_view;
+    std::unique_ptr<Rml::ElementInstancer> m_camera_feed;
     std::vector<std::string> m_tags;
 };
 

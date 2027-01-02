@@ -215,6 +215,28 @@ void certify(const std::filesystem::path& source)
     require(state_any.accepted && !state_any.snapshot.valid,
             "Persisted State Shape rejects type any in native validation");
 
+    // Feed port declarations round-trip; undeclared <nt-camera-feed> ports and WorldOverlay
+    // targets are rejected by native validation.
+    auto feeds_ok = layout->patch(
+        state_any.snapshot.working_revision,
+        {{RoomPatch::Operation::Remove, "/data/contract/state", ""},
+         {RoomPatch::Operation::Add, "/data/contract/feeds", R"({"evidence_cam":{}})"}});
+    require(feeds_ok.accepted && feeds_ok.snapshot.valid,
+            "Valid contract.feeds declaration passes native validation");
+
+    auto feeds_bad_markup = Json::parse(layout->snapshot().source_json);
+    feeds_bad_markup.at("data")["target"] = "room-overlay";
+    feeds_bad_markup.at("data")["contract"]["feeds"] =
+        Json::object({{"evidence_cam", Json::object()}});
+    auto feeds_rejected = validate_layout_source(
+        feeds_bad_markup.to_string(),
+        {{"rml", "<rml><body><nt-camera-feed port=\"missing_cam\"/></body></rml>"},
+         {"rcss", read(fixture.root / "records/layouts/notice-board/layout.rcss")},
+         {"lua", read(fixture.root / "records/layouts/notice-board/layout.lua")}});
+    require(!feeds_rejected.accepted && has(feeds_rejected.diagnostics, "/data/target") &&
+                has(feeds_rejected.diagnostics, "/data/rml/sourceText"),
+            "Native Layout validation rejects WorldOverlay feed ports and undeclared markup ports");
+
     auto malformed = Json::parse(layout->snapshot().source_json);
     malformed.at("data").at("lua")["sourceMode"] = "asset";
     auto rejected = validate_layout_source(
