@@ -390,6 +390,18 @@ describe('preview protocol validation', () => {
       ],
     };
     expect(isEditorToPreviewMessage({ ...command, speechAudition })).toBe(true);
+    expect(
+      isEditorToPreviewMessage({
+        ...command,
+        speechAudition: { ...speechAudition, continuous: true },
+      }),
+    ).toBe(true);
+    expect(
+      isEditorToPreviewMessage({
+        ...command,
+        speechAudition: { ...speechAudition, continuous: false },
+      }),
+    ).toBe(true);
     const scrub = {
       ...command,
       revealMode: 'click-ahead',
@@ -421,6 +433,8 @@ describe('preview protocol validation', () => {
       { sampleTimeMs: null },
       { videoTargetNodePath: ['clip'] },
       { speechAudition: { ...speechAudition, rms: 2 } },
+      { speechAudition: { ...speechAudition, continuous: 'yes' } },
+      { speechAudition: { ...speechAudition, continuous: 1 } },
       { speechAudition: { ...speechAudition, keyframes: [...speechAudition.keyframes].reverse() } },
     ]) {
       expect(isEditorToPreviewMessage({ ...command, speechAudition, ...invalid })).toBe(false);

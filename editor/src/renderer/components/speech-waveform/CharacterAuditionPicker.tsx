@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -16,17 +24,30 @@ import { visemeSampleWindow } from './speech-waveform-model';
 
 const NO_CHARACTER = '';
 
-export function CharacterAuditionPicker({
-  ownerTabId,
-  project,
-  position,
-  track,
-}: {
+export interface CharacterAuditionTabState {
+  characterId: string;
+  profileId: string;
+  poseId: string;
+  expressionId: string;
+  weight: number;
+}
+
+export interface CharacterAuditionPickerHandle {
+  captureTabState(): CharacterAuditionTabState;
+  restoreTabState(state: unknown): void;
+}
+
+export interface CharacterAuditionPickerProps {
   ownerTabId: string;
   project: AuthoringProject | null;
   position: SpeechWaveformPosition;
   track: VisemeTrack | undefined;
-}) {
+}
+
+export const CharacterAuditionPicker = forwardRef<
+  CharacterAuditionPickerHandle,
+  CharacterAuditionPickerProps
+>(function CharacterAuditionPicker({ ownerTabId, project, position, track }, ref) {
   const { t } = useTranslation('workspace', { keyPrefix: 'speechWaveform.audition' });
   const [characterId, setCharacterId] = useState(NO_CHARACTER);
   const [profileId, setProfileId] = useState('');
@@ -59,6 +80,35 @@ export function CharacterAuditionPicker({
     expressions.find(({ id }) => id === expressionId) ??
     expressions.find(({ id }) => id === character?.data.defaults.expressionId) ??
     expressions[0];
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      captureTabState: () => ({
+        characterId: character?.id ?? NO_CHARACTER,
+        profileId: character ? (profile?.id ?? '') : '',
+        poseId: character ? (pose?.id ?? '') : '',
+        expressionId: character ? (expression?.id ?? '') : '',
+        weight,
+      }),
+      restoreTabState: (value) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+        const candidate = value as Record<string, unknown>;
+        setCharacterId(
+          typeof candidate.characterId === 'string' ? candidate.characterId : NO_CHARACTER,
+        );
+        setProfileId(typeof candidate.profileId === 'string' ? candidate.profileId : '');
+        setPoseId(typeof candidate.poseId === 'string' ? candidate.poseId : '');
+        setExpressionId(typeof candidate.expressionId === 'string' ? candidate.expressionId : '');
+        if (typeof candidate.weight === 'number' && Number.isFinite(candidate.weight)) {
+          setWeight(Math.min(1, Math.max(0, candidate.weight)));
+        } else {
+          setWeight(1);
+        }
+      },
+    }),
+    [character, expression?.id, pose?.id, profile?.id, weight],
+  );
 
   return (
     <section className="space-y-2 rounded border p-2 text-xs" aria-label={t('title')}>
@@ -161,7 +211,7 @@ export function CharacterAuditionPicker({
       )}
     </section>
   );
-}
+});
 
 function CharacterAuditionPreview({
   ownerTabId,
@@ -219,14 +269,15 @@ function CharacterAuditionPreview({
     [inputs],
   );
   const generation = admitted?.inputs === inputs ? admitted.generation : undefined;
-  const { timeMs, rms } = position;
+  const { timeMs, rms, playing } = position;
   const sample = useMemo(
     () => ({
       timeMs,
       rms,
       keyframes: visemeSampleWindow(track?.keyframes ?? [], timeMs),
+      continuous: playing,
     }),
-    [timeMs, rms, track],
+    [timeMs, rms, playing, track],
   );
   const latest = useRef(sample);
   latest.current = sample;

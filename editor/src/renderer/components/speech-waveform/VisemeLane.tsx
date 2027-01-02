@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { forwardRef, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -32,15 +32,26 @@ export interface VisemeLaneActions {
   generate: (contentHash: string) => Promise<boolean>;
 }
 
-export function VisemeLane({
-  position,
-  sidecar,
-  actions,
-}: {
+export interface VisemeLaneTabState {
+  selectedTime: number | null;
+  viseme: Viseme;
+}
+
+export interface VisemeLaneHandle {
+  captureTabState(): VisemeLaneTabState;
+  restoreTabState(state: unknown): void;
+}
+
+export interface VisemeLaneProps {
   position: SpeechWaveformPosition;
   sidecar: SpeechSidecar | undefined;
   actions: VisemeLaneActions;
-}) {
+}
+
+export const VisemeLane = forwardRef<VisemeLaneHandle, VisemeLaneProps>(function VisemeLane(
+  { position, sidecar, actions },
+  ref,
+) {
   const { t } = useTranslation('workspace', { keyPrefix: 'speechWaveform.visemes' });
   const { timeMs, viewStartMs, viewEndMs, recording, contentHash, seek } = position;
   const track = sidecar?.visemeTrack;
@@ -57,6 +68,40 @@ export function VisemeLane({
   const [error, setError] = useState(false);
   const pending = useRef(false);
   const input = useRef<HTMLInputElement>(null);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      captureTabState: () => ({
+        selectedTime,
+        viseme,
+      }),
+      restoreTabState: (value) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+        const candidate = value as Record<string, unknown>;
+        if (
+          typeof candidate.selectedTime === 'number' &&
+          Number.isFinite(candidate.selectedTime) &&
+          candidate.selectedTime >= 0 &&
+          candidate.selectedTime <= 86_400_000
+        ) {
+          const rounded = Math.round(candidate.selectedTime);
+          setSelectedTime(frames.some((frame) => frame.timeMs === rounded) ? rounded : null);
+        } else {
+          setSelectedTime(null);
+        }
+        if (
+          typeof candidate.viseme === 'string' &&
+          (visemeNames as readonly string[]).includes(candidate.viseme)
+        ) {
+          setViseme(candidate.viseme as Viseme);
+        } else {
+          setViseme('aa');
+        }
+      },
+    }),
+    [frames, selectedTime, viseme],
+  );
   const selectedIndex = useMemo(
     () => frames.findIndex((frame) => frame.timeMs === selectedTime),
     [frames, selectedTime],
@@ -403,4 +448,4 @@ export function VisemeLane({
       )}
     </section>
   );
-}
+});

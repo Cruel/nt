@@ -162,9 +162,17 @@ TEST_CASE("Focused speech audition admits only bounded working keyframes",
     REQUIRE(speech);
     REQUIRE(speech.value().speech_audition);
     CHECK(speech.value().speech_audition->rms == 0.125);
+    CHECK_FALSE(speech.value().speech_audition->continuous);
     const auto weights = sample_viseme_track(speech.value().speech_audition->window, 150);
     CHECK(weights[static_cast<std::size_t>(Viseme::aa)] == .5f);
     CHECK(weights[static_cast<std::size_t>(Viseme::PP)] == .5f);
+
+    request["speechAudition"]["continuous"] = true;
+    const auto continuous = decode();
+    REQUIRE(continuous);
+    REQUIRE(continuous.value().speech_audition);
+    CHECK(continuous.value().speech_audition->continuous);
+    request["speechAudition"].erase("continuous");
 
     SECTION("Audition cannot target video")
     {
@@ -179,6 +187,10 @@ TEST_CASE("Focused speech audition admits only bounded working keyframes",
         request["speechAudition"]["keyframes"][0]["weights"]["other"] = 1;
     }
     SECTION("Audition rejects invalid loudness") { request["speechAudition"]["rms"] = 2; }
+    SECTION("Audition rejects non-boolean continuous")
+    {
+        request["speechAudition"]["continuous"] = "yes";
+    }
     CHECK_FALSE(decode());
 }
 

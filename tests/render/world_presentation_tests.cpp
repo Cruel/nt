@@ -3379,6 +3379,42 @@ TEST_CASE("Model Character Gesture is finite, faded, cue-crossed and never persi
     voice.rms = .125;
     REQUIRE(backend.set_focused_preview_sample_time(200, {}, &voice));
     CHECK(preview_weight() == Catch::Approx(at_rest_rms));
+
+    // Continuous audition runs Twink mouth smoothing across small forward steps and resets
+    // cleanly on loop wraps, large jumps, and non-continuous scrubs.
+    SpeechVoiceSample full_aa{.125, VisemeWeights{}};
+    (*full_aa.visemes)[static_cast<std::size_t>(Viseme::aa)] = 1.f;
+    REQUIRE(backend.set_focused_preview_sample_time(200, {}, &full_aa, false));
+    const auto immediate_aa = preview_weight();
+    CHECK(immediate_aa > at_rest_rms);
+    REQUIRE(backend.set_focused_preview_sample_time(0, {}, &full_aa, true));
+    const auto continuous_start = preview_weight();
+    CHECK(continuous_start == Catch::Approx(.2));
+    REQUIRE(backend.set_focused_preview_sample_time(16, {}, &full_aa, true));
+    const auto tick_16 = preview_weight();
+    CHECK(tick_16 > continuous_start);
+    CHECK(tick_16 < immediate_aa);
+    REQUIRE(backend.set_focused_preview_sample_time(32, {}, &full_aa, true));
+    const auto tick_32 = preview_weight();
+    CHECK(tick_32 > tick_16);
+    CHECK(tick_32 <= immediate_aa);
+    SpeechVoiceSample silent{.125, VisemeWeights{}};
+    REQUIRE(backend.set_focused_preview_sample_time(48, {}, &silent, true));
+    const auto release_48 = preview_weight();
+    CHECK(release_48 > continuous_start);
+    CHECK(release_48 < tick_32);
+    // Loop wrap resets filter state cleanly instead of carrying velocity across the jump.
+    REQUIRE(backend.set_focused_preview_sample_time(0, {}, &full_aa, true));
+    CHECK(preview_weight() == Catch::Approx(continuous_start));
+    // Forward seek past the continuous step threshold resets filter state cleanly.
+    REQUIRE(backend.set_focused_preview_sample_time(16, {}, &full_aa, true));
+    CHECK(preview_weight() == Catch::Approx(tick_16));
+    REQUIRE(backend.set_focused_preview_sample_time(500, {}, &full_aa, true));
+    CHECK(preview_weight() == Catch::Approx(continuous_start));
+    // Non-continuous scrub after continuous playback remains history-free and deterministic.
+    REQUIRE(backend.set_focused_preview_sample_time(200, {}, &voice, false));
+    CHECK(preview_weight() == Catch::Approx(at_rest_rms));
+
     REQUIRE(backend.set_focused_preview_sample_time(200));
     CHECK(preview_weight() == Catch::Approx(.2));
     CHECK(backend.frame()->snapshot->model_playback.empty());

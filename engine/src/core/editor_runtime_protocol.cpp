@@ -3331,18 +3331,21 @@ decode_focused_preview_sample_time_request_text(std::string_view request_text,
         };
         if (!request.sample_time_ms || action || reveal_mode ||
             json_access::member(document, "videoTargetNodePath") ||
-            !decoder.object(*audition, path, {"rms", "keyframes"})) {
+            !decoder.object(*audition, path, {"rms", "keyframes", "continuous"})) {
             invalid();
         } else {
             const auto* level = json_access::member(*audition, "rms");
             const auto rms = level && level->is_number() ? level->as<double>() : -1.0;
             const auto* frames = json_access::member(*audition, "keyframes");
+            const auto* continuous = json_access::member(*audition, "continuous");
+            const bool valid_continuous = !continuous || continuous->is_bool();
             FocusedPreviewSampleTimeRequest::SpeechAudition result;
             if (!std::isfinite(rms) || rms < 0 || rms > 1 || !frames || !frames->is_array() ||
-                frames->size() > 2) {
+                frames->size() > 2 || !valid_continuous) {
                 invalid();
             } else {
                 result.rms = rms;
+                result.continuous = continuous ? continuous->as<bool>() : false;
                 for (const auto& frame : frames->array_range()) {
                     const auto* timestamp = json_access::member(frame, "timeMs");
                     const auto time = timestamp ? nonnegative_integer(*timestamp) : std::nullopt;

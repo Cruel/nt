@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { forwardRef, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Badge } from '@/components/ui/badge';
@@ -9,10 +9,18 @@ import { jsonValuesEqual, type JsonValue } from '@/project/json-value';
 import { useProjectStore } from '@/project/project-store';
 import { speechSaveUnitId } from '@/project/save-unit-registry';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
-import { CharacterAuditionPicker } from './CharacterAuditionPicker';
-import { VisemeLane } from './VisemeLane';
+import {
+  CharacterAuditionPicker,
+  type CharacterAuditionPickerHandle,
+  type CharacterAuditionTabState,
+} from './CharacterAuditionPicker';
+import { VisemeLane, type VisemeLaneHandle, type VisemeLaneTabState } from './VisemeLane';
 import type { SpeechRecording, VisemeTrack } from '../../../shared/project-schema/authoring-speech';
-import { SpeechWaveformEditor } from './SpeechWaveformEditor';
+import {
+  SpeechWaveformEditor,
+  type SpeechWaveformEditorHandle,
+  type SpeechWaveformTabState,
+} from './SpeechWaveformEditor';
 import {
   buildDiscardSpeechTrackPatches,
   buildReplaceSpeechSidecarPatches,
@@ -23,17 +31,33 @@ import {
   withVisemeTrack,
 } from './speech-waveform-model';
 
-export function AudioAssetSpeechPanel({
-  assetId,
-  assetLabel,
-  ownerTabId,
-  authoredDurationSeconds,
-}: {
+export interface AudioAssetSpeechTabState {
+  selectedLocale: string;
+  selectedUseKey: string;
+  waveform?: SpeechWaveformTabState;
+  visemeLane?: VisemeLaneTabState;
+  audition?: CharacterAuditionTabState;
+}
+
+export interface AudioAssetSpeechPanelHandle {
+  captureTabState(): AudioAssetSpeechTabState;
+  restoreTabState(state: unknown): void;
+}
+
+export interface AudioAssetSpeechPanelProps {
   assetId: string;
   assetLabel: string;
   ownerTabId: string;
   authoredDurationSeconds?: number;
-}) {
+}
+
+export const AudioAssetSpeechPanel = forwardRef<
+  AudioAssetSpeechPanelHandle,
+  AudioAssetSpeechPanelProps
+>(function AudioAssetSpeechPanel(
+  { assetId, assetLabel, ownerTabId, authoredDurationSeconds },
+  ref,
+) {
   const { t } = useTranslation('workspace');
   const projectSessionId = useProjectStore((state) => state.projectSessionId);
   const project = useProjectStore((state) => state.document) as AuthoringProject | null;
@@ -62,6 +86,9 @@ export function AudioAssetSpeechPanel({
 
   const [selectedLocale, setSelectedLocale] = useState(locales[0] ?? 'en');
   const [selectedUseKey, setSelectedUseKey] = useState<string>('');
+  const waveformStateRef = useRef<SpeechWaveformEditorHandle>(null);
+  const visemeLaneStateRef = useRef<VisemeLaneHandle>(null);
+  const auditionStateRef = useRef<CharacterAuditionPickerHandle>(null);
 
   const activeLocale = locales.includes(selectedLocale) ? selectedLocale : (locales[0] ?? 'en');
   const activeUse = useMemo(() => {
@@ -71,6 +98,40 @@ export function AudioAssetSpeechPanel({
     );
     return found ?? linkedUses[0]!;
   }, [linkedUses, selectedUseKey]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      captureTabState: () => {
+        const waveform = waveformStateRef.current?.captureTabState();
+        const visemeLane = visemeLaneStateRef.current?.captureTabState();
+        const audition = auditionStateRef.current?.captureTabState();
+        return {
+          selectedLocale: activeLocale,
+          selectedUseKey: activeUse
+            ? `${activeUse.dialogueId}:${activeUse.lineId}:${activeUse.voiceCueId}`
+            : selectedUseKey,
+          ...(waveform ? { waveform } : {}),
+          ...(visemeLane ? { visemeLane } : {}),
+          ...(audition ? { audition } : {}),
+        };
+      },
+      restoreTabState: (value) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+        const candidate = value as Record<string, unknown>;
+        if (typeof candidate.selectedLocale === 'string') {
+          setSelectedLocale(candidate.selectedLocale);
+        }
+        if (typeof candidate.selectedUseKey === 'string') {
+          setSelectedUseKey(candidate.selectedUseKey);
+        }
+        waveformStateRef.current?.restoreTabState(candidate.waveform);
+        visemeLaneStateRef.current?.restoreTabState(candidate.visemeLane);
+        auditionStateRef.current?.restoreTabState(candidate.audition);
+      },
+    }),
+    [activeLocale, activeUse, selectedUseKey],
+  );
 
   const activeTrackKey = activeUse
     ? {
@@ -199,6 +260,7 @@ export function AudioAssetSpeechPanel({
       </div>
 
       <SpeechWaveformEditor
+        ref={waveformStateRef}
         sessionId={projectSessionId}
         assetId={assetId}
         assetLabel={assetLabel}
@@ -210,11 +272,13 @@ export function AudioAssetSpeechPanel({
         renderVisemes={(position) => (
           <>
             <VisemeLane
+              ref={visemeLaneStateRef}
               position={position}
               sidecar={sidecar}
               actions={{ commit: commitVisemes, generate: generateVisemes }}
             />
             <CharacterAuditionPicker
+              ref={auditionStateRef}
               ownerTabId={ownerTabId}
               project={project}
               position={position}
@@ -273,4 +337,4 @@ export function AudioAssetSpeechPanel({
       />
     </div>
   );
-}
+});

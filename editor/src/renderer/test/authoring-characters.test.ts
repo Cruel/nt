@@ -795,8 +795,14 @@ describe('authoring characters schema', () => {
       { key: 'jawOpen', targets: [{ node: 0, target: 0 }] },
       { key: 'mouthClose', targets: [{ node: 0, target: 1 }] },
       { key: 'mouthFunnel', targets: [{ node: 0, target: 2 }] },
+      { key: 'mouthPressLeft', targets: [{ node: 0, target: 3 }] },
+      { key: 'mouthPressRight', targets: [{ node: 0, target: 4 }] },
     ]);
     expect(arkitDetected.source).toBe('arkit');
+    expect(arkitDetected.bindings.PP?.morphWeights).toEqual({
+      mouthPressLeft: 0.5,
+      mouthPressRight: 0.5,
+    });
     expect(arkitDetected.bindings.oh?.morphWeights).toMatchObject({
       jawOpen: 0.55,
       mouthFunnel: 0.65,

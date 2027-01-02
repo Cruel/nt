@@ -3214,9 +3214,11 @@ StagePresentationBackend::prepare_replacement(
 bool StagePresentationBackend::set_focused_preview_sample_time(
     std::optional<std::uint64_t> time_ms,
     const std::optional<std::vector<core::StageNodeId>>& video_target_node_path,
-    const core::SpeechVoiceSample* speech_audition)
+    const core::SpeechVoiceSample* speech_audition, bool continuous_speech_audition)
 {
     if (!m_focused_replacement || !m_revision || (time_ms && *time_ms > 86'400'000))
+        return false;
+    if (continuous_speech_audition && !speech_audition)
         return false;
     if (speech_audition && (!m_character_audition || !time_ms || video_target_node_path))
         return false;
@@ -3274,83 +3276,102 @@ bool StagePresentationBackend::set_focused_preview_sample_time(
     frame.neutral_model_springs = time_ms || !m_live_spring_preview || !m_focused_live_mode;
     frame.focused_model_sample_clips = time_ms.has_value() || m_focused_model_live ||
                                        m_character_audition || m_model_preview_fades;
-    if (!time_ms && !m_fixed_sample)
+    if (!time_ms && !m_fixed_sample) {
+        m_speech_audition_time_ms.reset();
         return true;
-    reset_reactive();
-    reset_simulations();
-    reset_speech();
-    frame.model_damping.clear();
-    frame.ambient_samples.eval.model_damping.clear();
-    m_fixed_sample = false;
-    m_capture_clip_start.reset();
-    for (auto& output : frame.outputs)
-        if (output.world) {
-            auto& batch = std::get<WorldMeshBatch>(output.world->pass.content);
-            batch.reset_mtoon_clock();
+    }
+    constexpr std::uint64_t k_max_continuous_speech_step_ms = 250;
+    const bool continue_speech =
+        speech_audition && continuous_speech_audition && m_speech_audition_time_ms &&
+        *time_ms >= *m_speech_audition_time_ms &&
+        (*time_ms - *m_speech_audition_time_ms) <= k_max_continuous_speech_step_ms;
+    if (!continue_speech) {
+        reset_reactive();
+        reset_simulations();
+        reset_speech();
+        frame.model_damping.clear();
+        frame.ambient_samples.eval.model_damping.clear();
+        m_fixed_sample = false;
+        m_capture_clip_start.reset();
+        for (auto& output : frame.outputs)
+            if (output.world) {
+                auto& batch = std::get<WorldMeshBatch>(output.world->pass.content);
+                batch.reset_mtoon_clock();
+            }
+        const auto epoch = time_ms ? std::optional{std::chrono::microseconds{0}} : std::nullopt;
+        for (auto& [sprite_key, sprite] : frame.sprites) {
+            sprite.started_at = sprite.material_started_at = sprite.material_unscaled_started_at =
+                sprite.scroll_started_at = sprite.automatic_started_at = epoch;
+            sprite.playback = {};
+            if (!time_ms)
+                sprite.awaiting_initial_fixed_video_sample = false;
+            if (!sprite.resource.animation_frames.empty())
+                sprite.playback.identity = std::make_shared<PlaybackIdentity>();
+            sprite.motion_anchor_ms.reset();
+            sprite.motion_paused = false;
         }
-    const auto epoch = time_ms ? std::optional{std::chrono::microseconds{0}} : std::nullopt;
-    for (auto& [sprite_key, sprite] : frame.sprites) {
-        sprite.started_at = sprite.material_started_at = sprite.material_unscaled_started_at =
-            sprite.scroll_started_at = sprite.automatic_started_at = epoch;
-        sprite.playback = {};
-        if (!time_ms)
-            sprite.awaiting_initial_fixed_video_sample = false;
-        if (!sprite.resource.animation_frames.empty())
-            sprite.playback.identity = std::make_shared<PlaybackIdentity>();
-        sprite.motion_anchor_ms.reset();
-        sprite.motion_paused = false;
-    }
-    for (auto& [_, entries] : frame.ambient_motions)
-        for (auto& motion : entries)
+        for (auto& [_, entries] : frame.ambient_motions)
+            for (auto& motion : entries)
+                motion.started_at = epoch;
+        for (auto& [_, state] : frame.deformation_clocks)
+            state.started_at = epoch;
+        mark_simulations_reset(frame);
+        for (auto& [_, playback] : frame.focused_model_playbacks) {
+            if (playback.audition_initial)
+                playback.base = *playback.audition_initial;
+            playback.base.snap_humanoid_disposable();
+            playback.gameplay_start = playback.ambient_start = epoch;
+        }
+        for (auto& [_, playback] : frame.character_model_playbacks) {
+            playback.playback = playback.initial;
+            playback.playback.snap_humanoid_disposable();
+            playback.reset = false;
+            playback.sampled_at = epoch;
+            playback.blink = {};
+            playback.speech_morph = {};
+            playback.speech_clip = {};
+            playback.mouth = {};
+            playback.automatic_sampled_at.reset();
+            playback.settle_expression();
+        }
+        for (auto& [_, motion] : frame.dormant_motions)
             motion.started_at = epoch;
-    for (auto& [_, state] : frame.deformation_clocks)
-        state.started_at = epoch;
-    mark_simulations_reset(frame);
-    for (auto& [_, playback] : frame.focused_model_playbacks) {
-        if (playback.audition_initial)
-            playback.base = *playback.audition_initial;
-        playback.base.snap_humanoid_disposable();
-        playback.gameplay_start = playback.ambient_start = epoch;
+        for (auto& [_, clock] : frame.output_clocks)
+            clock.gameplay_start = clock.unscaled_start = epoch;
+        m_capture_clip_start.reset();
+        for (auto& output : frame.outputs)
+            for (auto& group : output.groups)
+                group.started_at = epoch;
+        for (auto& [_, highlight] : frame.highlights)
+            highlight.gameplay_start = highlight.unscaled_start = epoch;
+        for (auto& [_, highlight] : frame.region_highlights)
+            highlight.gameplay_start = highlight.unscaled_start = epoch;
+    } else {
+        m_fixed_sample = false;
+        m_capture_clip_start.reset();
     }
-    for (auto& [_, playback] : frame.character_model_playbacks) {
-        playback.playback = playback.initial;
-        playback.playback.snap_humanoid_disposable();
-        playback.reset = false;
-        playback.sampled_at = epoch;
-        playback.blink = {};
-        playback.speech_morph = {};
-        playback.speech_clip = {};
-        playback.mouth = {};
-        playback.automatic_sampled_at.reset();
-        playback.settle_expression();
-    }
-    for (auto& [_, motion] : frame.dormant_motions)
-        motion.started_at = epoch;
-    for (auto& [_, clock] : frame.output_clocks)
-        clock.gameplay_start = clock.unscaled_start = epoch;
-    m_capture_clip_start.reset();
-    for (auto& output : frame.outputs)
-        for (auto& group : output.groups)
-            group.started_at = epoch;
-    for (auto& [_, highlight] : frame.highlights)
-        highlight.gameplay_start = highlight.unscaled_start = epoch;
-    for (auto& [_, highlight] : frame.region_highlights)
-        highlight.gameplay_start = highlight.unscaled_start = epoch;
     if (time_ms) {
         core::RuntimeClockUpdate clock;
         clock.gameplay_time = clock.unscaled_presentation_time =
             std::chrono::milliseconds(*time_ms);
+        if (continue_speech) {
+            const auto delta = std::chrono::milliseconds(*time_ms - *m_speech_audition_time_ms);
+            clock.gameplay_delta = clock.unscaled_presentation_delta = delta;
+        }
         realize(clock);
         if (speech_audition) {
             core::SpeechSignalFrame speech;
             for (const auto& [_, playback] : frame.character_model_playbacks)
                 speech.voices.insert_or_assign(playback.semantic.character, *speech_audition);
-            sample_character_speech(clock, speech, true);
+            sample_character_speech(clock, speech, true, nullptr, !continuous_speech_audition);
         }
+        m_speech_audition_time_ms =
+            speech_audition && continuous_speech_audition ? time_ms : std::nullopt;
         m_fixed_sample = true;
         if (update_local_pointers(frame))
             rebuild_batches(frame, false);
     } else {
+        m_speech_audition_time_ms.reset();
         // The next live frame establishes fresh epochs in the live clock domain.
         m_clock.reset();
     }
@@ -3720,6 +3741,7 @@ void StagePresentationBackend::adopt_replacement(StagePresentationBackend& prepa
     m_model_preview_fades = std::move(prepared.m_model_preview_fades);
     m_character_audition = std::move(prepared.m_character_audition);
     m_character_audition_live = prepared.m_character_audition_live;
+    m_speech_audition_time_ms.reset();
     m_focused_replacement = true;
     m_clock = prepared.m_clock;
     m_resources_dirty = false;
@@ -4089,6 +4111,7 @@ void StagePresentationBackend::reset() noexcept
     m_model_preview_fades.reset();
     m_character_audition.reset();
     m_character_audition_live = false;
+    m_speech_audition_time_ms.reset();
     m_diagnostics.clear();
     m_light_cap_reports.clear();
     m_blend_shadow_checked.clear();
@@ -4465,7 +4488,7 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
 
 void StagePresentationBackend::sample_character_speech(
     const core::RuntimeClockUpdate& clock, const core::SpeechSignalFrame& speech, bool audition,
-    const core::CharacterId* continuous_capture_target)
+    const core::CharacterId* continuous_capture_target, bool immediate_mouth)
 {
     if (!m_revision || m_fixed_sample ||
         (m_focused_replacement && !m_character_audition_live && !audition &&
@@ -4533,7 +4556,8 @@ void StagePresentationBackend::sample_character_speech(
                     state->second, std::get<core::Model>(*attachment), node.key, *sampled, clock,
                     speech, !current->second->character_model_playbacks.contains(node.occurrence),
                     authoritative_gaze_dir, audition, capture_target,
-                    avatar == evaluation.avatar_motion.end() ? nullptr : &avatar->second);
+                    avatar == evaluation.avatar_motion.end() ? nullptr : &avatar->second,
+                    immediate_mouth);
                 if (!result) {
                     m_diagnostics.push_back(result.error());
                     valid = false;

@@ -43,7 +43,10 @@ import {
   type ScrollViewState,
 } from '@/workbench/workbench-tab-state';
 import { AssetPreview } from './AssetPreview';
-import { AudioAssetSpeechPanel } from '@/components/speech-waveform/AudioAssetSpeechPanel';
+import {
+  AudioAssetSpeechPanel,
+  type AudioAssetSpeechPanelHandle,
+} from '@/components/speech-waveform/AudioAssetSpeechPanel';
 import { ModelAssetInspector } from './ModelAssetInspector';
 import { VideoEncodingInspector } from './VideoEncodingInspector';
 import { VideoMarkersInspector } from './VideoMarkersInspector';
@@ -106,7 +109,17 @@ export function AssetEditor({ tab }: WorkbenchEditorProps) {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const editorScrollRef = useRef<HTMLDivElement>(null);
   const metadataStateRef = useRef<AssetEmbeddedMetadataHandle>(null);
+  const speechStateRef = useRef<AudioAssetSpeechPanelHandle | null>(null);
+  const pendingSpeechStateRef = useRef<unknown>(undefined);
   const pendingScrollRef = useRef<ScrollViewState | null>(null);
+  const setSpeechStateHandle = useCallback((handle: AudioAssetSpeechPanelHandle | null) => {
+    speechStateRef.current = handle;
+    if (handle && pendingSpeechStateRef.current !== undefined) {
+      const pending = pendingSpeechStateRef.current;
+      pendingSpeechStateRef.current = undefined;
+      handle.restoreTabState(pending);
+    }
+  }, []);
   const finishScrollRestore = useCallback(() => {
     if (!pendingScrollRef.current) return;
     restoreScrollViewState(editorScrollRef.current, pendingScrollRef.current);
@@ -120,16 +133,20 @@ export function AssetEditor({ tab }: WorkbenchEditorProps) {
     useMemo(
       () => ({
         schema: 'noveltea.editor.asset-detail-tab-state',
-        captureTabState: (): WorkbenchTabStatePayload => ({
-          schema: 'noveltea.editor.asset-detail-tab-state',
-          payload: {
-            aliasDraft,
-            renameFrom,
-            renameTo,
-            scroll: pendingScrollRef.current ?? captureScrollViewState(editorScrollRef.current),
-            metadata: metadataStateRef.current?.captureTabState(),
-          },
-        }),
+        captureTabState: (): WorkbenchTabStatePayload => {
+          const speech = speechStateRef.current?.captureTabState();
+          return {
+            schema: 'noveltea.editor.asset-detail-tab-state',
+            payload: {
+              aliasDraft,
+              renameFrom,
+              renameTo,
+              scroll: pendingScrollRef.current ?? captureScrollViewState(editorScrollRef.current),
+              metadata: metadataStateRef.current?.captureTabState(),
+              ...(speech ? { speech } : {}),
+            },
+          };
+        },
         restoreTabState: (state: WorkbenchTabStatePayload) => {
           if (state.schema !== 'noveltea.editor.asset-detail-tab-state') return;
           const payload = state.payload;
@@ -143,6 +160,12 @@ export function AssetEditor({ tab }: WorkbenchEditorProps) {
             restoreScrollViewState(editorScrollRef.current, values.scroll);
           }
           metadataStateRef.current?.restoreTabState(values.metadata);
+          if (speechStateRef.current) {
+            speechStateRef.current.restoreTabState(values.speech);
+            pendingSpeechStateRef.current = undefined;
+          } else if (values.speech !== undefined) {
+            pendingSpeechStateRef.current = values.speech;
+          }
         },
       }),
       [aliasDraft, renameFrom, renameTo],
@@ -760,6 +783,7 @@ export function AssetEditor({ tab }: WorkbenchEditorProps) {
         {data.kind === 'audio' && (
           <AudioAssetSpeechPanel
             key={`${projectSessionId}:${assetId}:${data.source.path}:${data.contentHash ?? ''}`}
+            ref={setSpeechStateHandle}
             ownerTabId={tab.id}
             assetId={assetId}
             assetLabel={record.label}

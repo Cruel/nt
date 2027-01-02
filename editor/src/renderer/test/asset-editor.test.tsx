@@ -16,8 +16,26 @@ import {
   serializeWorkbenchTabStates,
 } from '@/workbench/workbench-tab-state';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { defaultCharacterData } from '../../shared/project-schema/authoring-characters';
 import { assetAttachmentPatches } from '../../shared/project-schema/authoring-asset-attachments';
 import { PROJECT_ORIGINAL_ASSET_MAX_BYTES } from '../../shared/project-original-asset';
+
+vi.mock('@/preview/DerivedPreviewPane', () => ({
+  DerivedPreviewPane: ({
+    root,
+    inputs,
+  }: {
+    root?: { kind: string; recordId: string };
+    inputs?: Record<string, unknown>;
+  }) => (
+    <div
+      data-testid="audition-derived-preview"
+      data-preview-kind={root?.kind ?? 'legacy'}
+      data-record-id={root?.recordId ?? ''}
+      data-inputs={JSON.stringify(inputs)}
+    />
+  ),
+}));
 
 const tab: WorkbenchTab = {
   id: 'tab:asset-detail:assets:logo',
@@ -1517,5 +1535,254 @@ describe('AssetEditor', () => {
     expect(
       await screen.findByText(/This video format cannot be played directly here/i),
     ).toBeVisible();
+  });
+
+  it('persists and restores Audio Asset speech and audition state across tab switches without auto-playing', async () => {
+    const contentHash = `sha256:${'c'.repeat(64)}` as const;
+    const recording = { fingerprint: `xxh3-128:${'e'.repeat(32)}`, durationMs: 2000 };
+    const baseCharacter = defaultCharacterData('Iris');
+    const characterData = {
+      ...baseCharacter,
+      defaults: { ...baseCharacter.defaults, profileId: 'world', expressionId: 'neutral' },
+      expressions: [...baseCharacter.expressions, { id: 'happy', label: 'Happy', profiles: [] }],
+      profiles: [
+        {
+          id: 'world',
+          label: 'World',
+          kind: 'model-3d' as const,
+          asset: { $ref: { collection: 'assets' as const, id: 'hero-model' } },
+          defaultPoseId: 'rest',
+          poses: [
+            { id: 'rest', label: 'Rest' },
+            { id: 'talk', label: 'Talk' },
+          ],
+          automaticAnimations: { blink: null, speaking: null },
+        },
+        {
+          id: 'closeup',
+          label: 'Closeup',
+          kind: 'model-3d' as const,
+          asset: { $ref: { collection: 'assets' as const, id: 'hero-model' } },
+          defaultPoseId: 'focus',
+          poses: [{ id: 'focus', label: 'Focus' }],
+          automaticAnimations: { blink: null, speaking: null },
+        },
+      ],
+    };
+
+    const document = project();
+    document.localization = {
+      ...document.localization,
+      defaultLocale: 'en',
+      locales: {
+        en: { supported: true, parentLocale: null, fontStack: null, displayName: 'English' },
+        ja: { supported: true, parentLocale: null, fontStack: null, displayName: 'Japanese' },
+      },
+    };
+    document.characters = {
+      iris: { id: 'iris', label: 'Iris', data: characterData },
+    };
+    document.assets.logo!.data = {
+      ...document.assets.logo!.data,
+      kind: 'audio',
+      source: { type: 'project-file', path: 'assets/audio/voice.ogg' },
+      extension: '.ogg',
+      contentHash,
+      imageMetadata: null,
+      speechSidecar: true,
+      preview: { durationSeconds: 2 },
+    };
+    document.speech = {
+      logo: {
+        recording,
+        revealTimingTracks: [
+          {
+            dialogue: 'intro',
+            line: 'line-1',
+            voiceCue: 'voice-1',
+            textLocale: 'ja',
+            displayFingerprint: `xxh3-128:${'1'.repeat(32)}`,
+            spokenFingerprint: `xxh3-128:${'2'.repeat(32)}`,
+            markers: [
+              { timeMs: 0, grapheme: 0, locked: true },
+              { timeMs: 1000, grapheme: 3 },
+              { timeMs: 2000, grapheme: 6, locked: true },
+            ],
+          },
+        ],
+        visemeTrack: {
+          generator: 'manual',
+          keyframes: [
+            { timeMs: 250, weights: { aa: 1 } },
+            { timeMs: 800, weights: { oh: 0.75 } },
+          ],
+        },
+      },
+    };
+    vi.mocked(window.noveltea.inspectProjectAudioWaveform).mockResolvedValue({
+      ok: true,
+      url: 'noveltea-asset://source/session/logo',
+      contentHash,
+      byteSize: 100,
+      channels: null,
+      durationSeconds: 2,
+      recordingFingerprint: recording.fingerprint,
+    });
+    admitNativeRendererCommandFixture(document);
+    useProjectStore.setState({ projectSessionId: '11111111-1111-4111-8111-111111111111' });
+
+    const user = userEvent.setup();
+    const first = render(<AssetEditor tab={tab} />);
+
+    // Select locale, audition Character/Profile/Pose/Expression/weight, zoom, loop, viseme keyframe.
+    await user.click(screen.getByRole('combobox', { name: 'Text locale' }));
+    await user.click(await screen.findByRole('option', { name: 'ja' }));
+
+    await user.click(screen.getByRole('combobox', { name: 'Character' }));
+    await user.click(await screen.findByRole('option', { name: 'Iris' }));
+    await user.click(screen.getByRole('combobox', { name: 'Pose' }));
+    await user.click(await screen.findByRole('option', { name: 'Talk' }));
+    await user.click(screen.getByRole('combobox', { name: 'Expression' }));
+    await user.click(await screen.findByRole('option', { name: 'Happy' }));
+    const weightInput = screen.getByLabelText('Expression weight') as HTMLInputElement;
+    fireEvent.change(weightInput, { target: { value: '0.65' } });
+
+    await user.click(screen.getByRole('button', { name: 'Zoom in' }));
+    await user.click(screen.getByRole('button', { name: 'Loop selection' }));
+    fireEvent.pointerDown(screen.getByTitle('1000ms → #3'));
+    await user.click(screen.getByRole('button', { name: 'Keyframe at 800 ms' }));
+
+    const captured = captureWorkbenchTabState(tab.id);
+    expect(captured?.schema).toBe('noveltea.editor.asset-detail-tab-state');
+    const serialized = serializeWorkbenchTabStates([tab.id]);
+    expect(serialized[tab.id]?.payload).toMatchObject({
+      speech: {
+        selectedLocale: 'ja',
+        audition: {
+          characterId: 'iris',
+          profileId: 'world',
+          poseId: 'talk',
+          expressionId: 'happy',
+          weight: 0.65,
+        },
+        waveform: {
+          playheadMs: 800,
+          zoom: 1.5,
+          loopEnabled: true,
+          selectedMarkerIndex: 1,
+        },
+        visemeLane: {
+          selectedTime: 800,
+          viseme: 'oh',
+        },
+      },
+    });
+
+    // Simulate switching away and back (unmount, reload serialized workbench state, remount).
+    first.unmount();
+    clearWorkbenchTabStates();
+    restoreSerializedWorkbenchTabStates(serialized);
+
+    const second = render(<AssetEditor tab={tab} />);
+    const preview = await screen.findByTestId('audition-derived-preview');
+    expect(JSON.parse(preview.getAttribute('data-inputs')!)).toMatchObject({
+      characterId: 'iris',
+      profileId: 'world',
+      poseId: 'talk',
+      expressionId: 'happy',
+      weight: 0.65,
+    });
+    expect(screen.getByRole('button', { name: 'Keyframe at 800 ms' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Pan waveform')).toBeInTheDocument();
+    expect(
+      (captureWorkbenchTabState(tab.id)?.payload as Record<string, unknown>)?.speech,
+    ).toMatchObject({
+      selectedLocale: 'ja',
+      waveform: { selectedMarkerIndex: 1 },
+    });
+
+    // Verify defensive clamping and fallback for deleted character/locale and out-of-range values.
+    second.unmount();
+    clearWorkbenchTabStates();
+    restoreSerializedWorkbenchTabStates({
+      [tab.id]: {
+        schema: 'noveltea.editor.asset-detail-tab-state',
+        payload: {
+          speech: {
+            selectedLocale: 'deleted-locale',
+            selectedUseKey: 'missing:use:key',
+            audition: {
+              characterId: 'deleted-char',
+              profileId: 'missing',
+              poseId: 'missing',
+              expressionId: 'missing',
+              weight: 42,
+            },
+            waveform: {
+              playheadMs: 99_999,
+              zoom: 500,
+              panRatio: -5,
+              selection: { startMs: 1500, endMs: 99_999 },
+              toolMode: 'select',
+              loopEnabled: true,
+              revealMode: 'instant',
+              selectedMarkerIndex: 999,
+              snapOptions: {
+                enabled: false,
+                thresholdMs: -10,
+                onsets: false,
+                peaks: true,
+                words: false,
+                playhead: true,
+                cuesAndMarkers: false,
+              },
+            },
+            visemeLane: {
+              selectedTime: 99_999,
+              viseme: 'not-a-viseme',
+            },
+          },
+        },
+      },
+    });
+    render(<AssetEditor tab={tab} />);
+    await waitFor(() => {
+      const clamped = captureWorkbenchTabState(tab.id)?.payload as Record<string, unknown>;
+      expect(clamped?.speech).toMatchObject({
+        selectedLocale: 'en',
+        audition: {
+          characterId: '',
+          weight: 1,
+        },
+        waveform: {
+          playheadMs: 2000,
+          zoom: 32,
+          panRatio: 0,
+          selection: { startMs: 1500, endMs: 2000 },
+          toolMode: 'select',
+          loopEnabled: true,
+          revealMode: 'instant',
+          selectedMarkerIndex: null,
+          snapOptions: {
+            enabled: false,
+            thresholdMs: 0,
+            onsets: false,
+            peaks: true,
+            words: false,
+            playhead: true,
+            cuesAndMarkers: false,
+          },
+        },
+        visemeLane: {
+          selectedTime: null,
+          viseme: 'aa',
+        },
+      });
+    });
+    expect(screen.queryByTestId('audition-derived-preview')).not.toBeInTheDocument();
   });
 });

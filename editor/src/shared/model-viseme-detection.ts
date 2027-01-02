@@ -77,7 +77,7 @@ const oculusVisemeAliases: Readonly<Record<string, Viseme>> = {
 };
 
 const arkitMouthRecipes: Readonly<Partial<Record<Viseme, Readonly<Record<string, number>>>>> = {
-  PP: { mouthClose: 0.75, mouthPressLeft: 0.5, mouthPressRight: 0.5 },
+  PP: { mouthPressLeft: 0.5, mouthPressRight: 0.5 },
   FF: { mouthRollLower: 0.7, mouthClose: 0.2, mouthLowerDownLeft: 0.2, mouthLowerDownRight: 0.2 },
   TH: { jawOpen: 0.2, mouthStretchLeft: 0.25, mouthStretchRight: 0.25, tongueOut: 0.35 },
   DD: { jawOpen: 0.3, mouthUpperUpLeft: 0.25, mouthUpperUpRight: 0.25 },

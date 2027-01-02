@@ -15,7 +15,16 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent,
+  type ReactNode,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Badge } from '@/components/ui/badge';
@@ -98,11 +107,29 @@ interface LoadedAudio {
   peaks: Float32Array;
 }
 
+export interface SpeechWaveformTabState {
+  playheadMs: number;
+  zoom: number;
+  panRatio: number;
+  selection: { startMs: number; endMs: number } | null;
+  toolMode: 'scrub' | 'select';
+  loopEnabled: boolean;
+  revealMode: SpeechRevealMode;
+  selectedMarkerIndex: number | null;
+  snapOptions: Omit<SpeechSnapOptions, 'durationMs'>;
+}
+
+export interface SpeechWaveformEditorHandle {
+  captureTabState(): SpeechWaveformTabState;
+  restoreTabState(state: unknown): void;
+}
+
 export interface SpeechWaveformPosition {
   timeMs: number;
   viewStartMs: number;
   viewEndMs: number;
   rms: number;
+  playing: boolean;
   recording: SpeechRecording | null;
   contentHash: string | null;
   seek: (timeMs: number) => void;
@@ -202,30 +229,36 @@ function formatMs(ms: number): string {
   return `${seconds}.${String(remainder).padStart(3, '0')}s`;
 }
 
-export function SpeechWaveformEditor({
-  sessionId,
-  assetId,
-  assetLabel,
-  sidecar,
-  trackKey,
-  track,
-  cues = [],
-  cueStartMs = 0,
-  authoredDurationSeconds,
-  selectedCueId = null,
-  onSelectCue,
-  onCuePositionChange,
-  onCommitTrack,
-  onImportSidecar,
-  onDiscardTrack,
-  onScrub,
-  ownerTabId,
-  renderVisemes,
-  headerExtra,
-  overlay,
-  footer,
-  className,
-}: SpeechWaveformEditorProps) {
+export const SpeechWaveformEditor = forwardRef<
+  SpeechWaveformEditorHandle,
+  SpeechWaveformEditorProps
+>(function SpeechWaveformEditor(
+  {
+    sessionId,
+    assetId,
+    assetLabel,
+    sidecar,
+    trackKey,
+    track,
+    cues = [],
+    cueStartMs = 0,
+    authoredDurationSeconds,
+    selectedCueId = null,
+    onSelectCue,
+    onCuePositionChange,
+    onCommitTrack,
+    onImportSidecar,
+    onDiscardTrack,
+    onScrub,
+    ownerTabId,
+    renderVisemes,
+    headerExtra,
+    overlay,
+    footer,
+    className,
+  },
+  ref,
+) {
   const { t } = useTranslation('workspace');
   const pool = useOptionalPreviewHostPool();
   const active = !ownerTabId || !pool || pool.activeTabId === ownerTabId;
@@ -290,14 +323,13 @@ export function SpeechWaveformEditor({
     loop: boolean;
   } | null>(null);
 
-  const durationMs = Math.max(
-    1,
-    Math.round(
-      decodedDurationMs ??
-        sidecar?.recording.durationMs ??
-        (authoredDurationSeconds ? authoredDurationSeconds * 1000 : 1000),
-    ),
-  );
+  const knownDurationMs =
+    decodedDurationMs ??
+    sidecar?.recording.durationMs ??
+    (authoredDurationSeconds && authoredDurationSeconds > 0
+      ? Math.round(authoredDurationSeconds * 1000)
+      : null);
+  const durationMs = Math.max(1, Math.round(knownDurationMs ?? 1000));
   const visibleMarkers = dragMarkers ?? track?.markers ?? EMPTY_MARKERS;
   const { text: speechText, error: speechTextError } = useSpeechText(sessionId, assetId, trackKey);
   const units = speechText?.units ?? EMPTY_UNITS;
@@ -404,6 +436,158 @@ export function SpeechWaveformEditor({
     }
     setPlaying(false);
   }
+
+  useEffect(() => {
+    if (knownDurationMs === null) return;
+    const maxMs = Math.max(1, Math.round(knownDurationMs));
+    setPlayheadMs((prev) => Math.max(0, Math.min(maxMs, prev)));
+    setSelection((prev) => {
+      if (!prev) return null;
+      const startMs = Math.max(0, Math.min(maxMs, prev.startMs));
+      const endMs = Math.max(startMs, Math.min(maxMs, prev.endMs));
+      return endMs > startMs ? { startMs, endMs } : null;
+    });
+  }, [knownDurationMs]);
+
+  useEffect(() => {
+    if (selectedMarkerIndex !== null && selectedMarkerIndex >= visibleMarkers.length) {
+      setSelectedMarkerIndex(null);
+    }
+  }, [selectedMarkerIndex, visibleMarkers.length]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      captureTabState: () => ({
+        playheadMs: Math.round(playheadMs),
+        zoom,
+        panRatio,
+        selection: selection
+          ? { startMs: Math.round(selection.startMs), endMs: Math.round(selection.endMs) }
+          : null,
+        toolMode,
+        loopEnabled,
+        revealMode,
+        selectedMarkerIndex,
+        snapOptions: {
+          enabled: snapOptions.enabled,
+          thresholdMs: snapOptions.thresholdMs,
+          onsets: snapOptions.onsets,
+          peaks: snapOptions.peaks,
+          words: snapOptions.words,
+          playhead: snapOptions.playhead,
+          cuesAndMarkers: snapOptions.cuesAndMarkers,
+        },
+      }),
+      restoreTabState: (value) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+        const candidate = value as Record<string, unknown>;
+        stopAudition();
+        const maxMs =
+          knownDurationMs !== null ? Math.max(1, Math.round(knownDurationMs)) : 86_400_000;
+        if (typeof candidate.playheadMs === 'number' && Number.isFinite(candidate.playheadMs)) {
+          setPlayheadMs(Math.round(Math.max(0, Math.min(maxMs, candidate.playheadMs))));
+        } else {
+          setPlayheadMs(0);
+        }
+        if (typeof candidate.zoom === 'number' && Number.isFinite(candidate.zoom)) {
+          setZoom(Math.max(1, Math.min(32, candidate.zoom)));
+        } else {
+          setZoom(1);
+        }
+        if (typeof candidate.panRatio === 'number' && Number.isFinite(candidate.panRatio)) {
+          setPanRatio(Math.max(0, Math.min(1, candidate.panRatio)));
+        } else {
+          setPanRatio(0);
+        }
+        if (
+          candidate.selection &&
+          typeof candidate.selection === 'object' &&
+          !Array.isArray(candidate.selection)
+        ) {
+          const sel = candidate.selection as Record<string, unknown>;
+          if (
+            typeof sel.startMs === 'number' &&
+            Number.isFinite(sel.startMs) &&
+            typeof sel.endMs === 'number' &&
+            Number.isFinite(sel.endMs)
+          ) {
+            const rawStart = Math.round(Math.max(0, Math.min(maxMs, sel.startMs)));
+            const rawEnd = Math.round(Math.max(0, Math.min(maxMs, sel.endMs)));
+            const startMs = Math.min(rawStart, rawEnd);
+            const endMs = Math.max(rawStart, rawEnd);
+            setSelection(endMs > startMs ? { startMs, endMs } : null);
+          } else {
+            setSelection(null);
+          }
+        } else {
+          setSelection(null);
+        }
+        setToolMode(candidate.toolMode === 'select' ? 'select' : 'scrub');
+        setLoopEnabled(candidate.loopEnabled === true);
+        setRevealMode(
+          candidate.revealMode === 'instant' || candidate.revealMode === 'click-ahead'
+            ? candidate.revealMode
+            : 'ordinary',
+        );
+        if (
+          typeof candidate.selectedMarkerIndex === 'number' &&
+          Number.isInteger(candidate.selectedMarkerIndex) &&
+          candidate.selectedMarkerIndex >= 0 &&
+          candidate.selectedMarkerIndex < 65_536
+        ) {
+          setSelectedMarkerIndex(candidate.selectedMarkerIndex);
+        } else {
+          setSelectedMarkerIndex(null);
+        }
+        if (
+          candidate.snapOptions &&
+          typeof candidate.snapOptions === 'object' &&
+          !Array.isArray(candidate.snapOptions)
+        ) {
+          const snap = candidate.snapOptions as Record<string, unknown>;
+          setSnapOptions({
+            durationMs,
+            enabled:
+              typeof snap.enabled === 'boolean'
+                ? snap.enabled
+                : DEFAULT_SPEECH_SNAP_OPTIONS.enabled,
+            thresholdMs:
+              typeof snap.thresholdMs === 'number' && Number.isFinite(snap.thresholdMs)
+                ? Math.max(0, Math.min(5000, snap.thresholdMs))
+                : DEFAULT_SPEECH_SNAP_OPTIONS.thresholdMs,
+            onsets:
+              typeof snap.onsets === 'boolean' ? snap.onsets : DEFAULT_SPEECH_SNAP_OPTIONS.onsets,
+            peaks: typeof snap.peaks === 'boolean' ? snap.peaks : DEFAULT_SPEECH_SNAP_OPTIONS.peaks,
+            words: typeof snap.words === 'boolean' ? snap.words : DEFAULT_SPEECH_SNAP_OPTIONS.words,
+            playhead:
+              typeof snap.playhead === 'boolean'
+                ? snap.playhead
+                : DEFAULT_SPEECH_SNAP_OPTIONS.playhead,
+            cuesAndMarkers:
+              typeof snap.cuesAndMarkers === 'boolean'
+                ? snap.cuesAndMarkers
+                : DEFAULT_SPEECH_SNAP_OPTIONS.cuesAndMarkers,
+          });
+        } else {
+          setSnapOptions({ ...DEFAULT_SPEECH_SNAP_OPTIONS, durationMs });
+        }
+      },
+    }),
+    [
+      durationMs,
+      knownDurationMs,
+      loopEnabled,
+      panRatio,
+      playheadMs,
+      revealMode,
+      selectedMarkerIndex,
+      selection,
+      snapOptions,
+      toolMode,
+      zoom,
+    ],
+  );
 
   // Decode audio peaks using the shared PCM memory budget and LRU peak cache.
   useEffect(() => {
@@ -1316,6 +1500,7 @@ export function SpeechWaveformEditor({
         viewStartMs,
         viewEndMs,
         rms: sampleRecordingRms(loadedAudioRef.current?.buffer, Math.round(playheadMs)),
+        playing,
         recording:
           recordingIdentity?.fingerprint && decodedDurationMs
             ? { fingerprint: recordingIdentity.fingerprint, durationMs: decodedDurationMs }
@@ -1375,4 +1560,4 @@ export function SpeechWaveformEditor({
       {footer}
     </section>
   );
-}
+});

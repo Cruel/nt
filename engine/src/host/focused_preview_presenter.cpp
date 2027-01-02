@@ -4256,9 +4256,9 @@ bool FocusedPreviewPresenter::set_sample_time(
             return false;
         if (!request.video_target_node_path && request.sample_time_ms)
             m_dependencies.stage.set_focused_model_live(false);
-        if (!m_dependencies.stage.set_focused_preview_sample_time(request.sample_time_ms,
-                                                                  request.video_target_node_path,
-                                                                  speech ? &*speech : nullptr))
+        if (!m_dependencies.stage.set_focused_preview_sample_time(
+                request.sample_time_ms, request.video_target_node_path, speech ? &*speech : nullptr,
+                request.speech_audition && request.speech_audition->continuous))
             return false;
         if (!request.video_target_node_path && !request.sample_time_ms)
             m_dependencies.stage.set_focused_model_live(true);

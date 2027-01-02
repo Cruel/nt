@@ -64,8 +64,7 @@ bool mouth_name(std::string_view leaf)
 
 std::span<const Recipe> arkit_recipe(Viseme viseme)
 {
-    static constexpr std::array pp{Recipe{"mouthclose", .75f}, Recipe{"mouthpressleft", .5f},
-                                   Recipe{"mouthpressright", .5f}};
+    static constexpr std::array pp{Recipe{"mouthpressleft", .5f}, Recipe{"mouthpressright", .5f}};
     static constexpr std::array ff{Recipe{"mouthrolllower", .7f}, Recipe{"mouthclose", .2f},
                                    Recipe{"mouthlowerdownleft", .2f},
                                    Recipe{"mouthlowerdownright", .2f}};

@@ -189,6 +189,7 @@ struct FocusedPreviewSampleTimeRequest {
     struct SpeechAudition {
         double rms = 0;
         VisemeTrack window;
+        bool continuous = false;
     };
     std::optional<SpeechAudition> speech_audition;
     struct DialogueSpeechScrub {

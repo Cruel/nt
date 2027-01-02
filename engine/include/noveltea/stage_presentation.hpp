@@ -559,7 +559,8 @@ public:
     [[nodiscard]] bool set_focused_preview_sample_time(
         std::optional<std::uint64_t> time_ms,
         const std::optional<std::vector<core::StageNodeId>>& video_target_node_path = std::nullopt,
-        const core::SpeechVoiceSample* speech_audition = nullptr);
+        const core::SpeechVoiceSample* speech_audition = nullptr,
+        bool continuous_speech_audition = false);
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     [[nodiscard]] bool
     resume_focused_video_samples(std::optional<core::StageOccurrenceId> play_video);
@@ -644,7 +645,8 @@ public:
     // Stage snapshot or changes occurrence identity.
     void sample_character_speech(const core::RuntimeClockUpdate& clock,
                                  const core::SpeechSignalFrame& speech, bool audition = false,
-                                 const core::CharacterId* continuous_capture_target = nullptr);
+                                 const core::CharacterId* continuous_capture_target = nullptr,
+                                 bool immediate_mouth = false);
     void set_controller_samples(
         const std::map<core::StageOccurrenceId, core::StageControllerSample>& samples)
     {
@@ -848,6 +850,7 @@ private:
     std::optional<core::FocusedModelPreviewFadePolicy> m_model_preview_fades;
     std::optional<FocusedCharacterAudition> m_character_audition;
     bool m_character_audition_live = false;
+    std::optional<std::uint64_t> m_speech_audition_time_ms;
     struct ReactiveEpoch {
         core::ReactiveDriver driver;
         core::ReactiveFilterState filter;

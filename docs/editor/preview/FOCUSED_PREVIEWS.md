@@ -138,9 +138,13 @@ bounds, or a reference-sized area around each emitter. The 3D camera keeps its d
   bones, automatic speech and blinking.
 - The Audio Asset Character audition opts in through `speechAudition` on a fixed sample request and sets
   `framing: 'head'` on its `character-preview` inputs. The request carries up to two working Viseme keyframes
-  around the playhead and the recording RMS for that instant. The presenter accepts it only for the current
-  detached Character document. Native interpolation and the Character mouth rig apply it immediately,
-  including Expression mouth override and `PP` closure. Ordinary Character previews keep default full-body
+  around the playhead, the recording RMS for that instant, and an optional `continuous` flag (default `false`).
+  The presenter accepts it only for the current detached Character document. When scrubbing or paused
+  (`continuous: false`), native interpolation and the Character mouth rig apply it immediately and
+  deterministically without history, including Expression mouth override and `PP` closure. During live
+  audition playback (`continuous: true`), small forward steps (`<= 250 ms`) retain mouth filter state and
+  run Twink mouth smoothing across frames, while playback start, loop wraps, larger seeks, replacements, and
+  non-continuous samples reset mouth filter state cleanly. Ordinary Character previews keep default full-body
   framing unless `framing: 'head'` is requested, which frames the humanoid `head` bone (or `gazeBinding.head`,
   a unique head joint, or an upper-body/bounds fallback for other rigs).
 - Editing something else must not restart a running animation. Replacing its model or changing mode does.

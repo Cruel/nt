@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vite-plus/test';
@@ -23,21 +24,49 @@ import { createAuthoringProject } from '../../shared/project-schema/authoring-pr
 import { defaultCharacterData } from '../../shared/project-schema/authoring-characters';
 import type { CharacterPreviewInputs } from '../../shared/focused-preview-contracts';
 
+const mockSetFocusedPreviewSampleTime = vi.fn().mockResolvedValue(undefined);
+
 vi.mock('@/preview/DerivedPreviewPane', () => ({
   DerivedPreviewPane: ({
     root,
     inputs,
+    onLease,
+    onFocusedDocumentApplied,
   }: {
     root?: { kind: string; recordId: string };
     inputs?: CharacterPreviewInputs;
-  }) => (
-    <div
-      data-testid="audition-derived-preview"
-      data-preview-kind={root?.kind ?? 'legacy'}
-      data-record-id={root?.recordId ?? ''}
-      data-inputs={JSON.stringify(inputs)}
-    />
-  ),
+    onLease?: (
+      lease: {
+        send: (
+          fn: (controller: {
+            setFocusedPreviewSampleTime: typeof mockSetFocusedPreviewSampleTime;
+          }) => Promise<void>,
+        ) => Promise<void>;
+      } | null,
+    ) => void;
+    onFocusedDocumentApplied?: (result: {
+      disposition: 'applied';
+      sampleGeneration: number;
+    }) => void;
+  }) => {
+    useEffect(() => {
+      onLease?.({
+        send: (fn) => fn({ setFocusedPreviewSampleTime: mockSetFocusedPreviewSampleTime }),
+      });
+      return () => onLease?.(null);
+    }, [onLease]);
+    useEffect(() => {
+      onFocusedDocumentApplied?.({ disposition: 'applied', sampleGeneration: 7 });
+    }, [inputs, onFocusedDocumentApplied]);
+    return (
+      <div
+        data-testid="audition-derived-preview"
+        data-preview-kind={root?.kind ?? 'legacy'}
+        data-record-id={root?.recordId ?? ''}
+        data-inputs={JSON.stringify(inputs)}
+      />
+    );
+  },
 }));
 import type { DialogueLineCue } from '../../shared/project-schema/authoring-dialogues';
 import { displayedTextLabels } from '../../shared/project-schema/displayed-text';
@@ -448,7 +477,8 @@ describe('SpeechWaveformEditor component', () => {
     expect(onCommitTrack.mock.calls[0]?.[2]).toEqual({ fingerprint: fp('0'), durationMs: 1000 });
   });
 
-  it('requests head framing when auditioning a 3D Character', async () => {
+  it('requests head framing and forwards continuous playback flag when auditioning a 3D Character', async () => {
+    mockSetFocusedPreviewSampleTime.mockClear();
     const project = createAuthoringProject();
     const baseCharacter = defaultCharacterData('Iris');
     const characterData = {
@@ -469,7 +499,12 @@ describe('SpeechWaveformEditor component', () => {
     project.characters = {
       iris: { id: 'iris', label: 'Iris', data: characterData },
     };
-    render(
+    const track = {
+      generator: 'manual' as const,
+      keyframes: [{ timeMs: 100, weights: { aa: 1 } }],
+    };
+    const seek = vi.fn();
+    const { rerender } = render(
       <CharacterAuditionPicker
         ownerTabId="tab:asset-detail:assets:voice-1"
         project={project}
@@ -478,11 +513,12 @@ describe('SpeechWaveformEditor component', () => {
           viewStartMs: 0,
           viewEndMs: 1000,
           rms: 0.4,
+          playing: false,
           recording: null,
           contentHash: null,
-          seek: vi.fn(),
+          seek,
         }}
-        track={{ generator: 'manual', keyframes: [{ timeMs: 100, weights: { aa: 1 } }] }}
+        track={track}
       />,
     );
     const user = userEvent.setup();
@@ -499,5 +535,46 @@ describe('SpeechWaveformEditor component', () => {
       framing: 'head',
       sampleTimeMs: 0,
     });
+    await waitFor(() =>
+      expect(mockSetFocusedPreviewSampleTime).toHaveBeenCalledWith(
+        7,
+        expect.any(Number),
+        150,
+        undefined,
+        undefined,
+        undefined,
+        expect.objectContaining({ rms: 0.4, continuous: false }),
+      ),
+    );
+
+    mockSetFocusedPreviewSampleTime.mockClear();
+    rerender(
+      <CharacterAuditionPicker
+        ownerTabId="tab:asset-detail:assets:voice-1"
+        project={project}
+        position={{
+          timeMs: 166,
+          viewStartMs: 0,
+          viewEndMs: 1000,
+          rms: 0.5,
+          playing: true,
+          recording: null,
+          contentHash: null,
+          seek,
+        }}
+        track={track}
+      />,
+    );
+    await waitFor(() =>
+      expect(mockSetFocusedPreviewSampleTime).toHaveBeenCalledWith(
+        7,
+        expect.any(Number),
+        166,
+        undefined,
+        undefined,
+        undefined,
+        expect.objectContaining({ rms: 0.5, continuous: true }),
+      ),
+    );
   });
 });

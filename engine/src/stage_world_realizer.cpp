@@ -474,7 +474,8 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
     const core::StageNodeKey& key, core::ModelPoseInputs& inputs,
     const core::RuntimeClockUpdate& clock, const core::SpeechSignalFrame& speech, bool reset,
     const std::optional<Vec3>& authoritative_gaze_dir, bool speech_audition,
-    bool continuous_capture_speech, const core::StageEvaluationSamples::AvatarMotion* avatar_motion)
+    bool continuous_capture_speech, const core::StageEvaluationSamples::AvatarMotion* avatar_motion,
+    bool immediate_mouth)
 {
     using R = core::DiagnosticResult<bool>;
     const auto fail = [] {
@@ -656,7 +657,7 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
         // Skip clears it at once.
         const auto mouth = core::step_character_mouth(
             state.mouth, {speaking->viseme_smooth_ms, speaking->loudness_emphasis}, mouth_input, dt,
-            clock.gameplay_paused, reset || speech.reset_all, speech_audition);
+            clock.gameplay_paused, reset || speech.reset_all, immediate_mouth);
 
         if (const auto* weights = std::get_if<CharacterModelSpeechMorphs>(&speaking->target)) {
             // A releasing fallback must not hold a closed mouth open.

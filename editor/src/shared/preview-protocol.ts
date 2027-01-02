@@ -1879,6 +1879,7 @@ const focusedSpeechAuditionSchema = z
   .object({
     rms: z.number().min(0).max(1),
     keyframes: z.array(visemeKeyframeSchema.omit({ locked: true })).max(2),
+    continuous: z.boolean().optional(),
   })
   .strict()
   .refine(({ keyframes }) => keyframes.length < 2 || keyframes[0]!.timeMs < keyframes[1]!.timeMs);

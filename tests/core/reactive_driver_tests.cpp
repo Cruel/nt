@@ -366,15 +366,18 @@ TEST_CASE("Viseme rigs fall back per viseme from bindings to detected shapes to 
 
     // A raw ARKit face without VRM.
     catalog.vrm_expression_keys.reset();
-    catalog.morph_keys = {
-        {"jawOpen", {{0, 0}}}, {"mouthClose", {{0, 1}}}, {"mouthFunnel", {{0, 2}}}};
+    catalog.morph_keys = {{"jawOpen", {{0, 0}}},
+                          {"mouthClose", {{0, 1}}},
+                          {"mouthFunnel", {{0, 2}}},
+                          {"mouthPressLeft", {{0, 3}}},
+                          {"mouthPressRight", {{0, 4}}}};
     speaking.visemes.clear();
     const auto auto15 = resolve_character_viseme_rig(
         speaking, {}, ModelPlaybackCatalog{.morph_keys = {{"Face.vrc.v_aa", {{0, 10}}}}}, nullptr);
     CHECK(auto15.resolved_tier_name() == "auto-15-viseme");
     const auto arkit = resolve_character_viseme_rig(speaking, {}, catalog, nullptr);
     CHECK(arkit.resolved_tier_name() == "arkit-recipe");
-    CHECK(target(arkit, Viseme::PP).morphs == ModelMorphPose{{{0, 1}, .75f}});
+    CHECK(target(arkit, Viseme::PP).morphs == ModelMorphPose{{{0, 3}, .5f}, {{0, 4}, .5f}});
     CHECK(target(arkit, Viseme::oh).morphs == ModelMorphPose{{{0, 0}, .55f}, {{0, 2}, .65f}});
     catalog.morph_keys.erase("jawOpen");
     const auto rms_only = resolve_character_viseme_rig(speaking, {}, catalog, nullptr);
