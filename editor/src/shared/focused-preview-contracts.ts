@@ -309,6 +309,7 @@ export const characterPreviewInputsSchema = spatialPreviewInputsSchema.extend({
   idleId: entityIdSchema.optional(),
   gestureId: entityIdSchema.optional(),
   speechPreviewLevel: z.number().finite().min(0).max(1).optional(),
+  framing: z.enum(['full', 'head']).optional(),
 });
 export type CharacterPreviewInputs = z.infer<typeof characterPreviewInputsSchema>;
 export const dialogueSpeechPreviewInputsSchema = strict({

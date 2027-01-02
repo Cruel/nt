@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
 import '@/i18n';
@@ -17,6 +18,27 @@ import {
   withVisemeTrack,
 } from '@/components/speech-waveform/speech-waveform-model';
 import { SpeechWaveformEditor } from '@/components/speech-waveform/SpeechWaveformEditor';
+import { CharacterAuditionPicker } from '@/components/speech-waveform/CharacterAuditionPicker';
+import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { defaultCharacterData } from '../../shared/project-schema/authoring-characters';
+import type { CharacterPreviewInputs } from '../../shared/focused-preview-contracts';
+
+vi.mock('@/preview/DerivedPreviewPane', () => ({
+  DerivedPreviewPane: ({
+    root,
+    inputs,
+  }: {
+    root?: { kind: string; recordId: string };
+    inputs?: CharacterPreviewInputs;
+  }) => (
+    <div
+      data-testid="audition-derived-preview"
+      data-preview-kind={root?.kind ?? 'legacy'}
+      data-record-id={root?.recordId ?? ''}
+      data-inputs={JSON.stringify(inputs)}
+    />
+  ),
+}));
 import type { DialogueLineCue } from '../../shared/project-schema/authoring-dialogues';
 import { displayedTextLabels } from '../../shared/project-schema/displayed-text';
 import type {
@@ -424,5 +446,58 @@ describe('SpeechWaveformEditor component', () => {
     // Locks were made for the old text.
     expect(generated!.markers.some((marker) => marker.locked)).toBe(false);
     expect(onCommitTrack.mock.calls[0]?.[2]).toEqual({ fingerprint: fp('0'), durationMs: 1000 });
+  });
+
+  it('requests head framing when auditioning a 3D Character', async () => {
+    const project = createAuthoringProject();
+    const baseCharacter = defaultCharacterData('Iris');
+    const characterData = {
+      ...baseCharacter,
+      defaults: { ...baseCharacter.defaults, profileId: 'world', expressionId: 'neutral' },
+      profiles: [
+        {
+          id: 'world',
+          label: 'World',
+          kind: 'model-3d' as const,
+          asset: { $ref: { collection: 'assets' as const, id: 'hero-model' } },
+          defaultPoseId: 'rest',
+          poses: [{ id: 'rest', label: 'Rest' }],
+          automaticAnimations: { blink: null, speaking: null },
+        },
+      ],
+    };
+    project.characters = {
+      iris: { id: 'iris', label: 'Iris', data: characterData },
+    };
+    render(
+      <CharacterAuditionPicker
+        ownerTabId="tab:asset-detail:assets:voice-1"
+        project={project}
+        position={{
+          timeMs: 150,
+          viewStartMs: 0,
+          viewEndMs: 1000,
+          rms: 0.4,
+          recording: null,
+          contentHash: null,
+          seek: vi.fn(),
+        }}
+        track={{ generator: 'manual', keyframes: [{ timeMs: 100, weights: { aa: 1 } }] }}
+      />,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('combobox', { name: 'Character' }));
+    await user.click(await screen.findByRole('option', { name: 'Iris' }));
+    const preview = await screen.findByTestId('audition-derived-preview');
+    expect(preview).toHaveAttribute('data-preview-kind', 'character-preview');
+    expect(preview).toHaveAttribute('data-record-id', 'iris');
+    expect(JSON.parse(preview.getAttribute('data-inputs')!)).toMatchObject({
+      characterId: 'iris',
+      profileId: 'world',
+      poseId: 'rest',
+      expressionId: 'neutral',
+      framing: 'head',
+      sampleTimeMs: 0,
+    });
   });
 });

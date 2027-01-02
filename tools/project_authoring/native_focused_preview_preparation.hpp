@@ -65,6 +65,7 @@ struct FocusedStageOptions {
     std::optional<std::string> character_idle;
     std::optional<std::string> character_gesture;
     std::optional<double> character_speech_preview;
+    std::optional<std::string> character_framing;
     std::optional<std::string> gaze_target;
     std::optional<std::string> vrma;
     bool vrma_loop = false;

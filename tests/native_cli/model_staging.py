@@ -145,6 +145,45 @@ data:
                       {"springBonePreview": "automatic"}]:
             rejected = invoke(args, request={**request, **patch})
             assert not rejected["ok"], (subject, patch, rejected)
+    # Character head framing focuses the humanoid head bone while default/full
+    # framing preserves the full-body sphere camera.
+    def preview_camera(doc):
+        nodes = doc["document"]["data"]["stages"][0]["nodes"]
+        return next(node for node in nodes if node["id"] == "camera")
+
+    char_args = [focused, "--humanoid-audition-witness", project, "character", "humanoid-hero", "en"]
+    char_base = {"characterId": "humanoid-hero", "profileId": "world", "poseId": "rest",
+                 "expressionId": "happy", "sampleTimeMs": 0}
+    default_doc = invoke(char_args, request=char_base)
+    full_doc = invoke(char_args, request={**char_base, "framing": "full"})
+    head_doc = invoke(char_args, request={**char_base, "framing": "head"})
+    assert default_doc["ok"] and full_doc["ok"] and head_doc["ok"]
+    assert not invoke(char_args, request={**char_base, "framing": "waist"})["ok"]
+    full_cam = preview_camera(full_doc)
+    assert preview_camera(default_doc) == full_cam
+    head_cam = preview_camera(head_doc)
+    assert full_cam["camera"]["fovDeg"] == 50
+    assert head_cam["camera"]["fovDeg"] == 35
+    assert head_cam["transform"]["position"][1] > full_cam["transform"]["position"][1]
+    assert head_cam["transform"]["position"][2] < full_cam["transform"]["position"][2]
+    assert 0 < head_cam["camera"]["near"] < head_cam["camera"]["far"]
+    # Profile transform position and yaw rotation must be reflected by head framing.
+    transformed_record = character_dir / "humanoid-hero-turned.yaml"
+    transformed_record.write_text(
+        humanoid_record.read_text(encoding="utf-8")
+        .replace("id: humanoid-hero\n", "id: humanoid-hero-turned\n", 1)
+        .replace("      asset: " + avatar_id + "\n",
+                 f"      asset: {avatar_id}\n"
+                 "      transform: {position: [0.5, 0, 0], rotationDeg: [0, -15, 0], scale: [1, 1, 1]}\n", 1),
+        encoding="utf-8",
+    )
+    turned_args = [focused, "--humanoid-audition-witness", project, "character", "humanoid-hero-turned", "en"]
+    turned_doc = invoke(turned_args, request={**char_base, "characterId": "humanoid-hero-turned", "framing": "head"})
+    assert turned_doc["ok"], turned_doc
+    turned_cam = preview_camera(turned_doc)
+    assert turned_cam["transform"]["position"][0] < 0.5
+    assert turned_cam["transform"].get("rotationDeg", [0, 0, 0])[1] < 0
+    transformed_record.unlink()
     print("Detached humanoid audition admission and isolation passed.")
     if "--humanoid-audition-only" in sys.argv:
         return
@@ -167,7 +206,13 @@ data:
         assert any(pixels[i:i+4] != pixels[:4] for i in range(0, len(pixels), 4)), subject
     render_humanoid("stage", "humanoid-nested", "humanoid-nested-left", "--target-node", "left::avatar",
                     "--vrma", motion_id, "--gaze-target", "node:right::avatar")
+    full_still = render_humanoid("character", "humanoid-hero", "humanoid-character-full")
+    head_still_a = render_humanoid("character", "humanoid-hero", "humanoid-character-head-a", "--framing", "head")
+    head_still_b = render_humanoid("character", "humanoid-hero", "humanoid-character-head-b", "--framing", "head")
+    assert head_still_a == head_still_b, "Non-deterministic head-framed character render"
+    assert head_still_a != full_still, "Head framing did not change character render"
     for subject, identity, extra in [("model", avatar_id, ["--vrma", f"{motion_id}:absent"]),
+                                     ("character", "humanoid-hero", ["--framing", "waist"]),
                                      ("stage", "humanoid-world", ["--gaze-target", "camera"]),
                                      ("stage", "humanoid-world", ["--camera", "missing"]),
                                      ("stage", "humanoid-world", ["--target-node", "actors/missing", "--vrma", motion_id])]:
@@ -786,6 +831,71 @@ data:
         assert not invoke(character_args, request={**character_inputs, "poseId": "missing"})["ok"]
         assert not invoke(character_args, request={**character_inputs, "gestureId": "missing"})["ok"]
         assert not invoke(character_args, request={**character_inputs, "speechPreviewLevel": 2})["ok"]
+        assert not invoke(character_args, request={**character_inputs, "framing": "waist"})["ok"]
+        head_compact = invoke(character_args, request={**character_inputs, "framing": "head"})
+        assert head_compact["ok"], head_compact
+        compact_full_cam = next(n for n in character_data["stages"][0]["nodes"] if n["id"] == "camera")
+        compact_head_cam = next(n for n in head_compact["document"]["data"]["stages"][0]["nodes"] if n["id"] == "camera")
+        assert compact_head_cam["camera"]["fovDeg"] == 35
+        assert compact_head_cam["transform"]["position"][2] < compact_full_cam["transform"]["position"][2]
+        # Non-VRM tall figure without head bone falls back to framing the upper head region.
+        tall_positions = struct.pack("<9f", -0.25, 0.0, 0.0, 0.25, 0.0, 0.0, 0.0, 1.8, 0.0)
+        tall_bin = root / "tall-figure.bin"
+        tall_bin.write_bytes(tall_positions)
+        tall_gltf = root / "tall-figure.gltf"
+        tall_gltf.write_text(json.dumps({
+            "asset": {"version": "2.0"},
+            "buffers": [{"uri": "tall-figure.bin", "byteLength": len(tall_positions)}],
+            "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": len(tall_positions)}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                           "min": [-0.25, 0.0, 0.0], "max": [0.25, 1.8, 0.0]}],
+            "meshes": [{"name": "Body", "primitives": [{"attributes": {"POSITION": 0}}]}],
+            "nodes": [{"name": "BodyNode", "mesh": 0},
+                      {"name": "CustomHead", "translation": [0.0, 1.5, 0.0]}],
+            "scenes": [{"name": "Main", "nodes": [0, 1]}],
+            "scene": 0,
+        }), encoding="utf-8")
+        tall_asset = invoke([*base, "asset", "import", tall_gltf])["assets"][0]["assetId"]
+        tall_char = project / "records/characters/tall-non-vrm.yaml"
+        tall_char.write_text(f"""id: tall-non-vrm
+label: Tall Non-VRM
+data:
+  displayName: Tall Non-VRM
+  defaults: {{profileId: bounds, expressionId: neutral}}
+  profiles:
+    - id: bounds
+      label: Bounds Fallback
+      kind: model-3d
+      asset: {tall_asset}
+      defaultPoseId: rest
+      poses: [{{id: rest, label: Rest}}]
+    - id: gaze
+      label: Gaze Binding Head
+      kind: model-3d
+      asset: {tall_asset}
+      gazeBinding: {{head: CustomHead}}
+      defaultPoseId: rest
+      poses: [{{id: rest, label: Rest}}]
+  expressions: [{{id: neutral, label: Neutral}}]
+  inventories: []
+""", encoding="utf-8")
+        tall_args = [focused, "--model-audition-witness", project, "character", "tall-non-vrm", "en"]
+        tall_full = invoke(tall_args, request={"characterId": "tall-non-vrm", "profileId": "bounds",
+                                               "poseId": "rest", "expressionId": "neutral", "sampleTimeMs": 0})
+        tall_head_bounds = invoke(tall_args, request={"characterId": "tall-non-vrm", "profileId": "bounds",
+                                                      "poseId": "rest", "expressionId": "neutral",
+                                                      "sampleTimeMs": 0, "framing": "head"})
+        tall_head_gaze = invoke(tall_args, request={"characterId": "tall-non-vrm", "profileId": "gaze",
+                                                    "poseId": "rest", "expressionId": "neutral",
+                                                    "sampleTimeMs": 0, "framing": "head"})
+        assert tall_full["ok"] and tall_head_bounds["ok"] and tall_head_gaze["ok"]
+        tf_cam = next(n for n in tall_full["document"]["data"]["stages"][0]["nodes"] if n["id"] == "camera")
+        tb_cam = next(n for n in tall_head_bounds["document"]["data"]["stages"][0]["nodes"] if n["id"] == "camera")
+        tg_cam = next(n for n in tall_head_gaze["document"]["data"]["stages"][0]["nodes"] if n["id"] == "camera")
+        assert tb_cam["transform"]["position"][1] > 1.4 and tb_cam["transform"]["position"][2] < tf_cam["transform"]["position"][2]
+        assert tg_cam["transform"]["position"][1] > 1.5 and tg_cam["transform"]["position"][2] < tf_cam["transform"]["position"][2]
+        tall_char.unlink()
+        (project / "records/assets" / f"{tall_asset}.yaml").unlink()
         hidden_inputs = {**character_inputs, "appearanceId": "hidden"}
         assert invoke(character_args, request=hidden_inputs)["ok"]
         assert character_record.read_bytes() == original_character

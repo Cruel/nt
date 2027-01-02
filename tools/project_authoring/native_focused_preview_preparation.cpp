@@ -22,6 +22,7 @@
 #include <noveltea/core/feature_contract_graph.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/core/rich_text.hpp>
+#include <noveltea/core/spatial_math.hpp>
 
 #include <fast_float/fast_float.h>
 #include <png.h>
@@ -89,6 +90,206 @@ std::string video_placeholder_png(bool failed)
         throw Failure(6, "Cannot encode focused video placeholder.");
     bytes.resize(size);
     return bytes;
+}
+
+std::optional<std::array<double, 3>> model_node_position(const core::PreparedModelStaticPose& pose,
+                                                         std::uint32_t node_index)
+{
+    const auto it = std::ranges::find_if(
+        pose.nodes, [&](const auto& entry) { return entry.node == node_index; });
+    if (it == pose.nodes.end())
+        return std::nullopt;
+    return std::array<double, 3>{double(it->world[12]), double(it->world[13]),
+                                 double(it->world[14])};
+}
+
+bool is_head_node_name(std::string_view name)
+{
+    while (!name.empty() && (name.back() == ':' || name.back() == '_' || name.back() == '-' ||
+                             name.back() == '.' || name.back() == '/' || name.back() == ' '))
+        name.remove_suffix(1);
+    const auto sep = name.find_last_of(":_-. /");
+    const auto token = sep == std::string_view::npos ? name : name.substr(sep + 1);
+    if (token.size() != 4)
+        return false;
+    const auto lower = [](char c) {
+        return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    };
+    return lower(token[0]) == 'h' && lower(token[1]) == 'e' && lower(token[2]) == 'a' &&
+           lower(token[3]) == 'd';
+}
+
+Json build_character_preview_camera(const core::PreparedModel& model,
+                                    const core::ModelBindingSource& binding_source,
+                                    std::uint32_t scene_index,
+                                    const core::PreparedModelStaticPose& pose, const Json& profile,
+                                    std::uint32_t width, std::uint32_t height, bool head_framing)
+{
+    const auto& bounds = *pose.world_bounds;
+    const auto transform =
+        profile.contains("transform") ? profile.at("transform") : Json(Json::object());
+    const auto scale =
+        transform.get_value_or<std::array<double, 3>>("scale", std::array<double, 3>{1, 1, 1});
+    const auto position =
+        transform.get_value_or<std::array<double, 3>>("position", std::array<double, 3>{0, 0, 0});
+    const auto rotation_deg = transform.get_value_or<std::array<double, 3>>(
+        "rotationDeg", std::array<double, 3>{0, 0, 0});
+    // Fit a conservative sphere around the aligned Model origin,
+    // including rotation and nonuniform scale. Pose/Idle animation
+    // remains evaluated by the realizer, never baked into this fit.
+    double radius_squared = 0;
+    for (std::size_t i = 0; i < 3; ++i) {
+        const auto extent =
+            std::max(std::abs(bounds.min[i]), std::abs(bounds.max[i])) * std::abs(scale[i]);
+        radius_squared += extent * extent;
+    }
+    const auto full_radius = std::max(0.001, std::sqrt(radius_squared));
+    if (!head_framing) {
+        const auto distance = 3 * full_radius * std::max(1.0, double(height) / width);
+        return Json::object(
+            {{"id", "camera"},
+             {"transform", Json::object({{"position", Json::array({position[0], position[1],
+                                                                   position[2] + distance})}})},
+             {"camera", Json::object({{"projection", "perspective-3d"},
+                                      {"fovDeg", 50},
+                                      {"near", distance / 100},
+                                      {"far", distance * 4}})}});
+    }
+
+    const double span_x = double(bounds.max[0]) - double(bounds.min[0]);
+    const double span_y = double(bounds.max[1]) - double(bounds.min[1]);
+    const double span_z = double(bounds.max[2]) - double(bounds.min[2]);
+    const std::array<double, 3> center{(double(bounds.min[0]) + double(bounds.max[0])) * 0.5,
+                                       (double(bounds.min[1]) + double(bounds.max[1])) * 0.5,
+                                       (double(bounds.min[2]) + double(bounds.max[2])) * 0.5};
+    const double scale_x = std::max(1e-4, std::abs(scale[0]));
+    const double scale_y = std::max(1e-4, std::abs(scale[1]));
+    const double scale_z = std::max(1e-4, std::abs(scale[2]));
+    const double aspect = double(width) / double(height);
+    constexpr double fov_deg = 35.0;
+    const double tan_half_fov = std::tan((fov_deg * 0.5) * std::numbers::pi / 180.0);
+
+    struct HeadFrame {
+        std::array<double, 3> target_model;
+        double head_span;
+    };
+    const auto try_head_node = [&](std::uint32_t node_index) -> std::optional<HeadFrame> {
+        if (span_y <= 1e-4)
+            return std::nullopt;
+        const auto pos = model_node_position(pose, node_index);
+        if (!pos)
+            return std::nullopt;
+        const double raw_head_span = double(bounds.max[1]) - (*pos)[1];
+        if (raw_head_span < 0.06 * span_y || raw_head_span > 0.85 * span_y || raw_head_span <= 1e-4)
+            return std::nullopt;
+        // VRoid rigs often place the head pivot high inside the skull; keep a
+        // full-head floor so the chin and mouth remain comfortably in frame.
+        const double effective_head_span = std::max(raw_head_span, span_y * 0.16);
+        return HeadFrame{{(*pos)[0], (*pos)[1] + raw_head_span * 0.30, (*pos)[2]},
+                         effective_head_span};
+    };
+
+    std::optional<HeadFrame> head;
+    if (model.vrm) {
+        if (const auto it = model.vrm->humanoid.bones.find("head");
+            it != model.vrm->humanoid.bones.end())
+            head = try_head_node(it->second.node);
+    }
+    if (!head && profile.contains("gazeBinding") && profile.at("gazeBinding").is_object() &&
+        profile.at("gazeBinding").contains("head") &&
+        profile.at("gazeBinding").at("head").is_string()) {
+        if (const auto resolved = core::resolve_model_name(
+                binding_source, {}, core::ModelBindingKind::Node, scene_index,
+                profile.at("gazeBinding").at("head").as<std::string>()))
+            head = try_head_node(resolved.value().index);
+    }
+    if (!head) {
+        std::set<std::uint32_t> skin_joints;
+        for (const auto& skin : model.skins)
+            for (const auto& joint : skin.joints)
+                skin_joints.insert(joint.node);
+        std::vector<HeadFrame> joint_matches;
+        for (const auto node_index : skin_joints) {
+            if (node_index < model.nodes.size() && is_head_node_name(model.nodes[node_index].name))
+                if (auto frame = try_head_node(node_index))
+                    joint_matches.push_back(*frame);
+        }
+        if (joint_matches.size() == 1) {
+            head = joint_matches.front();
+        } else if (joint_matches.empty()) {
+            std::vector<HeadFrame> node_matches;
+            for (const auto& entry : pose.nodes) {
+                if (entry.node < model.nodes.size() &&
+                    is_head_node_name(model.nodes[entry.node].name))
+                    if (auto frame = try_head_node(entry.node))
+                        node_matches.push_back(*frame);
+            }
+            if (node_matches.size() == 1)
+                head = node_matches.front();
+        }
+    }
+
+    std::array<double, 3> target_model = center;
+    double world_distance = 0;
+    if (head) {
+        target_model = head->target_model;
+        const double world_head_span =
+            std::max(0.001, head->head_span * std::max(scale_y, scale_x / aspect));
+        world_distance = world_head_span * 2.5;
+    } else if (span_y > 1e-4 && ((!model.skins.empty() && span_y > 1.5 * span_z) ||
+                                 (span_y > 1.6 * span_x && span_y > 1.6 * span_z))) {
+        const double head_span = span_y * 0.22;
+        target_model = {center[0], double(bounds.max[1]) - span_y * 0.12, center[2]};
+        const double world_head_span =
+            std::max(0.001, head_span * std::max(scale_y, scale_x / aspect));
+        world_distance = world_head_span * 2.5;
+    } else {
+        const double d_v = (span_y * scale_y * 1.35) / (2.0 * tan_half_fov);
+        const double d_h = (span_x * scale_x * 1.35) / (2.0 * tan_half_fov * aspect);
+        world_distance = std::max({d_v, d_h, 0.001}) + span_z * scale_z * 0.5;
+    }
+
+    const core::Transform profile_transform{
+        .position = {static_cast<float>(position[0]), static_cast<float>(position[1]),
+                     static_cast<float>(position[2])},
+        .rotation = core::euler_yxz_degrees({static_cast<float>(rotation_deg[0]),
+                                             static_cast<float>(rotation_deg[1]),
+                                             static_cast<float>(rotation_deg[2])}),
+        .scale = {static_cast<float>(scale[0]), static_cast<float>(scale[1]),
+                  static_cast<float>(scale[2])}};
+    const auto profile_world =
+        core::local_matrix(profile_transform).value_or(core::identity_matrix);
+    const auto profile_rotation =
+        core::local_matrix(core::Transform{.rotation = profile_transform.rotation})
+            .value_or(core::identity_matrix);
+    const auto world_target = core::transform_point(
+        profile_world, {static_cast<float>(target_model[0]), static_cast<float>(target_model[1]),
+                        static_cast<float>(target_model[2])});
+    const auto forward =
+        core::transform_vector(profile_rotation, {0.0f, 0.0f, scale[2] < 0 ? -1.0f : 1.0f});
+    const auto up =
+        core::transform_vector(profile_rotation, {0.0f, scale[1] < 0 ? -1.0f : 1.0f, 0.0f});
+    const noveltea::Vec3 cam_pos{world_target.x + forward.x * static_cast<float>(world_distance),
+                                 world_target.y + forward.y * static_cast<float>(world_distance),
+                                 world_target.z + forward.z * static_cast<float>(world_distance)};
+    Json cam_transform = Json::object(
+        {{"position", Json::array({double(cam_pos.x), double(cam_pos.y), double(cam_pos.z)})}});
+    if (const auto aim = core::solve_aim(core::Transform{.position = cam_pos},
+                                         core::identity_matrix, world_target, up);
+        !aim.failure) {
+        const auto euler = core::canonical_euler_yxz_degrees(aim.rotation);
+        if (euler.x != 0 || euler.y != 0 || euler.z != 0)
+            cam_transform["rotationDeg"] =
+                Json::array({double(euler.x), double(euler.y), double(euler.z)});
+    }
+    const auto near_clip = std::max(1e-5, world_distance / 100.0);
+    const auto far_clip = std::max(world_distance * 4.0, world_distance + full_radius * 4.0);
+    return Json::object({{"id", "camera"},
+                         {"transform", std::move(cam_transform)},
+                         {"camera", Json::object({{"projection", "perspective-3d"},
+                                                  {"fovDeg", fov_deg},
+                                                  {"near", near_clip},
+                                                  {"far", far_clip}})}});
 }
 
 // A detached Room retains the initial world for queries, but only its
@@ -1168,6 +1369,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 (!std::isfinite(*options.character_speech_preview) ||
                  *options.character_speech_preview < 0 || *options.character_speech_preview > 1))
                 throw Failure(4, "Invalid Character speech preview level.");
+            if (options.character_framing && *options.character_framing != "full" &&
+                *options.character_framing != "head")
+                throw Failure(4, "Invalid Character preview framing.");
             // The Character graph admits presentation resources, not the
             // application's bootstrap script or its gameplay side effects.
             // A compiled Room still requires a bootstrap identity; supply a
@@ -1246,33 +1450,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                     {scene.value(), std::nullopt, false, {}}, core::identity_matrix);
                 if (!pose || !pose.value().world_bounds)
                     throw Failure(4, "Character Model has no visible geometry.");
-                const auto& bounds = *pose.value().world_bounds;
-                const auto transform = (profile->contains("transform") ? profile->at("transform")
-                                                                       : Json(Json::object()));
-                const auto scale = transform.get_value_or<std::array<double, 3>>(
-                    "scale", std::array<double, 3>{1, 1, 1});
-                const auto position = transform.get_value_or<std::array<double, 3>>(
-                    "position", std::array<double, 3>{0, 0, 0});
-                // Fit a conservative sphere around the aligned Model origin,
-                // including rotation and nonuniform scale. Pose/Idle animation
-                // remains evaluated by the realizer, never baked into this fit.
-                double radius_squared = 0;
-                for (std::size_t i = 0; i < 3; ++i) {
-                    const auto extent = std::max(std::abs(bounds.min[i]), std::abs(bounds.max[i])) *
-                                        std::abs(scale[i]);
-                    radius_squared += extent * extent;
-                }
-                const auto distance = 3 * std::max(.001, std::sqrt(radius_squared)) *
-                                      std::max(1.0, double(height) / width);
-                camera = Json::object(
-                    {{"id", "camera"},
-                     {"transform",
-                      Json::object({{"position", Json::array({position[0], position[1],
-                                                              position[2] + distance})}})},
-                     {"camera", Json::object({{"projection", "perspective-3d"},
-                                              {"fovDeg", 50},
-                                              {"near", distance / 100},
-                                              {"far", distance * 4}})}});
+                camera = build_character_preview_camera(
+                    model, prepared.binding_source, scene.value(), pose.value(), *profile, width,
+                    height, options.character_framing == "head");
             } else {
                 camera = Json::object(
                     {{"id", "camera"},
@@ -4017,6 +4197,11 @@ jsoncons::json prepare_editor_focused_working(std::string_view request_text,
                     level.as<double>() < 0 || level.as<double>() > 1)
                     throw Failure(4, "Invalid Character speech preview level.");
                 options.character_speech_preview = level.as<double>();
+            }
+            if (inputs.contains("framing")) {
+                options.character_framing = string(inputs, "framing");
+                if (*options.character_framing != "full" && *options.character_framing != "head")
+                    throw Failure(4, "Invalid Character preview framing.");
             }
         }
         if (options.subject == "material")

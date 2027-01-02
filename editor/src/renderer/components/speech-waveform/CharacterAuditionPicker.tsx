@@ -205,6 +205,7 @@ function CharacterAuditionPreview({
       poseId,
       expressionId,
       weight,
+      framing: 'head' as const,
       sampleTimeMs: 0,
     }),
     [characterId, profileId, poseId, expressionId, weight],

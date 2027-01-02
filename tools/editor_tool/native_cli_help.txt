@@ -83,7 +83,8 @@ Commands:
   render status [--backend <auto|hardware|software>] [--timeout-ms <N>]
   render model <asset-id> --output <path.png> [same common options as render stage]
   render character <id> --output <path.png> [--profile <id>] [--pose <id>]
-               [--expression <id>] [--appearance <id>] [same common options as render stage]
+               [--expression <id>] [--appearance <id>] [--framing <full|head>]
+               [same common options as render stage]
   Humanoid overrides (render model, character, stage):
                [--vrma <asset-id>[:<clip-name>]]
                [--gaze-target <none|camera|world:x,y,z|node:path|anchor:id>]

@@ -492,6 +492,11 @@ Options parse_options(const std::vector<std::string>& args, const std::string& p
             result.stage.character_expression = value;
         else if (flag == "--appearance" && result.stage.subject == "character")
             result.stage.character_appearance = value;
+        else if (flag == "--framing" && result.stage.subject == "character") {
+            if (value != "full" && value != "head")
+                usage("Expected --framing full|head.");
+            result.stage.character_framing = value;
+        }
         else if (flag == "--gaze-target" &&
                  (result.stage.subject == "model" || result.stage.subject == "character" ||
                   result.stage.subject == "stage"))
@@ -1893,6 +1898,8 @@ ProcessResult run_preparation(const Options& options, const fs::path& root, cons
         add("--expression", *options.stage.character_expression);
     if (options.stage.character_appearance)
         add("--appearance", *options.stage.character_appearance);
+    if (options.stage.character_framing)
+        add("--framing", *options.stage.character_framing);
     if (options.stage.gaze_target)
         add("--gaze-target", *options.stage.gaze_target);
     if (options.stage.vrma)

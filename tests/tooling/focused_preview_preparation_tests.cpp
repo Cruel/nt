@@ -2658,6 +2658,8 @@ int main(int argc, char** argv)
                 if (request.contains("speechPreviewLevel"))
                     options.character_speech_preview =
                         request.at("speechPreviewLevel").as<double>();
+                if (request.contains("framing"))
+                    options.character_framing = request.at("framing").as<std::string>();
             } else if (speech) {
                 options.dialogue_line = line;
                 options.editor_sample_time_ms = 0;

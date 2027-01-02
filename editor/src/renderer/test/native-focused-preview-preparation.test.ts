@@ -341,9 +341,22 @@ describe('native focused working transport admission', () => {
         gestureId: 'wave',
         sampleTimeMs: 125,
         speechPreviewLevel: 0.5,
+        framing: 'head',
       },
     };
     expect(nativeFocusedWorkingRequestSchema.safeParse(request).success).toBe(true);
+    expect(
+      nativeFocusedWorkingRequestSchema.safeParse({
+        ...request,
+        previewInputs: { ...request.previewInputs, framing: 'full' },
+      }).success,
+    ).toBe(true);
+    expect(
+      nativeFocusedWorkingRequestSchema.safeParse({
+        ...request,
+        previewInputs: { ...request.previewInputs, framing: 'waist' },
+      }).success,
+    ).toBe(false);
     expect(
       nativeFocusedWorkingRequestSchema.safeParse({
         ...request,

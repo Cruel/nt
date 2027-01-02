@@ -117,9 +117,11 @@ describe('CharacterEditor', () => {
       ),
     );
     fireEvent.change(screen.getByLabelText('Speech preview level'), { target: { value: '0.7' } });
-    expect(
-      JSON.parse(screen.getByTestId('character-derived-preview').getAttribute('data-inputs')!),
-    ).toMatchObject({ profileId: 'profile', speechPreviewLevel: 0.7 });
+    const previewInputs = JSON.parse(
+      screen.getByTestId('character-derived-preview').getAttribute('data-inputs')!,
+    );
+    expect(previewInputs).toMatchObject({ profileId: 'profile', speechPreviewLevel: 0.7 });
+    expect(previewInputs.framing).toBeUndefined();
     expect(read().defaults.profileId).toBe('stage');
     expect(useCommandStore.getState().history.entries).toHaveLength(historyBeforeAudition);
     fireEvent.click(screen.getByRole('button', { name: 'Reset preview' }));

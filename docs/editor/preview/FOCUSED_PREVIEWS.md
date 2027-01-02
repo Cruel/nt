@@ -136,10 +136,13 @@ bounds, or a reference-sized area around each emitter. The 3D camera keeps its d
   Switching Lines or leaving the tab releases the dedicated preview lease.
 - Fixed samples must give the same picture whatever was shown before. So they ignore transition history, spring
   bones, automatic speech and blinking.
-- The Audio Asset Character audition opts in through `speechAudition` on a fixed sample request. The request
-  carries up to two working Viseme keyframes around the playhead and the recording RMS for that instant.
-  The presenter accepts it only for the current detached Character document. Native interpolation and the
-  Character mouth rig apply it immediately, including Expression mouth override and `PP` closure.
+- The Audio Asset Character audition opts in through `speechAudition` on a fixed sample request and sets
+  `framing: 'head'` on its `character-preview` inputs. The request carries up to two working Viseme keyframes
+  around the playhead and the recording RMS for that instant. The presenter accepts it only for the current
+  detached Character document. Native interpolation and the Character mouth rig apply it immediately,
+  including Expression mouth override and `PP` closure. Ordinary Character previews keep default full-body
+  framing unless `framing: 'head'` is requested, which frames the humanoid `head` bone (or `gazeBinding.head`,
+  a unique head joint, or an upper-body/bounds fallback for other rigs).
 - Editing something else must not restart a running animation. Replacing its model or changing mode does.
 
 ## Simulation transport
