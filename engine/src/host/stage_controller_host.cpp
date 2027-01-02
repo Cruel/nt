@@ -289,55 +289,6 @@ std::optional<bool> StageControllerHost::invoke(
                                              (!m_capture || m_capture->owner == node.occurrence));
     if (m_counters)
         ++m_counters->first;
-    // Event dispatch starts from the last merged frame rather than the
-    // parent-first frame accumulator. Reconstruct the Model channels without
-    // this owner so a stop/replace cannot resurrect an earlier clip sample.
-    std::optional<core::StageEvaluationSamples> event_samples;
-    if (callback != ControllerCallback::Mount && callback != ControllerCallback::FixedUpdate &&
-        callback != ControllerCallback::Update &&
-        std::ranges::any_of(occurrence.context->samples(), [](const auto& entry) {
-            return !entry.second.model_clip_nodes.empty() ||
-                   !entry.second.model_clip_morphs.empty() ||
-                   !entry.second.model_node_visibility.empty() ||
-                   !entry.second.model_morph_weights.empty() ||
-                   entry.second.model_humanoid != core::ModelHumanoidChannels{} ||
-                   entry.second.model_gaze || entry.second.model_pointer_gaze ||
-                   !entry.second.model_ik.empty() || entry.second.model_wind;
-        })) {
-        event_samples = samples;
-        script::ControllerSamples others;
-        for (const auto& stage : snapshot.stages)
-            for (const auto& target : stage.nodes) {
-                const auto found = m_occurrences.find(target.occurrence);
-                if (target.occurrence != node.occurrence && found != m_occurrences.end() &&
-                    !found->second.faulted)
-                    script::merge_controller_samples(others, found->second.context->samples());
-            }
-        for (auto& [id, sample] : event_samples->controllers) {
-            const auto found = others.find(id);
-            sample.model_nodes = found == others.end()
-                                     ? std::map<std::uint32_t, core::TransformOverride>{}
-                                     : found->second.model_nodes;
-            sample.model_clip_nodes.clear();
-            sample.model_clip_morphs =
-                found == others.end() ? core::ModelMorphPose{} : found->second.model_clip_morphs;
-            sample.model_node_visibility = found == others.end()
-                                               ? std::map<std::uint32_t, bool>{}
-                                               : found->second.model_node_visibility;
-            sample.model_morph_weights = found == others.end() ? std::map<std::string, double>{}
-                                                               : found->second.model_morph_weights;
-            sample.model_humanoid = found == others.end() ? core::ModelHumanoidChannels{}
-                                                          : found->second.model_humanoid;
-            sample.model_gaze = found == others.end() ? std::nullopt : found->second.model_gaze;
-            sample.model_pointer_gaze =
-                found == others.end() ? std::nullopt : found->second.model_pointer_gaze;
-            sample.model_ik =
-                found == others.end() ? std::vector<core::ModelIkIntent>{} : found->second.model_ik;
-            sample.model_wind = found == others.end() ? std::nullopt : found->second.model_wind;
-            sample.model_activity_local =
-                found != others.end() && found->second.model_activity_local;
-        }
-    }
     auto invoked = m_scripts.invoke_controller_callback(
         occurrence.environment,
         {.source = std::move(source),
@@ -351,7 +302,7 @@ std::optional<bool> StageControllerHost::invoke(
         (m_preview || read_only || snapshot.activity)
             ? std::nullopt
             : std::optional{core::ControllerCommandBatchInput{node.occurrence, node.key, {}}},
-        occurrence.context, &snapshot, event_samples ? &*event_samples : &samples);
+        occurrence.context, &snapshot, &samples);
     for (auto& diagnostic : occurrence.context->take_diagnostics())
         result.diagnostics.push_back(
             controller_diagnostic(node, attachment, std::move(diagnostic.code),
@@ -480,8 +431,6 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
     validate_pointer_lock(snapshot, clock.gameplay_paused);
     deliver_pointer_lock_changes(snapshot, issuer, base, read_only, result);
     auto samples = base;
-    samples.controllers.clear();
-    suppress_faulted_overlay_regions(snapshot, samples.controllers); // For picks in callbacks.
     for (const auto& entry : entries) {
         const auto& node = *entry.node;
         const auto& attachment = *entry.attachment;
@@ -536,15 +485,18 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
         }
         if (occurrence.activity_settled || result.terminal())
             continue;
-        occurrence.context->advance_model_clips(snapshot, samples, clock);
+        occurrence.context->advance_model_clips(snapshot, base, clock);
         if (clock.gameplay_paused && attachment.clock == core::LayoutClockDomain::Gameplay)
             occurrence.context->clear_input();
         const auto schedule =
             occurrence.clock.advance(clock, attachment.clock, attachment.fixed_step_ms);
+        const bool advancing = schedule.frame_delta.count() > 0 || schedule.fixed_steps > 0;
         // Retain the last sampled value while the Controller clock is paused.
         // An advancing frame must explicitly renew its disposable Light writes.
-        if (occurrence.mounted && (schedule.frame_delta.count() > 0 || schedule.fixed_steps > 0))
+        if (occurrence.mounted && advancing)
             occurrence.context->clear_light_samples();
+        if (!occurrence.mounted || advancing)
+            samples.controllers = merged_samples(snapshot, node.occurrence);
         if (!occurrence.mounted) {
             occurrence.mounted = true;
             if (!invoke(occurrence, node, snapshot, samples, issuer, read_only,
@@ -552,8 +504,7 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
                 continue;
         }
         const auto before = result.batches.size();
-        if (!occurrence.ui_events.empty() &&
-            (schedule.frame_delta.count() > 0 || schedule.fixed_steps > 0))
+        if (!occurrence.ui_events.empty() && advancing)
             deliver_ui_events(occurrence, node, snapshot, samples, issuer, read_only, result);
         for (std::uint32_t step = 0;
              step < schedule.fixed_steps && !occurrence.faulted && !result.terminal(); ++step)
@@ -574,10 +525,8 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
                                       core::ErrorSeverity::Warning));
         }
         occurrence.mutated_last_frame = mutated;
-        script::merge_controller_samples(samples.controllers, occurrence.context->samples());
     }
-    m_samples = std::move(samples.controllers);
-    suppress_faulted_overlay_regions(snapshot, m_samples);
+    rebuild_samples(snapshot);
     return result;
 }
 
@@ -787,7 +736,7 @@ void StageControllerHost::deliver_pointer_lock_changes(
                 std::ranges::find(stage.nodes, change.owner, &core::MountedStageNode::occurrence);
             if (node == stage.nodes.end())
                 continue;
-            samples.controllers = m_samples;
+            samples.controllers = merged_samples(snapshot, change.owner);
             (void)invoke(found->second, *node, snapshot, samples, issuer, read_only,
                          ControllerCallback::PointerLockChanged,
                          lua_literal(core::stage_pointer_lock_state_name(change.state)) + ", " +
@@ -920,16 +869,26 @@ void StageControllerHost::update_analog(const core::StageSnapshot& snapshot,
     }
 }
 
-void StageControllerHost::rebuild_samples(const core::StageSnapshot& snapshot)
+script::ControllerSamples
+StageControllerHost::merged_samples(const core::StageSnapshot& snapshot,
+                                    std::optional<core::StageOccurrenceId> excluded) const
 {
-    m_samples.clear();
+    script::ControllerSamples merged;
     for (const auto& stage : snapshot.stages)
         for (const auto& node : stage.nodes) {
+            if (excluded && node.occurrence == *excluded)
+                continue;
             const auto found = m_occurrences.find(node.occurrence);
             if (found != m_occurrences.end() && !found->second.faulted)
-                script::merge_controller_samples(m_samples, found->second.context->samples());
+                script::merge_controller_samples(merged, found->second.context->samples());
         }
-    suppress_faulted_overlay_regions(snapshot, m_samples);
+    suppress_faulted_overlay_regions(snapshot, merged);
+    return merged;
+}
+
+void StageControllerHost::rebuild_samples(const core::StageSnapshot& snapshot)
+{
+    m_samples = merged_samples(snapshot);
 }
 
 void StageControllerHost::suppress_faulted_overlay_regions(const core::StageSnapshot& snapshot,
@@ -1061,7 +1020,7 @@ StageControllerHost::route_key(const core::StageSnapshot& snapshot, core::StageC
         auto found = m_occurrences.find(node->occurrence);
         if (found == m_occurrences.end())
             continue;
-        samples.controllers = m_samples;
+        samples.controllers = merged_samples(snapshot, node->occurrence);
         auto consumed = invoke(found->second, *node, snapshot, samples, issuer, read_only,
                                down ? ControllerCallback::KeyDown : ControllerCallback::KeyUp,
                                lua_literal(core::stage_controller_key_name(key)), result);
@@ -1109,7 +1068,7 @@ StageControllerHost::route_action(const core::StageSnapshot& snapshot, std::stri
         auto found = m_occurrences.find(node->occurrence);
         if (found == m_occurrences.end())
             continue;
-        samples.controllers = m_samples;
+        samples.controllers = merged_samples(snapshot, node->occurrence);
         const auto consumed = invoke(found->second, *node, snapshot, samples, issuer, read_only,
                                      ControllerCallback::Action, args, result);
         rebuild_samples(snapshot);
@@ -1168,7 +1127,7 @@ StageControllerHost::route_locked_pointer(const core::StageSnapshot& snapshot,
         if (node == stage.nodes.end())
             continue;
         auto samples = base;
-        samples.controllers = m_samples;
+        samples.controllers = merged_samples(snapshot, owner);
         (void)invoke(found->second, *node, snapshot, samples, issuer, read_only, callback, args,
                      result);
         rebuild_samples(snapshot);
@@ -1241,7 +1200,6 @@ StageControllerFrameResult StageControllerHost::route_pointer(
         return result + "}";
     };
     auto samples = base;
-    samples.controllers = m_samples;
     if (m_capture) {
         if (m_capture->pointer_id != event.pointer_id || m_capture->touch != touch) {
             result.consumed = true;
@@ -1265,6 +1223,7 @@ StageControllerFrameResult StageControllerHost::route_pointer(
                 continue;
             if (!down) {
                 found->second.context->set_pointer_target(capture.target);
+                samples.controllers = merged_samples(base_snapshot, capture.owner);
                 (void)invoke(found->second, *node, base_snapshot, samples, issuer, read_only,
                              callback, args(capture.region, capture.target), result);
             }
@@ -1302,10 +1261,10 @@ StageControllerFrameResult StageControllerHost::route_pointer(
             const auto found = m_occurrences.find(node->occurrence);
             if (found != m_occurrences.end() && eligible(found->second)) {
                 found->second.context->set_pointer_target(hit->node);
+                samples.controllers = merged_samples(base_snapshot, node->occurrence);
                 auto consumed = invoke(found->second, *node, base_snapshot, samples, issuer,
                                        read_only, callback, args(hit->region, hit->node), result);
                 rebuild_samples(snapshot);
-                samples.controllers = m_samples;
                 const bool requested_capture =
                     consumed.has_value() && down &&
                     found->second.context->capture_request() ==

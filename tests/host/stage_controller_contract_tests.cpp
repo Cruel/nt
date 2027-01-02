@@ -1983,4 +1983,132 @@ TEST_CASE("Stage Controller HUD writes are atomic and UI events keep their order
     CHECK(send(Value{true}) == "layout.hud_disconnected");
 }
 
+TEST_CASE("Stage Controller updates see sibling Collider and transform changes in both orders",
+          "[stage-controller-contract][collider]")
+{
+    for (const bool player_first : {true, false}) {
+        DYNAMIC_SECTION((player_first ? "player before door" : "door before player"))
+        {
+            auto document = minimal_project_document();
+            add_module(document, "player", R"lua(
+local M = {}
+function M.on_update(ctx)
+    local move = assert(ctx:move_and_slide(
+        {x = 0, y = 0, z = 0}, {x = 10, y = 0, z = 0}, 0.5, {y_min = -1, y_max = 1}))
+    local hit = ctx:raycast({x = 0, y = 0, z = 0}, {x = 1, y = 0, z = 0})
+    local overlaps = assert(ctx:overlap_point({x = 4, y = 0, z = 0}))
+    print(string.format("Q:%s:%s:%d", move.blocked and "blocked" or "clear",
+                        hit and "hit" or "miss", #overlaps))
+end
+return M
+)lua");
+            add_module(document, "door", R"lua(
+local M = {}
+local frame = 0
+function M.on_update(ctx)
+    frame = frame + 1
+    local root = ctx:root()
+    if frame == 2 then
+        assert(root:set_collider_enabled("panel", false))
+    elseif frame == 4 then
+        assert(root:set_collider_enabled("panel", true))
+        assert(root:set_position({x = 4, y = 10, z = 0}))
+    elseif frame == 6 then
+        assert(root:set_position({x = 4, y = 0, z = 0}))
+    end
+end
+return M
+)lua");
+
+            auto& stage = document["stages"][0];
+            stage["id"] = "sibling-order-stage";
+            stage["space"] = "world-3d";
+            stage["nodes"][0]["camera"] = jsoncons::json::object(
+                {{"projection", "perspective-3d"}, {"fovDeg", 60}, {"near", 0.1}, {"far", 100}});
+            document["roomStageMounts"]["start"][0]["stage"]["id"] = "sibling-order-stage";
+
+            auto player = jsoncons::json::object(
+                {{"id", "player"},
+                 {"transform",
+                  jsoncons::json::object({{"position", jsoncons::json::array({0, 0, 0})}})},
+                 {"controller", jsoncons::json::object(
+                                    {{"script", jsoncons::json::object(
+                                                    {{"kind", "script"}, {"id", "player"}})}})}});
+            auto door = jsoncons::json::object(
+                {{"id", "door"},
+                 {"transform",
+                  jsoncons::json::object({{"position", jsoncons::json::array({4, 0, 0})}})},
+                 {"controller",
+                  jsoncons::json::object(
+                      {{"script", jsoncons::json::object({{"kind", "script"}, {"id", "door"}})}})},
+                 {"colliders",
+                  jsoncons::json::array({jsoncons::json::object(
+                      {{"id", "panel"},
+                       {"shape",
+                        jsoncons::json::object(
+                            {{"kind", "box"}, {"size", jsoncons::json::array({1, 2, 2})}})}})})}});
+            if (player_first) {
+                stage["nodes"].push_back(std::move(player));
+                stage["nodes"].push_back(std::move(door));
+            } else {
+                stage["nodes"].push_back(std::move(door));
+                stage["nodes"].push_back(std::move(player));
+            }
+
+            Harness harness(document);
+            assets::AssetManager sources;
+            std::vector<std::string> log;
+            StageControllerHost host;
+            REQUIRE(host.initialize(harness.project(), sources,
+                                    [&](const script::ScriptDebugMessage& message) {
+                                        if (message.message.starts_with("Q:"))
+                                            log.push_back(message.message);
+                                    }));
+
+            core::StageOccurrences occurrences;
+            REQUIRE(
+                occurrences.recompose(*harness.project().spatial(),
+                                      {controller_mount(harness.state(), "sibling-order-stage")}));
+            const auto& snapshot = occurrences.snapshot();
+            core::StageEvaluationSamples samples;
+            core::RuntimeClock clock;
+
+            for (int frame = 0; frame < 7; ++frame) {
+                const auto tick = clock.advance(0.016, false, false);
+                REQUIRE(tick);
+                const auto result =
+                    host.advance(snapshot, tick.value(), harness.issuer(), samples, false);
+                for (const auto& diagnostic : result.diagnostics)
+                    UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+                REQUIRE(result.diagnostics.empty());
+            }
+
+            if (player_first) {
+                // Changes from a later sibling take effect on the following frame.
+                CHECK(log ==
+                      std::vector<std::string>{
+                          "Q:blocked:hit:1", // frame 1: door enabled at y=0
+                          "Q:blocked:hit:1", // frame 2: player ran before door disabled panel
+                          "Q:clear:miss:0",  // frame 3: sees frame 2 disable
+                          "Q:clear:miss:0",  // frame 4: player ran before door re-enabled at y=10
+                          "Q:clear:miss:0",  // frame 5: sees frame 4 re-enable + move to y=10
+                          "Q:clear:miss:0",  // frame 6: player ran before door moved back to y=0
+                          "Q:blocked:hit:1", // frame 7: sees frame 6 move back to y=0
+                      });
+            } else {
+                // Changes from an earlier sibling take effect in the same frame.
+                CHECK(log == std::vector<std::string>{
+                                 "Q:blocked:hit:1", // frame 1: door enabled at y=0
+                                 "Q:clear:miss:0",  // frame 2: door disabled panel first
+                                 "Q:clear:miss:0",  // frame 3: still disabled
+                                 "Q:clear:miss:0", // frame 4: door re-enabled + moved to y=10 first
+                                 "Q:clear:miss:0", // frame 5: still at y=10
+                                 "Q:blocked:hit:1", // frame 6: door moved back to y=0 first
+                                 "Q:blocked:hit:1", // frame 7: still at y=0
+                             });
+            }
+        }
+    }
+}
+
 } // namespace noveltea::host

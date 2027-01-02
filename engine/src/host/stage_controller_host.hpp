@@ -221,6 +221,11 @@ private:
            const core::StageSnapshot& snapshot, const core::StageEvaluationSamples& samples,
            const runtime::RuntimeCapabilityIssuer& issuer, bool read_only,
            ControllerCallback callback, std::string_view args, StageControllerFrameResult& result);
+    // Excludes the invoking owner so cleared lights, stage parameters, or stopped clips cannot
+    // resurrect an earlier sample.
+    [[nodiscard]] script::ControllerSamples
+    merged_samples(const core::StageSnapshot& snapshot,
+                   std::optional<core::StageOccurrenceId> excluded = std::nullopt) const;
     void rebuild_samples(const core::StageSnapshot& snapshot);
     void deliver_ui_events(Occurrence& occurrence, const core::MountedStageNode& node,
                            const core::StageSnapshot& snapshot,

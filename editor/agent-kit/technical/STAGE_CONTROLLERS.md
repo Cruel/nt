@@ -68,7 +68,7 @@ end
 - Only `solid` Colliders are hit unless you pass `roles`. Omitting `layers` selects every layer; `0` selects none.
 - `hit.node` is present only for a Node in this controller's own subtree, so check it before use.
 - Use `hit.identity` as a table key. `node:collider_identity(id)` gives the same key before any query.
-- Transforms, Collider changes, spawns and destroyed Nodes from earlier in the same callback count. Reactive Driver output does not.
+- Spatial queries (`raycast`, overlaps, `move_and_slide`, `nearest_valid_position`) see transforms, Collider changes, spawns and destroyed Nodes from earlier in the same callback and the latest committed changes of every Controller on the Stage. In `on_update` and `on_fixed_update`, Controllers run parent-first in Stage order, so changes from a later sibling appear on the next frame. Reactive Driver output does not count.
 
 ## Overlaps and trigger zones
 

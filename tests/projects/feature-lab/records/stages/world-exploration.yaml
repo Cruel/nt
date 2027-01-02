@@ -5,7 +5,7 @@ data:
   continuity: continuous
   toneMapping: none
   nodes:
-  # Controllers update in Stage order and see only earlier writes, so the door comes before the player.
+  # Putting the door before the player lets the player see door changes in the same frame.
   - id: door
     transform:
       position: [-4, 1.2, 2]
