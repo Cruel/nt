@@ -352,7 +352,11 @@ Options parse_capture_options(const std::vector<std::string>& args)
             result.stage.locale = value;
         else if (!is_stage) {
             auto& camera = *result.stage.capture_camera;
-            if (flag == "--view") {
+            if (flag == "--framing") {
+                if (value != "full" && value != "head")
+                    usage("Expected --framing full|head.");
+                camera.framing = value;
+            } else if (flag == "--view") {
                 constexpr std::string_view views[] = {"front", "back", "left", "right",
                                                       "three-quarter"};
                 if (std::ranges::find(views, value) == std::end(views))
@@ -393,8 +397,8 @@ Options parse_capture_options(const std::vector<std::string>& args)
     if (!is_stage) {
         const auto& camera = *result.stage.capture_camera;
         if (camera.position || seen.contains("--camera-target") || seen.contains("--camera-fov")) {
-            if (seen.contains("--view") || seen.contains("--margin"))
-                usage("--view and --margin cannot be combined with an exact camera.");
+            if (seen.contains("--framing") || seen.contains("--view") || seen.contains("--margin"))
+                usage("--framing, --view and --margin cannot be combined with an exact camera.");
             if (!camera.position || !seen.contains("--camera-target") ||
                 !seen.contains("--camera-fov"))
                 usage("An exact camera requires --camera-position, --camera-target and "
@@ -714,7 +718,9 @@ Options parse_model_capture_spec(const std::vector<std::string>& args, const std
         if (!camera.is_object())
             invalid("Capture camera settings must be an object.");
         for (const auto& [key, value] : camera.object_range()) {
-            if (key == "view")
+            if (key == "framing")
+                option("--framing", required_string(camera, key));
+            else if (key == "view")
                 option("--view", required_string(camera, key));
             else if (key == "margin")
                 option("--margin", json_access::dump(value));

@@ -119,43 +119,21 @@ bool is_head_node_name(std::string_view name)
            lower(token[3]) == 'd';
 }
 
-Json build_character_preview_camera(const core::PreparedModel& model,
-                                    const core::ModelBindingSource& binding_source,
-                                    std::uint32_t scene_index,
-                                    const core::PreparedModelStaticPose& pose, const Json& profile,
-                                    std::uint32_t width, std::uint32_t height, bool head_framing)
+struct ModelHeadFraming {
+    std::array<double, 3> target_model{};
+    double distance = 0;
+    double fov_deg = 35.0;
+};
+
+ModelHeadFraming solve_model_head_framing(const core::PreparedModel& model,
+                                          const core::ModelBindingSource& binding_source,
+                                          std::uint32_t scene_index,
+                                          const core::PreparedModelStaticPose& pose,
+                                          std::optional<std::string_view> gaze_binding_head,
+                                          const std::array<double, 3>& scale, std::uint32_t width,
+                                          std::uint32_t height)
 {
     const auto& bounds = *pose.world_bounds;
-    const auto transform =
-        profile.contains("transform") ? profile.at("transform") : Json(Json::object());
-    const auto scale =
-        transform.get_value_or<std::array<double, 3>>("scale", std::array<double, 3>{1, 1, 1});
-    const auto position =
-        transform.get_value_or<std::array<double, 3>>("position", std::array<double, 3>{0, 0, 0});
-    const auto rotation_deg = transform.get_value_or<std::array<double, 3>>(
-        "rotationDeg", std::array<double, 3>{0, 0, 0});
-    // Fit a conservative sphere around the aligned Model origin,
-    // including rotation and nonuniform scale. Pose/Idle animation
-    // remains evaluated by the realizer, never baked into this fit.
-    double radius_squared = 0;
-    for (std::size_t i = 0; i < 3; ++i) {
-        const auto extent =
-            std::max(std::abs(bounds.min[i]), std::abs(bounds.max[i])) * std::abs(scale[i]);
-        radius_squared += extent * extent;
-    }
-    const auto full_radius = std::max(0.001, std::sqrt(radius_squared));
-    if (!head_framing) {
-        const auto distance = 3 * full_radius * std::max(1.0, double(height) / width);
-        return Json::object(
-            {{"id", "camera"},
-             {"transform", Json::object({{"position", Json::array({position[0], position[1],
-                                                                   position[2] + distance})}})},
-             {"camera", Json::object({{"projection", "perspective-3d"},
-                                      {"fovDeg", 50},
-                                      {"near", distance / 100},
-                                      {"far", distance * 4}})}});
-    }
-
     const double span_x = double(bounds.max[0]) - double(bounds.min[0]);
     const double span_y = double(bounds.max[1]) - double(bounds.min[1]);
     const double span_z = double(bounds.max[2]) - double(bounds.min[2]);
@@ -195,12 +173,10 @@ Json build_character_preview_camera(const core::PreparedModel& model,
             it != model.vrm->humanoid.bones.end())
             head = try_head_node(it->second.node);
     }
-    if (!head && profile.contains("gazeBinding") && profile.at("gazeBinding").is_object() &&
-        profile.at("gazeBinding").contains("head") &&
-        profile.at("gazeBinding").at("head").is_string()) {
-        if (const auto resolved = core::resolve_model_name(
-                binding_source, {}, core::ModelBindingKind::Node, scene_index,
-                profile.at("gazeBinding").at("head").as<std::string>()))
+    if (!head && gaze_binding_head) {
+        if (const auto resolved =
+                core::resolve_model_name(binding_source, {}, core::ModelBindingKind::Node,
+                                         scene_index, std::string(*gaze_binding_head)))
             head = try_head_node(resolved.value().index);
     }
     if (!head) {
@@ -248,6 +224,56 @@ Json build_character_preview_camera(const core::PreparedModel& model,
         const double d_h = (span_x * scale_x * 1.35) / (2.0 * tan_half_fov * aspect);
         world_distance = std::max({d_v, d_h, 0.001}) + span_z * scale_z * 0.5;
     }
+    return {target_model, world_distance, fov_deg};
+}
+
+Json build_character_preview_camera(const core::PreparedModel& model,
+                                    const core::ModelBindingSource& binding_source,
+                                    std::uint32_t scene_index,
+                                    const core::PreparedModelStaticPose& pose, const Json& profile,
+                                    std::uint32_t width, std::uint32_t height, bool head_framing)
+{
+    const auto& bounds = *pose.world_bounds;
+    const auto transform =
+        profile.contains("transform") ? profile.at("transform") : Json(Json::object());
+    const auto scale =
+        transform.get_value_or<std::array<double, 3>>("scale", std::array<double, 3>{1, 1, 1});
+    const auto position =
+        transform.get_value_or<std::array<double, 3>>("position", std::array<double, 3>{0, 0, 0});
+    const auto rotation_deg = transform.get_value_or<std::array<double, 3>>(
+        "rotationDeg", std::array<double, 3>{0, 0, 0});
+    // Fit a conservative sphere around the aligned Model origin,
+    // including rotation and nonuniform scale. Pose/Idle animation
+    // remains evaluated by the realizer, never baked into this fit.
+    double radius_squared = 0;
+    for (std::size_t i = 0; i < 3; ++i) {
+        const auto extent =
+            std::max(std::abs(bounds.min[i]), std::abs(bounds.max[i])) * std::abs(scale[i]);
+        radius_squared += extent * extent;
+    }
+    const auto full_radius = std::max(0.001, std::sqrt(radius_squared));
+    if (!head_framing) {
+        const auto distance = 3 * full_radius * std::max(1.0, double(height) / width);
+        return Json::object(
+            {{"id", "camera"},
+             {"transform", Json::object({{"position", Json::array({position[0], position[1],
+                                                                   position[2] + distance})}})},
+             {"camera", Json::object({{"projection", "perspective-3d"},
+                                      {"fovDeg", 50},
+                                      {"near", distance / 100},
+                                      {"far", distance * 4}})}});
+    }
+
+    std::optional<std::string> gaze_binding_head;
+    if (profile.contains("gazeBinding") && profile.at("gazeBinding").is_object() &&
+        profile.at("gazeBinding").contains("head") &&
+        profile.at("gazeBinding").at("head").is_string())
+        gaze_binding_head = profile.at("gazeBinding").at("head").as<std::string>();
+    const auto head = solve_model_head_framing(model, binding_source, scene_index, pose,
+                                               gaze_binding_head, scale, width, height);
+    const auto& target_model = head.target_model;
+    const auto world_distance = head.distance;
+    const auto fov_deg = head.fov_deg;
 
     const core::Transform profile_transform{
         .position = {static_cast<float>(position[0]), static_cast<float>(position[1]),
@@ -1895,8 +1921,19 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                radius * 3;
                     framing = Json::object({{"mode", "exact"}});
                 } else {
-                    const double offset = distance * (1 + double(shot->margin));
-                    position = center;
+                    if (shot->framing != "full" && shot->framing != "head")
+                        throw Failure(4, "Invalid capture framing.");
+                    double base_distance = distance;
+                    if (shot->framing == "head") {
+                        const auto head = solve_model_head_framing(
+                            model, prepared.binding_source, scene_index, pose.value(), std::nullopt,
+                            {1.0, 1.0, 1.0}, width, height);
+                        target = head.target_model;
+                        fov = head.fov_deg;
+                        base_distance = head.distance;
+                    }
+                    const double offset = base_distance * (1 + double(shot->margin));
+                    position = target;
                     // VRM faces +Z, so the avatar's left is +X.
                     if (shot->view == "left")
                         position[0] += offset;
@@ -1909,9 +1946,16 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                         position[2] += offset / std::numbers::sqrt2;
                     } else
                         position[2] += offset;
-                    far_clip = offset * 3;
-                    framing = Json::object(
-                        {{"mode", "automatic"}, {"view", shot->view}, {"margin", shot->margin}});
+                    if (shot->framing == "head") {
+                        near_clip = std::max(1e-5, offset / 100.0);
+                        far_clip = std::max(offset * 4.0, offset + radius * 4.0);
+                    } else {
+                        far_clip = offset * 3;
+                    }
+                    framing = Json::object({{"mode", "automatic"},
+                                            {"framing", shot->framing},
+                                            {"view", shot->view},
+                                            {"margin", shot->margin}});
                 }
                 if (far_clip > std::numeric_limits<float>::max())
                     throw Failure(4, "Capture camera is too far from the Model.");

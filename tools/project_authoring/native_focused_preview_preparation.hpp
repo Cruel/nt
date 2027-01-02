@@ -71,6 +71,7 @@ struct FocusedStageOptions {
     bool vrma_loop = false;
     std::optional<std::string> spring_bone_preview;
     struct CaptureCamera {
+        std::string framing = "full";
         std::string view = "front";
         float margin = 0;
         std::optional<std::array<float, 3>> position;

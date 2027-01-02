@@ -70,13 +70,16 @@ Backends, exit codes and publishing follow `render`.
 - **Springs.** `--springs live` (default) uses the game's solver. `neutral` leaves them out.
   On `capture model`, `--wind x,y,z` sets the world-space spring input and has no effect with neutral
   springs.
-- **Camera (`capture model`).** `--view front|back|left|right|three-quarter` frames the rest pose and
-  stays fixed throughout the capture. The default is `front`. For a VRM facing +Z, left is +X and right
-  is −X, from the avatar's point of view. Three-quarter is halfway between front and left.
+- **Camera (`capture model`).** `--framing full|head` (default `full`) selects full-body framing or
+  head close-up framing using the same humanoid `head` bone / head-joint / bounds-fallback solver as
+  `render character --framing head` (35° vertical FOV, tight near/far clips scaled to the head
+  distance and full model radius). `--view front|back|left|right|three-quarter` frames the rest pose
+  and stays fixed throughout the capture. The default is `front`. For a VRM facing +Z, left is +X and
+  right is −X, from the avatar's point of view. Three-quarter is halfway between front and left.
   `--margin` increases the framing distance by a nonnegative fraction (default 0).
   For an exact camera, supply all three of `--camera-position x,y,z`, `--camera-target x,y,z`
   (world coordinates in metres), and `--camera-fov` (vertical degrees between 0 and 180).
-  Combining either automatic framing option with an exact camera is a usage error.
+  Combining any automatic framing option with an exact camera is a usage error.
 - **Expressions and gaze.** On `capture model`, repeat `--expression name=weight` to set VRM expression
   weights from 0 to 1. The last value for a name wins. Unknown expression names are refused.
   `--gaze-target none|camera|world:x,y,z|node:path|anchor:id` uses the same target syntax as
@@ -111,8 +114,8 @@ Backends, exit codes and publishing follow `render`.
 Run `noveltea capture model --spec reel.yaml --output-dir out` to use a local avatar and several
 VRM Animation clips from one file. Paths resolve relative to the spec file. The `avatar` and
 `audio` fields can also name Project Assets. Optional settings include `visemeTrack`, `springs`,
-`warmupMs`, `wind`, and `camera` with either `view` and `margin`, or `position`, `target`, and
-`verticalFov`. Output and timing flags such as `--dump-pose` and `--fps` remain available.
+`warmupMs`, `wind`, and `camera` with either `framing`, `view` and `margin`, or `position`, `target`,
+and `verticalFov`. Output and timing flags such as `--dump-pose` and `--fps` remain available.
 
 ```yaml
 avatar: avatar.vrm

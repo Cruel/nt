@@ -222,6 +222,12 @@ def capture_controls(cli, project, root, motion):
              "three-quarter": (math.sqrt(.5), math.sqrt(.5))}
     cases = [
         *((view, "avatar", (*short, "--view", view)) for view in views),
+        ("full-explicit", "avatar", (*short, "--framing", "full")),
+        *((f"head-{view}", "avatar", (*short, "--framing", "head", "--view", view)) for view in views),
+        ("head-margin", "avatar", (*short, "--framing", "head", "--margin", .25)),
+        ("head-motion", "avatar", (*motion, "--duration-ms", 1001, "--fps", 10, *SIZE,
+                                   "--framing", "head", "--view", "three-quarter")),
+        ("head-plain", "plain", (*short, "--framing", "head")),
         ("margin", "avatar", (*short, "--margin", .25)),
         ("exact", "avatar", (*motion, "--duration-ms", 1001, "--fps", 10, *SIZE, *exact)),
         ("wind", "avatar", (*short, "--dump-pose", "--wind", "6,0,0")),
@@ -244,15 +250,48 @@ def capture_controls(cli, project, root, motion):
 
     front = results["front"]["camera"]
     distance = math.dist(front["position"], front["target"])
+    assert front["framing"] == "full"
+    assert results["full-explicit"]["camera"] == front
+    assert hashes(results["full-explicit"]) == hashes(results["front"])
     for view, (x, z) in views.items():
         camera = results[view]["camera"]
-        assert camera["mode"] == "automatic" and camera["view"] == view
+        assert camera["mode"] == "automatic" and camera["framing"] == "full" and camera["view"] == view
         assert camera["target"] == front["target"]
         assert all(math.isclose(got, want, abs_tol=1e-6)
                    for got, want in zip(offset(camera), (x * distance, 0, z * distance))), camera
     assert len({hashes(results[view])[0] for view in views}) == len(views)
     margin = results["margin"]["camera"]
     assert margin["margin"] == .25 and math.isclose(offset(margin)[2], 1.25 * distance)
+
+    head_front = results["head-front"]["camera"]
+    head_distance = math.dist(head_front["position"], head_front["target"])
+    assert head_front["mode"] == "automatic" and head_front["framing"] == "head"
+    assert head_front["verticalFovDeg"] == 35
+    assert head_front["target"] != front["target"]
+    assert abs(head_front["target"][0]) < abs(front["target"][0]), (head_front, front)
+    assert 0 < head_distance < distance, (head_distance, distance)
+    assert 0 < head_front["near"] < head_front["far"]
+    assert hashes(results["head-front"]) != hashes(results["front"])
+    for view, (x, z) in views.items():
+        camera = results[f"head-{view}"]["camera"]
+        assert camera["mode"] == "automatic" and camera["framing"] == "head" and camera["view"] == view
+        assert camera["target"] == head_front["target"]
+        assert camera["verticalFovDeg"] == 35
+        assert all(math.isclose(got, want, abs_tol=1e-6)
+                   for got, want in zip(offset(camera), (x * head_distance, 0, z * head_distance))), camera
+    assert len({hashes(results[f"head-{view}"])[0] for view in views}) == len(views)
+    head_margin = results["head-margin"]["camera"]
+    assert head_margin["framing"] == "head" and head_margin["margin"] == .25
+    assert math.isclose(offset(head_margin)[2], 1.25 * head_distance)
+    assert 0 < head_margin["near"] < head_margin["far"]
+    head_motion = results["head-motion"]
+    assert head_motion["camera"]["framing"] == "head" and head_motion["camera"]["view"] == "three-quarter"
+    assert len(set(hashes(head_motion))) > 1
+    head_plain = results["head-plain"]["camera"]
+    assert head_plain["mode"] == "automatic" and head_plain["framing"] == "head"
+    assert head_plain["verticalFovDeg"] == 35
+    assert 0 < head_plain["near"] < head_plain["far"]
+    assert math.dist(head_plain["position"], head_plain["target"]) > 0
 
     shot = results["exact"]
     camera = shot["camera"]
@@ -286,6 +325,9 @@ def capture_controls(cli, project, root, motion):
     assert hashes(results["gaze-visible"]) != hashes(results["neutral-calm"])
 
     for args, code in (
+        ((*exact, "--framing", "head"), 2),
+        ((*exact, "--framing", "full"), 2),
+        (("--framing", "shoulders"), 2),
         ((*exact, "--view", "front"), 2),
         ((*exact, "--margin", 0), 2),
         (exact[:-2], 2),

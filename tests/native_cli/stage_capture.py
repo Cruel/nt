@@ -307,15 +307,31 @@ data:
         assert len({frame["sha256"] for frame in bare_reel["frames"]}) > 1
 
         spec_document["visemeTrack"] = bare_visemes.name
+        spec_document["camera"] = {"framing": "head", "view": "three-quarter", "margin": 0.1}
         spec_path.write_text(json.dumps(spec_document))
         reel_out = root / "model-reel"
         _, reel_manifest = run_capture(
             cli, "model", spec_path, reel_out, "--duration-ms", 500, "--fps", 20,
             "--dump-pose", *SIZE, spec=True)
         assert reel_manifest["motionTrack"]["durationMs"] == 500
+        assert reel_manifest["camera"]["mode"] == "automatic"
+        assert reel_manifest["camera"]["framing"] == "head"
+        assert reel_manifest["camera"]["view"] == "three-quarter"
+        assert math.isclose(reel_manifest["camera"]["margin"], 0.1, abs_tol=1e-6)
+        assert reel_manifest["camera"]["verticalFovDeg"] == 35
         assert load_speech_jsonl(reel_out)[3]["visemes"]["aa"] > .5
         poses = [json.loads(row)["nodes"] for row in (reel_out / "poses.jsonl").read_text().splitlines()]
         assert poses[0] != poses[5] != poses[-1]
+
+        bad_spec = root / "bad-framing.yaml"
+        for bad_cam in (
+            {"framing": "shoulders"},
+            {"framing": "head", "position": [0, 1, 2], "target": [0, 1, 0], "verticalFov": 40},
+        ):
+            bad_spec.write_text(json.dumps({**spec_document, "camera": bad_cam}))
+            run_capture(cli, "model", bad_spec, root / "bad-framing-out", "--fps", 10,
+                        *SIZE, spec=True, code=2)
+            assert not (root / "bad-framing-out").exists()
 
         # A Project track uses canonical Asset references and resolves self at the cast anchor.
         reel_path = root / "stage-reel.yaml"
