@@ -3537,8 +3537,17 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             for (const auto& [name, value] : context.inputs)
                 override_roots.push_back({context.composition, name, value});
         }
+        std::vector<core::FeatureDependency> room_roots;
+        std::vector<core::FeatureDependency> extra_resource_roots;
+        if (room && !(interactive && !character)) {
+            room_roots = room_visual_roots(initial_room_project, focused_room_id);
+            for (const auto& dep : room_roots)
+                if (std::holds_alternative<core::AnimationId>(dep))
+                    extra_resource_roots.push_back(dep);
+        }
         const auto graph = core::FeatureContractGraph::compile(
-            *typed.value().definitions, catalog, {}, override_roots, &kinds, {}, {}, {}, {}, {},
+            *typed.value().definitions, catalog, {}, override_roots, &kinds, {},
+            extra_resource_roots, {}, {}, {},
             typed.value().localization ? &*typed.value().localization : nullptr,
             core::compiled_model_ozz_resources(typed_catalog.value().assets), {},
             core::compiled_model_vrm_resources(
@@ -3583,7 +3592,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                     roots.emplace_back(stage->id);
                 }
             } else {
-                roots = room_visual_roots(initial_room_project, focused_room_id);
+                roots = std::move(room_roots);
             }
             if (dialogue_speech)
                 roots.emplace_back(checked_id<core::StageId>(dialogue_text_stage));

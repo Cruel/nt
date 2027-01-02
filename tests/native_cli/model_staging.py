@@ -960,6 +960,45 @@ data:
         assert sum(pixels[i:i+4] != pixels[:4] for i in range(0, len(pixels), 4)) > 100
         assert layered_samples[0] == layered_samples[1], "Static layered Character speech is not neutral"
         assert layered_record.read_bytes() == layered_original
+        # Layered-2D Characters with Animation visual layers must admit their
+        # Animation dependencies in the focused Feature Contract.
+        (layered_project / "records/animations").mkdir(exist_ok=True)
+        (layered_project / "records/animations/speaker-loop.yaml").write_text("""id: speaker-loop
+label: Speaker Loop
+data:
+  canvas: {width: 64, height: 64}
+  defaultMotionId: idle
+  motions:
+    - id: idle
+      kind: sprite-sequence
+      frames:
+        - {image: green, durationMs: 500}
+      markers: []
+""", encoding="utf-8")
+        layered_record.write_text(
+            layered_record.read_text(encoding="utf-8").replace(
+                "              scale: 30\n",
+                "              scale: 30\n"
+                "        - id: animated\n"
+                "          label: Animated\n"
+                "          layers:\n"
+                "            - layerId: face\n"
+                "              visual:\n"
+                "                kind: animation\n"
+                "                animation: speaker-loop\n"
+                "                motionId: null\n"
+                "                playback: null\n",
+                1,
+            ),
+            encoding="utf-8",
+        )
+        animated_layered = root / "layered-character-animated.png"
+        invoke([cli, "--json", "--project", layered_project, "render", "character", "speaker",
+                "--profile", "stage", "--pose", "animated", "--expression", "neutral",
+                "--width", "320", "--backend", "software", "--output", animated_layered])
+        aw, ah, apixels = decode_png(animated_layered)
+        assert aw == 320 and ah > 0
+        assert sum(apixels[i:i+4] != apixels[:4] for i in range(0, len(apixels), 4)) > 100
 
         # Both slots override their imported binding with the same logical Image.
         # Locale resolution must precede GPU cache-key construction, without
