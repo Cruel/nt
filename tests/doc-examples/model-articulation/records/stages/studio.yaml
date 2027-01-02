@@ -15,6 +15,16 @@ data:
         - id: observer
           transform: {position: [4, 0, 0]}
           model: {asset: bone-gaze}
+          children:
+            - id: lantern
+              modelSocket: {bone: head}
+              transform: {position: [0, 0.5, 0]}
+              children:
+                - id: glass
+                  mesh: {primitive: box, size: [0.25, 0.25, 0.25]}
+                  inputRegion: {shape: box, minimum: [-0.2, -0.2, -0.2], maximum: [0.2, 0.2, 0.2]}
+                - id: glow
+                  light: {kind: point, color: '#ffd9a0', intensity: 2, range: 4}
   outputs:
     - camera: {compositionInstances: [], terminal: [camera]}
       target: {kind: viewport}

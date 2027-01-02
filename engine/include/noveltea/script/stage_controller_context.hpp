@@ -231,6 +231,8 @@ public:
                                                      std::string_view key) const;
     [[nodiscard]] std::optional<bool> node_visibility(core::StageOccurrenceId id,
                                                       std::string_view key) const;
+    [[nodiscard]] bool valid_model_socket_targets(const core::MountedStageNode& node,
+                                                  const core::ModelPlayback& playback) const;
     [[nodiscard]] bool commit_model_command(core::StageOccurrenceId id,
                                             core::compiled::ModelPlaybackCommand command);
     [[nodiscard]] bool disposable_model_command(core::StageOccurrenceId id,
@@ -397,6 +399,9 @@ private:
     [[nodiscard]] std::optional<core::EvaluatedTransform>
     logical_transform(const core::MountedStageNode& node, const core::Mat4& parent) const;
     [[nodiscard]] std::optional<core::Mat4> evaluated_parent(const core::MountedStageNode& node);
+    // The frame that `node` applies its local transform in, including its own Model Socket.
+    [[nodiscard]] std::optional<core::Mat4> socket_parent(const core::MountedStageNode& node,
+                                                          const core::Mat4& parent) const;
     [[nodiscard]] const std::optional<core::Mat4>&
     evaluated_world(const core::MountedStageNode& node);
     [[nodiscard]] const core::MountedStage* mounted_stage() const;
@@ -470,6 +475,7 @@ private:
     bool m_collider_nodes_changed = false; // Until the next query rebuilds from the live Nodes.
     // World matrices read in this callback. Any transform write clears them.
     std::map<core::StageOccurrenceId, std::optional<core::Mat4>> m_worlds;
+    mutable std::map<core::StageOccurrenceId, std::optional<core::Mat4>> m_socket_joints;
     // Views read in this callback, by authored output. Transform and lens writes clear them.
     std::map<std::uint32_t, core::Result<core::StageOutputView, core::StageOutputFailure>> m_views;
 };

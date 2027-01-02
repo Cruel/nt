@@ -92,7 +92,14 @@ std::optional<core::Mat4> authored_parent_world(const core::MountedStage& stage,
                                                 const core::WorldStageOutputFrame& output,
                                                 const core::MountedStageNode& node)
 {
-    auto world = core::identity_matrix;
+    const auto socket_joint = [&](core::StageOccurrenceId occurrence) {
+        const auto evaluated = std::ranges::find(output.evaluated_nodes, occurrence,
+                                                 &core::EvaluatedStageNode::occurrence);
+        return evaluated != output.evaluated_nodes.end()
+                   ? evaluated->socket_joint.value_or(core::identity_matrix)
+                   : core::identity_matrix;
+    };
+    auto world = socket_joint(node.occurrence);
     auto parent = node.parent;
     std::size_t remaining = stage.nodes.size();
     while (parent) {
@@ -108,6 +115,7 @@ std::optional<core::Mat4> authored_parent_world(const core::MountedStage& stage,
         if (!local)
             return std::nullopt;
         world = core::multiply(*local, world);
+        world = core::multiply(socket_joint(*parent), world);
         parent = mounted->parent;
     }
     return world;

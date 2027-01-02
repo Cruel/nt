@@ -3124,6 +3124,9 @@ RuntimeCommandGateway::apply_model_playback(core::PresentationOwner owner,
                                                    command, false, source.get());
     if (!next)
         return Result::failure(next.error());
+    const auto stage = std::ranges::find(snapshot.stages, mount, &core::MountedStage::key);
+    if (auto targets = core::validate_model_socket_targets(*stage, next.value()); !targets)
+        return Result::failure(std::move(targets).error());
     return enqueue(ApplyModelPlaybackCommand{target->occurrence, key, std::move(command)});
 }
 

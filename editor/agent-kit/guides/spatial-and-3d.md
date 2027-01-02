@@ -285,6 +285,33 @@ outputs:
 - Visual Nodes may reference **Video Assets** directly (always silent; see
   [`audio-and-video.md`](audio-and-video.md)).
 
+### Attaching Nodes to a Model
+
+Add `modelSocket` to a World Node whose immediate parent has a `model`. The Node and all its children then
+follow that part of the Model, so one empty Node can carry a mesh, a light and an Input Region together:
+
+```yaml
+- id: holder
+  model: { asset: hero }
+  children:
+    - id: lantern
+      modelSocket: { bone: rightHand } # or {binding: grip}, a kind: node key in the Asset's modelBindings
+      transform: { position: [0, -0.1, 0] } # offset inside the joint's frame
+      children:
+        - {
+            id: glass,
+            mesh: { primitive: box },
+            inputRegion: { shape: box, minimum: [-0.5, -0.5, -0.5], maximum: [0.5, 0.5, 0.5] },
+          }
+        - { id: glow, light: { kind: point } }
+```
+
+- The attachment follows clips, overrides, Motion Tracks, IK and gaze. It ignores uncommitted Controller
+  bone changes, smoothing and springs, so its hit area still matches after Load.
+- It cannot follow a spring joint. Ambient-clock clips and unscaled Motion Tracks cannot move the joint or
+  its parents.
+- No gaze, IK or `lookAt` may target the attached subtree. At most eight sockets can be nested.
+
 ## World3D lighting, Materials, and shadows
 
 - `light` attachments exist only on `world-3d` Stages/Compositions (max 1 per Node, deriving

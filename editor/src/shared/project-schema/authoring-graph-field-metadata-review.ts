@@ -686,6 +686,11 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
     /^\/(?:(?:stages|compositions)\/\*\/data|rooms\/\*\/data\/stages\/\*\/inline)\/nodes\/\*\/(?:compositing|deformation|flattenBounds)\/.+$/,
     OWNER,
   ],
+  // #1125: a Model Socket places Nodes of its owning Stage, Composition or Room.
+  [
+    /^\/(?:(?:stages|compositions)\/\*\/data|rooms\/\*\/data\/stages\/\*\/inline)\/nodes\/\*\/modelSocket\/(?:binding|bone)$/,
+    OWNER,
+  ],
   // #996: an Audio Source changes only its owning Stage, Composition or Room.
   [
     /^\/(?:(?:stages|compositions)\/\*\/data|rooms\/\*\/data\/stages\/\*\/inline)\/nodes\/\*\/audioSource\/.+$/,
@@ -1991,7 +1996,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     assets: '91e9461a',
     bootstrapModule: 'd01eb484',
     characters: '646ac430',
-    compositions: '6ca31833',
+    compositions: 'af098d92',
     dialogues: '6113cacf',
     entrypoint: 'a61673d4',
     export: 'a3c1d6b3',
@@ -2009,14 +2014,14 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     profileProperties: '7610ba84',
     profiles: '1bd1be66',
     project: 'da3be83d',
-    rooms: '070d9181',
+    rooms: 'a958126a',
     scenes: '673f2048',
     schema: '63fb9bb9',
     scripts: 'ed763f32',
     sessionStages: '664fb502',
     settings: '9abfe215',
     speech: '7ea81b63',
-    stages: 'dcf44211',
+    stages: '8a649d70',
     tests: '776de8de',
     traits: '371bbceb',
     typography: '52452765',

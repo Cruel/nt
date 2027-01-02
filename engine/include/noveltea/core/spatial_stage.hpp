@@ -1057,6 +1057,21 @@ using RoomAuthoringTarget =
     std::variant<RoomPlacementId, RoomAnchorId, RoomInteractableEntryId, RoomPropId,
                  RoomCastEntryId, RoomEnvironmentId, RoomOverlayId, HotspotId>;
 
+// Places a Stage Node in the frame of one Node of its immediate parent's Model.
+struct ModelSocket {
+    enum class Target : std::uint8_t {
+        Binding,
+        Bone
+    };
+    Target target = Target::Binding;
+    std::string key;
+    // Resolved from `key` against the parent Model.
+    std::uint32_t node = 0;
+    bool operator==(const ModelSocket&) const = default;
+};
+// Most socketed Nodes on one path from a Stage root.
+inline constexpr std::size_t max_model_socket_links = 8;
+
 struct StageNode {
     StageNodeId id;
     Transform transform{};
@@ -1094,6 +1109,7 @@ struct StageNode {
         LayoutDuringModalActivity during_modal_activity{};
     };
     std::optional<CanvasLayout> canvas_layout = std::nullopt;
+    std::optional<ModelSocket> model_socket = std::nullopt;
 };
 
 struct ViewportOutput {
@@ -1355,6 +1371,9 @@ struct MountedStageNode {
     StageChannelWrites channel_writes = {};
     // The Camera lens under a bound lens override. Its attachment holds the effective value.
     std::optional<CameraLens> underlying_lens = std::nullopt;
+    std::optional<ModelSocket> model_socket = std::nullopt;
+    // This Node or an ancestor has a Model Socket, so its world transform depends on a Model pose.
+    bool follows_model = false;
 };
 
 // One binding that reads an animatable Composition Input.
@@ -1440,6 +1459,12 @@ struct EvaluatedStageNode {
     std::optional<float> simulation_time_scale = std::nullopt;
     // Likewise for Particle Emitters.
     std::optional<EvaluatedParticleEmitter> particle_emitter = std::nullopt;
+    // A Model Socket above this Node had no pose inputs, so the world transform leaves it out.
+    // Such a Node may discover resources but never take input.
+    bool socket_unresolved = false;
+    // Joint of this Node's own Model Socket, relative to its parent. It comes between the two world
+    // transforms, so code that composes the hierarchy itself must include it.
+    std::optional<Mat4> socket_joint = std::nullopt;
 };
 
 struct EvaluatedDirectLight {
@@ -1978,6 +2003,10 @@ struct ModelPoseTargetContext {
     const ModelDampingSampler* damping = nullptr;
 };
 
+// Models are solved before the Nodes that follow them, so gaze and IK cannot target such a Node.
+[[nodiscard]] Result<void, Diagnostics>
+validate_model_socket_targets(const MountedStage& stage, const ModelPlayback& playback);
+
 // Borrowed settled node samples must outlive the returned target context.
 // The renderer and Controller queries use the same pre-4.5 resolver.
 [[nodiscard]] ModelPoseTargetContext
@@ -2124,6 +2153,10 @@ evaluate_sampled_model_pose(const Model& model, StageOccurrenceId occurrence,
 [[nodiscard]] Result<std::vector<EvaluatedStageNode>, Diagnostics>
 evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
                const StageEvaluationSamples& samples);
+// Logical placement only: no Controller or disposable layers.
+[[nodiscard]] Result<std::vector<EvaluatedStageNode>, Diagnostics>
+evaluate_settled_stage(const MountedStage& stage, const StageDesiredState& desired,
+                       const StageEvaluationSamples& samples);
 
 [[nodiscard]] Result<bool, Diagnostics>
 canonical_interactable_visible(const StageSnapshot& snapshot,

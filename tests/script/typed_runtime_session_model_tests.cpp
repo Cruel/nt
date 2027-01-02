@@ -5,6 +5,7 @@
 #include "noveltea/script/stage_controller_context.hpp"
 
 #include <catch2/catch_approx.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 namespace noveltea::script::test {
 using namespace runtime_session_fixture;
@@ -128,6 +129,7 @@ TEST_CASE("Runtime tracked Model clickability reconstructs after Load and semant
     bool bound_track = false;
     SECTION("Durable gameplay Model Clip") {}
     SECTION("Durable gameplay Model Motion Track") { bound_track = true; }
+    const bool socketed = GENERATE(false, true);
     const auto amend = [&](jsoncons::json& document) {
         add_model_playback_stage(document);
         auto& prop = document["stages"][document["stages"].size() - 1]["nodes"][0];
@@ -160,6 +162,22 @@ TEST_CASE("Runtime tracked Model clickability reconstructs after Load and semant
              "rect":{"x":-0.25,"y":-0.25,"width":0.5,"height":0.5}}
         ])")
                                    .value();
+        if (socketed) {
+            prop.erase("inputRegions");
+            prop["children"] = noveltea::core::json_access::parse(R"([
+                {"id":"grip","modelSocket":{"binding":"door"},
+                 "dropSurface":{"kind":"world-slots","slots":[
+                    {"anchor":{"compositionInstances":[],"terminal":["prop","grip"]}}]},
+                 "inputRegions":[{"id":"handle","shape":"rect",
+                    "rect":{"x":-0.25,"y":-0.25,"width":0.5,"height":0.5}}]}
+            ])")
+                                   .value();
+            document["roomDropSurfaces"] = noveltea::core::json_access::parse(R"({
+                "start":[{"slotId":"main",
+                          "node":{"compositionInstances":[],"terminal":["prop","grip"]}}]
+            })")
+                                               .value();
+        }
         auto& mounts = document["roomStageMounts"]["start"];
         auto& bindings = mounts[0]["regionBindings"];
         bindings.erase(
@@ -172,6 +190,9 @@ TEST_CASE("Runtime tracked Model clickability reconstructs after Load and semant
              "regionId":"handle","target":{"kind":"exit","exitId":"north-exit"}}]}
         )")
                              .value());
+        if (socketed)
+            mounts[mounts.size() - 1]["regionBindings"][0]["node"]["terminal"] =
+                jsoncons::json::array({"prop", "grip"});
     };
     const core::compiled::ResolvedHotspotTarget target = core::compiled::RoomExitRef{
         make_id<core::RoomIdTag>("start"), make_id<core::RoomExitIdTag>("north-exit")};
@@ -211,6 +232,21 @@ TEST_CASE("Runtime tracked Model clickability reconstructs after Load and semant
     const auto slot = core::TypedSaveSlotId::manual(1);
     check(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}));
     commit_load_candidate(fixture, slot);
+    if (socketed) {
+        // No query has sampled the Model since Load.
+        REQUIRE(execute_session_lua(fixture, "assert(noveltea.interactables.drop('coin', 'start'))",
+                                    "model-socket-drop"));
+        check(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}));
+        const auto coin = fixture.session->gateway().interactable_state(
+            core::InteractableInstanceId::create("coin").value());
+        REQUIRE(coin);
+        REQUIRE(coin.value().dynamic_room_occurrence);
+        const auto* dropped = std::get_if<core::StageRootDropPlacement>(
+            &coin.value().dynamic_room_occurrence->placement);
+        REQUIRE(dropped);
+        CHECK(dropped->stage_position.x == Catch::Approx(1));
+        CHECK(dropped->stage_position.z == Catch::Approx(-6));
+    }
     CHECK(witness(*fixture.session) == live);
     if (bound_track)
         CHECK(fixture.session->presentation_state()

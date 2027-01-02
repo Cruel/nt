@@ -132,6 +132,7 @@ import { StageMultiSelectInspector } from './inspector/StageMultiSelectInspector
 import { StageTextInspector } from './StageTextInspector';
 import { StageAttachmentInspector } from './StageAttachmentInspector';
 import { StageModelInspector } from './StageModelInspector';
+import { StageModelSocketField } from './inspector/StageModelSocketField';
 import { StageControllerInspector } from './StageControllerInspector';
 import { StageColliderInspector } from './inspector/StageColliderInspector';
 import { StageReactiveDriverInspector } from './StageReactiveDriverInspector';
@@ -1954,6 +1955,8 @@ export function StageEditor({
                       nodePath,
                     ) ?? selection.node)
                   : selection.node;
+              const parentKey = JSON.stringify(nodePath.slice(0, -1));
+              const parentNode = layers.find((layer) => layer.key === parentKey)?.node;
               const derivedPointerBounds = stageNodeHasPointerBounds(space, node);
               const defaultPointerBounds =
                 node.bounds ??
@@ -2219,6 +2222,22 @@ export function StageEditor({
                       applyNodePatch(patch, t('stageInspector.commands.editLayering'))
                     }
                   />
+
+                  {project && space === 'world-3d' && (parentNode?.model || node.modelSocket) && (
+                    <StageModelSocketField
+                      key={`socket:${selection.key}`}
+                      node={node}
+                      parent={parentNode}
+                      project={project}
+                      disabled={nodeReadOnly}
+                      onCommit={(modelSocket) =>
+                        applyNodePatch(
+                          { modelSocket },
+                          t('stageInspector.commands.editModelSocket'),
+                        )
+                      }
+                    />
+                  )}
 
                   {hasVisual && (
                     <InspectorSection

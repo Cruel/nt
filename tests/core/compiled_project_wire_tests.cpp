@@ -1563,6 +1563,46 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
         raw["model"]["nodeKeys"]["door"] = 601;
         CHECK_FALSE(decode_compiled_project(document));
     }
+    SECTION("Model Sockets resolve against the immediate parent Model")
+    {
+        raw["model"]["nodeKeys"] = jsoncons::json::object({{"hand", 3}});
+        raw["model"]["humanoidBoneKeys"] = jsoncons::json::object({{"rightHand", 3}});
+        raw["model"]["playbackCatalog"] =
+            noveltea::core::json_access::parse(
+                R"({"nodeCount":4,"writableNodes":[3],"nodeParents":[null,null,null,2],"clips":[]})")
+                .value();
+        raw["children"] = noveltea::core::json_access::parse(
+                              R"([{"id":"lantern","modelSocket":{"binding":"hand"}},
+                                  {"id":"glove","modelSocket":{"bone":"rightHand"}}])")
+                              .value();
+        const auto decoded = decode_compiled_project(document);
+        REQUIRE(decoded);
+        const auto& prop =
+            decoded.value().spatial()->stages.at(StageId::create("world").value()).nodes[0];
+        for (const auto& child : prop.children)
+            CHECK(child.model_socket.value().node == 3);
+        CHECK(std::get<Model>(prop.attachments[0]).playback_catalog->gameplay_tracked_ancestors ==
+              std::set<std::uint32_t>{2, 3});
+        for (const auto* invalid :
+             {R"({"binding":"missing"})", R"({"binding":3})", R"({"binding":"3"})",
+              R"({"bone":"leftHand"})", R"({"binding":"hand","bone":"rightHand"})", R"({})"}) {
+            CAPTURE(invalid);
+            raw["children"][0]["modelSocket"] = noveltea::core::json_access::parse(invalid).value();
+            CHECK_FALSE(decode_compiled_project(document));
+        }
+        raw["children"][0]["modelSocket"] =
+            noveltea::core::json_access::parse(R"({"binding":"hand"})").value();
+        raw["model"]["ozzClipCount"] = 1;
+        raw["model"]["playbackCatalog"]["clips"] =
+            noveltea::core::json_access::parse(
+                R"([{"duration":2,"channels":[{"node":2,"property":"translation"}]}])")
+                .value();
+        raw["model"]["clips"] =
+            noveltea::core::json_access::parse(R"([{"clip":0,"clock":"ambient"}])").value();
+        const auto rejected = decode_compiled_project(document);
+        REQUIRE_FALSE(rejected);
+        CHECK(has_code(rejected.error(), "model.ambient_tracked_region"));
+    }
     SECTION("Tracked regions resolve explicit geometry and reject ambient ancestors")
     {
         raw["model"]["nodeKeys"] = jsoncons::json::object({{"handle", 3}, {"root", 2}});

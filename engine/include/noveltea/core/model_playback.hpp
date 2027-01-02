@@ -71,7 +71,7 @@ struct ModelPlaybackCatalog {
     std::vector<bool> writable;
     // Parent indices within the selected occurrence (promoted roots have none).
     std::optional<std::vector<std::optional<std::uint32_t>>> parents = std::nullopt;
-    // Derived from explicit tracked regions, not authored or saved independently.
+    // Derived from explicit tracked regions and sockets, not authored or saved independently.
     std::set<std::uint32_t> gameplay_tracked_ancestors = {};
     std::set<ModelMorphChannel> morph_channels = {};
     std::map<std::string, std::set<ModelMorphChannel>> morph_keys = {};
@@ -86,6 +86,8 @@ struct ModelPlaybackCatalog {
     std::set<AssetId> external_clip_dependencies = {};
     // Presence identifies an admitted VRM humanoid, including rigs with no expressions.
     std::optional<std::set<std::string>> vrm_expression_keys = std::nullopt;
+    // Model Nodes that child Stage Nodes follow through a Model Socket.
+    std::set<std::uint32_t> socket_nodes = {};
     bool operator==(const ModelPlaybackCatalog&) const = default;
 };
 

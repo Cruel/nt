@@ -993,6 +993,12 @@ std::vector<EditorWorldOverlayOutput> world_overlay(const RealizedStageFrame& fr
             if (is_selected) {
                 const bool read_only = !overlay.writable(*stage, entry);
                 const auto color = read_only ? style.read_only : style.editable;
+                for (const auto& edge :
+                     world_socket_frame_edges(*stage, output.world->geometry, entry)) {
+                    overlay_output.bounds.push_back({edge[0], edge[1], read_only});
+                    world_helper_segment(overlay_output.fallback, output.world->geometry, edge[0],
+                                         edge[1], color, false);
+                }
                 for (const auto& edge : world_humanoid_target_edges(
                          *stage, output.world->geometry, entry, frame.ambient_samples.eval,
                          frame.snapshot->desired)) {

@@ -74,7 +74,7 @@ function CountBadge({ count }: { count: number }) {
   );
 }
 
-function Selector({
+export function Selector({
   label,
   value,
   options,

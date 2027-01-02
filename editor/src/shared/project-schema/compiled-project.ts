@@ -65,6 +65,7 @@ import {
   MAX_STAGE_SURFACE_AXIS,
   layoutSurfaceSizeError,
   stageSurfaceSourceSchema,
+  modelSocketSchema,
   spatialTransformSchema,
   compositingSchemaFor,
   deformationSchemaFor,
@@ -4164,6 +4165,7 @@ const modelSpawnCatalogSchema = strict({
 const stageNodeWireFields = strict({
   id,
   transform: spatialTransformSchema.optional(),
+  modelSocket: modelSocketSchema.optional(),
   visible: z.boolean().optional(),
   bounds: spatialRectSchema.optional(),
   zpos: finiteNumber.optional(),
@@ -4297,24 +4299,18 @@ const stageNodeWireSchema: z.ZodType<StageNodeWire> = z.lazy(() =>
           const tracked = [node.inputRegion, ...(node.inputRegions ?? [])].filter(
             (region) => region?.modelNode !== undefined,
           );
-          if (tracked.length === 0) return true;
+          const sockets = (node.children ?? []).flatMap((child) => child.modelSocket ?? []);
+          if (tracked.length === 0 && sockets.length === 0) return true;
           const catalog = node.model?.playbackCatalog;
-          const keys = node.model?.nodeKeys;
+          const keys = node.model?.nodeKeys ?? {};
+          const bones = node.model?.humanoidBoneKeys ?? {};
           const parents = catalog?.nodeParents;
-          if (!catalog || !keys || !parents) return false;
+          if (!catalog || !parents) return false;
           const ancestors = new Set<number>();
           const blocked = new Set(catalog.blockedTrackingNodes ?? []);
-          for (const region of tracked) {
-            if (
-              !region?.modelNode ||
-              !Object.hasOwn(keys, region.modelNode) ||
-              (region.shape !== 'rect' && region.shape !== 'box') ||
-              region.sampleVisualAlpha ||
-              (region.highlight && region.highlight.kind !== 'none') ||
-              region.polygon
-            )
-              return false;
-            let current: number | null = keys[region.modelNode]!;
+          const track = (source: Record<string, number>, key: string) => {
+            if (!Object.hasOwn(source, key)) return false;
+            let current: number | null = source[key]!;
             const path = new Set<number>();
             while (current !== null) {
               if (current >= parents.length || path.has(current) || blocked.has(current))
@@ -4323,7 +4319,21 @@ const stageNodeWireSchema: z.ZodType<StageNodeWire> = z.lazy(() =>
               ancestors.add(current);
               current = parents[current]!;
             }
-          }
+            return true;
+          };
+          for (const region of tracked)
+            if (
+              !region?.modelNode ||
+              (region.shape !== 'rect' && region.shape !== 'box') ||
+              region.sampleVisualAlpha ||
+              (region.highlight && region.highlight.kind !== 'none') ||
+              region.polygon ||
+              !track(keys, region.modelNode)
+            )
+              return false;
+          for (const socket of sockets)
+            if (!('bone' in socket ? track(bones, socket.bone) : track(keys, socket.binding)))
+              return false;
           return !(node.model?.clips ?? []).some(
             (entry) =>
               entry.clock === 'ambient' &&
@@ -4335,7 +4345,8 @@ const stageNodeWireSchema: z.ZodType<StageNodeWire> = z.lazy(() =>
         },
         {
           path: ['model'],
-          message: 'Invalid tracked Model Node geometry, ancestry or ambient clip writer',
+          message:
+            'Invalid tracked Model Node or Model Socket: geometry, ancestry or ambient clip writer',
         },
       ),
   ),

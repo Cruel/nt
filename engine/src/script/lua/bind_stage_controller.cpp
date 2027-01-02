@@ -3869,6 +3869,7 @@ void StageControllerContext::begin(const core::StageSnapshot& snapshot,
     m_preview_settlement.reset();
     m_snapshot = &snapshot;
     m_base_samples = &samples;
+    m_socket_joints.clear();
     m_colliders.reset();
     invalidate_geometry();
     m_batch = std::move(batch);
@@ -4208,7 +4209,38 @@ StageControllerContext::evaluated_parent(const core::MountedStageNode& node)
     const auto* parent = m_transients ? m_transients->resolve(m_owner, *node.parent) : nullptr;
     if (!parent)
         parent = find_node(*m_snapshot, *node.parent);
-    return parent ? evaluated_world(*parent) : std::nullopt;
+    const auto world = parent ? evaluated_world(*parent) : std::nullopt;
+    return world ? socket_parent(node, *world) : std::nullopt;
+}
+
+std::optional<core::Mat4> StageControllerContext::socket_parent(const core::MountedStageNode& node,
+                                                                const core::Mat4& parent) const
+{
+    if (!node.model_socket)
+        return parent;
+    // Controllers never move an authoritative pose, so joints last for the whole callback.
+    if (!m_socket_joints.contains(node.occurrence)) {
+        m_socket_joints.emplace(node.occurrence, std::nullopt);
+        const auto augmented = m_transients && !m_transients->empty()
+                                   ? std::optional{m_transients->compose(*m_snapshot)}
+                                   : std::nullopt;
+        const auto& snapshot = augmented ? *augmented : *m_snapshot;
+        const auto stage =
+            std::ranges::find(snapshot.stages, node.key.mount, &core::MountedStage::key);
+        if (stage == snapshot.stages.end())
+            return std::nullopt;
+        auto samples = *m_base_samples;
+        for (const auto& item : stage->nodes)
+            if (item.model_socket)
+                if (auto input = model_pose_input(*item.parent, samples))
+                    samples.model_pose_inputs.insert_or_assign(*item.parent, std::move(input));
+        if (const auto settled = core::evaluate_settled_stage(*stage, snapshot.desired, samples))
+            for (const auto& item : settled.value())
+                if (item.socket_joint)
+                    m_socket_joints.insert_or_assign(item.occurrence, item.socket_joint);
+    }
+    const auto& joint = m_socket_joints.find(node.occurrence)->second;
+    return joint ? std::optional{core::multiply(parent, *joint)} : std::nullopt;
 }
 
 const std::optional<core::Mat4>&
@@ -4362,7 +4394,8 @@ core::StageColliderQuery::WorldTransform StageControllerContext::collider_transf
 {
     return [this](const core::MountedStageNode& node,
                   const core::Mat4& parent) -> std::optional<core::Mat4> {
-        const auto evaluated = logical_transform(node, parent);
+        const auto frame = socket_parent(node, parent);
+        const auto evaluated = frame ? logical_transform(node, *frame) : std::nullopt;
         return evaluated ? std::optional{evaluated->world} : std::nullopt;
     };
 }
@@ -4552,8 +4585,7 @@ std::optional<core::PreparedModelStaticPose> StageControllerContext::evaluate_mo
             std::ranges::find(evaluated.value(), id, &core::EvaluatedStageNode::occurrence);
         if (target == evaluated.value().end())
             return std::nullopt;
-        const auto settled = core::evaluate_stage(stage, snapshot.desired, samples.motion_replace,
-                                                  samples.finite, samples.motion_additive, {});
+        const auto settled = core::evaluate_settled_stage(stage, snapshot.desired, samples);
         if (!settled)
             return std::nullopt;
         std::optional<core::StageOccurrenceId> camera;
@@ -4692,6 +4724,15 @@ bool StageControllerContext::commit_model_node(core::StageOccurrenceId id, std::
     return commit_model_command(id, std::move(command));
 }
 
+bool StageControllerContext::valid_model_socket_targets(const core::MountedStageNode& node,
+                                                        const core::ModelPlayback& playback) const
+{
+    const auto stage =
+        std::ranges::find(m_snapshot->stages, node.key.mount, &core::MountedStage::key);
+    return stage == m_snapshot->stages.end() ||
+           core::validate_model_socket_targets(*stage, playback);
+}
+
 bool StageControllerContext::commit_model_command(core::StageOccurrenceId id,
                                                   core::compiled::ModelPlaybackCommand command)
 {
@@ -4724,8 +4765,9 @@ bool StageControllerContext::commit_model_command(core::StageOccurrenceId id,
                 return false;
             projected = std::move(next).value();
         }
-    if (!core::apply_model_playback_command(*model, projected ? &*projected : nullptr, command,
-                                            false, source.get()))
+    const auto next = core::apply_model_playback_command(*model, projected ? &*projected : nullptr,
+                                                         command, false, source.get());
+    if (!next || !valid_model_socket_targets(*target, next.value()))
         return false;
     return static_cast<bool>(
         m_batch->append(core::ControllerModelCommand{id, target->key, std::move(command)}));
@@ -4837,7 +4879,7 @@ bool StageControllerContext::disposable_model_command(core::StageOccurrenceId id
     auto candidate = core::apply_model_playback_command(
         definition, previous == m_model_clips.end() ? nullptr : &previous->second, command, false,
         input.get(), true);
-    if (!candidate)
+    if (!candidate || !valid_model_socket_targets(*node, candidate.value()))
         return false;
     auto sample = disposable_clip_sample(candidate.value(), *input);
     auto morphs =

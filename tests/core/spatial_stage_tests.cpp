@@ -1712,6 +1712,240 @@ TEST_CASE(
     CHECK(eval().value().draws.front().world == visual.value().draws.front().world);
 }
 
+TEST_CASE("Model Sockets place a pickable subtree in the authoritative Model pose",
+          "[spatial-stage][model-socket]")
+{
+    const PreparedModelBounds bounds{{-1, -1, -1}, {1, 1, 1}};
+    const auto mesh_bounds =
+        std::make_shared<std::vector<std::optional<PreparedModelBounds>>>(1, bounds);
+    auto prepared = std::make_shared<PreparedModel>();
+    prepared->scenes = {{"rig", {0}}};
+    prepared->nodes.resize(2);
+    prepared->nodes[0].children = {1};
+    prepared->nodes[0].rest_trs = Transform{};
+    prepared->nodes[0].mesh = 0;
+    prepared->meshes.resize(1);
+    Transform joint;
+    joint.position = {1, 2, 0};
+    joint.rotation = euler_yxz_degrees({0, 0, 90});
+    prepared->nodes[1].rest_trs = joint;
+    prepared->nodes[1].local = *local_matrix(joint);
+
+    const auto rig = [] {
+        Model model{id<AssetId>("rig"), {.scene = 0}, {}, {}};
+        model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true, true}};
+        model.playback_catalog->parents =
+            std::vector<std::optional<std::uint32_t>>{std::nullopt, 0};
+        model.playback_catalog->socket_nodes = {1};
+        model.playback_catalog->gameplay_tracked_ancestors = {0, 1};
+        model.node_keys = {{"root", 0}, {"hand", 1}};
+        return model;
+    };
+    const auto socketed = [](std::string name) {
+        auto result = node(name.c_str());
+        result.model_socket = ModelSocket{ModelSocket::Target::Binding, "hand", 1};
+        return result;
+    };
+    const auto stage_of = [&](std::vector<StageNode> nodes) {
+        auto camera = node("camera");
+        camera.attachments.emplace_back(Camera{Perspective3D{60, .1f, 100}});
+        nodes.insert(nodes.begin(), std::move(camera));
+        const auto stage_id = id<StageId>("world");
+        SpatialDefinitions result;
+        result.stages.emplace(stage_id, Stage{stage_id,
+                                              StageSpace::World3D,
+                                              std::move(nodes),
+                                              {{address({"camera"}), ViewportOutput{}}}});
+        return result;
+    };
+    const auto mounted = mount(shell(), "main", "world");
+    const auto recompose_error = [&](const SpatialDefinitions& definitions) {
+        StageOccurrences occurrences;
+        const auto result = occurrences.recompose(definitions, {mounted});
+        return result ? std::string{} : result.error().front().code;
+    };
+
+    auto lantern = socketed("lantern");
+    lantern.transform.position = {.5f, 0, 0};
+    lantern.transform.pivot = {.25f, .25f, 0};
+    lantern.transform.scale = {2, 2, 2};
+    auto glass = node("glass");
+    glass.transform.position = {0, .25f, 0};
+    glass.attachments.emplace_back(
+        InputRegion{id<InputRegionId>("glass"), Rect{-.25f, -.25f, .5f, .5f}});
+    auto owner = node("owner");
+    owner.attachments.emplace_back(rig());
+
+    SECTION("placement, picking and a Controller's disposable pose")
+    {
+        // A mirrored, sheared owner: a nonuniform parent above a turned child.
+        auto root = node("root");
+        root.transform.scale = {-1, 2, 1};
+        owner.transform.position = {0, 0, -8};
+        owner.transform.rotation = euler_yxz_degrees({0, 0, 30});
+        lantern.children.push_back(glass);
+        owner.children.push_back(lantern);
+        root.children.push_back(owner);
+        StageOccurrences occurrences;
+        REQUIRE(occurrences.recompose(stage_of({root}), {mounted}));
+        const auto& snapshot = occurrences.snapshot();
+        const auto& stage = snapshot.stages.front();
+        const auto at = [&](std::initializer_list<const char*> path) {
+            return occurrences.resolve({mounted.key, address(path)})->occurrence;
+        };
+        const auto owner_id = at({"root", "owner"});
+        const auto lantern_id = at({"root", "owner", "lantern"});
+        const auto glass_id = at({"root", "owner", "lantern", "glass"});
+        StageEvaluationSamples samples;
+        const auto world_of = [&](const auto& nodes, StageOccurrenceId occurrence) {
+            return std::ranges::find(nodes, occurrence, &EvaluatedStageNode::occurrence)
+                ->transform.world;
+        };
+        const auto output = [&] {
+            auto result = evaluate_world_output(stage, snapshot.outputs.front(), {0, 0, 100, 100},
+                                                {}, samples);
+            REQUIRE(result);
+            return std::move(result).value();
+        };
+        // Without pose inputs, resources stay discoverable and nothing takes input.
+        CHECK(output().regions.empty());
+
+        samples.model_pose_inputs[owner_id] =
+            std::make_shared<ModelPoseInputs>(ModelPoseInputs{prepared, mesh_bounds, {}, {}});
+        const auto expected = [&](const Transform& hand) {
+            auto world = multiply(*local_matrix(root.transform), *local_matrix(owner.transform));
+            world = multiply(world, *local_matrix(hand));
+            return multiply(world, *local_matrix(lantern.transform));
+        };
+        const auto matches = [](const Mat4& a, const Mat4& b) {
+            for (std::size_t i = 0; i < a.size(); ++i)
+                if (std::abs(a[i] - b[i]) > 1e-4f)
+                    return false;
+            return true;
+        };
+        const auto rest = output();
+        REQUIRE(rest.regions.size() == 1);
+        CHECK(matches(world_of(rest.evaluated_nodes, lantern_id), expected(joint)));
+        const auto glass_world = multiply(expected(joint), *local_matrix(glass.transform));
+        CHECK(matches(rest.regions.front().world, glass_world));
+        CHECK(matches(world_of(rest.evaluated_nodes, glass_id), glass_world));
+        const auto settled = evaluate_settled_stage(stage, {}, samples);
+        REQUIRE(settled);
+        CHECK(world_of(settled.value(), glass_id) == rest.regions.front().world);
+
+        // Motion Tracks move the attachment. Controller bones, easing and springs do not.
+        auto moved = joint;
+        moved.position = {3, 0, 1};
+        samples.model_motion_replace[owner_id][1].position = moved.position;
+        const auto animated = output();
+        CHECK(matches(world_of(animated.evaluated_nodes, lantern_id), expected(moved)));
+        samples.controllers[owner_id].model_nodes[1].position = Vec3{9, 9, 9};
+        samples.model_spring_rotations[owner_id][1] = euler_yxz_degrees({0, 45, 0});
+        const auto disposable = output();
+        CHECK(disposable.regions.front().world == animated.regions.front().world);
+        samples.controllers[lantern_id].transform.position = Vec3{5, 0, 0};
+        CHECK(output().regions.front().world != animated.regions.front().world);
+        const auto logical = evaluate_settled_stage(stage, {}, samples);
+        REQUIRE(logical);
+        CHECK(world_of(logical.value(), glass_id) == animated.regions.front().world);
+
+        samples.model_motion_replace[owner_id][1].scale = Vec3{0, 1, 1};
+        CHECK_FALSE(evaluate_stage(stage, {}, samples));
+    }
+
+    SECTION("repeated Compositions stay isolated")
+    {
+        owner.children.push_back(lantern);
+        const auto composition = id<CompositionId>("held");
+        auto left = node("left"), right = node("right");
+        left.composition = right.composition = composition;
+        auto definitions = stage_of({left, right});
+        definitions.compositions.emplace(composition, Composition{composition, {owner}});
+        StageOccurrences occurrences;
+        REQUIRE(occurrences.recompose(definitions, {mounted}));
+        StageEvaluationSamples samples;
+        std::vector<std::size_t> held;
+        const auto& nodes = occurrences.snapshot().stages.front().nodes;
+        float offset = 0;
+        for (std::size_t i = 0; i < nodes.size(); ++i) {
+            if (nodes[i].model_socket)
+                held.push_back(i);
+            if (nodes[i].key.address.terminal.back().text() != "owner")
+                continue;
+            samples.model_pose_inputs[nodes[i].occurrence] =
+                std::make_shared<ModelPoseInputs>(ModelPoseInputs{prepared, mesh_bounds, {}, {}});
+            samples.model_motion_replace[nodes[i].occurrence][1].position = Vec3{offset, 0, 0};
+            offset += 10;
+        }
+        const auto evaluated = evaluate_stage(occurrences.snapshot().stages.front(), {}, samples);
+        REQUIRE(evaluated);
+        REQUIRE(held.size() == 2);
+        CHECK(evaluated.value()[held[1]].transform.world[12] -
+                  evaluated.value()[held[0]].transform.world[12] ==
+              Approx(10));
+    }
+
+    SECTION("chains resolve parent first and stop at eight links")
+    {
+        const auto chain = [&](std::size_t links) {
+            auto result = socketed("link-" + std::to_string(links));
+            for (std::size_t i = links; i-- > 0;) {
+                auto next = i == 0 ? node("link-0") : socketed("link-" + std::to_string(i));
+                next.attachments.emplace_back(rig());
+                next.children.push_back(std::move(result));
+                result = std::move(next);
+            }
+            return result;
+        };
+        StageOccurrences occurrences;
+        REQUIRE(occurrences.recompose(stage_of({chain(8)}), {mounted}));
+        const auto& stage = occurrences.snapshot().stages.front();
+        StageEvaluationSamples samples;
+        for (const auto& item : stage.nodes)
+            samples.model_pose_inputs[item.occurrence] =
+                std::make_shared<ModelPoseInputs>(ModelPoseInputs{prepared, mesh_bounds, {}, {}});
+        const auto evaluated = evaluate_stage(stage, {}, samples);
+        REQUIRE(evaluated);
+        // Eight quarter turns close the loop.
+        CHECK(evaluated.value().back().transform.world[0] == Approx(1).margin(1e-4));
+        CHECK(evaluated.value().back().transform.world[12] == Approx(0).margin(1e-4));
+        CHECK(recompose_error(stage_of({chain(9)})) == "model.socket_depth");
+    }
+
+    SECTION("invalid parents and dependencies")
+    {
+        CHECK(recompose_error(stage_of({lantern})) == "model.socket_parent");
+        auto spring = owner;
+        std::get<Model>(spring.attachments[0]).playback_catalog->blocked_tracking_nodes = {1};
+        spring.children.push_back(lantern);
+        CHECK(recompose_error(stage_of({spring})) == "model.socket_target");
+
+        // A Model cannot aim at the Node its own pose carries, nor at any other socket result.
+        lantern.children.push_back(glass);
+        owner.children.push_back(lantern);
+        auto watcher = node("watcher");
+        watcher.attachments.emplace_back(rig());
+        auto& eyes = std::get<Model>(watcher.attachments[0]);
+        eyes.playback_catalog->socket_nodes.clear();
+        eyes.playback_catalog->gameplay_tracked_ancestors.clear();
+        ModelPlayback gaze;
+        REQUIRE(gaze.set_gaze(ModelGazeIntent{
+            ModelStageNodeTarget{address({"owner", "lantern", "glass"}), std::nullopt}}));
+        StageOccurrences occurrences;
+        REQUIRE(occurrences.recompose(stage_of({owner, watcher}), {mounted}));
+        const auto rejected =
+            occurrences.bind_model_playback({{{mounted.key, address({"watcher"})}, gaze}});
+        REQUIRE_FALSE(rejected);
+        CHECK(rejected.error().front().code == "model.socket_target");
+        const auto aimed = solve_stage_look_at(
+            stage_of({owner, watcher}), occurrences.snapshot(), {mounted.key, address({"watcher"})},
+            StageTransformChange{.look_at =
+                                     StageLookAt{.node = address({"owner", "lantern", "glass"})}});
+        REQUIRE_FALSE(aimed);
+        CHECK(aimed.error().front().code == "model.socket_target");
+    }
+}
+
 TEST_CASE("Stage 5 spring sampling modifies draws but never tracked picking", "[vrm][model-ozz]")
 {
     SpatialDefinitions definitions;

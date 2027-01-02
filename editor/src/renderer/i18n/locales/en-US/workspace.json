@@ -861,7 +861,8 @@
       "setActiveCamera": "Set active viewport camera",
       "editAudioSource": "Edit Audio Source",
       "editMountedInput": "Edit Composition input",
-      "editColliders": "Edit Colliders"
+      "editColliders": "Edit Colliders",
+      "editModelSocket": "Edit Model Socket"
     },
     "visual": {
       "videoStart": "Start (ms)",
@@ -1401,6 +1402,16 @@
       "bounded": "Limit height",
       "yMin": "Bottom Y",
       "yMax": "Top Y"
+    },
+    "modelSocket": {
+      "label": "Attach to Model Node",
+      "none": "None",
+      "bone": "Bone: {{bone}}",
+      "noBindings": "Add a Node binding to the Model Asset to attach this Node.",
+      "issue": {
+        "parent": "A Model Socket requires a Model on the immediate parent.",
+        "target": "The parent Model has no Node binding or bone named {{target}}."
+      }
     }
   },
   "stageTree": {
@@ -1460,7 +1471,8 @@
       "activeCamera": "Active output camera",
       "controller": "Controller script attached",
       "inputRegions_one": "{{count}} input region",
-      "inputRegions_other": "{{count}} input regions"
+      "inputRegions_other": "{{count}} input regions",
+      "modelSocket": "Follows {{target}}"
     },
     "context": {
       "addChild": "Add Child",

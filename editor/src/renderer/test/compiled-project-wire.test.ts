@@ -495,6 +495,54 @@ it('validates tracked Model region selectors, explicit geometry and ambient ance
   expect(() => parseCompiledProjectWire(wire('Handle', 'gameplay', [null, 0], 'bounds'))).toThrow();
 });
 
+it('validates Model Sockets against the parent Model and its ambient clips', () => {
+  const wire = (modelSocket: unknown, clock = 'gameplay', blockedTrackingNodes?: number[]) => ({
+    ...minimalGolden,
+    resources: {
+      ...minimalGolden.resources,
+      assets: [
+        { id: 'prop', kind: 'model', aliases: [], path: 'assets/.prepared-models/prop/model.ntpm' },
+      ],
+    },
+    stages: [
+      {
+        id: 'world',
+        space: 'world-3d',
+        nodes: [
+          {
+            id: 'holder',
+            model: {
+              asset: { kind: 'asset', id: 'prop' },
+              scene: 0,
+              structureHash: 'a'.repeat(64),
+              ozzClipCount: 1,
+              nodeKeys: { hand: 1 },
+              humanoidBoneKeys: { rightHand: 1 },
+              playbackCatalog: {
+                nodeCount: 2,
+                writableNodes: [0, 1],
+                nodeParents: [null, 0],
+                clips: [{ duration: 2, channels: [{ node: 0, property: 'translation' }] }],
+                ...(blockedTrackingNodes ? { blockedTrackingNodes } : {}),
+              },
+              clips: [{ clip: 0, clock }],
+            },
+            children: [{ id: 'lantern', modelSocket }],
+          },
+          { id: 'camera', camera: { projection: 'perspective-3d' } },
+        ],
+      },
+    ],
+    roomStageMounts: { start: [] },
+  });
+  expect(() => parseCompiledProjectWire(wire({ binding: 'hand' }))).not.toThrow();
+  expect(() => parseCompiledProjectWire(wire({ bone: 'rightHand' }))).not.toThrow();
+  for (const invalid of [{ binding: 'foot' }, { bone: 'leftHand' }, { binding: 1 }, {}])
+    expect(() => parseCompiledProjectWire(wire(invalid))).toThrow();
+  expect(() => parseCompiledProjectWire(wire({ binding: 'hand' }, 'ambient'))).toThrow();
+  expect(() => parseCompiledProjectWire(wire({ binding: 'hand' }, 'gameplay', [1]))).toThrow();
+});
+
 nativeIt('invalidates the Save Contract when a Model structural fingerprint changes', () => {
   const wire = (structureHash: string) =>
     parseCompiledProjectWire({

@@ -103,6 +103,26 @@ fields.
   top left.
 - Opaque geometry draws first. Transparent and billboard geometry draws far to near with stable ties.
 
+### Model Sockets
+
+`modelSocket` on a World Node places it in the frame of one Node of its immediate parent's Model. It
+names `{binding}`, a Node binding of the Model Asset, or `{bone}`, a canonical Humanoid Rig bone. Plain
+glTF names and indices are rejected, because a reimport can move them.
+
+- World transform: parent world, then the joint relative to the Model, then the Node's own transform with
+  its pivot. Inverse binds play no part. Reflection and shear pass through.
+- The joint is the [authoritative pose](../rendering/MODELS.md#pose-layers). Drawing, picking, Controller
+  queries, Colliders and Drop Surfaces all use it. Controller bones, smoothing and springs do not move it.
+- `evaluate_stage()` with samples resolves sockets from parent to child and reuses one pose per Model in
+  that call. Code that multiplies the hierarchy itself must include `EvaluatedStageNode::socket_joint`.
+- Without pose inputs a socketed subtree is `socket_unresolved`. It can request resources but takes no
+  input.
+- At most eight sockets lie on one path, counting parents of a spawned subtree.
+- Gaze, IK and `lookAt` cannot target a Node that follows a socket, or an output Camera that does. Models
+  are solved first. Commands and Load reject such a target.
+- The joint and its ancestors are tracked, with the same limits as
+  [`modelNode`](../rendering/MODELS.md#picking).
+
 ## Evaluation order
 
 Each layer changes only the channels it writes:

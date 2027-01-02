@@ -21,6 +21,7 @@ import {
   visualMaskViolation,
 } from './stage-node-attachments';
 import { z } from 'zod';
+import { humanoidBoneNames } from './humanoid-bones';
 import { nativeOperation } from './native-schema-operations';
 import { entityIdSchema } from './authoring-common';
 import {
@@ -1272,10 +1273,30 @@ export function ambientMotionBindingTarget(entryId: string, field: AmbientMotion
   return `motion.${entryId}.${field}` as const;
 }
 
+export const MAX_MODEL_SOCKET_LINKS = 8;
+export const modelSocketSchema = z
+  .union([
+    z
+      .object({
+        binding: modelSelector.describe('Key of a Node binding on the Model Asset.'),
+      })
+      .strict(),
+    z
+      .object({
+        bone: z.enum(humanoidBoneNames).describe('Canonical bone of the Humanoid Rig.'),
+      })
+      .strict(),
+  ])
+  .describe(
+    "Places this World Node in the frame of one Node of its immediate parent's Model. The transform then applies inside that frame.",
+  );
+export type ModelSocketData = z.infer<typeof modelSocketSchema>;
+
 const nodeFields = z
   .object({
     id: entityIdSchema,
     transform: spatialTransformSchema.optional(),
+    modelSocket: modelSocketSchema.optional(),
     visible: z.boolean().optional(),
     bounds: rect.optional(),
     zpos: finite.optional(),

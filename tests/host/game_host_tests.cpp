@@ -3502,7 +3502,9 @@ TEST_CASE("Model Controllers merge parent-first and keep authored tracked region
                      "nodeKeys":{"door":0},"playbackCatalog":{"nodeCount":1,"writableNodes":[0],
                      "nodeParents":[null],"clips":[]}},
                  "inputRegions":[{"id":"handle","modelNode":"door","shape":"rect",
-                     "rect":{"x":-0.25,"y":-0.25,"width":0.5,"height":0.5}}]}]}
+                     "rect":{"x":-0.25,"y":-0.25,"width":0.5,"height":0.5}}],
+                 "children":[{"id":"lamp","modelSocket":{"binding":"door"},
+                     "transform":{"position":[0.5,0,0]}}]}]}
         ],"outputs":[{"camera":{"compositionInstances":[],"terminal":["camera"]},
                      "target":{"kind":"viewport"}}]
     })")
@@ -3543,8 +3545,20 @@ TEST_CASE("Model Controllers merge parent-first and keep authored tracked region
             local prop = assert(ctx:node("prop"))
             local door = assert(prop:model_node("door"))
             assert(door:local_matrix()[13] == 0)
+            local lamp = assert(ctx:node("prop/lamp"))
+            local function lamp_at(x)
+                local position = assert(lamp:world_position())
+                assert(math.abs(position.x - x) < .0001, position.x)
+                assert(math.abs(position.y - .25) < .0001, position.y)
+                assert(math.abs(position.z + 6) < .0001, position.z)
+            end
+            lamp_at(.5)
             assert(door:set_position(1,0,0))
             assert(door:local_matrix()[13] == 1)
+            lamp_at(.5)
+            assert(prop:set_position(3,0,-6))
+            lamp_at(3.5)
+            assert(prop:set_position(0,0,-6))
             assert(door:world_matrix()[15] == -6)
             assert(not door:commit_transform())
         end}
@@ -3589,6 +3603,7 @@ TEST_CASE("Model Controllers merge parent-first and keep authored tracked region
     auto prepared = std::make_shared<core::PreparedModel>();
     prepared->scenes = {{"world", {0}}};
     prepared->nodes.resize(1);
+    prepared->nodes[0].local[13] = .25f;
     prepared->nodes[0].mesh = 0;
     prepared->meshes.resize(1);
     const core::PreparedModelBounds box{{-.25f, -.25f, -.25f}, {.25f, .25f, .25f}};
@@ -3597,7 +3612,7 @@ TEST_CASE("Model Controllers merge parent-first and keep authored tracked region
     auto input =
         std::make_shared<core::ModelPoseInputs>(core::ModelPoseInputs{prepared, bounds, {}, {}});
     if (humanoid) {
-        prepared->nodes[0].rest_trs = core::Transform{};
+        prepared->nodes[0].rest_trs = core::Transform{.position = {0, .25f, 0}};
         prepared->vrm.emplace().humanoid.bones.emplace("head",
                                                        core::PreparedHumanoidBone{0, {}, {}});
         prepared->vrm->expressions.emplace("happy", core::PreparedVrmExpression{});

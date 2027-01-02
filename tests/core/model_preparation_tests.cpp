@@ -1090,6 +1090,77 @@ TEST_CASE("Host model preparation preserves PBR channels and emissive strength",
     CHECK(invalid.error().code == "model.texture_texcoord");
 }
 
+TEST_CASE("A Model Socket follows a bone of an imported VRM avatar", "[model][vrm][model-socket]")
+{
+    const fs::path root = NOVELTEA_VRM_FIXTURE_DIR;
+    auto avatar = prepare_model_source(root / "avatar.vrm", root);
+    REQUIRE(avatar);
+    const auto model = std::make_shared<const PreparedModel>(std::move(avatar.value().model));
+    const auto head = model->vrm->humanoid.bones.at("head").node;
+    std::vector<std::uint32_t> chain{head};
+    for (bool found = true; found;) {
+        found = false;
+        for (std::uint32_t i = 0; i < model->nodes.size(); ++i)
+            if (const auto& children = model->nodes[i].children;
+                std::ranges::find(children, chain.back()) != children.end()) {
+                chain.push_back(i);
+                found = true;
+                break;
+            }
+    }
+    REQUIRE(chain.size() > 1);
+    Mat4 expected = model->nodes[chain.back()].local;
+    for (std::size_t i = chain.size() - 1; i-- > 0;)
+        expected = multiply(expected, model->nodes[chain[i]].local);
+
+    auto catalog = model_playback_catalog(*model, {.scene = 0}, {});
+    REQUIRE(catalog);
+    catalog.value().socket_nodes = {head};
+    catalog.value().gameplay_tracked_ancestors = {chain.begin(), chain.end()};
+    Model attachment{AssetId::create("avatar").value(), {.scene = 0}, {}, {}};
+    attachment.playback_catalog = std::move(catalog).value();
+    StageNode owner{.id = StageNodeId::create("owner").value()};
+    owner.transform.position = {2, 0, -4};
+    owner.attachments.emplace_back(std::move(attachment));
+    StageNode halo{.id = StageNodeId::create("halo").value()};
+    halo.transform.position = {0, .5f, 0};
+    halo.model_socket = ModelSocket{ModelSocket::Target::Bone, "head", head};
+    owner.children.push_back(halo);
+    StageNode camera{.id = StageNodeId::create("camera").value()};
+    camera.attachments.emplace_back(Camera{Perspective3D{}});
+    const auto stage_id = StageId::create("world").value();
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id,
+                               Stage{stage_id,
+                                     StageSpace::World3D,
+                                     {camera, owner},
+                                     {{StageNodeAddress{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(
+        definitions, {{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                        StageMountSlotId::create("main").value()},
+                       stage_id}}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto& stage = snapshot.stages.front();
+    StageEvaluationSamples samples;
+    const auto bounds = std::make_shared<std::vector<std::optional<PreparedModelBounds>>>(
+        model->meshes.size(), PreparedModelBounds{{-1, -1, -1}, {1, 1, 1}});
+    for (const auto& node : stage.nodes)
+        if (node.authored.path.back().text() == "owner") {
+            auto input = sample_model_pose_inputs(snapshot, node, model, bounds, {});
+            REQUIRE(input);
+            samples.model_pose_inputs.emplace(node.occurrence, std::move(input).value());
+        }
+    const auto evaluated = evaluate_settled_stage(stage, snapshot.desired, samples);
+    REQUIRE(evaluated);
+    const auto& world = evaluated.value().back().transform.world;
+    REQUIRE_FALSE(evaluated.value().back().socket_unresolved);
+    const auto point = transform_point(expected, {0, .5f, 0});
+    CHECK(world[12] == Catch::Approx(point.x + 2).margin(1e-4));
+    CHECK(world[13] == Catch::Approx(point.y).margin(1e-4));
+    CHECK(world[14] == Catch::Approx(point.z - 4).margin(1e-4));
+}
+
 TEST_CASE("Procedural VRM and VRMA share the prepared model contract", "[model][vrm]")
 {
     const fs::path root = NOVELTEA_VRM_FIXTURE_DIR;

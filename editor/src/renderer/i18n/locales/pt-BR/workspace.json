@@ -861,7 +861,8 @@
       "setActiveCamera": "Definir câmera ativa da viewport",
       "editAudioSource": "Editar fonte de áudio",
       "editMountedInput": "Editar entrada da composição",
-      "editColliders": "Editar colisores"
+      "editColliders": "Editar colisores",
+      "editModelSocket": "Editar encaixe de modelo"
     },
     "visual": {
       "videoStart": "Início (ms)",
@@ -1401,6 +1402,16 @@
       "bounded": "Limitar altura",
       "yMin": "Y inferior",
       "yMax": "Y superior"
+    },
+    "modelSocket": {
+      "label": "Anexar ao nó do modelo",
+      "none": "Nenhum",
+      "bone": "Osso: {{bone}}",
+      "noBindings": "Adicione um vínculo de nó ao recurso de modelo para anexar este nó.",
+      "issue": {
+        "parent": "Um encaixe de modelo exige um modelo no pai imediato.",
+        "target": "O modelo pai não tem um vínculo de nó ou osso chamado {{target}}."
+      }
     }
   },
   "stageTree": {
@@ -1460,7 +1471,8 @@
       "activeCamera": "Câmera de saída ativa",
       "controller": "Script de controlador anexado",
       "inputRegions_one": "{{count}} região de entrada",
-      "inputRegions_other": "{{count}} regiões de entrada"
+      "inputRegions_other": "{{count}} regiões de entrada",
+      "modelSocket": "Segue {{target}}"
     },
     "context": {
       "addChild": "Adicionar Filho",

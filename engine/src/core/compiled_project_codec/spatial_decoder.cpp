@@ -2546,6 +2546,43 @@ std::optional<StageSurfaceSource> surface_source(Decoder& decoder, const Json& v
         boolean_field(decoder, value, path, "flipY", false), std::move(mount)};
 }
 
+// A tracked Model Node keeps its pose across Save and Load, as for an Input Region with
+// `modelNode`.
+void resolve_model_sockets(Decoder& decoder, StageNode& parent, const std::string& path)
+{
+    Model* model = nullptr;
+    for (auto& attachment : parent.attachments)
+        if (auto* value = std::get_if<Model>(&attachment))
+            model = value;
+    for (std::size_t i = 0; i < parent.children.size(); ++i) {
+        auto& socket = parent.children[i].model_socket;
+        if (!socket)
+            continue;
+        const auto p = path + "/children/" + std::to_string(i) + "/modelSocket";
+        if (!model || !model->playback_catalog) {
+            decoder.error("model.socket_parent",
+                          "A Model Socket requires a World Model on the immediate parent.", p);
+            continue;
+        }
+        const auto& keys = socket->target == ModelSocket::Target::Binding
+                               ? model->node_keys
+                               : model->humanoid_bone_keys;
+        const auto found = keys.find(socket->key);
+        const auto ancestry =
+            found == keys.end() ? std::nullopt
+                                : model_tracking_ancestry(*model->playback_catalog, found->second);
+        if (!ancestry) {
+            decoder.error("model.socket_target",
+                          "The parent Model has no Node binding or bone '" + socket->key + "'.", p);
+            continue;
+        }
+        socket->node = found->second;
+        model->playback_catalog->socket_nodes.insert(found->second);
+        model->playback_catalog->gameplay_tracked_ancestors.insert(ancestry->begin(),
+                                                                   ancestry->end());
+    }
+}
+
 std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::string& path,
                               std::size_t depth, std::size_t& count)
 {
@@ -2593,7 +2630,8 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                          "bindings",
                          "motion",
                          "reactiveDrivers",
-                         "controller"}))
+                         "controller",
+                         "modelSocket"}))
         return std::nullopt;
     const auto* id_value = decoder.member(value, "id", path);
     auto id =
@@ -3283,6 +3321,22 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
     }
     if (const auto* item = field(value, "children"))
         result.children = nodes(decoder, *item, pointer_child(path, "children"), depth + 1, count);
+    if (const auto* item = field(value, "modelSocket")) {
+        const auto p = pointer_child(path, "modelSocket");
+        if (decoder.object(*item, p, {"binding", "bone"})) {
+            const auto* binding = field(*item, "binding");
+            const auto* bone = field(*item, "bone");
+            if (!binding == !bone)
+                decoder.error(k_code_variant, "A Model Socket names one binding or one bone.", p);
+            else if (auto key =
+                         decoder.string(binding ? *binding : *bone,
+                                        pointer_child(p, binding ? "binding" : "bone"), true))
+                result.model_socket =
+                    ModelSocket{binding ? ModelSocket::Target::Binding : ModelSocket::Target::Bone,
+                                std::move(*key)};
+        }
+    }
+    resolve_model_sockets(decoder, result, path);
     return result;
 }
 

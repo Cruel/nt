@@ -175,15 +175,16 @@ RuntimeSession::Impl::Impl(const core::CompiledProject& project, ScriptInvocatio
                                                           m_logical_samples);
         if (!samples)
             return std::nullopt;
-        const auto& sample = m_logical_samples.eval;
+        auto& sample = m_logical_samples.eval;
+        sample.model_pose_inputs = m_presentation.model_pose_inputs(snapshot);
         std::map<core::StageOccurrenceId, core::Mat4> matrices;
         for (const auto& stage : snapshot.stages) {
-            auto evaluated = core::evaluate_stage(stage, snapshot.desired, sample.motion_replace,
-                                                  sample.finite, sample.motion_additive, {});
+            auto evaluated = core::evaluate_settled_stage(stage, snapshot.desired, sample);
             if (!evaluated)
                 return std::nullopt;
             for (const auto& node : *evaluated.value_if())
-                matrices.emplace(node.occurrence, node.transform.world);
+                if (!node.socket_unresolved)
+                    matrices.emplace(node.occurrence, node.transform.world);
         }
         return DropMoveRequest{
             snapshot,

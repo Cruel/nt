@@ -3758,12 +3758,42 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
     if (!object(project, "stages").empty() || !object(project, "compositions").empty() ||
         !object(project, "rooms").empty())
         (void)material_interfaces(project, &reactive_defaults);
+    // `nodeKeys` also lists plain glTF names. A socket needs an authored binding, which survives a
+    // renamed source Node.
+    const auto check_sockets = [&](const Json& owner, const Json& model, const std::string& path) {
+        for (const auto& child : array(owner, "children").array_range()) {
+            const auto* socket = json_access::member(child, "modelSocket");
+            if (!socket)
+                continue;
+            const bool bone = socket->contains("bone");
+            const auto key = string(*socket, bone ? "bone" : "binding");
+            const auto* indices =
+                json_access::member(model, bone ? "humanoidBoneKeys" : "nodeKeys");
+            const auto asset = owner.at("model").at("asset").at("$ref").at("id").as<std::string>();
+            const auto& data = object(project, "assets").at(asset).at("data");
+            const bool bound =
+                bone || std::ranges::any_of(array(data, "modelBindings").array_range(),
+                                            [&](const auto& binding) {
+                                                return string(binding, "bindingKey") == key &&
+                                                       string(binding, "kind") == "node";
+                                            });
+            if (bound && indices && indices->contains(key))
+                continue;
+            throw NativeCompileDiagnostic(
+                path + "/children/@" + escape(string(child, "id")) + "/modelSocket/" +
+                    (bone ? "bone" : "binding"),
+                "model.socket_target",
+                bone ? "Model '" + asset + "' has no selected humanoid bone '" + key + "'."
+                     : "Model '" + asset + "' has no selected Node binding '" + key + "'.");
+        }
+    };
     const auto lower_node = [&](const auto& self, Json node, const std::string& path) -> Json {
         if (node.contains("model")) {
             if (!lower_model)
                 throw NativeCompileDiagnostic(path + "/model", "model.preparation_required",
                                               "Model requires pinned physical preparation.");
             auto lowered = lower_model(node.at("model"), path + "/model");
+            check_sockets(node, lowered, path);
             for (const auto* key : {"castShadows", "receiveShadows"})
                 if (node.at("model").contains(key))
                     lowered[key] = node.at("model").at(key);

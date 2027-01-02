@@ -5045,10 +5045,14 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                 return std::nullopt;
             const auto& base = evaluated[i].transform.local;
             const auto pose = drive(node, base);
-            const auto pre_local = core::local_matrix(base);
-            const auto post_local = core::local_matrix(pose);
+            auto pre_local = core::local_matrix(base);
+            auto post_local = core::local_matrix(pose);
             if (!pre_local || !post_local)
                 return std::nullopt;
+            if (const auto& joint = evaluated[i].socket_joint) {
+                pre_local = core::multiply(*joint, *pre_local);
+                post_local = core::multiply(*joint, *post_local);
+            }
             const auto parent = node.parent ? pre.find(*node.parent) : pre.end();
             const auto visual_parent = node.parent ? post.find(*node.parent) : post.end();
             const auto pre_world = core::multiply(

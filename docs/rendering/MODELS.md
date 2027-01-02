@@ -112,6 +112,8 @@ could work before saving and miss after loading.
 - Spring joints and their descendants cannot be tracked.
 - To move a tracked node for gameplay, a Controller must commit the change instead of drawing it.
 - Never merge the authoritative and visual poses.
+- A [Model Socket](../architecture/SPATIAL_STAGE_CONTRACTS.md#model-sockets) tracks its Model Node in the
+  same way. `ModelPlaybackCatalog::socket_nodes` lists the Nodes that child sockets follow.
 
 The editor's own mesh picking is separate, in `apps/editor_preview/viewport_edit_overlay.cpp`, and is
 never used by gameplay.

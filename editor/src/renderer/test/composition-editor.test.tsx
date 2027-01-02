@@ -791,6 +791,90 @@ data:
     expect(read()).toEqual({ 'model.morphWeight.smile': 'emotion' });
   });
 
+  it('attaches a Node to a binding or bone of its parent Model and reports a stale binding', async () => {
+    const project = createAuthoringProject();
+    project.assets.hero = {
+      id: 'hero',
+      label: 'Hero',
+      data: {
+        kind: 'model',
+        source: { type: 'project-file', path: 'assets/hero.vrm' },
+        aliases: [],
+        imageMetadata: null,
+        modelBindings: [
+          { bindingKey: 'grip', kind: 'node', scene: { name: 'Main' }, path: [{ name: 'Hand' }] },
+        ],
+      },
+    };
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        nodes: [
+          {
+            id: 'root',
+            model: { asset: { $ref: { collection: 'assets', id: 'hero' } } },
+            children: [{ id: 'lantern', modelSocket: { binding: 'removed' } }],
+          },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    Object.defineProperty(window.noveltea, 'nativeProjectInspectModelAsset', {
+      configurable: true,
+      value: vi.fn(async () => ({
+        ok: true,
+        diagnostics: [],
+        model: {
+          sourceRevision: 'sha256:' + 'a'.repeat(64),
+          defaultScene: 0,
+          scenes: [{ name: 'Main', roots: [0] }],
+          nodes: [
+            {
+              name: 'Hand',
+              children: [],
+              mesh: null,
+              camera: null,
+              decomposable: true,
+              textureMaterials: [],
+            },
+          ],
+          humanoid: { bones: { rightHand: 0 }, restHipsHeight: 1 },
+          clips: [],
+          cameras: [],
+          materials: [],
+          images: [],
+          dependencies: [],
+          bindings: [{ bindingKey: 'grip', kind: 'node', resolvedIndex: 0, resolvedScene: 0 }],
+        },
+      })),
+    });
+    render(<CompositionEditor tab={tab} />);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Preview space' }), {
+      target: { value: 'world-3d' },
+    });
+    expect(screen.getByLabelText(/no Node binding or bone named removed/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'lantern' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('removed');
+    const read = () =>
+      useProjectStore.getState().admittedProject!.compositions.panel!.data.nodes[0]!.children![0]!
+        .modelSocket;
+    const user = userEvent.setup({ delay: null });
+    const choose = async (option: RegExp) => {
+      fireEvent.click(screen.getByRole('combobox', { name: 'Attach to Model Node' }));
+      const list = await screen.findByRole('listbox');
+      await user.click(within(list).getByRole('option', { name: option }));
+    };
+    await choose(/^grip/);
+    await waitFor(() => expect(read()).toEqual({ binding: 'grip' }));
+    expect(screen.getByLabelText('Follows grip')).toBeInTheDocument();
+    await choose(/rightHand/);
+    await waitFor(() => expect(read()).toEqual({ bone: 'rightHand' }));
+    await choose(/^None$/);
+    await waitFor(() => expect(read()).toBeUndefined());
+  });
+
   it('authors explicit humanoid gaze and IK in the Composition save unit', async () => {
     const project = createAuthoringProject();
     project.assets.hero = {

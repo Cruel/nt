@@ -328,6 +328,31 @@ std::optional<Vec3> world_translation_delta(const core::WorldStageOutputFrame& s
     return delta;
 }
 
+std::vector<std::array<Vec3, 2>> world_socket_frame_edges(const core::MountedStage& stage,
+                                                          const core::WorldStageOutputFrame& output,
+                                                          const core::MountedStageNode& node)
+{
+    const auto evaluated = std::ranges::find(output.evaluated_nodes, node.occurrence,
+                                             &core::EvaluatedStageNode::occurrence);
+    if (evaluated == output.evaluated_nodes.end() || !evaluated->socket_joint)
+        return {};
+    const auto frame = authored_parent_world(stage, output, node);
+    if (!frame)
+        return {};
+    // Joint axes, then the offset to the attached Node.
+    const auto origin = core::transform_point(*frame, {});
+    constexpr float length = .15f;
+    std::vector<std::array<Vec3, 2>> edges;
+    for (const Vec3 axis : {Vec3{1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 1}}) {
+        const auto direction = core::transform_vector(*frame, axis);
+        const auto size = std::hypot(direction.x, direction.y, direction.z);
+        if (size > 0)
+            edges.push_back({origin, add(origin, mul(direction, length / size))});
+    }
+    edges.push_back({origin, core::transform_point(evaluated->transform.world, {})});
+    return edges;
+}
+
 std::vector<std::array<Vec3, 2>> world_humanoid_target_edges(
     const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
     const core::MountedStageNode& node, const core::StageEvaluationSamples& samples,
@@ -342,8 +367,7 @@ std::vector<std::array<Vec3, 2>> world_humanoid_target_edges(
     const auto& source = *input->second;
     // Use the logical transform sample used by the pose solver, not disposable
     // controller/editor transforms in the rendered World output.
-    const auto settled = core::evaluate_stage(stage, desired, samples.motion_replace,
-                                              samples.finite, samples.motion_additive, {});
+    const auto settled = core::evaluate_settled_stage(stage, desired, samples);
     if (!settled)
         return edges;
     const auto context =

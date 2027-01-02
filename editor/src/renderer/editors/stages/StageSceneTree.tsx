@@ -24,6 +24,7 @@ import {
   EyeOff,
   Film,
   Focus,
+  Link2,
   MousePointerClick,
   Pencil,
   Scan,
@@ -52,6 +53,7 @@ import { cn } from '@/lib/utils';
 import { CANVAS_DROP_MIME, isCanvasDropRecord } from '../../../shared/preview-protocol';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import type { StageData, StageNodeData } from '../../../shared/project-schema/authoring-spatial';
+import { modelSocketIssue } from './model-socket';
 import { isOutputCameraAncestor } from './spatial-record-editing';
 import {
   buildPresetStageNode,
@@ -92,6 +94,7 @@ interface TreeNodeEntry {
   depth: number;
   compositionId?: string;
   isCompositionMount: boolean;
+  socketIssue: ReturnType<typeof modelSocketIssue>;
   siblingIndex: number;
   siblingCount: number;
   children: TreeNodeEntry[];
@@ -122,6 +125,7 @@ function buildSceneTreeEntries(
   parentPath: string[] = [],
   depth = 0,
   compositionStack: string[] = [],
+  parent?: StageNodeData,
 ): TreeNodeEntry[] {
   const compositionId = compositionStack.at(-1);
   return nodes.map((node, index) => {
@@ -132,6 +136,7 @@ function buildSceneTreeEntries(
       path,
       depth + 1,
       compositionStack,
+      node,
     );
     const mountId = node.composition?.$ref.id;
     let mountedChildren: TreeNodeEntry[] = [];
@@ -154,6 +159,7 @@ function buildSceneTreeEntries(
       depth,
       compositionId,
       isCompositionMount: Boolean(mountId && mountedChildren.length > 0),
+      socketIssue: modelSocketIssue(node, parent, project),
       siblingIndex: index,
       siblingCount: nodes.length,
       children: [...authoredChildren, ...mountedChildren],
@@ -730,6 +736,15 @@ export function StageSceneTree({
     Boolean(dragSourcePathRef.current) ||
     Array.from(event.dataTransfer.types ?? []).includes(STAGE_TREE_NODE_MIME);
 
+  const socketLabel = ({ node, socketIssue }: TreeNodeEntry) => {
+    const socket = node.modelSocket;
+    if (!socket) return undefined;
+    const target = 'bone' in socket ? socket.bone : socket.binding;
+    return socketIssue
+      ? t(`stageInspector.modelSocket.issue.${socketIssue}`, { target })
+      : t('stageTree.badge.modelSocket', { target });
+  };
+
   const renderEntry = (entry: TreeNodeEntry) => {
     const isReadOnly = Boolean(entry.compositionId);
     const hasChildren = entry.children.length > 0;
@@ -950,6 +965,20 @@ export function StageSceneTree({
                 aria-label={t('stageTree.badge.activeCamera')}
               >
                 <Camera className="size-2.5" aria-hidden="true" />
+              </span>
+            ) : null}
+            {entry.node.modelSocket ? (
+              <span
+                className={cn(
+                  'inline-flex items-center rounded px-1 py-0.5 text-[10px]',
+                  entry.socketIssue
+                    ? 'bg-destructive/15 text-destructive'
+                    : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
+                )}
+                title={socketLabel(entry)}
+                aria-label={socketLabel(entry)}
+              >
+                <Link2 className="size-2.5" aria-hidden="true" />
               </span>
             ) : null}
             {badges.controller ? (
